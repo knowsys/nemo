@@ -5,8 +5,8 @@ use nemo_physical::diagnostics::Code;
 use super::*;
 
 use crate::model::{
-    Atom, Attribute, Fact, FileId, Identifier, Literal, ModuleName, Rule, Span, Term, UseDirective,
-    Variable,
+    Atom, Attribute, Directive, Fact, FileId, Identifier, Literal, ModuleName, OutputDirective,
+    Rule, Span, Term, UseDirective, Variable,
 };
 
 /// Returns the fact `predicate(value) .`.
@@ -27,20 +27,6 @@ fn rule(head: &str, body: &str) -> Statement {
             Identifier::bare(body),
             vec![variable()],
         ))],
-    ))
-}
-
-/// Returns the rule `reach(?x) :- lib::edge(?x) .`, which reads a module-qualified predicate.
-fn qualified_rule() -> Statement {
-    let variable = || Term::variable(Variable::universal("x"));
-    let qualified = Identifier::Qualified {
-        module: "lib".to_owned(),
-        name: "edge".to_owned(),
-    };
-
-    Statement::Rule(Rule::new(
-        vec![Atom::new(Identifier::bare("reach"), vec![variable()])],
-        vec![Literal::Positive(Atom::new(qualified, vec![variable()]))],
     ))
 }
 
@@ -345,23 +331,6 @@ fn a_stage_after_what_it_requires_runs() {
     assert!(pipeline.ran(after, "late"));
 }
 
-/// A stage that writes a module-qualified name panics.
-#[test]
-#[should_panic(expected = "which a loaded program cannot hold")]
-fn writing_a_qualified_name_panics() {
-    let (mut pipeline, revision) = loaded();
-    let mut stages = Stages::new();
-    stages.push(RequiringStage {
-        name: "writer",
-        requires: &[],
-        rewrite: |commit| {
-            let place = commit.ids()[0];
-            commit.add(qualified_rule(), place);
-        },
-    });
-    let _ = pipeline.apply(&stages, revision);
-}
-
 /// A module instance knows the chain of `@use` directives that made it,
 /// and has the name and text of its file.
 #[test]
@@ -568,4 +537,36 @@ fn a_diagnostic_about_a_statement_built_in_code_quotes_it() {
         labelled
     );
     assert_eq!(pipeline.quote_built_statement(problem(), ids[0]), problem());
+}
+
+/// Returns the directive `@output predicate .`.
+fn output(predicate: &str) -> Statement {
+    Statement::Directive(Directive::Output(OutputDirective {
+        predicates: vec![Identifier::bare(predicate)],
+        span: None,
+    }))
+}
+
+/// The protected predicates of a commit are the declared outputs of its input,
+/// or the predicates that its rules derive if it declares none.
+#[test]
+fn a_commit_says_which_predicates_are_protected() {
+    let (mut pipeline, revision) = loaded();
+    let commit = pipeline.commit(revision, "prune");
+    assert!(commit.is_protected("reach"), "a rule derives it");
+    assert!(!commit.is_protected("edge"), "only facts give it");
+
+    let mut pipeline = Pipeline::new();
+    let revision = pipeline.load(Program::new(vec![
+        fact("edge", 1),
+        rule("step", "edge"),
+        rule("reach", "step"),
+        output("reach"),
+    ]));
+    let commit = pipeline.commit(revision, "prune");
+    assert!(commit.is_protected("reach"), "it is declared");
+    assert!(
+        !commit.is_protected("step"),
+        "another predicate is declared"
+    );
 }

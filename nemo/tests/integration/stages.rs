@@ -800,6 +800,37 @@ fn a_query_derives_a_narrowed_predicate_again() {
     );
 }
 
+/// The facts of a predicate that a stage narrowed and did not keep whole cannot be read,
+/// since the engine has only a part of what the written program derives for it.
+/// A protected predicate is read as before.
+#[test]
+fn the_facts_of_a_narrowed_predicate_are_not_read() {
+    let mut engine = Engine::new();
+    engine.stages_mut().push(NarrowedStart);
+    engine
+        .load(parse(
+            "e(a, b) . e(c, d) .\n\
+             r(?x, ?y) :- e(?x, ?y) .\n\
+             out(?y) :- r(a, ?y) .\n\
+             @output out .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "out"), ["b"]);
+
+    // The engine stores `r(a, b)` alone, and the written program derives `r(c, d)` too.
+    let refused = engine.count("r").expect_err("a part of `r` is missing");
+    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    let refused = engine.cursor("r").expect_err("a part of `r` is missing");
+    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    assert!(engine.column_types("r").is_none());
+
+    // A fact of `r` that the engine does not store is not said to be underivable.
+    let fact = Fact::parse("r(c, d) .").expect("the fact parses");
+    let refused = engine.trace(&[fact]).expect_err("a part of `r` is missing");
+    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+}
+
 /// A stage defining a predicate by a rule that translation refuses:
 /// its head variable `?y` occurs in no body literal.
 struct UnsafeDefinition;

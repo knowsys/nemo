@@ -22,7 +22,7 @@ impl Engine {
     /// have, and [NOT_STORED_WHOLE](crate::codes::NOT_STORED_WHOLE) for one the engine does not
     /// store whole, naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
-        let Registered { table, arity } = self.whole_predicate(predicate)?;
+        let Registered { table, arity } = self.complete_predicate(predicate)?;
         let range = Revision(0)..Revision(self.run.step.max(1));
         let rows = self.stores.manager.row_count(table, range.clone());
         let blocks = self.stores.manager.blocks(table);

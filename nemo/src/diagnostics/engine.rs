@@ -108,9 +108,10 @@ diagnostic_kinds! {
                explain "The facts of a predicate were requested, but the engine does not \
                         store all of them. By default, an import is stored without the \
                         columns and rows that no rule reads, and an import that the rules \
-                        query at its endpoint is not stored at all. Derived predicates, and \
-                        predicates the program declares `@output` or exports, are always \
-                        stored whole.";
+                        query at its endpoint is not stored at all. A pipeline stage may \
+                        also rewrite the rules of a predicate so that only a part of its \
+                        facts is derived. Predicates the program declares `@output` or \
+                        exports are always stored whole.";
         UnknownParameter { name: String }
             => UNKNOWN_PARAMETER = 494, error, "the program has no parameter `${name}`",
                explain "A value was set for a parameter that the program does not declare. \

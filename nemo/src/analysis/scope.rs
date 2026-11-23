@@ -129,4 +129,33 @@ impl NameScope {
             }
         })
     }
+
+    /// Returns the predicates that statements declare `@output` or export,
+    /// by resolved name, each once, in declaration order.
+    ///
+    /// A name that does not resolve in this scope is left out.
+    pub(crate) fn declared_outputs<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s Statement>,
+    ) -> Vec<String> {
+        let mut outputs: Vec<String> = Vec::new();
+        for statement in statements {
+            let predicates: Vec<&Identifier> = match statement {
+                Statement::Directive(Directive::Output(output)) => {
+                    output.predicates.iter().collect()
+                }
+                Statement::Directive(Directive::Export(export)) => vec![&export.predicate],
+                _ => continue,
+            };
+            for predicate in predicates {
+                if let Some(name) = self.lookup(predicate)
+                    && !outputs.contains(&name)
+                {
+                    outputs.push(name);
+                }
+            }
+        }
+
+        outputs
+    }
 }

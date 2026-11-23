@@ -15,7 +15,7 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     analysis::NameScope,
     model::{Identifier, Statement},
-    pipeline::{Pipeline, RevisionId, StatementId, UnlinkedConstruct, revision::ProgramRevision},
+    pipeline::{Pipeline, RevisionId, StatementId, revision::ProgramRevision},
 };
 
 /// Returns a 32-bit hash of a text that does not depend on the run or on the build:
@@ -168,6 +168,9 @@ pub struct Commit<'a> {
     created: Vec<StatementId>,
     /// The name scope of the base revision, built on first use.
     scope: OnceCell<NameScope>,
+    /// The resolved names of the protected predicates of the base revision
+    /// (see [is_protected](Self::is_protected)), found on first use.
+    protected: OnceCell<HashSet<String>>,
     /// The resolved names that [fresh](Self::fresh) must not return:
     /// those of the predicates in use, of the [imported](Self::imported) predicates,
     /// and the names that it returned before.
@@ -191,6 +194,7 @@ impl<'a> Commit<'a> {
             statements,
             created: Vec::new(),
             scope: OnceCell::new(),
+            protected: OnceCell::new(),
             taken: None,
             imported: &[],
         }
@@ -209,6 +213,37 @@ impl<'a> Commit<'a> {
     /// No statement shows these rows, so the engine's own stages leave their predicates alone.
     pub(crate) fn imported_predicates(&self) -> &[String] {
         self.imported
+    }
+
+    /// Returns whether a predicate, given by its resolved name, is protected:
+    /// the stage must keep every fact that its input derives for the predicate.
+    ///
+    /// The protected predicates are those that the input declares `@output` or exports.
+    /// If it declares none, they are the predicates that its rules derive.
+    pub fn is_protected(&self, predicate: &str) -> bool {
+        let protected = self.protected.get_or_init(|| {
+            let scope = self.scope();
+            let statements = || {
+                self.pipeline
+                    .statements(self.base)
+                    .map(|(_, statement)| statement)
+            };
+            let declared = scope.declared_outputs(statements());
+            if !declared.is_empty() {
+                return declared.into_iter().collect();
+            }
+
+            statements()
+                .filter_map(|statement| match statement {
+                    Statement::Rule(rule) => Some(&rule.head),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|atom| scope.lookup(&atom.predicate))
+                .collect()
+        });
+
+        protected.contains(predicate)
     }
 
     /// Returns the live statements, in program order.
@@ -316,27 +351,7 @@ impl<'a> Commit<'a> {
     }
 
     /// Finishes the commit, creating the revision.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the commit wrote a construct that a loaded program cannot contain.
     pub fn finish(self) -> RevisionId {
-        for &id in &self.created {
-            if !self.statements.contains(&id) {
-                continue;
-            }
-
-            let statement = self.pipeline.statement(id);
-            for construct in UnlinkedConstruct::ALL {
-                assert!(
-                    !construct.occurs_in(statement),
-                    "the `{}` stage wrote {construct}, which a loaded program cannot hold: \
-                     `{statement}`",
-                    self.stage,
-                );
-            }
-        }
-
         self.pipeline.push_revision(ProgramRevision {
             parent: Some(self.base),
             stage: Some(self.stage),

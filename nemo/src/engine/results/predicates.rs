@@ -294,31 +294,59 @@ impl Engine {
         }
     }
 
-    /// Returns the table of a predicate of the written program if the engine stores every
-    /// fact that the written program derives for it, and `None` otherwise.
+    /// Returns the table and the number of columns of a predicate of the program if the
+    /// engine stores every fact that the written program derives for it.
     ///
-    /// The predicate must be stored with all its columns and rows,
+    /// The predicate must be [stored whole](Self::whole_predicate),
     /// and the pipeline stages must keep it whole:
     /// it is protected, or every stage that rewrote the program says that its rewrite derives
     /// all of the predicate's facts.
-    /// A node query reads such a predicate from the store, and derives any other again.
-    pub(crate) fn kept_whole(&self, predicate: &str) -> Option<TableId> {
-        let LoadedProgram {
+    /// The methods that read a predicate's facts read only such a predicate,
+    /// since the stored facts of any other are a part of what the program derives.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [whole_predicate](Self::whole_predicate) does,
+    /// and for a predicate that a stage does not keep whole.
+    pub(crate) fn complete_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
+        let registered = self.whole_predicate(predicate)?;
+        let Some(LoadedProgram {
             written, revision, ..
-        } = self.loaded.as_ref()?;
-        let StoredExtent::Whole(table) = self.stored_extent(predicate) else {
-            return None;
+        }) = &self.loaded
+        else {
+            return Err(EngineError::NoProgram.diagnostic());
         };
 
-        let outputs = written.declared_outputs();
-        let protected = outputs.is_empty() || outputs.iter().any(|output| output == predicate);
-        let kept = protected
+        let kept = written.is_protected(predicate)
             || self
                 .pipeline
                 .applications(*revision)
                 .iter()
                 .all(|application| application.keeps_whole(predicate));
-        kept.then_some(table)
+        if kept {
+            return Ok(registered);
+        }
+
+        Err(EngineError::NotStoredWhole {
+            predicate: predicate.to_owned(),
+            missing: String::from(
+                "the program is evaluated in a rewritten form, which derives only a part of \
+                 its facts",
+            ),
+        }
+        .diagnostic()
+        .with_hint("declare it `@output`"))
+    }
+
+    /// Returns the table of a predicate of the written program if the engine stores every
+    /// fact that the written program derives for it
+    /// (see [complete_predicate](Self::complete_predicate)), and `None` otherwise.
+    ///
+    /// A node query reads such a predicate from the store, and derives any other again.
+    pub(crate) fn kept_whole(&self, predicate: &str) -> Option<TableId> {
+        self.complete_predicate(predicate)
+            .ok()
+            .map(|registered| registered.table)
     }
 
     /// Returns how much of a predicate's facts the engine stores.

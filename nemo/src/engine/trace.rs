@@ -33,7 +33,7 @@ impl Engine {
     ///
     /// Nothing is stored or registered.
     /// A fact is an error if its predicate is unknown, was introduced by a pipeline stage,
-    /// or is not stored with all its columns.
+    /// or is not stored with all its facts.
     /// The first error is returned.
     pub(super) fn ground_facts(
         &mut self,
@@ -41,7 +41,7 @@ impl Engine {
     ) -> Result<Vec<(TableId, Vec<DataValue>)>, Diagnostic> {
         for fact in facts {
             if let Some(name) = self.translation.resolve(&fact.predicate) {
-                self.whole_predicate(&name)?;
+                self.complete_predicate(&name)?;
             }
         }
 
@@ -75,8 +75,8 @@ impl Engine {
     /// Evaluates the terms of a node query's selection of facts of a predicate, given by its
     /// resolved name.
     ///
-    /// A selection of a predicate that the engine stores whole gets the checks that a traced
-    /// fact gets.
+    /// A selection of a predicate whose facts the engine stores all of gets the checks that a
+    /// traced fact gets.
     /// The terms of any other selection are evaluated as the program's constants are,
     /// and a blank node is refused, since it names a stored null and such a predicate's facts
     /// are derived anew.
@@ -85,7 +85,7 @@ impl Engine {
         predicate: &str,
         terms: Vec<Term>,
     ) -> Result<Vec<DataValue>, Diagnostic> {
-        if self.whole_predicate(predicate).is_ok() {
+        if self.kept_whole(predicate).is_some() {
             let fact = Fact::new(Identifier::Iri(predicate.to_owned()), terms);
             let mut grounded = self.ground_facts(&[fact])?;
             let (_, values) = grounded.pop().expect("one fact grounds to one row");

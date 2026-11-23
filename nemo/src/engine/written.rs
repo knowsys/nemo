@@ -85,7 +85,7 @@ impl WrittenProgram {
             .collect();
         let texts = || pipeline.statements(written).map(|(_, statement)| statement);
         let scope = NameScope::of(texts());
-        let outputs = declared_outputs(texts(), &scope);
+        let outputs = scope.declared_outputs(texts());
         let mut predicates = HashMap::new();
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
@@ -135,6 +135,18 @@ impl WrittenProgram {
             .iter()
             .filter(|(_, predicate)| predicate.derived)
             .map(|(name, _)| name.as_str())
+    }
+
+    /// Returns whether a predicate is protected: every pipeline stage keeps all of its facts.
+    ///
+    /// The protected predicates are those that the written statements declare `@output` or
+    /// export, or, if they declare none, those that the written rules derive.
+    pub(crate) fn is_protected(&self, predicate: &str) -> bool {
+        if self.outputs.is_empty() {
+            self.derives(predicate)
+        } else {
+            self.outputs.iter().any(|output| output == predicate)
+        }
     }
 
     /// Returns whether a written rule derives into a predicate.
@@ -200,31 +212,6 @@ impl WrittenProgram {
             text
         })
     }
-}
-
-/// Returns the predicates statements declare `@output` or export, by
-/// resolved name, each once, in declaration order.
-fn declared_outputs<'s>(
-    statements: impl IntoIterator<Item = &'s Statement>,
-    scope: &NameScope,
-) -> Vec<String> {
-    let mut outputs: Vec<String> = Vec::new();
-    for statement in statements {
-        let predicates: Vec<&Identifier> = match statement {
-            Statement::Directive(Directive::Output(output)) => output.predicates.iter().collect(),
-            Statement::Directive(Directive::Export(export)) => vec![&export.predicate],
-            _ => continue,
-        };
-        for predicate in predicates {
-            if let Ok(name) = scope.resolve(predicate, None)
-                && !outputs.contains(&name)
-            {
-                outputs.push(name);
-            }
-        }
-    }
-
-    outputs
 }
 
 /// Notes every predicate a written statement names, and what the statement

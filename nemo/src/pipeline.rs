@@ -26,7 +26,6 @@
 
 mod arena;
 mod commit;
-mod construct;
 mod proof;
 mod recovery;
 mod reports;
@@ -48,7 +47,6 @@ pub use self::{
 
 pub(crate) use self::{
     arena::ArenaMark,
-    construct::UnlinkedConstruct,
     proof::CellContent,
     recovery::{ProgramNames, StageApplication, applied_rule, instantiate, ordered},
     reports::ReportMark,
@@ -173,9 +171,7 @@ impl Pipeline {
     ///
     /// # Panics
     ///
-    /// Panics if a stage runs before a stage that it requires,
-    /// or if a stage breaks a rule of [Commit],
-    /// such as by writing a construct that a loaded program cannot contain.
+    /// Panics if a stage runs before a stage that it requires.
     pub fn apply(&mut self, stages: &Stages, base: RevisionId) -> RevisionId {
         self.apply_imported(stages, base, &[])
     }

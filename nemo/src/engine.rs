@@ -979,7 +979,7 @@ impl Engine {
     /// and for a predicate the engine does not store whole.
     /// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.
     pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
-        let table = self.whole_predicate(predicate).ok()?.table;
+        let table = self.complete_predicate(predicate).ok()?.table;
 
         self.loaded
             .as_ref()?
@@ -1051,7 +1051,7 @@ impl Engine {
     ///
     /// Returns what [cursor](Self::cursor) returns.
     pub fn count(&self, predicate: &str) -> Result<usize, Diagnostic> {
-        let table = self.whole_predicate(predicate)?.table;
+        let table = self.complete_predicate(predicate)?.table;
 
         Ok(self
             .stores
