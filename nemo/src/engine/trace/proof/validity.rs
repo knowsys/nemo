@@ -2,8 +2,8 @@
 //!
 //! A proof is *valid over a revision* if:
 //!
-//! - every input node is a fact of a predicate that the revision's facts or imports provide,
-//!   or that received rows through [import_rows](crate::engine::Engine::import_rows);
+//! - every input node is a fact of a predicate that the revision's facts, imports or `@input`
+//!   declarations provide;
 //! - every derived node names a rule or an import of the revision,
 //!   and is an instance of it under the node's assignment:
 //!   its fact is an instance of a head atom, it has one premise per positive literal,
@@ -61,12 +61,13 @@ impl<'a> Checker<'a> {
     /// Prepares the check over a revision.
     fn over(engine: &'a Engine, revision: RevisionId) -> Self {
         let mut statements = HashSet::new();
-        let mut inputs: HashSet<String> = engine.imported_predicates().into_iter().collect();
+        let mut inputs: HashSet<String> = HashSet::new();
         for (id, statement) in engine.pipeline.statements(revision) {
             statements.insert(id);
             let predicate = match statement {
                 Statement::Fact(fact) => &fact.predicate,
                 Statement::Directive(Directive::Import(import)) => &import.predicate,
+                Statement::Directive(Directive::Input(input)) => &input.predicate,
                 _ => continue,
             };
             if let Some(name) = engine.translation.resolve(predicate) {

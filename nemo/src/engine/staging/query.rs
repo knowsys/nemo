@@ -4,7 +4,8 @@
 //! A node query is answered by a program of its own, which reads the stored tables of the
 //! loaded program and derives into tables of its own.
 //! The program is staged and translated as a loaded program is,
-//! with the stored predicates that it reads as predicates whose rows no statement shows.
+//! with the stored predicates that it reads as predicates whose rows no statement shows,
+//! which only rule bodies read.
 //! Its input rows are stored, and the engine reasons with the query program and a run state of
 //! its own in place of the loaded ones, leaving the stored tables of the loaded program as they
 //! are.
@@ -47,6 +48,7 @@ use crate::{
         written::WrittenProgram,
     },
     model::{Program, Statement},
+    telemetry::SinkSlot,
     trace::query::Pagination,
 };
 
@@ -57,7 +59,7 @@ pub(in crate::engine) struct QueryProgram {
     pub(in crate::engine) statements: Vec<Statement>,
     /// The resolved names of the stored predicates that the program reads.
     ///
-    /// The pipeline stages are told that rows no statement shows reach them.
+    /// Only rule bodies read them, so no stage can rewrite what gives them their rows.
     pub(in crate::engine) stored: Vec<String>,
     /// The rows that the program's input predicates get.
     pub(in crate::engine) inputs: Vec<InputRows>,
@@ -92,12 +94,26 @@ pub(in crate::engine) struct PredicateReading {
     pub(in crate::engine) rows: Vec<Vec<StorageValue>>,
 }
 
+/// The state of the user's session that a query program sets aside while it is staged,
+/// translated and run, so that nothing of it changes that state.
+struct HeldSession {
+    /// The loaded program.
+    loaded: Option<LoadedProgram>,
+    /// The run state of the loaded program, with the instant of the next loading method.
+    run: RunState,
+    /// The sink of the telemetry events.
+    telemetry: SinkSlot,
+}
+
 impl Engine {
     /// Runs a query program on the engine's stores, and returns what `reads` asks for of its
     /// predicates, each given by its name as the program writes it.
     ///
+    /// The loaded program, the run state and the telemetry sink are set aside before the
+    /// query program is staged, and come back afterwards.
     /// Afterwards the engine is as before, but for the arrangements and dictionary values
     /// that the run added (see the module documentation).
+    /// No method may be suspended, since the query program would take its place.
     ///
     /// # Errors
     ///
@@ -111,6 +127,10 @@ impl Engine {
         program: QueryProgram,
         reads: &[(String, Reading)],
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
+        assert!(
+            self.suspension.is_none(),
+            "a node query refuses while a method is suspended"
+        );
         let marks = LoadMarks {
             reports: self.pipeline.mark_reports(),
             program_reports: self.pipeline.mark_reports(),
@@ -125,8 +145,27 @@ impl Engine {
             .chain(self.translation.scratch.values().copied())
             .collect();
 
-        let outcome = self.evaluate_query_program(program, reads, read_only, marks);
+        // The query program's input rows are stored at `start`, and it runs after them,
+        // in the context of the last run of the loaded program.
+        let start = self.run.step.max(1);
+        let run = RunState {
+            step: start + 1,
+            next_context: Some(self.run.contexts.latest()),
+            read_only,
+            ..RunState::default()
+        };
+        let held = HeldSession {
+            loaded: self.loaded.take(),
+            run: mem::replace(&mut self.run, run),
+            telemetry: mem::take(&mut self.settings.telemetry),
+        };
 
+        let outcome =
+            self.evaluate_query_program(program, reads, start, held.loaded.as_ref(), marks);
+
+        self.loaded = held.loaded;
+        self.run = held.run;
+        self.settings.telemetry = held.telemetry;
         self.roll_back(checkpoint);
         self.pipeline.take_reports(marks.reports);
         self.pipeline.rewind(marks.statements);
@@ -135,11 +174,14 @@ impl Engine {
 
     /// Stages, translates and runs a query program, and reads its predicates,
     /// leaving what it registered for the caller to undo.
+    ///
+    /// `loaded` is the loaded program, which the engine has set aside.
     fn evaluate_query_program(
         &mut self,
         program: QueryProgram,
         reads: &[(String, Reading)],
-        read_only: HashSet<TableId>,
+        start: u64,
+        loaded: Option<&LoadedProgram>,
         marks: LoadMarks,
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
         let QueryProgram {
@@ -147,35 +189,30 @@ impl Engine {
             stored,
             inputs,
         } = program;
-        let start = self.run.step.max(1);
-        self.seed_stored(&stored);
-        let mut imported = stored;
+        if let Some(loaded) = loaded {
+            self.seed_stored(loaded, &stored);
+        }
         for input in inputs {
-            imported.push(input.predicate.clone());
             self.register_input(input, Revision(start));
         }
 
         // The parameters of the query program's copies of written statements have the values
         // that the loaded program's load gave them.
         let written = self.pipeline.load(Program::new(statements));
-        let parameters = self
-            .loaded
-            .as_ref()
+        let parameters = loaded
             .map(|loaded| loaded.parameters.clone())
             .unwrap_or_default();
         let stages = self.stages_with(&parameters, written);
-        let revision = self.pipeline.apply_imported(&stages, written, &imported);
+        let revision = self.pipeline.apply(&stages, written);
 
         // The query program's statements have the spans of the written statements that they
         // copy or stand for, so its problems are presented as problems of these.
-        let loaded = self
-            .loaded
-            .as_ref()
+        let presented = loaded
             .map(|loaded| WrittenProgram::new(&self.pipeline, loaded.written.revision(), revision));
         let staged = Staged { written, revision };
-        self.run_staged_query(staged, parameters, start, reads, read_only, marks)
-            .map_err(|problem| match &loaded {
-                Some(loaded) => loaded.present(problem),
+        self.run_staged_query(staged, parameters, start, reads, marks)
+            .map_err(|problem| match &presented {
+                Some(presented) => presented.present(problem),
                 None => problem,
             })
     }
@@ -188,7 +225,6 @@ impl Engine {
         parameters: HashMap<String, DataValue>,
         start: u64,
         reads: &[(String, Reading)],
-        read_only: HashSet<TableId>,
         marks: LoadMarks,
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
         let revision = staged.revision;
@@ -199,48 +235,29 @@ impl Engine {
         // The program's own facts are stored at the revision of its input rows, before its run.
         self.store_input(translated.facts, Revision(start), ExtensionalOrigin::Load);
 
-        let rules = translated.compiled.rules.len();
-        let query = LoadedProgram {
+        self.run.last_applied = vec![0; translated.compiled.rules.len()];
+        self.loaded = Some(LoadedProgram {
             written: staged_program.written,
             revision,
             compiled: Arc::new(translated.compiled),
             parameters,
-        };
-        let run = RunState {
-            step: start + 1,
-            last_applied: vec![0; rules],
-            next_context: Some(self.run.contexts.latest()),
-            read_only,
-            ..RunState::default()
-        };
-        let loaded = self.loaded.replace(query);
-        let held = mem::replace(&mut self.run, run);
-        let telemetry = mem::take(&mut self.settings.telemetry);
+        });
 
         let progress = self.start_reason();
         let reasoned = self.complete(progress);
         // A wait that the cancel token stopped leaves the run suspended.
         self.abandon();
-        let readings = reasoned.map(|()| {
+        reasoned.map(|()| {
             reads
                 .iter()
                 .map(|(predicate, reading)| self.read_query_predicate(predicate, *reading))
                 .collect()
-        });
-
-        self.settings.telemetry = telemetry;
-        self.run = held;
-        self.loaded = loaded;
-        readings
+        })
     }
 
     /// Starts the type analysis of the stored predicates that a query program reads from
     /// what their tables hold: the column types that the loaded program inferred for them.
-    fn seed_stored(&mut self, stored: &[String]) {
-        let Some(loaded) = &self.loaded else {
-            return;
-        };
-
+    fn seed_stored(&mut self, loaded: &LoadedProgram, stored: &[String]) {
         for predicate in stored {
             let Some(registered) = self.stores.predicates.get(predicate) else {
                 continue;

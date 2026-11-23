@@ -50,46 +50,9 @@ fn a_derived_value_outside_the_inferred_types_panics_in_debug_builds() {
 const PRUNED_IMPORT: &str = "@import c from csv { resource = \"c.csv\", format = (string, int, \
                              string) } .\nq(?s, ?z) :- c(?s, _, ?z) .\n@output q .";
 
-/// A row given to [import_rows](Engine::import_rows) for an import stored without a column
-/// is checked at its columns as written, including the column that is not stored.
-#[test]
-fn rows_of_a_pruned_import_are_checked_at_their_written_columns() {
-    let data = [("c.csv", "a,1,b\nc,2,d\n")];
-    let declared = format!("@declare c(a: string, b: int, c: string) .\n{PRUNED_IMPORT}");
-    let mut engine = load_resources(&declared, &data);
-    assert_eq!(stored(&engine, "c").1, 2, "the middle column is pruned");
-    engine
-        .import_rows(
-            "c",
-            vec![vec![
-                DataValue::string("x"),
-                DataValue::integer(5),
-                DataValue::string("y"),
-            ]],
-        )
-        .expect("the row fits the declaration");
-    let refusal = engine
-        .import_rows(
-            "c",
-            vec![vec![
-                DataValue::string("x"),
-                DataValue::string("no"),
-                DataValue::string("y"),
-            ]],
-        )
-        .expect_err("the pruned column is checked too");
-    assert_eq!(
-        refusal.code(),
-        codes::FACT_OUTSIDE_DECLARATION,
-        "{refusal:?}"
-    );
-    assert_eq!(refusal.field("column"), Some("2"));
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(count(&mut engine, "q"), 3);
-}
-
-/// A declaration that an extension gives an import stored without a column is checked
-/// against the stored columns, each at its column as written.
+/// A declaration that an extension gives an import stored without a column is checked at the
+/// columns as written: against the import's formats, which the statements show,
+/// and against the stored columns.
 #[test]
 fn a_late_declaration_checks_a_pruned_import_at_its_written_columns() {
     let data = [("c.csv", "a,1,b\nc,2,d\n")];
@@ -102,8 +65,12 @@ fn a_late_declaration_checks_a_pruned_import_at_its_written_columns() {
     let mut engine = load_resources(PRUNED_IMPORT, &data);
     let refusal = engine
         .extend(parse("@declare c(a: string, b: int, c: int) ."))
-        .expect_err("the third column stores strings");
-    assert_eq!(refusal.code(), codes::STORED_VALUES_EXCLUDED, "{refusal:?}");
+        .expect_err("the third column reads strings");
+    assert_eq!(
+        refusal.code(),
+        codes::IMPORT_OUTSIDE_DECLARATION,
+        "{refusal:?}"
+    );
     assert_eq!(refusal.field("column"), Some("3"));
-    assert_eq!(refusal.field("stored"), Some("string"));
+    assert_eq!(refusal.field("kind"), Some("string"));
 }

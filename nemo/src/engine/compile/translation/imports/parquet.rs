@@ -121,16 +121,8 @@ impl InputReader<'_> {
         let path = self.resource_path(import.span, &resource);
         let file_arity = ParquetReader::width(&path)?;
 
-        // The import names as many columns as the width,
-        // so the file disagrees with the names.
-        if file_arity != width && !import.variables.is_empty() {
-            return Err(TranslationError::ImportColumnCount {
-                declared: import.variables.len().into(),
-                arity: file_arity.into(),
-            }
-            .at(import.span)
-            .with_hint("name every column after the predicate: `@import q(?x, ?y) from …`"));
-        }
+        // The width is the predicate's, whether the directive names the columns,
+        // a pipeline stage named them, or the rules fix it.
         if file_arity != width {
             return Err(TranslationError::ParquetArity {
                 resource,

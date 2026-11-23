@@ -64,6 +64,13 @@ diagnostic_kinds! {
         UnknownPredicate { predicate: String }
             => UNKNOWN_PREDICATE = 486, error, "the program has no predicate `{predicate}`",
                explain "An operation names a predicate that the program does not have.";
+        RowsWithoutInput { predicate: String }
+            => ROWS_WITHOUT_INPUT = 495, error,
+               "rows are given to `{predicate}`, which the program does not declare with `@input`",
+               explain "Rows given through `import_rows` go to a predicate that the program \
+                        declares with `@input`, so that the program states every source of \
+                        its facts.",
+               hint "declare the predicate with `@input` in the program";
         NullInRow { predicate: String }
             => NULL_IN_ROW = 487, error, "a row imported into `{predicate}` contains a null",
                explain "A row given to the engine contains a null. Nulls are only created by \

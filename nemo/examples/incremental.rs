@@ -5,7 +5,9 @@
 use nemo::{engine::Engine, values::DataValue};
 
 /// A task is ready unless it is blocked, and it is blocked while a task it needs is not done.
+/// The tasks that are done are an `@input`, whose rows the example gives in code.
 const PROGRAM: &str = "
+    @input done .
     task(build) . task(test) . task(deploy) .
     needs(test, build) . needs(deploy, test) .
     blocked(?task) :- needs(?task, ?other), ~done(?other) .
@@ -20,6 +22,7 @@ const EXTENSION: &str = "
 
 /// The program again, with a fact added and without the extension.
 const REPLACEMENT: &str = "
+    @input done .
     task(build) . task(test) . task(deploy) .
     needs(test, build) . needs(deploy, test) .
     blocked(deploy) .

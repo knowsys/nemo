@@ -748,57 +748,31 @@ fn a_declared_label_is_named_rather_than_written_out() {
     );
 }
 
-/// Rows added through [import_rows](Engine::import_rows) after a load are refused if they
-/// would break a declaration, and otherwise widen the inferred types.
+/// The columns of an `@input` are analyzed as holding any value that its declaration allows,
+/// so a declaration over what the rules derive from it needs the input's column types,
+/// and the rows added through [import_rows](Engine::import_rows) after a load are checked
+/// against these.
 #[test]
 fn rows_added_after_a_load_keep_the_declarations() {
-    let rendered = |engine: &Engine, predicate: &str| -> Vec<String> {
-        engine
-            .column_types(predicate)
-            .expect("registered")
-            .iter()
-            .map(|datatype| TypeSyntax::of(datatype).to_string())
-            .collect()
-    };
-    let program = "@declare q(int) . p(1) . q(?x) :- p(?x) .";
+    let problem = Engine::new()
+        .load(parse("@input p . @declare q(int) . q(?x) :- p(?x) ."))
+        .expect_err("`p` may hold anything");
+    assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
 
-    // Rows within the inferred types keep the analysis the program was loaded with.
-    let mut engine = run(program);
+    let mut engine = run("@input p(x: int) . @declare q(int) . p(1) . q(?x) :- p(?x) .");
     engine
         .import_rows("p", [vec![DataValue::integer(2)]])
         .expect("an integer fits");
-    engine.reason().expect("reasoning continues");
-    assert_eq!(count(&mut engine, "q"), 2);
-
-    // A row that widens `p` would let `q` store a string, so the call is refused,
-    // and the engine stays as it was.
     let problem = engine
         .import_rows("p", [vec![DataValue::string("x")]])
-        .expect_err("a string would reach `q`");
-    assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
-    assert!(
-        problem.notes().iter().any(|note| note
-            == "`?x` is read from column 1 of `p`, which holds string | int, and held int \
-                before this change"),
+        .expect_err("`p` holds integers");
+    assert_eq!(
+        problem.code(),
+        codes::FACT_OUTSIDE_DECLARATION,
         "{problem:?}"
     );
-    assert!(
-        problem
-            .notes()
-            .iter()
-            .any(|note| note == "the rows added through `import_rows` widen `p`"),
-        "{problem:?}"
-    );
-    assert_eq!(count(&mut engine, "p"), 2);
-    assert_eq!(rendered(&engine, "p"), ["int"]);
-
-    // Without a declaration in the way, the rows widen the types of everything
-    // derived from them.
-    let mut engine = run("p(1) . q(?x) :- p(?x) .");
-    engine
-        .import_rows("p", [vec![DataValue::string("x")]])
-        .expect("nothing is declared");
-    assert_eq!(rendered(&engine, "q"), ["string | int"]);
+    engine.reason().expect("reasoning continues");
+    assert_eq!(count(&mut engine, "q"), 2);
 }
 
 /// An extension that would break a declaration is refused, and the loaded program is kept.

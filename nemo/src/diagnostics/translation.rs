@@ -296,6 +296,10 @@ diagnostic_kinds! {
             => UNKNOWN_OPTION = 309, error,
                "unknown option `{option}` for the `{format}` format",
                explain "A directive was given an option that its format does not take.";
+        DuplicateOption { option: String }
+            => DUPLICATE_OPTION = 344, error, "option `{option}` is given twice",
+               explain "A directive gives the same option twice, which leaves open which of \
+                        the values holds.";
         UnknownFormat { name: String }
             => UNKNOWN_FORMAT = 310, error, "unknown format `{name}`",
                explain "A directive names a data format that Nemo does not know.",
@@ -354,12 +358,6 @@ diagnostic_kinds! {
                "`ignore_headers` does not apply beside `columns`",
                explain "With the `columns` option, the first record of the resource is read \
                         as the header that names the columns, so it is not skipped as well.";
-        InputUnsupplied { predicate: String }
-            => INPUT_UNSUPPLIED = 315, warning,
-               "input `{predicate}` is not bound by a `@use` in this run",
-               explain "A predicate declared with `@input` is not bound by a `@use`, since \
-                        the file runs on its own. It holds only the facts the file gives it \
-                        and what its rules derive.";
         PruningInstability { name: String }
             => PRUNING_INSTABILITY = 316, error,
                "`{name}` was stored without the columns no rule read, but the program now \
@@ -447,14 +445,6 @@ diagnostic_kinds! {
                         the import's format skips. A skipped column is never read, so it has \
                         no value to test.",
                hint "read the column with a format other than `skip`";
-        PrunedPredicateRows { name: String, written: Count, stored: Count }
-            => PRUNED_PREDICATE_ROWS = 331, error,
-               "`{name}` has {written} column{written:#}, but this row has {stored}",
-               explain "Rows were given for an import that is stored without the columns no \
-                        rule reads, and the rows had only the stored columns. Rows always \
-                        need all columns of the predicate, as its import reads them.",
-               hint "give the row with all columns, or call `retain_imports()` before \
-                     loading";
         ExpressionTooLarge { limit: usize }
             => EXPRESSION_TOO_LARGE = 332, error,
                "expression uses more than {limit} constants or variables",

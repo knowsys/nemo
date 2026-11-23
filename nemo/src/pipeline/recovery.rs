@@ -44,6 +44,9 @@ pub(crate) struct StageApplication {
     /// The statements of the revision that the application wrote
     /// which the revision that it read does not have.
     created: HashSet<StatementId>,
+    /// Whether the revision that the application wrote has other statements than the one
+    /// that it read, by writing statements or by removing them.
+    changed: bool,
 }
 
 impl fmt::Debug for StageApplication {
@@ -56,23 +59,26 @@ impl fmt::Debug for StageApplication {
 }
 
 impl StageApplication {
-    /// Creates the application of a stage that returned `record` and wrote `created`.
+    /// Creates the application of a stage that returned `record` and wrote `created`,
+    /// and that `changed` the program it read or left it as it was.
     pub(crate) fn new(
         stage: Arc<dyn ErasedTransformation>,
         record: Box<dyn Any + Send + Sync>,
         created: HashSet<StatementId>,
+        changed: bool,
     ) -> Self {
         Self {
             stage,
             record,
             created,
+            changed,
         }
     }
 
-    /// Returns whether the application wrote a statement that the program it read did not
-    /// have.
-    pub(crate) fn wrote_statements(&self) -> bool {
-        !self.created.is_empty()
+    /// Returns whether the application changed the program that it read,
+    /// by writing statements or by removing them.
+    pub(crate) fn changed_program(&self) -> bool {
+        self.changed
     }
 
     /// Returns the name of the stage that was applied.
@@ -233,6 +239,37 @@ impl RecoveryContext<'_> {
         }
 
         recovered.result.pruned()
+    }
+
+    /// Recovers a proof over statements that the stage put in place of statements that derive
+    /// the same facts from the same premises, such as a statement with a value in place of a
+    /// parameter, or an import with one more condition.
+    ///
+    /// `replaced` maps each statement that the stage wrote to the statement that it replaced.
+    /// A node that a written statement derived becomes a node of the replaced statement,
+    /// with the same assignment and premises.
+    pub fn recover_replaced_statements(
+        &self,
+        proof: &ProofDag,
+        replaced: &HashMap<StatementId, StatementId>,
+    ) -> ProofDag {
+        self.recover_node_by_node(proof, |id, recovered| {
+            let node = &recovered.original().nodes()[id.index()];
+            let Justification::Derived(instance) = &node.justification else {
+                return None;
+            };
+            let &original = replaced.get(&instance.statement)?;
+
+            let mut instance = instance.clone();
+            instance.statement = original;
+            for premise in &mut instance.premises {
+                *premise = recovered.image(*premise);
+            }
+
+            let mut node = node.clone();
+            node.justification = Justification::Derived(instance);
+            Some(node)
+        })
     }
 
     /// Returns the resolved name of an atom's predicate.

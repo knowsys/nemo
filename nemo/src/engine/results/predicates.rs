@@ -1,7 +1,6 @@
 //! The program's predicates, as the result methods name and describe them.
 //!
-//! The predicates are those of the written program,
-//! and those with rows added through [import_rows](crate::engine::Engine::import_rows).
+//! The predicates are those of the written program.
 //! A predicate is *stored whole* if the engine stores every one of its facts.
 //! Every derived predicate is stored whole,
 //! and so is every predicate that the program declares `@output` or exports.
@@ -17,8 +16,8 @@ use nemo_physical::{
 use crate::{
     diagnostics::EngineError,
     engine::{
-        Engine, evaluate::extensional::ExtensionalOrigin, loaded::LoadedProgram,
-        stores::Registered, transform::filter_pushdown::FilterPushdown,
+        Engine, loaded::LoadedProgram, stores::Registered,
+        transform::filter_pushdown::FilterPushdown,
     },
 };
 
@@ -27,8 +26,8 @@ use crate::{
 pub enum PredicateRole {
     /// Not derived by any written rule.
     ///
-    /// Its facts, if any, come from facts, imports, `@input`,
-    /// or rows added through [import_rows](Engine::import_rows).
+    /// Its facts, if any, come from facts, imports,
+    /// or rows added through [import_rows](Engine::import_rows) to an `@input`.
     Extensional,
     /// Derived by rules only.
     Derived,
@@ -148,7 +147,7 @@ impl Engine {
             }
             None => (false, true),
         };
-        match (derives, has_input_facts || self.holds_imported_rows(name)) {
+        match (derives, has_input_facts) {
             (true, true) => PredicateRole::Both,
             (true, false) => PredicateRole::Derived,
             (false, _) => PredicateRole::Extensional,
@@ -157,9 +156,8 @@ impl Engine {
 
     /// Returns the numbers of loaded and of derived facts of the program's predicates.
     ///
-    /// A block of extensional rows counts as loaded if it was added through
-    /// [import_rows](crate::engine::Engine::import_rows),
-    /// or if a written fact, import, or `@input` produces facts for the predicate.
+    /// The extensional rows of a predicate count as loaded
+    /// if a written fact, import, or `@input` produces facts for it.
     /// Every other row counts as derived,
     /// so the rows of an import with which a pipeline stage replaced a written rule count as
     /// derived.
@@ -175,12 +173,14 @@ impl Engine {
                 .loaded
                 .as_ref()
                 .is_none_or(|loaded| loaded.written.has_input_facts(&name));
-            let outside: usize = self.stores.extensional.get(&table).map_or(0, |blocks| {
+            let blocks = self
+                .stores
+                .extensional
+                .get(&table)
+                .filter(|_| has_input_facts);
+            let outside: usize = blocks.map_or(0, |blocks| {
                 blocks
                     .iter()
-                    .filter(|block| {
-                        has_input_facts || block.origin == ExtensionalOrigin::ImportRows
-                    })
                     .map(|block| self.stores.manager.row_count(table, block.range.clone()))
                     .sum()
             });
@@ -192,52 +192,12 @@ impl Engine {
         FactCounts { loaded, derived }
     }
 
-    /// Returns whether rows were added to a predicate through
-    /// [import_rows](crate::engine::Engine::import_rows).
-    pub(in crate::engine) fn holds_imported_rows(&self, predicate: &str) -> bool {
-        self.stores
-            .predicates
-            .get(predicate)
-            .is_some_and(|Registered { table, .. }| {
-                self.stores.extensional.get(table).is_some_and(|blocks| {
-                    blocks
-                        .iter()
-                        .any(|block| block.origin == ExtensionalOrigin::ImportRows)
-                })
-            })
-    }
-
-    /// Returns the resolved names of the predicates with rows added through
-    /// [import_rows](crate::engine::Engine::import_rows),
-    /// whether they wait for the first load or are stored.
-    pub(in crate::engine) fn imported_predicates(&self) -> Vec<String> {
-        let mut names = self.unloaded_rows.predicates();
-        names.extend(
-            self.stores
-                .predicates
-                .keys()
-                .filter(|name| self.holds_imported_rows(name))
-                .cloned(),
-        );
-        names
-    }
-
     /// Returns the names of the program's predicates:
-    /// the written program's and those with rows added through
-    /// [import_rows](crate::engine::Engine::import_rows),
-    /// or every registered one if no program is loaded.
+    /// the written program's, or every registered one if no program is loaded.
     pub(in crate::engine) fn listed(&self) -> Vec<String> {
         match &self.loaded {
             Some(LoadedProgram { written, .. }) => {
-                let mut names: Vec<String> = written.predicates().map(str::to_owned).collect();
-                names.extend(
-                    self.stores
-                        .predicates
-                        .keys()
-                        .filter(|name| !written.names(name) && self.holds_imported_rows(name))
-                        .cloned(),
-                );
-                names
+                written.predicates().map(str::to_owned).collect()
             }
             None => self.stores.predicates.keys().cloned().collect(),
         }
@@ -246,27 +206,8 @@ impl Engine {
     /// Returns whether a name is one of the program's predicates.
     fn names(&self, predicate: &str) -> bool {
         match &self.loaded {
-            Some(LoadedProgram { written, .. }) => {
-                written.names(predicate) || self.holds_imported_rows(predicate)
-            }
+            Some(LoadedProgram { written, .. }) => written.names(predicate),
             None => self.stores.predicates.contains_key(predicate),
-        }
-    }
-
-    /// Returns the table and the number of columns of a predicate of
-    /// the program.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a predicate that the program never used, and for one that a pipeline stage
-    /// introduced, which no user wrote.
-    pub(crate) fn written_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
-        match self.stores.predicates.get(predicate) {
-            Some(&registered) if self.names(predicate) => Ok(registered),
-            _ => Err(EngineError::UnknownPredicate {
-                predicate: predicate.to_owned(),
-            }
-            .diagnostic()),
         }
     }
 

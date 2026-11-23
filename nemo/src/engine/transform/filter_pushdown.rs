@@ -15,17 +15,18 @@
 //! A condition names the columns that it tests, so the stage names the columns of an import
 //! that does not name them.
 //!
-//! Every rule keeps its own filter, since rows added by other means
-//! ([import_rows](crate::engine::Engine::import_rows), [extend](crate::engine::Engine::extend))
-//! still pass through it.
+//! Every rule keeps its own filter, since the import delivers the rows that any reader uses.
 //!
 //! The stage narrows the predicate: the engine stores a part of what the written import
 //! delivers. So it leaves a protected predicate alone, and says that it does not keep a
 //! narrowed one whole.
-//! A proof over the narrowed program is a proof over the written one as it is,
+//! A proof over the narrowed program becomes one over the written program when each fact that
+//! a narrowed import derives is derived by the written import,
 //! since the rules are the same and every row of a narrowed import is a row of the written one.
 
 use std::collections::{HashMap, HashSet};
+
+use nemo_physical::function::StackProgram;
 
 use crate::{
     model::{
@@ -45,11 +46,13 @@ impl FilterPushdown {
 }
 
 /// What one application of the stage notes:
-/// the predicates whose imports it narrowed, by resolved name.
+/// the predicates whose imports it narrowed, and the narrowed imports.
 #[derive(Debug, Default)]
 pub(crate) struct NarrowedImports {
-    /// The narrowed predicates.
+    /// The narrowed predicates, by resolved name.
     predicates: HashSet<String>,
+    /// The narrowed imports, mapped to the imports that they replace.
+    replaced: HashMap<StatementId, StatementId>,
 }
 
 impl Transformation for FilterPushdown {
@@ -76,7 +79,9 @@ impl Transformation for FilterPushdown {
                     continue;
                 };
                 if let Some(narrowed) = narrowed(import, arity, &condition) {
-                    commit.replace(id, Statement::Directive(Directive::Import(narrowed)));
+                    let replacing =
+                        commit.replace(id, Statement::Directive(Directive::Import(narrowed)));
+                    record.replaced.insert(replacing, id);
                     record.predicates.insert(predicate.clone());
                 }
             }
@@ -85,13 +90,15 @@ impl Transformation for FilterPushdown {
         record
     }
 
+    /// A narrowed import derives a part of what the written import derives,
+    /// from the same premises, so its nodes become nodes of the written import.
     fn recover_proof(
         &self,
-        _record: &NarrowedImports,
+        record: &NarrowedImports,
         proof: &ProofDag,
-        _context: &RecoveryContext<'_>,
+        context: &RecoveryContext<'_>,
     ) -> ProofDag {
-        proof.clone()
+        context.recover_replaced_statements(proof, &record.replaced)
     }
 
     /// The stage keeps every predicate whole except those whose imports it narrowed.
@@ -125,9 +132,9 @@ struct Readers {
     imports: HashMap<String, Vec<StatementId>>,
     /// The predicates that the stage leaves alone.
     ///
-    /// These are the protected predicates, those that a fact, a rule head, an `@input` or
-    /// rows given through [import_rows](crate::engine::Engine::import_rows) give facts,
-    /// and those that some rule negates.
+    /// These are the protected predicates, those that a fact, a rule head or an `@input` give
+    /// facts, those that the written program derives, though an earlier stage may have
+    /// replaced their rules by an import, and those that some rule negates.
     kept: HashSet<String>,
     /// Per imported predicate, its readers, or `None` once a reader constrains nothing.
     readers: HashMap<String, Option<Vec<Reader>>>,
@@ -138,7 +145,7 @@ impl Readers {
     fn of(commit: &Commit<'_>) -> Self {
         let mut program = Self {
             imports: HashMap::new(),
-            kept: commit.imported_predicates().iter().cloned().collect(),
+            kept: HashSet::new(),
             readers: HashMap::new(),
         };
         let resolve = |identifier: &Identifier| commit.resolve(identifier).ok();
@@ -182,13 +189,13 @@ impl Readers {
             }
         }
 
-        let protected: Vec<String> = program
+        let kept: Vec<String> = program
             .imports
             .keys()
-            .filter(|name| commit.is_protected(name))
+            .filter(|name| commit.is_protected(name) || commit.written_derives(name))
             .cloned()
             .collect();
-        program.kept.extend(protected);
+        program.kept.extend(kept);
         program
     }
 
@@ -310,6 +317,18 @@ fn narrowed(
 ) -> Option<ImportDirective> {
     let kept = kept_columns(import, arity)?;
     if kept.iter().filter(|&&kept| kept).count() != arity {
+        return None;
+    }
+
+    // The import's conditions are compiled into one expression,
+    // which can address only so many operands.
+    let operands: usize = import
+        .conditions
+        .iter()
+        .chain([condition])
+        .map(operands)
+        .sum();
+    if operands >= StackProgram::OPERAND_LIMIT {
         return None;
     }
 
@@ -467,21 +486,38 @@ fn disjoin(conditions: Vec<Operation>) -> Option<Operation> {
     combine(Operator::Or, conditions)
 }
 
-/// Combines the conditions with a binary connective from left to right,
+/// Combines the conditions with a binary connective into a balanced tree,
 /// or returns `None` if there are none.
-fn combine(connective: Operator, conditions: Vec<Operation>) -> Option<Operation> {
-    let mut conditions = conditions.into_iter();
-    let first = conditions.next()?;
+///
+/// The tree is as deep as the logarithm of the number of conditions,
+/// so that a condition of many readers does not exhaust the stack of what walks it.
+fn combine(connective: Operator, mut conditions: Vec<Operation>) -> Option<Operation> {
+    if conditions.len() <= 1 {
+        return conditions.pop();
+    }
 
-    Some(conditions.fold(first, |left, right| {
-        Operation::new(
-            connective,
-            vec![
-                Term::new(TermKind::Operation(left)),
-                Term::new(TermKind::Operation(right)),
-            ],
-        )
-    }))
+    let right = conditions.split_off(conditions.len() / 2);
+    let left = combine(connective, conditions)?;
+    let right = combine(connective, right)?;
+    Some(Operation::new(
+        connective,
+        vec![
+            Term::new(TermKind::Operation(left)),
+            Term::new(TermKind::Operation(right)),
+        ],
+    ))
+}
+
+/// Returns the number of terms in a condition that are no operations,
+/// which is at least the number of operands of its compiled expression.
+fn operands(condition: &Operation) -> usize {
+    let mut count = 0;
+    condition.walk(&mut |term: &Term| {
+        if !matches!(term.kind, TermKind::Operation(_)) {
+            count += 1;
+        }
+    });
+    count
 }
 
 #[cfg(test)]

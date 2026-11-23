@@ -8,7 +8,9 @@ use nemo::{
 };
 
 /// The readings of sensors, and an alert for each reading above the threshold of its sensor.
+/// The readings are an `@input`, whose rows the example gives in code.
 const PROGRAM: &str = r#"
+    @input reading .
     @import threshold from csv { resource = "thresholds.csv" } .
     alert(?sensor, ?value) :- reading(?sensor, ?value), threshold(?sensor, ?most), ?value > ?most .
     @export alert to csv .

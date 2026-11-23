@@ -415,6 +415,7 @@ fn existential_derivations_trace_through_their_nulls() {
 #[test]
 fn added_rows_trace_to_their_leaves_and_dirty_engines_refuse() {
     let mut engine = run("
+        @input edge .
         edge(a, b) .
         reach(?x, ?y) :- edge(?x, ?y) .
         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .

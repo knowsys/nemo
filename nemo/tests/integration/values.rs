@@ -100,7 +100,7 @@ fn imported_rows_read_back_identically() {
     let mut engine = Engine::new();
     let rows: Vec<Vec<DataValue>> = values.iter().cloned().map(|value| vec![value]).collect();
     engine.import_rows("p", rows.clone()).expect("rows import");
-    let (program, diagnostics) = Program::parse("q(?x) :- p(?x) .");
+    let (program, diagnostics) = Program::parse("@input p . q(?x) :- p(?x) .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -125,9 +125,9 @@ fn nulls_do_not_import() {
 #[test]
 fn rows_import_into_a_loaded_engine() {
     // Post-fixpoint rows are deltas: the next reason() carries them to
-    // the new fixpoint. A predicate the program never uses stays
-    // refused, since extend() introduces new ones.
-    let (program, _) = Program::parse("p(1) . q(?x) :- p(?x) .");
+    // the new fixpoint. A predicate that the program does not declare
+    // with `@input` is refused.
+    let (program, _) = Program::parse("@input p . p(1) . q(?x) :- p(?x) .");
     let mut engine = Engine::new();
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -140,7 +140,7 @@ fn rows_import_into_a_loaded_engine() {
     let refusal = engine
         .import_rows("r", vec![vec![DataValue::integer(1)]])
         .expect_err("an unknown predicate is refused");
-    assert_eq!(refusal.code(), codes::UNKNOWN_PREDICATE, "{refusal:?}");
+    assert_eq!(refusal.code(), codes::ROWS_WITHOUT_INPUT, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("r"));
 }
 

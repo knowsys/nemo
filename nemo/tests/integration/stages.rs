@@ -76,6 +76,17 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
     );
 }
 
+/// A name identifies a stage, so the list refuses a second stage of a name,
+/// such as a stage of the user's own named like one of the engine's.
+#[test]
+#[should_panic(expected = "a stage named `observe` already")]
+fn a_stage_list_refuses_a_second_stage_of_a_name() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = Engine::new();
+    engine.stages_mut().push(Observe { seen: seen.clone() });
+    engine.stages_mut().push(Observe { seen });
+}
+
 #[test]
 fn the_engines_own_stages_take_neighbours() {
     let mut engine = Engine::new();
@@ -871,4 +882,45 @@ fn a_stage_writing_what_translation_refuses_panics() {
     let mut engine = Engine::new();
     engine.stages_mut().push(UnsafeDefinition);
     let _ = engine.load(parse("keep(1) .\nout(?x) :- keep(?x) ."));
+}
+
+/// A stage that removes the rules of `r`, and says nothing about keeping predicates whole.
+struct RemoveR;
+
+impl Transformation for RemoveR {
+    type TransformationRecord = ();
+
+    fn name(&self) -> &'static str {
+        "remove-r"
+    }
+
+    fn apply(&self, commit: &mut Commit<'_>) {
+        let r = Identifier::bare("r");
+        for id in commit.ids() {
+            if matches!(commit.statement(id), Statement::Rule(rule) if rule.head[0].predicate == r)
+            {
+                commit.remove(id);
+            }
+        }
+    }
+
+    fn recover_proof(&self, _: &(), proof: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        proof.clone()
+    }
+}
+
+/// The facts of a predicate whose rules a stage removed cannot be read,
+/// since a stage that only removes statements is asked what it keeps whole too.
+#[test]
+fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
+    let mut engine = Engine::new();
+    engine.stages_mut().push(RemoveR);
+    engine
+        .load(parse(
+            "r(a) . s(b) . r(?x) :- s(?x) . q(?x) :- s(?x) . @output q .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let refused = engine.rows("r").expect_err("a part of `r` is missing");
+    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
 }

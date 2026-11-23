@@ -381,16 +381,15 @@ impl NemoEngine {
         NemoEngine::default()
     }
 
-    /// Adds rows from memory to a predicate.
+    /// Adds rows from memory to a predicate that the program declares with `@input`.
     ///
     /// `rows` is an array of rows, each an array of values,
     /// which are converted by the bindings' conversion table.
     /// Before `load`, the rows are kept, and `load` checks them as it checks the program's facts
     /// and stores them with these.
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
-    /// The predicate must then be one that the program uses or that rows were given to,
-    /// since only `extend` adds new ones.
     /// Throws for a value that does not convert, for a row that the predicate does not accept,
+    /// with code N0495 for a predicate without `@input`,
     /// and with code N0493 while a method is suspended.
     #[wasm_bindgen(js_name = "importRows")]
     pub fn import_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {

@@ -98,5 +98,11 @@ diagnostic_kinds! {
                explain "A `--module-root` setting is not of the form `name=directory`.",
                hint "write a module root as `name=directory`, as in \
                      `--module-root shared=../lib`";
+        InputUnsupplied { predicate: String }
+            => INPUT_UNSUPPLIED = 918, warning, "input `{predicate}` gets no rows in this run",
+               explain "A predicate declared with `@input` gets its rows from a `@use` of the \
+                        file, or from a program that gives them through `import_rows`. \
+                        `nmo` runs the file on its own, so the predicate holds only the facts \
+                        that the file gives it and what its rules derive.";
     }
 }

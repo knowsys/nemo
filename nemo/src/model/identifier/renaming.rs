@@ -18,8 +18,8 @@
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::model::{
-    Aggregate, Atom, Attribute, Directive, Identifier, Literal, Operation, Rule, Span, Statement,
-    Term, TermKind, TypeExpression, TypeLabel, VariableKind,
+    Aggregate, Atom, Attribute, Directive, ExportDirective, Identifier, ImportDirective, Literal,
+    Operation, Rule, Span, Statement, Term, TermKind, TypeExpression, TypeLabel, VariableKind,
 };
 
 /// The role of a name in a statement, which says what the name means.
@@ -333,56 +333,52 @@ fn directive(
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
     match directive {
-        Directive::Import(import) => {
-            set(
-                &mut import.predicate,
-                rename,
-                IdentifierRole::Predicate,
-                import.span,
-            )?;
-            set(
-                &mut import.format,
-                rename,
-                IdentifierRole::Reserved,
-                import.span,
-            )?;
+        // Every field is named, so that a new field is a compile error until it is renamed.
+        Directive::Import(ImportDirective {
+            predicate,
+            variables: _,
+            format,
+            options,
+            guards,
+            bindings,
+            conditions,
+            span,
+        }) => {
+            set(predicate, rename, IdentifierRole::Predicate, *span)?;
+            set(format, rename, IdentifierRole::Reserved, *span)?;
 
             // An option's key is matched by its spelling and is not a program name.
             // Only its value can contain one.
-            for (_, value) in &mut import.options {
+            for (_, value) in options {
                 term(value, rename)?;
             }
 
-            for (_, value) in &mut import.guards {
+            for (_, value) in guards {
                 term(value, rename)?;
             }
 
-            for binding in &mut import.bindings {
+            for binding in bindings {
                 atom(binding, rename)?;
             }
 
-            for condition in &mut import.conditions {
+            for condition in conditions {
                 operation(condition, rename)?;
             }
         }
-        Directive::Export(export) => {
-            set(
-                &mut export.predicate,
-                rename,
-                IdentifierRole::Predicate,
-                export.span,
-            )?;
-            set(
-                &mut export.format,
-                rename,
-                IdentifierRole::Reserved,
-                export.span,
-            )?;
-            for (_, value) in &mut export.options {
+        Directive::Export(ExportDirective {
+            predicate,
+            format,
+            options,
+            guards,
+            span,
+        }) => {
+            set(predicate, rename, IdentifierRole::Predicate, *span)?;
+            set(format, rename, IdentifierRole::Reserved, *span)?;
+            for (_, value) in options {
                 term(value, rename)?;
             }
 
-            for (_, value) in &mut export.guards {
+            for (_, value) in guards {
                 term(value, rename)?;
             }
         }

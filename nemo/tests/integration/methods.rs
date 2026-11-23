@@ -33,6 +33,7 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
          both(0) .
          both(?x) :- edge(?x, _) .
          @input given .
+         @input imported .
          uses(?x) :- given(?x) .
          lonely(?x) :- reach(?x, ?y), ~unseen(?y) .
          @declare unseen(int) .",
@@ -293,6 +294,7 @@ fn an_export_rejects_the_options_that_describe_reading() {
 #[test]
 fn cursors_notice_later_work_on_their_table() {
     let mut engine = run("
+        @input edge .
         edge(1, 2) . edge(2, 3) .
         t(?x, ?y) :- edge(?x, ?y) .
         t(?x, ?z) :- t(?x, ?y), edge(?y, ?z) .
@@ -511,15 +513,15 @@ fn a_run_evaluates_at_the_instant_its_facts_were_loaded_at() {
 fn a_discarded_load_withdraws_its_reports() {
     let program = || {
         parse(
-            "@input given .
+            "r(1) . never(?x) :- r(?x), 1/0 > 0 .
              @import p from csv { resource = \"http://example.org/p.csv\" } .",
         )
     };
-    let unsupplied = |engine: &Engine| {
+    let never_fires = |engine: &Engine| {
         engine
             .reports()
             .iter()
-            .filter(|report| report.code() == codes::INPUT_UNSUPPLIED)
+            .filter(|report| report.code() == codes::NEVER_FIRES)
             .count()
     };
     let mut engine = Engine::new();
@@ -530,9 +532,9 @@ fn a_discarded_load_withdraws_its_reports() {
         matches!(progress, Progress::Suspended(_)),
         "the import is suspended"
     );
-    assert_eq!(unsupplied(&engine), 1, "{:?}", engine.reports());
+    assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
     assert!(engine.discard_pending());
-    assert_eq!(unsupplied(&engine), 0, "{:?}", engine.reports());
+    assert_eq!(never_fires(&engine), 0, "{:?}", engine.reports());
 
     let progress = engine
         .start_load(program())
@@ -541,7 +543,7 @@ fn a_discarded_load_withdraws_its_reports() {
         matches!(progress, Progress::Suspended(_)),
         "the import is suspended"
     );
-    assert_eq!(unsupplied(&engine), 1, "{:?}", engine.reports());
+    assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
 }
 
 /// A reload drops the reports about the program that it replaces.
@@ -557,14 +559,17 @@ fn a_reload_drops_the_reports_about_the_replaced_program() {
         .add_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
-        .load_source("main.rls", "@input given .\nr(1) . q(?x) :- r(?x) .\n")
+        .load_source(
+            "main.rls",
+            "r(1) . q(?x) :- r(?x) . never(?x) :- r(?x), 1/0 > 0 .\n",
+        )
         .unwrap_or_else(|problems| panic!("{problems:?}"));
-    assert_eq!(codes_of(&engine), [codes::INPUT_UNSUPPLIED]);
+    assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
         .reload_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
         .expect_err("`r` is used with two numbers of columns");
-    assert_eq!(codes_of(&engine), [codes::INPUT_UNSUPPLIED]);
+    assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
         .reload_source(

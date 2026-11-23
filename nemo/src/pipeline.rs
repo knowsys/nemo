@@ -173,25 +173,13 @@ impl Pipeline {
     ///
     /// Panics if a stage runs before a stage that it requires.
     pub fn apply(&mut self, stages: &Stages, base: RevisionId) -> RevisionId {
-        self.apply_imported(stages, base, &[])
-    }
-
-    /// Applies stages as [apply](Self::apply) does,
-    /// telling them which predicates have rows given through
-    /// [import_rows](crate::engine::Engine::import_rows) (see [Commit::with_imported]).
-    pub(crate) fn apply_imported(
-        &mut self,
-        stages: &Stages,
-        base: RevisionId,
-        imported: &[String],
-    ) -> RevisionId {
         let mut current = base;
         for stage in stages.entries() {
             if self.ran(current, stage.name()) {
                 continue;
             }
 
-            current = self.run(stage, current, imported);
+            current = self.run(stage, current);
         }
 
         current
@@ -199,15 +187,7 @@ impl Pipeline {
 
     /// Runs one stage over a revision, after checking that the stages it requires have run,
     /// and keeps the stage with its record for the revision that it writes.
-    ///
-    /// `imported` names the predicates with rows given through
-    /// [import_rows](crate::engine::Engine::import_rows).
-    fn run(
-        &mut self,
-        stage: &Arc<dyn ErasedTransformation>,
-        base: RevisionId,
-        imported: &[String],
-    ) -> RevisionId {
+    fn run(&mut self, stage: &Arc<dyn ErasedTransformation>, base: RevisionId) -> RevisionId {
         for required in stage.requires() {
             assert!(
                 self.ran(base, required),
@@ -216,24 +196,30 @@ impl Pipeline {
             );
         }
 
-        let mut commit = Commit::new(self, base, stage.name()).with_imported(imported);
+        let mut commit = Commit::new(self, base, stage.name());
         let record = stage.apply(&mut commit);
         let revision = commit.finish();
 
         let read: HashSet<StatementId> = self.revision_statements(base).iter().copied().collect();
-        let created = self
-            .revision_statements(revision)
+        let written = self.revision_statements(revision);
+        let created: HashSet<StatementId> = written
             .iter()
             .copied()
             .filter(|statement| !read.contains(statement))
             .collect();
-        self.arena.revision_mut(revision).application =
-            Some(StageApplication::new(Arc::clone(stage), record, created));
+        // Without a statement of its own, the revision has other statements only if it lost some.
+        let changed = !created.is_empty() || written.len() != read.len();
+        self.arena.revision_mut(revision).application = Some(StageApplication::new(
+            Arc::clone(stage),
+            record,
+            created,
+            changed,
+        ));
 
         revision
     }
 
-    /// Returns the applications of stages that wrote statements on the way to a revision,
+    /// Returns the applications of stages that changed the program on the way to a revision,
     /// from the last to the first.
     pub(crate) fn applications(&self, revision: RevisionId) -> Vec<&StageApplication> {
         let mut applications = Vec::new();
@@ -241,7 +227,7 @@ impl Pipeline {
         while let Some(revision) = current {
             let entry = self.arena.revision(revision);
             if let Some(application) = &entry.application
-                && application.wrote_statements()
+                && application.changed_program()
             {
                 applications.push(application);
             }

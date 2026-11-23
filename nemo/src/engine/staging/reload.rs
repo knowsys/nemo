@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::{Revision, TableId},
-    value::DataValue,
 };
 
 use crate::{
@@ -32,7 +31,6 @@ use crate::{
         stores::Registered,
     },
     model::{Directive, Identifier, Program, Statement},
-    pipeline::RevisionId,
 };
 
 /// What a reload must rebuild, according to its comparison of the statements.
@@ -80,47 +78,6 @@ impl Engine {
         }
 
         self.start_loading(LoadKind::Reload, program)
-    }
-
-    /// Validates the written revision of a replacement as
-    /// [reload_staged](Self::reload_staged) validates the program that the stages make of it,
-    /// but in stores apart from the engine's.
-    ///
-    /// What it rebuilds comes from comparing the written statements of the loaded program
-    /// with the new ones, and grows by the stored imports that do not cover what the new
-    /// program reads, as in the reload.
-    /// Returns the values of the new program's parameters.
-    pub(super) fn validate_reload(
-        &mut self,
-        written: RevisionId,
-    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
-        let held = self.held().written.revision();
-        let new_statements = self.statements_of(written);
-        let rebuild = self.rebuild_by_diff(&self.statements_of(held), &new_statements);
-
-        let mut unstable = HashSet::new();
-        loop {
-            let rebuilt = self.rebuilt_predicates(&rebuild, &unstable, &new_statements);
-            let mut state = self.translation.clone();
-            let mut predicates = self.stores.predicates.clone();
-            unregister_from(&mut state, &mut predicates, &rebuilt);
-            let preloaded = preloaded(&new_statements, &self.translation, &predicates);
-            state.clear_statement_state();
-
-            let validation = self.validate_written(written, state, predicates, preloaded)?;
-            let found = validation.unstable;
-            if found.is_empty() {
-                return Ok(validation.parameters);
-            }
-
-            // A rebuilt predicate has no stored import,
-            // so each repetition rebuilds more predicates than the one before.
-            let before = unstable.len();
-            unstable.extend(found.iter().map(|import| import.predicate.clone()));
-            if unstable.len() == before {
-                return Err(super::refuse_unstable(&found));
-            }
-        }
     }
 
     /// Translates a staged replacement and rebuilds the stored data.
@@ -255,9 +212,8 @@ impl Engine {
     /// Otherwise, they are:
     /// - the changed predicates;
     /// - those in `unstable`, whose stored import does not cover what the new rules read;
-    /// - every predicate without input rows to keep, which is one that no fact or import among
-    ///   `statements`, the new program's, names, and that holds no rows added through
-    ///   [import_rows](crate::engine::Engine::import_rows).
+    /// - every predicate without input rows to keep, which is one that no fact, import or
+    ///   `@input` among `statements`, the new program's, names.
     ///
     /// A predicate of the last kind holds only derived rows, which a reload drops.
     /// The new program registers it anew if it uses it, with the number of columns that it
@@ -282,9 +238,9 @@ impl Engine {
             .predicates
             .keys()
             .filter(|name| {
-                let keeps_input_rows =
-                    with_input_statements.contains(*name) || self.holds_imported_rows(name);
-                rebuild.predicates.contains(*name) || unstable.contains(*name) || !keeps_input_rows
+                rebuild.predicates.contains(*name)
+                    || unstable.contains(*name)
+                    || !with_input_statements.contains(*name)
             })
             .cloned()
             .collect()

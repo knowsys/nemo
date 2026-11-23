@@ -158,7 +158,7 @@ impl Transformation for SparqlRewrite {
             return record;
         }
 
-        let mut context = RewriteContext::new(&statements, &ids, commit.imported_predicates());
+        let mut context = RewriteContext::new(&statements, &ids);
         if context.candidates.is_empty() {
             return record;
         }

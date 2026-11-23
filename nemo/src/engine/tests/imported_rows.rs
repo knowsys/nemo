@@ -19,15 +19,15 @@ fn imported_rows_add_no_statements() {
         .import_rows("p", (0..100).map(|value| integers(&[value])))
         .expect("the rows are kept for the load");
     engine
-        .load(parse("q(?x) :- p(?x) ."))
+        .load(parse("@input p . q(?x) :- p(?x) ."))
         .expect("the program loads");
     let loaded = engine.loaded.as_ref().expect("loaded");
     let (written, compiled) = (loaded.written.revision(), loaded.revision);
     for revision in [written, compiled] {
         assert_eq!(
             engine.pipeline.statements(revision).count(),
-            1,
-            "the rule is the only statement"
+            2,
+            "the `@input` and the rule are the only statements"
         );
     }
 

@@ -16,10 +16,13 @@ ANCESTORS = """
     ancestor(?x, ?z) :- parent(?x, ?y), ancestor(?y, ?z) .
 """
 
+# The ancestors program, which takes more parents through `import_rows`.
+ANCESTORS_INPUT = "@input parent .\n" + ANCESTORS
 
-def reasoned():
+
+def reasoned(source=ANCESTORS):
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse(ANCESTORS))
+    engine.load(nmo.Program.parse(source))
     engine.reason()
     return engine
 
@@ -110,7 +113,7 @@ VALUES = [
 def test_the_conversion_table_round_trips():
     engine = nmo.Engine()
     engine.import_rows("p", [(value,) for value in VALUES])
-    engine.load(nmo.Program.parse("q(?x) :- p(?x) ."))
+    engine.load(nmo.Program.parse("@input p . q(?x) :- p(?x) ."))
     engine.reason()
     back = [row[0] for row in engine.rows("q")]
     assert len(back) == len(VALUES)
@@ -316,7 +319,7 @@ def test_arrow_stream_types_uniform_columns():
     pytest.importorskip("pyarrow")
     engine = nmo.Engine()
     engine.import_rows("m", [(i, float(i) / 2, f"row{i}") for i in range(100)])
-    engine.load(nmo.Program.parse("out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
+    engine.load(nmo.Program.parse("@input m . out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
     engine.reason()
     table = engine.to_arrow("out")
     assert [str(field.type) for field in table.schema] == ["int64", "double", "string"]
@@ -334,7 +337,7 @@ def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
 
 
 def test_rows_import_after_the_fixpoint():
-    engine = reasoned()
+    engine = reasoned(ANCESTORS_INPUT)
     engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
     engine.reason()
     assert engine.count("ancestor") == 6
@@ -345,7 +348,7 @@ def test_rows_import_after_the_fixpoint():
 def test_discarded_rows_can_be_given_again():
     engine = nmo.Engine()
     engine.import_rows("p", [("x",)])
-    program = nmo.Program.parse("@declare p(int) . q(?x) :- p(?x) .")
+    program = nmo.Program.parse("@input p . @declare p(int) . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError):
         engine.load(program)
     assert engine.discard_rows("p")
@@ -583,7 +586,7 @@ def test_trace_ascii_renders_trees():
 
 
 def test_trace_raises_on_a_dirty_engine():
-    engine = reasoned()
+    engine = reasoned(ANCESTORS_INPUT)
     # Strings would import as plain strings; the program's constants
     # are IRIs.
     engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dan"))])

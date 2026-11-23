@@ -12,37 +12,30 @@ use nemo_physical::{
 use crate::{
     analysis::check_value_types,
     diagnostics::{AboutPredicate, TranslationError, TypeError},
-    engine::{compile::layout::ColumnLayout, compile::translation::Validator, compile::types},
+    engine::{compile::translation::Validator, compile::types},
     model::{Fact, Span},
     values::TypeSyntax,
 };
 
 impl<'a> Validator<'a> {
-    /// Translates a fact into an encoded row of its table.
+    /// Translates a fact into an encoded row of its table,
+    /// checking every value against the declaration of its column.
     ///
-    /// Every value is checked against the declaration of its kept column, even a pruned one,
-    /// and the values of the delivered columns are stored.
+    /// The import passes store the predicate of a fact with every column.
     pub(crate) fn fact(&mut self, fact: &Fact) -> Result<(), Diagnostic> {
         let positional = self.positional_fact(fact)?;
         let fact = positional.as_ref().unwrap_or(fact);
         let name = self.resolve(&fact.predicate, fact.span)?;
-        let layout = self.row_layout(&name, fact.terms.len(), fact.span)?;
-        let table = self.table(&fact.predicate, layout.delivered(), fact.span)?;
+        let arity = fact.terms.len();
+        let table = self.table(&fact.predicate, arity, fact.span)?;
 
-        let mut values = Vec::with_capacity(fact.terms.len());
+        let mut row = Vec::with_capacity(arity);
+        let mut column_types = Vec::with_capacity(arity);
         for (position, term) in fact.terms.iter().enumerate() {
             let value = self.evaluate(term)?;
             self.check_value(&name, position, value.as_ref(), term.span)?;
-            values.push((value, term.span));
-        }
-
-        let values = layout.deliver(values);
-        let arity = values.len();
-        let mut row = Vec::with_capacity(arity);
-        let mut column_types = Vec::with_capacity(arity);
-        for (value, span) in values {
             column_types.push(Type::of_value(value.as_ref()));
-            row.push(self.encode_value(value.as_ref(), span)?);
+            row.push(self.encode_value(value.as_ref(), term.span)?);
         }
 
         self.seed(table, &column_types);
@@ -152,35 +145,5 @@ impl<'a> Validator<'a> {
         for (seed, column_type) in seeds.iter_mut().zip(column_types) {
             *seed = seed.union(column_type);
         }
-    }
-
-    /// Returns the layout that maps the columns of a fact or a row with `arity` values to its
-    /// table's columns.
-    ///
-    /// For a pruned predicate, these are the delivered columns, and otherwise every column.
-    /// A row with as many values as a pruned predicate has delivered columns is an error,
-    /// since its values would land in the wrong columns.
-    pub(super) fn row_layout(
-        &self,
-        name: &str,
-        arity: usize,
-        span: Option<Span>,
-    ) -> Result<ColumnLayout, Diagnostic> {
-        let layout = self.state.plan.layout_of(name, arity);
-        if layout.prunes() {
-            return Ok(layout);
-        }
-
-        let kept = self.state.plan.stored_layout(name, arity).kept();
-        if kept != arity {
-            return Err(TranslationError::PrunedPredicateRows {
-                name: name.to_owned(),
-                written: kept.into(),
-                stored: arity.into(),
-            }
-            .at(span));
-        }
-
-        Ok(layout)
     }
 }

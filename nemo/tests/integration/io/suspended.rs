@@ -259,7 +259,10 @@ fn a_suspended_load_refuses_changes_until_discarded() {
     engine
         .import_rows("h", vec![vec![DataValue::integer(1)]])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    let remote = parse(r#"@import p from csv { resource = "https://example.org/p.csv" } ."#);
+    let remote = parse(
+        r#"@input h .
+@import p from csv { resource = "https://example.org/p.csv" } ."#,
+    );
     let pending = suspended(
         engine
             .start_load(remote)
@@ -292,7 +295,7 @@ fn a_suspended_load_refuses_changes_until_discarded() {
 
     assert!(engine.discard_pending());
     assert!(!engine.discard_pending(), "nothing is suspended any more");
-    load_into(&mut engine, "g(?x) :- h(?x) .");
+    load_into(&mut engine, "@input h . g(?x) :- h(?x) .");
     assert_eq!(
         engine.rows("g").expect("the rule derived"),
         vec![vec![DataValue::integer(1)]]

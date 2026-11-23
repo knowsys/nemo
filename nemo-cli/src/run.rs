@@ -23,7 +23,7 @@ use std::{
 use nemo::{
     diagnostics::render::{Renderer, SourceTexts},
     engine::{Engine, ExportSpec},
-    model::{FileId, Program},
+    model::{Directive, FileId, Program, Statement},
     telemetry::{EngineEvent, EventSink, LogSink, Recorder},
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
@@ -365,6 +365,8 @@ impl<'a> Run<'a> {
     /// The engine's client fetches the remote imports.
     /// The engine's reports are shown before an error is returned,
     /// so that a failed stage still shows the warnings that came before the failure.
+    /// Each `@input` of a program that loads gets a warning,
+    /// since a run gives no rows to it.
     /// The recorder, if there is one, receives the texts of the compiled program's rules.
     fn load(
         &mut self,
@@ -374,13 +376,20 @@ impl<'a> Run<'a> {
         recorder: Option<&Recorder>,
     ) -> Result<(), Diagnostic> {
         let start = Instant::now();
-        let loaded = engine.link(program).and_then(|linked| engine.load(linked));
+        let mut inputs = Vec::new();
+        let loaded = engine.link(program).and_then(|linked| {
+            inputs = unsupplied_inputs(&linked);
+            engine.load(linked)
+        });
         times.load = start.elapsed();
         // Linking reads the program's modules, so their sources are added before any
         // diagnostic is shown against them.
         self.sources.absorb(engine.sources());
         self.reports(engine);
         loaded?;
+        for input in &inputs {
+            self.show(input);
+        }
         if let Some(recorder) = recorder {
             recorder.set_rules(engine.compiled_rules());
         }
@@ -487,6 +496,24 @@ impl<'a> Run<'a> {
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Returns a warning for each `@input` of a linked program, which only the program's own file
+/// declares, since linking removes those of its modules.
+fn unsupplied_inputs(program: &Program) -> Vec<Diagnostic> {
+    program
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::Directive(Directive::Input(input)) => Some(
+                CliError::InputUnsupplied {
+                    predicate: input.predicate.to_string(),
+                }
+                .at(input.span),
+            ),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

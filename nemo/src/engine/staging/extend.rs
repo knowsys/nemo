@@ -22,7 +22,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::{Revision, TableId},
-    value::DataValue,
 };
 
 use crate::{
@@ -182,31 +181,6 @@ impl Engine {
         }
 
         Ok(())
-    }
-
-    /// Validates the written revision of an extended program as
-    /// [extend_staged](Self::extend_staged) validates the program that the stages make of it,
-    /// but in stores apart from the engine's.
-    ///
-    /// The statements of the loaded program come first, and their data is stored.
-    /// An extension that reads more of a stored import than was stored is refused,
-    /// as its load would be.
-    /// Returns the values of the parameters of the extended program.
-    pub(super) fn validate_extension(
-        &mut self,
-        written: RevisionId,
-    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
-        let held_written = self.held().written.revision();
-        let mut preloaded = vec![true; self.pipeline.statements(held_written).count()];
-        preloaded.resize(self.pipeline.statements(written).count(), false);
-        let mut state = self.translation.clone();
-        state.clear_statement_state();
-        let predicates = self.stores.predicates.clone();
-        let validation = self.validate_written(written, state, predicates, preloaded)?;
-        match validation.unstable.is_empty() {
-            true => Ok(validation.parameters),
-            false => Err(refuse_unstable(&validation.unstable)),
-        }
     }
 
     /// Translates a staged extension and stores its data,

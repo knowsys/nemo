@@ -146,7 +146,10 @@ fn discarded_rows_can_be_given_again() {
     engine
         .import_rows("p", &one_row(JsValue::from_str("x")))
         .expect("rows import");
-    let program = NemoProgram::parse(String::from("@declare p(int) . q(?x) :- p(?x) ."), None);
+    let program = NemoProgram::parse(
+        String::from("@input p . @declare p(int) . q(?x) :- p(?x) ."),
+        None,
+    );
     assert!(
         engine.load(&program).is_err(),
         "the declaration refuses the row"
@@ -202,7 +205,7 @@ fn imported_rows_round_trip() {
         .collect();
     let mut engine = NemoEngine::new();
     engine.import_rows("p", &rows.into()).expect("rows import");
-    let program = NemoProgram::parse(String::from("q(?x) :- p(?x) ."), None);
+    let program = NemoProgram::parse(String::from("@input p . q(?x) :- p(?x) ."), None);
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let back = engine.rows("q").expect("the predicate exists");
@@ -245,7 +248,7 @@ fn imported_rows_round_trip() {
     again
         .import_rows("p", &back.into())
         .expect("results re-import");
-    let program = NemoProgram::parse(String::from("q(?x) :- p(?x) ."), None);
+    let program = NemoProgram::parse(String::from("@input p . q(?x) :- p(?x) ."), None);
     again.load(&program).expect("the program loads");
     again.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(
@@ -550,7 +553,10 @@ fn exports_serialize_to_bytes() {
 fn the_engine_continues_across_stages() {
     // Post-fixpoint rows are deltas; an extension recompiles over the
     // stored data; a reload replaces the program and recomputes.
-    let mut engine = reasoned();
+    let program = NemoProgram::parse(format!("@input parent .\n{ANCESTORS}"), None);
+    let mut engine = NemoEngine::new();
+    engine.load(&program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
     let row = Array::of1(&JsValue::from(Array::of2(
         &js_sys::JSON::parse(r#"{"kind": "iri", "value": "carol"}"#).expect("parses"),
         &js_sys::JSON::parse(r#"{"kind": "iri", "value": "dave"}"#).expect("parses"),

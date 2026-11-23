@@ -54,12 +54,14 @@ pub(super) fn unregister_from(
     replaced
 }
 
-/// Returns the predicate that a statement gives input rows, which is that of a fact or an
-/// import, or `None` for any other statement.
+/// Returns the predicate that a statement gives input rows, which is that of a fact, of an
+/// import, or of an `@input`, whose rows come through
+/// [import_rows](crate::engine::Engine::import_rows), or `None` for any other statement.
 pub(super) fn input_predicate(statement: &Statement) -> Option<&Identifier> {
     match statement {
         Statement::Fact(fact) => Some(&fact.predicate),
         Statement::Directive(Directive::Import(import)) => Some(&import.predicate),
+        Statement::Directive(Directive::Input(input)) => Some(&input.predicate),
         _ => None,
     }
 }
@@ -73,7 +75,8 @@ impl Engine {
             .collect()
     }
 
-    /// Drops the replaced tables with their extensional blocks.
+    /// Drops the replaced tables with their extensional blocks,
+    /// and forgets what the run state notes about them.
     ///
     /// The rows that were added through [import_rows](crate::engine::Engine::import_rows) to a
     /// replaced table cannot be reproduced from statements,
@@ -89,6 +92,7 @@ impl Engine {
                     .report(EngineError::ImportedRowsDropped { predicate }.diagnostic());
             }
 
+            self.run.forget_table(table);
             self.stores.manager.drop_table(table);
         }
     }

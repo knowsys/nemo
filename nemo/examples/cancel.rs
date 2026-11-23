@@ -26,7 +26,7 @@ fn main() {
     engine
         .load_source(
             "chain.rls",
-            "reach(0) . reach(?y) :- reach(?x), edge(?x, ?y) .",
+            "@input edge . reach(0) . reach(?y) :- reach(?x), edge(?x, ?y) .",
         )
         .expect("the program loads");
 

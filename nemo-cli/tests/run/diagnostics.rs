@@ -143,6 +143,31 @@ fn warnings_set_the_exit_code_unless_silenced() {
 }
 
 #[test]
+fn an_input_of_the_run_file_is_warned_about() {
+    let directory = workspace("input");
+    write(
+        &directory,
+        "reach.rls",
+        "@input edge .\nreach(?x, ?y) :- edge(?x, ?y) .\n@output reach .\n",
+    );
+
+    let outcome = run(&directory, &["reach.rls", "-e", "none"]);
+    assert_eq!(outcome.status, Some(3), "{}", outcome.stderr);
+    assert!(
+        outcome
+            .stderr
+            .contains("[N0918] Warning: input `edge` gets no rows in this run"),
+        "{}",
+        outcome.stderr
+    );
+    assert!(
+        outcome.stderr.contains("reach.rls:1:1"),
+        "the warning points at the `@input`: {}",
+        outcome.stderr
+    );
+}
+
+#[test]
 fn an_error_after_the_summary_is_set_apart_from_it() {
     let directory = workspace("error-after-summary");
     write(&directory, "program.rls", "p(1) .\nq(?x) :- p(?x) .\n");

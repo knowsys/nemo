@@ -69,17 +69,17 @@ pub(super) struct RewriteContext {
     ///
     /// This is the dependency graph in which a binding must not close a negative cycle.
     dependencies: HashMap<String, HashSet<String>>,
+    /// The predicates that facts, imports or an `@input` give rows.
+    ///
+    /// A rule into such a predicate is not folded into its import,
+    /// since the rows of the folded import could not be told from the other rows.
+    pub(super) given: HashSet<String>,
 }
 
 impl RewriteContext {
     /// Surveys the program: its scope, candidates, and predicates.
-    ///
-    /// `imported` names the predicates with rows given through
-    /// [import_rows](crate::engine::Engine::import_rows),
-    /// which are no candidates, as the predicates of facts are not.
-    pub(super) fn new(statements: &[Statement], ids: &[StatementId], imported: &[String]) -> Self {
+    pub(super) fn new(statements: &[Statement], ids: &[StatementId]) -> Self {
         let mut builder = RewriteContextBuilder::new(NameScope::of(statements));
-        builder.sealed.extend(imported.iter().cloned());
         for (&id, statement) in ids.iter().zip(statements) {
             builder.statement(id, statement);
         }
@@ -138,6 +138,8 @@ struct RewriteContextBuilder<'a> {
     declarations: HashMap<String, DeclareDirective>,
     /// Per head predicate, the predicates that its rules read.
     dependencies: HashMap<String, HashSet<String>>,
+    /// The predicates of facts and `@input`.
+    given: HashSet<String>,
 }
 
 impl<'a> RewriteContextBuilder<'a> {
@@ -150,6 +152,16 @@ impl<'a> RewriteContextBuilder<'a> {
             imports: HashMap::new(),
             declarations: HashMap::new(),
             dependencies: HashMap::new(),
+            given: HashSet::new(),
+        }
+    }
+
+    /// Records a predicate that facts or an `@input` give rows,
+    /// which cannot be a candidate either.
+    fn give(&mut self, predicate: &Identifier) {
+        if let Some(name) = self.resolve(predicate) {
+            self.given.insert(name.clone());
+            self.sealed.insert(name);
         }
     }
 
@@ -168,7 +180,7 @@ impl<'a> RewriteContextBuilder<'a> {
     /// Records one statement.
     fn statement(&mut self, id: StatementId, statement: &'a Statement) {
         match statement {
-            Statement::Fact(fact) => self.seal(&fact.predicate),
+            Statement::Fact(fact) => self.give(&fact.predicate),
             Statement::Rule(rule) => self.rule(rule),
             Statement::Directive(Directive::Import(import)) => self.import(id, import),
             Statement::Directive(Directive::Declare(declare)) => {
@@ -182,7 +194,7 @@ impl<'a> RewriteContextBuilder<'a> {
                     self.seal(predicate);
                 }
             }
-            Statement::Directive(Directive::Input(input)) => self.seal(&input.predicate),
+            Statement::Directive(Directive::Input(input)) => self.give(&input.predicate),
             Statement::Directive(_) => {}
         }
     }
@@ -241,6 +253,8 @@ impl<'a> RewriteContextBuilder<'a> {
     /// A blank node, unlike an unbound value, has a label, which names one null in every
     /// response of the endpoint, so the fetches of a rewritten import agree on it.
     fn finish(self) -> RewriteContext {
+        let mut given = self.given;
+        given.extend(self.imports.keys().cloned());
         let mut candidates = HashMap::new();
         for (name, directives) in self.imports {
             let [(id, directive)] = directives.as_slice() else {
@@ -276,6 +290,7 @@ impl<'a> RewriteContextBuilder<'a> {
             writers: self.writers,
             declarations: self.declarations,
             dependencies: self.dependencies,
+            given,
         }
     }
 }

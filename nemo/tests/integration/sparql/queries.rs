@@ -357,6 +357,7 @@ fn known_binding_keys_are_not_asked_again() {
             endpoint = <http://example.org/sparql>,
             query = "SELECT ?x ?n WHERE { ?x <urn:p> ?n }"
         } where b(?x, _) .
+        @input b .
         b(<urn:a>, 1) .
         @output q .
         "#,

@@ -72,6 +72,8 @@ impl Validator<'_> {
     /// A check has no value for a parameter that is declared without one,
     /// for a parameter with a problem, and for a parameter whose value reads one of these.
     /// These are recorded in [unvalued](Self::unvalued).
+    /// A parameter that the state already gives a value keeps it,
+    /// as a parameter of the loaded program does in the validation of an extension.
     pub(super) fn resolve_parameters(
         &mut self,
         parameters: Vec<&ParameterDirective>,
@@ -116,9 +118,13 @@ impl Validator<'_> {
             }
         }
 
+        // A parameter of a loaded program keeps the value that its load gave it.
         let mut pending: Vec<&ParameterDirective> = parameters
             .into_iter()
-            .filter(|parameter| !self.unvalued.contains(&parameter.variable.name))
+            .filter(|parameter| {
+                let name = &parameter.variable.name;
+                !self.unvalued.contains(name) && !self.state.globals.contains_key(name)
+            })
             .collect();
         while !pending.is_empty() {
             let mut waiting = Vec::with_capacity(pending.len());

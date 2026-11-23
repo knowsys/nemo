@@ -4,6 +4,7 @@
 import nmo
 
 program = nmo.Program.parse("""
+    @input parent .
     parent(alice, bob) . parent(bob, carol) .
     ancestor(?x, ?y) :- parent(?x, ?y) .
     ancestor(?x, ?z) :- parent(?x, ?y), ancestor(?y, ?z) .
@@ -48,8 +49,9 @@ reports through `program.diagnostics`.
 
 ## Data in, data out
 
-- `engine.import_rows(predicate, rows)` — rows from Python, before or
-  after `load`, checked like the program's facts;
+- `engine.import_rows(predicate, rows)` — rows from Python for a
+  predicate that the program declares with `@input`, before or after
+  `load`, checked like the program's facts;
   `engine.discard_rows(predicate)` drops those still waiting for `load`.
 - `engine.add_resource(name, text_or_bytes)` — an `@import` whose
   resource matches reads these bytes instead of the filesystem.

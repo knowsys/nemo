@@ -4,7 +4,7 @@
 //! A directive's option list is parsed in one of two ways,
 //! one for the DSV formats and one for the other formats.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nemo_io::{
     compression::Compression,
@@ -50,6 +50,24 @@ pub(super) fn option_name<'k>(key: &'k Term, format: &str) -> Result<&'k str, Di
             .at(key.span)
             .with_hint("write the option name bare, as `resource = …`")),
     }
+}
+
+/// Fails for an option that a directive gives twice, at its second occurrence.
+///
+/// `format` names the directive's format, for an option name that is no bare keyword.
+pub(super) fn distinct_options(options: &[(Term, Term)], format: &str) -> Result<(), Diagnostic> {
+    let mut seen = HashSet::new();
+    for (key, _) in options {
+        let name = option_name(key, format)?;
+        if !seen.insert(name) {
+            return Err(TranslationError::DuplicateOption {
+                option: name.to_owned(),
+            }
+            .at(key.span));
+        }
+    }
+
+    Ok(())
 }
 
 /// Returns an IRI or string option value as text (for resources, bases, and endpoints),

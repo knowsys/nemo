@@ -16,7 +16,7 @@ use nemo_physical::value::DataValue;
 use crate::{
     analysis::terms::value_term,
     model::{Directive, Statement, Term, TermKind, VariableKind, Walk},
-    pipeline::{Commit, Justification, ProofDag, RecoveryContext, StatementId, Transformation},
+    pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
 /// The stage that replaces every parameter of a program by its value.
@@ -147,23 +147,7 @@ impl Transformation for SubstituteParameters {
         proof: &ProofDag,
         context: &RecoveryContext<'_>,
     ) -> ProofDag {
-        context.recover_node_by_node(proof, |id, recovered| {
-            let node = &recovered.original().nodes()[id.index()];
-            let Justification::Derived(instance) = &node.justification else {
-                return None;
-            };
-            let &written = record.replaced.get(&instance.statement)?;
-
-            let mut instance = instance.clone();
-            instance.statement = written;
-            for premise in &mut instance.premises {
-                *premise = recovered.image(*premise);
-            }
-
-            let mut node = node.clone();
-            node.justification = Justification::Derived(instance);
-            Some(node)
-        })
+        context.recover_replaced_statements(proof, &record.replaced)
     }
 
     /// The stage changes no predicate's facts, so it keeps every predicate whole.

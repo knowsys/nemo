@@ -19,7 +19,7 @@ use nemo_physical::{
     function::EvaluationContext,
     management::{TableId, TableManager},
     trie::RowBuffer,
-    value::{DataValue, ErrorCounts},
+    value::{DataValue, ErrorCounts, Type},
 };
 
 use crate::{
@@ -33,7 +33,7 @@ use crate::{
                 ValidationSetup, ValidationStores, Validator,
             },
         },
-        remote::{ResourceRequest, SuspendedLoad},
+        remote::{LoadKind, ResourceRequest, SuspendedLoad},
         staging::{Staged, refuse_unstable},
         stores::Registered,
         written::WrittenProgram,
@@ -108,15 +108,6 @@ pub(super) struct Checkpoint {
     pub(super) translation: TranslationState,
     /// The registered predicates.
     predicates: HashMap<String, Registered>,
-}
-
-/// What the validation of a written program found, besides the problems it reported.
-pub(in crate::engine) struct WrittenValidation {
-    /// The stored imports that do not cover what the program reads of them,
-    /// or none if the program passes.
-    pub(in crate::engine) unstable: Vec<Instability>,
-    /// The values of the program's parameters, by name.
-    pub(in crate::engine) parameters: HashMap<String, DataValue>,
 }
 
 impl Engine {
@@ -257,49 +248,76 @@ impl Engine {
         })))
     }
 
-    /// Validates a written program as its load would validate what the pipeline stages make
-    /// of it, but in stores apart from the engine's,
-    /// so that its problems are reported against the statements as written.
+    /// Validates the written revision of a program that a loading method stages,
+    /// in stores apart from the engine's, and returns the values of its parameters.
     ///
-    /// The validation starts from the given state and registered predicates,
-    /// and `preloaded` says, per statement, whether its data is already stored.
-    /// The type analysis and the stratification are thus checked on the written statements.
-    /// The translation of the program that the pipeline stages make of them then reports only
-    /// what reading the data finds.
+    /// The statements are judged on their own, as a first load of them would judge them,
+    /// so that their problems are reported against the statements as written.
+    /// What depends on the stored tables, such as whether a stored import covers what the
+    /// rules read or whether the stored values fit a new declaration,
+    /// is judged by the translation of the program that the pipeline stages make of them.
+    /// That translation then reports only these problems and what reading the data finds.
     ///
-    /// Returns the stored imports that do not cover what the program reads of them,
-    /// which the import plan finds before any statement is validated, or none if the program
-    /// passes, and the values of the program's parameters.
+    /// The validation of an extension gives the parameters of the loaded program the values
+    /// that its load gave them.
+    /// The validation of an extension or a replacement names, in an error about a type,
+    /// the types that the loaded program held in the column.
     pub(in crate::engine) fn validate_written(
         &mut self,
         written: RevisionId,
-        state: TranslationState,
-        predicates: HashMap<String, Registered>,
-        preloaded: Vec<bool>,
-    ) -> Result<WrittenValidation, Diagnostic> {
+        kind: LoadKind,
+    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
         let (ids, statements): (Vec<StatementId>, Vec<Statement>) = self
             .pipeline
             .statements(written)
             .map(|(id, statement)| (id, statement.clone()))
             .unzip();
 
+        let mut state = TranslationState::default();
+        if kind == LoadKind::Extend {
+            state.globals = self.held().parameters.clone();
+        }
+        let previous = self.previous_types();
+
         // The validation is part of a loading method, and evaluates in its context,
         // so that the parameters' values are those that the load's own evaluations see.
         let context = self.loading_context();
-        let mut scratch = self.scratch_stores(predicates);
-        let (stores, setup, _) =
+        let mut scratch = self.scratch_stores(HashMap::new());
+        let (stores, mut setup, _) =
             self.parts(ValidationPurpose::Validate, Some(&mut scratch), context);
-        let mut validator = Validator::new(stores, setup, state, preloaded);
-        let unstable = match validator.validate(&statements, &ids)? {
-            Validation::Valid(_) => Vec::new(),
-            Validation::Unstable(unstable) => unstable,
-        };
+        setup.previous_types = previous.as_ref();
+        let mut validator = Validator::new(stores, setup, state, Vec::new());
+        if let Validation::Unstable(_) = validator.validate(&statements, &ids)? {
+            unreachable!("a validation in stores of its own has no stored import");
+        }
 
         let (state, _) = validator.finish();
-        Ok(WrittenValidation {
-            unstable,
-            parameters: state.globals,
-        })
+        Ok(state.globals)
+    }
+
+    /// Returns the column types with which the loaded program was analyzed, by predicate,
+    /// for the predicates that it stores with every column,
+    /// or `None` if no program is loaded.
+    fn previous_types(&self) -> Option<HashMap<String, Vec<Type>>> {
+        let loaded = self.loaded.as_ref()?;
+        let whole = |(name, registered): &(&String, &Registered)| {
+            !self
+                .translation
+                .plan
+                .stored_layout(name, registered.arity)
+                .prunes()
+        };
+        let types = self
+            .stores
+            .predicates
+            .iter()
+            .filter(whole)
+            .filter_map(|(name, registered)| {
+                let types = loaded.compiled.column_types.get(&registered.table)?;
+                Some((name.clone(), types.clone()))
+            })
+            .collect();
+        Some(types)
     }
 
     /// Validates a written program that is checked, in stores apart from the engine's,
@@ -404,10 +422,7 @@ impl Engine {
                 passes: &self.settings.passes,
                 purpose,
                 written: None,
-                previous_types: self
-                    .loaded
-                    .as_ref()
-                    .map(|loaded| &loaded.compiled.column_types),
+                previous_types: None,
                 context,
                 imported: self.unloaded_rows.blocks(),
             },

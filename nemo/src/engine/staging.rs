@@ -22,7 +22,7 @@ mod reload;
 mod rows;
 mod translate;
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
@@ -146,6 +146,7 @@ impl Engine {
     /// (see [continue_loading](Self::continue_loading)).
     ///
     /// A program that fails to stage leaves no statement in the pipeline.
+    /// A failed extension also takes back what it reported (see [fail](Self::fail)).
     fn start_loading(&mut self, kind: LoadKind, program: Program) -> Result<Progress, Diagnostic> {
         // The reports of linking the program are the program's too.
         let reports = self.pipeline.mark_reports();
@@ -156,10 +157,7 @@ impl Engine {
         };
         let (staged, parameters) = match self.stage_for(kind, program) {
             Ok(staged) => staged,
-            Err(problem) => {
-                self.pipeline.rewind(marks.statements);
-                return Err(problem);
-            }
+            Err(problem) => return Err(self.fail(kind, marks, problem)),
         };
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
@@ -172,7 +170,7 @@ impl Engine {
     /// Stages a program as its loading method does,
     /// and returns it with the values of its parameters.
     ///
-    /// The program as written is validated before the stages run,
+    /// The program as written is validated on its own before the stages run,
     /// in stores apart from the engine's, which also resolves its parameters.
     /// So the stages see only a program that passes,
     /// the type analysis and the stratification are checked on the written statements,
@@ -190,21 +188,9 @@ impl Engine {
             LoadKind::Load | LoadKind::Reload => self.write(program)?,
         };
 
-        let mut parameters = match kind {
-            LoadKind::Load => self.validate_load(written)?,
-            LoadKind::Extend => self.validate_extension(written)?,
-            LoadKind::Reload => self.validate_reload(written)?,
-        };
-        if kind == LoadKind::Extend {
-            // The loaded program's parameters keep the values that its load gave them.
-            parameters.extend(self.held().parameters.clone());
-        }
-
-        // The stages are told which predicates have rows added through `import_rows`,
-        // which no statement shows.
-        let imported = self.imported_predicates();
+        let parameters = self.validate_written(written, kind)?;
         let stages = self.stages_with(&parameters, written);
-        let revision = self.pipeline.apply_imported(&stages, written, &imported);
+        let revision = self.pipeline.apply(&stages, written);
 
         Ok((Staged { written, revision }, parameters))
     }
@@ -290,29 +276,25 @@ impl Engine {
                 Ok(self.suspend(Suspension::Load(load)))
             }
             Err(problem) => {
-                self.pipeline.rewind(load.marks.statements);
-                Err(program.written.present(problem))
+                let problem = program.written.present(problem);
+                Err(self.fail(load.kind, load.marks, problem))
             }
         }
     }
 
-    /// Validates the written revision of a first program as
-    /// [load_staged](Self::load_staged) validates the program that the stages make of it,
-    /// but in stores apart from the engine's.
+    /// Ends a loading method that failed, and returns its error.
     ///
-    /// Returns the values of the program's parameters.
-    fn validate_load(
-        &mut self,
-        written: RevisionId,
-    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
-        let mut state = self.translation.clone();
-        state.clear_statement_state();
-        let predicates = self.stores.predicates.clone();
-        let validation = self.validate_written(written, state, predicates, Vec::new())?;
-        match validation.unstable.is_empty() {
-            true => Ok(validation.parameters),
-            false => Err(refuse_unstable(&validation.unstable)),
+    /// Its statements leave the pipeline.
+    /// A failed extension also takes back the warnings that it reported,
+    /// which are about a program that the engine does not hold, as a discarded one does.
+    /// A failed load or reload keeps them, so that a front end can show them beside the error.
+    fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
+        self.pipeline.rewind(marks.statements);
+        if kind == LoadKind::Extend {
+            self.pipeline.take_reports(marks.reports);
         }
+
+        problem
     }
 
     /// Translates a staged first program and stores its data.
@@ -369,6 +351,8 @@ impl Engine {
 
     /// Stores input rows at one revision, as an extensional block of each table that gains
     /// rows, and returns the tables that gained rows.
+    ///
+    /// A table holds each row once (see [unstored_rows](Self::unstored_rows)).
     fn store_input(
         &mut self,
         rows: impl IntoIterator<Item = (TableId, RowBuffer)>,
@@ -377,6 +361,7 @@ impl Engine {
     ) -> Vec<TableId> {
         let mut grown = Vec::new();
         for (table, rows) in rows {
+            let rows = self.unstored_rows(table, rows);
             let order = ColumnOrder::identity(rows.arity());
             let stored = self.stores.manager.add_rows(table, revision, order, rows);
             if stored > 0 {
@@ -386,6 +371,42 @@ impl Engine {
         }
 
         grown
+    }
+
+    /// Returns the rows that a table does not hold as input facts yet.
+    ///
+    /// A row that the table holds as a derived row is returned too, since a later run may drop
+    /// the derived rows, and the table is invalidated:
+    /// the next run drops its derived rows and derives them again, past the input rows.
+    fn unstored_rows(&mut self, table: TableId, rows: RowBuffer) -> RowBuffer {
+        if self.stores.manager.blocks(table).is_empty() {
+            return rows;
+        }
+
+        let extensional: Vec<Range<Revision>> = self
+            .stores
+            .extensional
+            .get(&table)
+            .map(|blocks| blocks.iter().map(|block| block.range.clone()).collect())
+            .unwrap_or_default();
+        let mut unstored = RowBuffer::new(rows.arity());
+        let mut derived = false;
+        for index in 0..rows.len() {
+            let row = rows.row(index);
+            match self.stores.manager.revision_of(table, row) {
+                None => unstored.push_row(row),
+                Some(revision) if extensional.iter().any(|range| range.contains(&revision)) => {}
+                Some(_) => {
+                    derived = true;
+                    unstored.push_row(row);
+                }
+            }
+        }
+        if derived {
+            self.run.invalidated.insert(table);
+        }
+
+        unstored
     }
 
     /// Gives the `@parameter` declarations of a program the values set through

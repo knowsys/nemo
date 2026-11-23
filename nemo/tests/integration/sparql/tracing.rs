@@ -434,3 +434,73 @@ fn remote_premises_take_no_entry_selectors() {
     assert_eq!(problem.code(), codes::UNSTORED_ENTRIES, "{problem:?}");
     assert_eq!(problem.field("predicate"), Some("triple"));
 }
+
+/// Loads a program on an engine whose endpoint `endpoint` answers, and reasons.
+fn load_served(source: &str, endpoint: &Responder) -> Engine {
+    let mut engine = Engine::new();
+    let program = parse_into(&mut engine, source);
+    endpoint
+        .serve(&mut engine, |engine| engine.load(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    engine
+}
+
+/// A trace through an import that the user bound with a `where` atom, and that the filter
+/// stage narrowed, names the written import.
+#[test]
+fn a_narrowed_bound_import_traces_as_written() {
+    let endpoint = Responder::endpoint(|_| String::from("?x\t?y\n<urn:1>\t<urn:3>\n"));
+    let mut engine = load_served(
+        r#"@import pair(?x, ?y) from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }" } where left(?x) .
+left(<urn:1>) .
+linked(?x) :- pair(?x, <urn:3>) .
+@output linked ."#,
+        &endpoint,
+    );
+
+    let fact = Fact::parse("linked(<urn:1>) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let proof = response.proof(0).expect("the fact holds");
+    let premise = proof.premises().next().expect("one premise");
+    let rule = premise
+        .rule()
+        .expect("a fetched fact is derived by its import");
+    assert!(
+        rule.text.starts_with("@import pair(?x, ?y)"),
+        "{}",
+        rule.text
+    );
+    assert!(!rule.text.contains("<urn:3>"), "{}", rule.text);
+}
+
+/// A fact of a predicate that a rule over an import derives traces as a fact of the program,
+/// since the SPARQL stage folds no rule into a predicate that has facts.
+#[test]
+fn a_fact_beside_a_rule_over_an_import_traces_as_input() {
+    let endpoint = Responder::endpoint(|text| {
+        if text.starts_with("SELECT ?e") {
+            String::from("?e\n<urn:y>\n")
+        } else {
+            String::from("?s\t?p\t?o\n")
+        }
+    });
+    let mut engine = load_served(
+        r#"@import t from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+event(<urn:x>) .
+event(?e) :- t(?e, <urn:P31>, <urn:Q1>) .
+@output event ."#,
+        &endpoint,
+    );
+
+    let fact = Fact::parse("event(<urn:x>) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let proof = response.proof(0).expect("the fact holds");
+    assert!(
+        proof.rule().is_none(),
+        "a fact of the program, not derived: {:?}",
+        proof.rule().map(|rule| rule.text.clone())
+    );
+}

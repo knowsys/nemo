@@ -53,7 +53,9 @@ use crate::{
         compile::compiled::CompiledProgram,
         compile::import_plan::ImportPlan,
         compile::layout::ColumnLayout,
-        compile::translation::{InputReader, Validator, exports::export_arity_problems},
+        compile::translation::{
+            InputReader, Validator, exports::export_arity_problems, options::distinct_options,
+        },
         compile::types,
         link::directory_of,
         remote::ResourceRequest,
@@ -279,6 +281,22 @@ impl<'a> Validator<'a> {
         let Some(format) = FileFormat::from_name(name) else {
             return Err(TranslationError::UnknownFormat { name: name.clone() }.at(import.span));
         };
+        distinct_options(&import.options, name)?;
+
+        // The conditions read the columns that the import names, which needs no width,
+        // so a check finds a condition on a column without a name, too.
+        for condition in &import.conditions {
+            let unknown = condition.variables().into_iter().find(|variable| {
+                variable.kind == VariableKind::Universal
+                    && !import.variables.contains(&variable.name)
+            });
+            if let Some(variable) = unknown {
+                return Err(TranslationError::BindingVariableUnknown {
+                    variable: variable.name.clone(),
+                }
+                .at(condition.span.or(import.span)));
+            }
+        }
 
         Ok(PendingImport {
             predicate,
@@ -512,28 +530,20 @@ impl<'a> Validator<'a> {
                 }
 
                 let span = condition.span.or(import.span);
-                match import
+                let source = import
                     .variables
                     .iter()
                     .position(|name| *name == variable.name)
-                {
-                    None => {
-                        return Err(TranslationError::BindingVariableUnknown {
-                            variable: variable.name.clone(),
-                        }
-                        .at(span));
+                    .expect("a pending import's conditions read the columns that it names");
+                if layout.delivered_source(source).is_none() {
+                    assert!(
+                        layout.skips(source),
+                        "the projection pass keeps the columns an import's conditions read"
+                    );
+                    return Err(TranslationError::ConditionOnSkippedColumn {
+                        variable: variable.name.clone(),
                     }
-                    Some(source) if layout.delivered_source(source).is_none() => {
-                        assert!(
-                            layout.skips(source),
-                            "the projection pass keeps the columns an import's conditions read"
-                        );
-                        return Err(TranslationError::ConditionOnSkippedColumn {
-                            variable: variable.name.clone(),
-                        }
-                        .at(span));
-                    }
-                    Some(_) => {}
+                    .at(span));
                 }
             }
 

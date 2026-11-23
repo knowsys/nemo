@@ -149,43 +149,6 @@ u(?a) :- p(?a, ?v), ?v < RAND() .
     assert_eq!(count(&mut engine, "u"), 0);
 }
 
-/// Rows added through [import_rows](Engine::import_rows) after the load still pass through
-/// the rule's own condition, since a filter pushed into an import reduces only what is
-/// loaded, never what the rules derive.
-#[test]
-fn rows_imported_after_a_pushed_filter_still_pass_the_rule() {
-    let temporary = TempDirectory::new();
-    let directory = temporary.path();
-    let path = directory.join("nemo_engine_filter_rows.csv");
-    std::fs::write(&path, "1,5\n2,7\n").expect("the temp file writes");
-    let source = "@import p from csv{resource=\"nemo_engine_filter_rows.csv\", format=(int,int)} .
-q(?a) :- p(?a, 5) .
-@output q .
-";
-    let program = parse(source);
-    let mut engine = Engine::new();
-    engine.set_import_directory(directory);
-    engine.load(program).expect("the program loads");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(count(&mut engine, "q"), 1);
-    engine
-        .import_rows(
-            "p",
-            [
-                vec![DataValue::integer(8), DataValue::integer(5)],
-                vec![DataValue::integer(9), DataValue::integer(6)],
-            ],
-        )
-        .expect("rows join a loaded engine");
-    engine.reason().expect("reasoning continues");
-    assert_eq!(stored(&engine, "p").0, 3);
-    assert_eq!(
-        count(&mut engine, "q"),
-        2,
-        "only the matching host row derives"
-    );
-}
-
 /// RDF and JSON imports, too, store only the columns and rows that the rules read.
 #[test]
 fn rdf_and_json_imports_prune_and_filter_too() {

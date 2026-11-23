@@ -4,24 +4,33 @@
 
 use nemo_physical::{diagnostics::Diagnostic, management::TableId, trie::RowBuffer};
 
-use crate::engine::{
-    compile::translation::{InputReader, Validator},
-    imported_rows::{RowBlock, row_note},
+use crate::{
+    diagnostics::EngineError,
+    engine::{
+        compile::translation::{InputReader, Validator},
+        imported_rows::{RowBlock, row_note},
+    },
 };
 
 impl<'a> Validator<'a> {
     /// Registers the predicate of a block of imported rows,
     /// and seeds the type analysis with the block's column types.
     ///
-    /// Fails for a block with another number of columns than its predicate has.
+    /// Fails for a predicate that the program does not declare with `@input`,
+    /// and for a block with another number of columns than its predicate has.
     pub(crate) fn register_imported_rows(&mut self, block: &RowBlock) -> Result<(), Diagnostic> {
         let name = block.predicate();
-        let first = |problem: Diagnostic| problem.with_note(row_note(name, block.first_row()));
-        let layout = self.row_layout(name, block.arity(), None).map_err(first)?;
+        if !self.state.inputs.contains(name) {
+            return Err(EngineError::RowsWithoutInput {
+                predicate: name.to_owned(),
+            }
+            .diagnostic());
+        }
+
         let table = self
-            .table_named(name.to_owned(), layout.delivered(), None)
-            .map_err(first)?;
-        self.seed(table, &layout.deliver(block.column_types().to_vec()));
+            .table_named(name.to_owned(), block.arity(), None)
+            .map_err(|problem| problem.with_note(row_note(name, block.first_row())))?;
+        self.seed(table, block.column_types());
 
         Ok(())
     }
@@ -31,12 +40,13 @@ impl InputReader<'_> {
     /// Checks the values of a block of imported rows whose predicate is
     /// [registered](Validator::register_imported_rows),
     /// and returns the predicate's table with the rows encoded for it.
+    ///
+    /// The predicate is an `@input`, which the import passes store with every column.
     pub(crate) fn encode_imported_rows(
         &mut self,
         block: &RowBlock,
     ) -> Result<(TableId, RowBuffer), Diagnostic> {
         let name = block.predicate();
-        let layout = self.validator.row_layout(name, block.arity(), None)?;
         let table = self
             .validator
             .stores
@@ -46,15 +56,11 @@ impl InputReader<'_> {
             .table;
         self.check_imported_rows(block)?;
 
-        let mut rows = RowBuffer::new(layout.delivered());
-        let mut encoded = Vec::with_capacity(layout.delivered());
+        let mut rows = RowBuffer::new(block.arity());
+        let mut encoded = Vec::with_capacity(block.arity());
         for row in block.rows() {
             encoded.clear();
-            for (kept, value) in row.iter().enumerate() {
-                if layout.is_pruned(kept) {
-                    continue;
-                }
-
+            for value in row {
                 let value = self
                     .validator
                     .encode_value(value.as_ref(), None)

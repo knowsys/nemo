@@ -11,6 +11,7 @@ use crate::{
         Atom, Directive, Identifier, ImportDirective, Literal, Rule, Statement, Term, TermKind,
         Variable, VariableKind, Walk,
     },
+    pipeline::StatementId,
 };
 
 /// What the import passes need to know about the statements of one translation.
@@ -26,8 +27,6 @@ pub(crate) struct ImportSurvey {
     /// since something other than a rule body can read them.
     ///
     /// These are the predicates of facts, rule heads, exports, `@output` and `@input`,
-    /// those with rows given through [import_rows](crate::engine::Engine::import_rows)
-    /// before the first load,
     /// and every predicate that the written program derives,
     /// even if a pipeline stage replaced its rules with an import.
     pub(crate) sealed: HashSet<String>,
@@ -46,10 +45,14 @@ pub(crate) struct ImportSurvey {
 }
 
 impl ImportSurvey {
-    /// Surveys the statements of one translation.
+    /// Surveys the statements of one translation, whose ids are `ids`.
+    ///
+    /// A problem with a statement is placed in the program as the translation places it
+    /// ([about_statement](Validator::about_statement)).
     pub(crate) fn new(
         validator: &Validator<'_>,
         statements: &[Statement],
+        ids: &[StatementId],
     ) -> Result<Self, Diagnostic> {
         let mut survey = Self {
             rules: Vec::new(),
@@ -65,43 +68,48 @@ impl ImportSurvey {
             survey.sealed.extend(written.derived().map(str::to_owned));
         }
 
-        // So is a predicate with rows given through `import_rows`, as one with facts is.
-        survey
-            .sealed
-            .extend(validator.imported_predicates().map(str::to_owned));
-        for statement in statements {
-            match statement {
-                Statement::Fact(fact) => {
-                    survey
-                        .sealed
-                        .insert(validator.resolve(&fact.predicate, fact.span)?);
-                }
-                Statement::Rule(rule) => survey.take_rule(validator, rule)?,
-                Statement::Directive(Directive::Import(import)) => {
-                    survey.take_import(validator, import)?;
-                }
-                Statement::Directive(Directive::Export(export)) => {
-                    survey
-                        .sealed
-                        .insert(validator.resolve(&export.predicate, export.span)?);
-                }
-                Statement::Directive(Directive::Output(output)) => {
-                    for predicate in &output.predicates {
-                        survey
-                            .sealed
-                            .insert(validator.resolve(predicate, output.span)?);
-                    }
-                }
-                Statement::Directive(Directive::Input(input)) => {
-                    survey
-                        .sealed
-                        .insert(validator.resolve(&input.predicate, input.span)?);
-                }
-                Statement::Directive(_) => {}
-            }
+        for (statement, &id) in statements.iter().zip(ids) {
+            survey
+                .take_statement(validator, statement)
+                .map_err(|problem| validator.about_statement(problem, id))?;
         }
 
         Ok(survey)
+    }
+
+    /// Adds one statement.
+    fn take_statement(
+        &mut self,
+        validator: &Validator<'_>,
+        statement: &Statement,
+    ) -> Result<(), Diagnostic> {
+        match statement {
+            Statement::Fact(fact) => {
+                self.sealed
+                    .insert(validator.resolve(&fact.predicate, fact.span)?);
+            }
+            Statement::Rule(rule) => self.take_rule(validator, rule)?,
+            Statement::Directive(Directive::Import(import)) => {
+                self.take_import(validator, import)?
+            }
+            Statement::Directive(Directive::Export(export)) => {
+                self.sealed
+                    .insert(validator.resolve(&export.predicate, export.span)?);
+            }
+            Statement::Directive(Directive::Output(output)) => {
+                for predicate in &output.predicates {
+                    self.sealed
+                        .insert(validator.resolve(predicate, output.span)?);
+                }
+            }
+            Statement::Directive(Directive::Input(input)) => {
+                self.sealed
+                    .insert(validator.resolve(&input.predicate, input.span)?);
+            }
+            Statement::Directive(_) => {}
+        }
+
+        Ok(())
     }
 
     /// Adds a rule, with named arguments made positional.

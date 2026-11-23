@@ -97,7 +97,7 @@ impl RuleRewriter<'_, '_> {
     /// The import then defines the head predicate directly,
     /// and the copied declaration moves to the head predicate,
     /// unless the head predicate has a declaration of its own.
-    /// No other rule may write the head predicate, and it must not be a candidate.
+    /// No other rule may write the head predicate, and nothing else may give it rows.
     pub(super) fn fold(&mut self, body: &[Literal]) -> bool {
         let [head] = self.rule.head.as_slice() else {
             return false;
@@ -122,9 +122,7 @@ impl RuleRewriter<'_, '_> {
         let Ok(name) = self.context.scope.resolve(&head.predicate, head.span) else {
             return false;
         };
-        if self.context.writers.get(&name) != Some(&1)
-            || self.context.candidates.contains_key(&name)
-        {
+        if self.context.writers.get(&name) != Some(&1) || self.context.given.contains(&name) {
             return false;
         }
 

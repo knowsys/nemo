@@ -102,4 +102,11 @@ impl RunState {
         self.contexts.clear();
         self.derivation_time.clear();
     }
+
+    /// Forgets a table that a loading method dropped, which no run may touch any more.
+    pub(in crate::engine) fn forget_table(&mut self, table: TableId) {
+        self.dirty.remove(&table);
+        self.invalidated.remove(&table);
+        self.derivation_time.remove(&table);
+    }
 }

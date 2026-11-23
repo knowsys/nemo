@@ -401,10 +401,13 @@ impl Engine {
     /// Returns the pipeline stages that run over every loaded program,
     /// so that more stages can be added.
     ///
-    /// The list starts with the engine's own stage, `sparql`.
-    /// A stage rewrites the program through a [Commit](crate::pipeline::Commit)
-    /// and declares each rewrite,
-    /// so that results and diagnostics can be mapped back to the written program.
+    /// The list starts with the engine's own stages, `sparql` and `filter`,
+    /// of which [retain_imports](Self::retain_imports) removes `filter`.
+    /// The engine's stage `parameters` runs before the list,
+    /// so no stage of the list may have that name, as no two stages of the list may share one.
+    /// A stage rewrites the program through a [Commit](crate::pipeline::Commit),
+    /// and maps a proof over what it wrote back onto what it read,
+    /// so that results, traces and diagnostics refer to the written program.
     /// Changes take effect for programs loaded afterwards.
     pub fn stages_mut(&mut self) -> &mut Stages {
         &mut self.settings.stages.0
@@ -602,6 +605,7 @@ impl Engine {
     /// can change the meaning of any value, so it rebuilds every predicate.
     /// The rows added through [import_rows](Self::import_rows) to a rebuilt predicate
     /// cannot be reproduced from statements, so they are dropped, with a warning.
+    /// A predicate whose `@input` the new program leaves out is rebuilt too.
     ///
     /// # Errors
     ///
@@ -723,10 +727,13 @@ impl Engine {
         self.with_source(name, text, |engine, program| engine.reload(program))
     }
 
-    /// Adds rows computed in memory, rather than read from a file, to a predicate.
+    /// Adds rows computed in memory, rather than read from a file, to a predicate that the
+    /// program declares with `@input`.
     ///
+    /// The `@input` tells the pipeline stages that rows come from outside the program,
+    /// so they leave its predicate alone,
+    /// and the type analysis lets it hold any value that the `@input`'s columns allow.
     /// The rows are checked against the program as its facts are,
-    /// but the pipeline stages do not see them,
     /// and a [reload](Self::reload) keeps them unless it rebuilds their predicate,
     /// which it reports.
     /// Before [load](Self::load), the rows are kept, and the load checks and stores them with
@@ -747,9 +754,9 @@ impl Engine {
     /// A row that the program refuses gets the diagnostic that a fact with its values would
     /// get, with a note that names the row; before a load, the load returns it.
     ///
-    /// - After a load, returns [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate
-    ///   that the program does not use and that no rows were given to,
-    ///   since only [extend](Self::extend) introduces new ones.
+    /// - Returns [ROWS_WITHOUT_INPUT](crate::codes::ROWS_WITHOUT_INPUT) for a predicate that the
+    ///   program does not declare with `@input`: after a load at once,
+    ///   and before one from the load.
     /// - Returns [NULL_IN_ROW](crate::codes::NULL_IN_ROW) for a row that contains a null,
     ///   since nulls are only created by reasoning.
     /// - Returns [ARITY_MISMATCH](crate::codes::ARITY_MISMATCH) for a row with another number of
@@ -1142,10 +1149,13 @@ impl Engine {
     /// [PENDING_UPDATES](crate::codes::PENDING_UPDATES) or [UNFINISHED](crate::codes::UNFINISHED)
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// data from the network, since the query runs a program of its own.
     pub fn tree_for_table(
         &mut self,
         query: TreeForTableQuery,
     ) -> Result<TreeForTableResponse, Diagnostic> {
+        self.refuse_while_suspended("tree_for_table")?;
         self.traceable()?;
         let answered = trace::query::tree_for_table(self, query);
         self.located(answered)
@@ -1162,10 +1172,13 @@ impl Engine {
     /// [PENDING_UPDATES](crate::codes::PENDING_UPDATES) or [UNFINISHED](crate::codes::UNFINISHED)
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// data from the network, since the query runs a program of its own.
     pub fn table_entries_for_tree_nodes(
         &mut self,
         query: TableEntriesForTreeNodesQuery,
     ) -> Result<Vec<NodeResponse>, Diagnostic> {
+        self.refuse_while_suspended("table_entries_for_tree_nodes")?;
         self.traceable()?;
         let answered = trace::query::table_entries_for_tree_nodes(self, query);
         self.located(answered)

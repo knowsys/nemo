@@ -194,7 +194,12 @@ impl Stages {
     }
 
     /// Appends a stage.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a stage of the list has the stage's name, since a name identifies a stage.
     pub fn push(&mut self, stage: impl Transformation + 'static) {
+        self.assert_new_name(stage.name());
         self.entries.push(Arc::new(stage));
     }
 
@@ -202,8 +207,10 @@ impl Stages {
     ///
     /// # Panics
     ///
-    /// Panics if no stage has the name. [names](Self::names) lists them.
+    /// Panics if no stage has the name, and if a stage has the new stage's name.
+    /// [names](Self::names) lists them.
     pub fn insert_before(&mut self, name: &str, stage: impl Transformation + 'static) {
+        self.assert_new_name(stage.name());
         let position = self.position(name);
         self.entries.insert(position, Arc::new(stage));
     }
@@ -212,8 +219,10 @@ impl Stages {
     ///
     /// # Panics
     ///
-    /// Panics if no stage has the name. [names](Self::names) lists them.
+    /// Panics if no stage has the name, and if a stage has the new stage's name.
+    /// [names](Self::names) lists them.
     pub fn insert_after(&mut self, name: &str, stage: impl Transformation + 'static) {
+        self.assert_new_name(stage.name());
         let position = self.position(name);
         self.entries.insert(position + 1, Arc::new(stage));
     }
@@ -224,7 +233,12 @@ impl Stages {
     }
 
     /// Returns the stages with `stage` before them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a stage of the list has the stage's name.
     pub(crate) fn preceded_by(&self, stage: impl Transformation + 'static) -> Stages {
+        self.assert_new_name(stage.name());
         let mut entries: Vec<Arc<dyn ErasedTransformation>> = vec![Arc::new(stage)];
         entries.extend(self.entries.iter().cloned());
         Stages { entries }
@@ -233,6 +247,14 @@ impl Stages {
     /// Returns the stages, in application order.
     pub(crate) fn entries(&self) -> &[Arc<dyn ErasedTransformation>] {
         &self.entries
+    }
+
+    /// Panics if a stage of the list has the given name.
+    fn assert_new_name(&self, name: &str) {
+        assert!(
+            !self.entries.iter().any(|entry| entry.name() == name),
+            "the stage list has a stage named `{name}` already"
+        );
     }
 
     /// Returns the position of the named stage.

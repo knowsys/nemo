@@ -402,7 +402,7 @@ impl Engine {
     /// Fails if a method is suspended for data from the network.
     ///
     /// `refused` names the method that calls this, which would change the program or the
-    /// stored data.
+    /// stored data, or run a program of its own.
     pub(super) fn refuse_while_suspended(&self, refused: &str) -> Result<(), Diagnostic> {
         let Some(suspension) = &self.suspension else {
             return Ok(());

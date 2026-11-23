@@ -2,18 +2,26 @@
 //! the valid/filter two-pass over the shape it is given,
 //! `treeForTable` expands server-side.
 
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread::sleep,
+    time::Duration,
+};
 
 use nemo::{
     codes,
-    engine::Engine,
+    engine::{Engine, remote::Progress},
+    telemetry::{EngineEvent, EventSink},
     trace::query::{
         EntriesQuery, EntryQuery, NodeResponse, Pagination, QueryChildren, QueryNode, TableEntries,
         TableEntriesForTreeNodesQuery, TreeForTableQuery, TreeForTableResponse,
     },
 };
 
-use crate::common::run;
+use crate::common::{parse, rows, run};
 
 /// A chain program: three edges, reach as their closure.
 fn chain() -> Engine {
@@ -81,7 +89,7 @@ fn a_tree_query_expands_at_the_instant_of_the_run() {
     ");
 
     // The clock moves on between reasoning and the query.
-    std::thread::sleep(Duration::from_millis(5));
+    sleep(Duration::from_millis(5));
     let response = engine
         .tree_for_table(tree("current", vec![EntryQuery::Terms("a".into())]))
         .expect("the query answers");
@@ -411,7 +419,7 @@ fn a_query_leaves_the_engine_as_it_was() {
     assert_eq!(predicates, ["edge", "reach"]);
 
     engine
-        .extend(crate::common::parse("edge(c, e) ."))
+        .extend(parse("edge(c, e) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     // reach(c, e), reach(b, e) and reach(a, e).
@@ -439,4 +447,122 @@ fn scratch_tables_do_not_accumulate() {
         after_one,
         "repeated queries hold no extra memory (started at {before})"
     );
+}
+
+/// A node query for the facts of a predicate, with every fact,
+/// expanded by the rule with the given statement index.
+fn by_rule(predicate: &str, rule: usize) -> TableEntriesForTreeNodesQuery {
+    TableEntriesForTreeNodesQuery {
+        predicate: predicate.into(),
+        table_entries: None,
+        child_information: Some(QueryChildren {
+            rule,
+            head_index: 0,
+            children: Vec::new(),
+        }),
+    }
+}
+
+/// A node query is refused while a method is suspended for data from the network,
+/// since it runs a program of its own, and the method stays suspended.
+#[test]
+fn a_node_query_is_refused_while_a_method_is_suspended() {
+    let mut engine = run("a(1) . b(?x) :- a(?x) .");
+    let progress = engine
+        .start_extend(parse(
+            r#"@import r from csv { resource = "https://example.org/r.csv" } ."#,
+        ))
+        .expect("the extension starts");
+    let Progress::Suspended(pending) = progress else {
+        panic!("the extension needs its data");
+    };
+
+    let refusal = engine
+        .table_entries_for_tree_nodes(by_rule("b", 1))
+        .expect_err("an extension is suspended");
+    assert_eq!(refusal.code(), codes::METHOD_SUSPENDED, "{refusal:?}");
+    assert_eq!(
+        engine.pending(),
+        pending,
+        "the extension is still suspended"
+    );
+}
+
+/// Returns the milliseconds since midnight of the first `HH:MM:SS.fff` in a text.
+fn time_of_day(text: &str) -> u64 {
+    let bytes = text.as_bytes();
+    let start = (0..bytes.len().saturating_sub(8))
+        .find(|&at| {
+            bytes[at].is_ascii_digit()
+                && bytes[at + 1].is_ascii_digit()
+                && bytes[at + 2] == b':'
+                && bytes[at + 5] == b':'
+        })
+        .unwrap_or_else(|| panic!("no time in {text}"));
+    let field = |at: usize| -> u64 { text[at..at + 2].parse().expect("two digits") };
+    let mut millis = (field(start) * 3600 + field(start + 3) * 60 + field(start + 6)) * 1000;
+    if bytes.get(start + 8) == Some(&b'.') {
+        let digits: String = text[start + 9..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .chain("000".chars())
+            .take(3)
+            .collect();
+        millis += digits.parse::<u64>().expect("three digits");
+    }
+    millis
+}
+
+/// A node query leaves the instant of the next loading method to that method.
+#[test]
+fn a_node_query_leaves_the_next_instant_alone() {
+    let mut engine = run("go(1) . stamp(?x, ?t) :- go(?x), ?t = NOW() . @output stamp .");
+    sleep(Duration::from_millis(300));
+    engine
+        .table_entries_for_tree_nodes(by_rule("stamp", 1))
+        .expect("the query answers");
+    sleep(Duration::from_millis(300));
+    engine.extend(parse("go(2) .")).expect("extends");
+    engine.reason().expect("reasons");
+
+    let stamps = rows(&mut engine, "stamp");
+    assert_eq!(stamps.len(), 2, "{stamps:?}");
+    let gap = time_of_day(&stamps[0]).abs_diff(time_of_day(&stamps[1]));
+    assert!(
+        gap >= 550,
+        "the extension took an instant {gap} ms after the load: {stamps:?}"
+    );
+}
+
+/// A sink that counts the events it receives.
+struct Counting(AtomicUsize);
+
+impl EventSink<EngineEvent> for Counting {
+    fn record(&self, _event: &EngineEvent) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A node query records no telemetry, though it reads an import again.
+#[test]
+fn a_node_query_records_no_telemetry() {
+    let counting = Arc::new(Counting(AtomicUsize::new(0)));
+    let mut engine = Engine::new();
+    engine.set_telemetry(counting.clone());
+    engine.add_resource("p.csv", b"1,5\n2,6\n".to_vec());
+    engine
+        .load(parse(
+            "@import p from csv { resource = \"p.csv\", format = (int, int) } .
+             q(?a) :- p(?a, 5) .
+             @output q .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let before = counting.0.load(Ordering::Relaxed);
+
+    // The filter stage narrows `p`, so the query reads its import again.
+    engine
+        .table_entries_for_tree_nodes(by_rule("q", 1))
+        .expect("the query answers");
+    assert_eq!(counting.0.load(Ordering::Relaxed), before);
 }

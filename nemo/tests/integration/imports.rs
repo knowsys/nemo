@@ -9,7 +9,9 @@ use nemo::{
 };
 use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
-use crate::common::{TempDirectory, arities, check, count, load_resources, parse, reported_count};
+use crate::common::{
+    TempDirectory, arities, check, count, load_resources, parse, reported_count, rows,
+};
 
 /// An extension that reads rows the import left out reads the import again:
 /// the stages run over the extended program, and its import then selects these rows too.
@@ -52,6 +54,23 @@ q(?a) :- p(?a, 5) .
     assert_eq!(count(&mut engine, "r"), 1);
 }
 
+/// An extension that changes a pushed condition and reads a column that the import left out
+/// reads the import again, as a load of the whole program would.
+#[test]
+fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
+    let mut engine = load_resources(
+        "@import p from csv { resource = \"p.csv\", format = (int, int, int) } .\n\
+         q(?a) :- p(?a, 5, _) .\n\
+         @output q .",
+        &[("p.csv", "1,5,10\n2,7,20\n")],
+    );
+    engine
+        .extend(parse("r(?c) :- p(?a, 7, ?c) . @output r ."))
+        .expect("the extension reads the import again");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), ["20"]);
+}
+
 /// An extension that reads a column the import left out is refused for the stored table,
 /// not for its rule, which is valid as written.
 #[test]
@@ -74,6 +93,59 @@ q(?a) :- p(?a, ?b) .
         .extend(parse("r(?a, ?b) :- p(?a, ?b) ."))
         .expect_err("the second column was never stored");
     assert_eq!(refusal.code(), codes::PRUNING_INSTABILITY, "{refusal:?}");
+}
+
+/// An import read by more readers than one condition can test is loaded without the
+/// condition, and the rules derive what they derive with it.
+///
+/// Each reader tests 29 columns against constants of its own,
+/// so that the readers' constants are more than one expression can address.
+#[test]
+fn an_import_with_too_many_readers_is_loaded_whole() {
+    let (readers, columns) = (2_300, 30);
+    let mut source = format!(
+        "@import p from csv {{ resource = \"p.csv\", format = ({}) }} .\n",
+        vec!["int"; columns].join(", ")
+    );
+    for reader in 0..readers {
+        let constants: Vec<String> = (1..columns)
+            .map(|column| (reader * columns + column).to_string())
+            .collect();
+        source.push_str(&format!("q(?a) :- p(?a, {}) .\n", constants.join(", ")));
+    }
+    source.push_str("@output q .\n");
+    let matching: Vec<String> = (1..columns)
+        .map(|column| (7 * columns + column).to_string())
+        .collect();
+    let unmatched = vec!["0"; columns - 1].join(",");
+    let data = format!("1,{}\n2,{unmatched}\n", matching.join(","));
+    let mut engine = load_resources(&source, &[("p.csv", &data)]);
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+}
+
+/// An option that a directive gives twice is refused, since it leaves open which value holds.
+#[test]
+fn an_option_given_twice_is_refused() {
+    let mut engine = Engine::new();
+    engine.add_resource("p.csv", b"1,5,6\n".to_vec());
+    let refusal = engine
+        .load(parse(
+            "@import p from csv { resource = \"p.csv\", format = (int, skip, int), \
+             format = (int, int, skip) } .\n\
+             q(?a) :- p(?a, 5) .\n\
+             @output q .",
+        ))
+        .expect_err("two formats");
+    assert_eq!(refusal.code(), codes::DUPLICATE_OPTION, "{refusal:?}");
+    assert_eq!(refusal.field("option"), Some("format"));
+
+    let problems = check("@export q to json { resource = \"a.json\", resource = \"b.json\" } .");
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.code() == codes::DUPLICATE_OPTION),
+        "{problems:?}"
+    );
 }
 
 /// `limit` caps what an import reads and what an export writes,
@@ -707,46 +779,6 @@ fn invented_columns_stay_out_of_diagnostics() {
         reports.iter().all(|report| !report.contains('\u{0}')),
         "{reports:?}"
     );
-}
-
-/// Rows added through [import_rows](Engine::import_rows) to an imported predicate stored
-/// without some columns are given with every written column.
-///
-/// The import's projection applies to them as it did to the imported rows,
-/// and a row with only the stored columns is an error, since its values would
-/// land in the wrong columns.
-#[test]
-fn imported_rows_into_a_pruned_predicate_project_like_the_import() {
-    let temporary = TempDirectory::new();
-    let directory = temporary.path();
-    let path = directory.join("nemo_engine_prune_rows.csv");
-    std::fs::write(&path, "1,x,10\n").expect("the temp file writes");
-    let source =
-        "@import p from csv{resource=\"nemo_engine_prune_rows.csv\", format=(int,string,int)} .
-q(?a) :- p(?a, _, ?b), ?b > 5 .
-@output q .
-";
-    let program = parse(source);
-    let mut engine = Engine::new();
-    engine.set_import_directory(directory);
-    engine.load(program).expect("the program loads");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    engine
-        .import_rows(
-            "p",
-            [vec![
-                DataValue::integer(2),
-                DataValue::string("y"),
-                DataValue::integer(20),
-            ]],
-        )
-        .expect("a row as written projects");
-    let refusal = engine
-        .import_rows("p", [vec![DataValue::integer(3), DataValue::integer(30)]])
-        .expect_err("a row at the stored width is refused");
-    assert_eq!(refusal.code(), codes::PRUNED_PREDICATE_ROWS, "{refusal:?}");
-    engine.reason().expect("reasoning continues");
-    assert_eq!(count(&mut engine, "q"), 2);
 }
 
 /// The `columns` option names the header's columns, one name per format,

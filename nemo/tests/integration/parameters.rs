@@ -1,5 +1,7 @@
 //! The values that [set_parameter](Engine::set_parameter) gives the parameters of a program.
 
+use std::{thread::sleep, time::Duration};
+
 use nemo::{
     codes,
     engine::Engine,
@@ -8,7 +10,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, count, parse};
+use crate::common::{Responder, count, load_resources, parse, rows};
 
 /// A program whose rule keeps the numbers below `$limit`, which is declared without a value.
 const BELOW_LIMIT: &str = "@parameter $limit: int .
@@ -250,7 +252,7 @@ fn an_extension_keeps_the_values_of_the_loaded_parameters() {
         .expect("the program stores `started`");
 
     // Long enough for `NOW()` to change, whose instant has millisecond resolution.
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    sleep(Duration::from_millis(5));
     engine
         .extend(parse("seen(?t) :- started(?t) ."))
         .expect("the extension loads");
@@ -307,4 +309,34 @@ event(?e) :- t(?e, <urn:p31>, $kind) .
         compiled.contains("<urn:p31> <urn:q1>"),
         "the query has the value: {compiled}"
     );
+}
+
+/// An extension's parameter that reads a parameter of the loaded program reads the value
+/// that the load gave it, which a `NOW()` would not give again.
+#[test]
+fn an_extension_parameter_reads_the_loaded_value() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse("@parameter $started = NOW() . started($started) ."))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    sleep(Duration::from_millis(20));
+    engine
+        .extend(parse("@parameter $copy = $started . copied($copy) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "copied"), rows(&mut engine, "started"));
+}
+
+/// A parameter in an import's `where` condition gets its value, as everywhere else.
+#[test]
+fn a_parameter_in_an_import_condition_has_its_value() {
+    let mut engine = load_resources(
+        "@parameter $min = 3 .\n\
+         @import p(?a, ?b) from csv { resource = \"p.csv\", format = (int, int) } where ?b > $min .\n\
+         q(?a) :- p(?a, ?b) .\n\
+         @output q .",
+        &[("p.csv", "1,5\n2,1\n")],
+    );
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
 }

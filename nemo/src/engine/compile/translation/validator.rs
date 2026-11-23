@@ -77,10 +77,12 @@ pub(crate) struct ValidationSetup<'a> {
     /// A predicate that the written program derives is stored whole,
     /// even if a pipeline stage replaced its rules by an import.
     pub(crate) written: Option<&'a WrittenProgram>,
-    /// The column types with which the loaded program was analyzed, if a program is loaded.
+    /// The column types with which the loaded program was analyzed, by predicate,
+    /// in the validation of a written program that changes the loaded one.
     ///
+    /// They are given for the predicates that the loaded program stores with every column.
     /// An error about a change can then say which types the change widened.
-    pub(crate) previous_types: Option<&'a HashMap<TableId, Vec<Type>>>,
+    pub(crate) previous_types: Option<&'a HashMap<String, Vec<Type>>>,
     /// The evaluation context of ground expressions, such as the instant that their `NOW()`
     /// returns.
     pub(crate) context: EvaluationContext,
@@ -198,6 +200,9 @@ pub(crate) struct Validator<'a> {
     /// A *preloaded* fact adds no rows, and a preloaded import reads nothing,
     /// but everything that they declare is still compiled.
     preloaded: Vec<bool>,
+    /// The [previous types](ValidationSetup::previous_types) by this validation's tables,
+    /// which are found before the type analysis.
+    previous_types: Option<HashMap<TableId, Vec<Type>>>,
 }
 
 impl<'a> Validator<'a> {
@@ -225,13 +230,8 @@ impl<'a> Validator<'a> {
             program_blanks,
             fetch_rules: Vec::new(),
             preloaded,
+            previous_types: None,
         }
-    }
-
-    /// Returns the names of the predicates with rows given through
-    /// [import_rows](crate::engine::Engine::import_rows) before the first load.
-    pub(crate) fn imported_predicates(&self) -> impl Iterator<Item = &str> {
-        self.setup.imported.iter().map(RowBlock::predicate)
     }
 
     /// Returns whether a statement's data is already stored.
@@ -276,7 +276,7 @@ impl<'a> Validator<'a> {
     /// Returns a problem about a statement with what places it in the program beyond its own
     /// labels: the module instance that the statement belongs to,
     /// and the statement itself if it was built in code.
-    pub(super) fn about_statement(
+    pub(crate) fn about_statement(
         &self,
         problem: Diagnostic,
         statement: StatementId,
@@ -340,7 +340,7 @@ impl<'a> Validator<'a> {
         );
 
         self.declaration_directives(statements)?;
-        let unstable = self.plan_imports(statements)?;
+        let unstable = self.plan_imports(statements, ids)?;
         if !unstable.is_empty() {
             return Ok(Validation::Unstable(unstable));
         }
@@ -442,7 +442,7 @@ impl<'a> Validator<'a> {
                     })
                 }
                 Statement::Directive(Directive::Input(input)) => {
-                    self.input_directive(input, preloaded).map(|name| {
+                    self.input_directive(input).map(|name| {
                         if let Some(name) = name
                             && !preloaded
                         {
@@ -457,10 +457,10 @@ impl<'a> Validator<'a> {
             }
         }
 
+        // Stored values exist only in the translation of a program that is loaded,
+        // whose problems with them are errors of the loading method.
         for (name, span) in fresh {
-            if let Err(problem) = self.check_declaration_against_store(&name, span) {
-                self.report_or_fail(problem)?;
-            }
+            self.check_declaration_against_store(&name, span)?;
         }
 
         Ok(())
@@ -472,14 +472,18 @@ impl<'a> Validator<'a> {
     /// The new plan is checked against the plan that the stored tables were loaded under
     /// (see [check_stability](crate::engine::compile::import_plan::ImportPlan::check_stability)).
     /// A check plans nothing.
-    fn plan_imports(&mut self, statements: &[Statement]) -> Result<Vec<Instability>, Diagnostic> {
+    fn plan_imports(
+        &mut self,
+        statements: &[Statement],
+        ids: &[StatementId],
+    ) -> Result<Vec<Instability>, Diagnostic> {
         // A check has no stored imports, and its rules read every column as written.
         if self.is_check() {
             return Ok(Vec::new());
         }
 
         let stored = std::mem::take(&mut self.state.plan);
-        let survey = ImportSurvey::new(self, statements)?;
+        let survey = ImportSurvey::new(self, statements, ids)?;
         self.state.plan = self.setup.passes.plan_imports(&survey, self)?;
 
         let loaded = self.stores.predicates.keys();
@@ -567,6 +571,10 @@ impl<'a> Validator<'a> {
         // warnings for rules that cannot fire, and errors for contradicted declarations.
         // The fetch rules take no part, since an import's columns start with every type
         // that an endpoint may return.
+        self.previous_types = self
+            .setup
+            .previous_types
+            .map(|previous| self.previous_by_table(previous));
         let types::Analysis {
             column_types,
             rule_columns,
@@ -624,8 +632,31 @@ impl<'a> Validator<'a> {
             },
             open: &self.state.open,
             plan: &self.state.plan,
-            previous: self.setup.previous_types,
+            previous: self.previous_types.as_ref(),
         }
+    }
+
+    /// Returns the column types with which the loaded program was analyzed by this
+    /// validation's tables, for the predicates whose every column this validation stores.
+    fn previous_by_table(
+        &self,
+        previous: &HashMap<String, Vec<Type>>,
+    ) -> HashMap<TableId, Vec<Type>> {
+        self.stores
+            .predicates
+            .iter()
+            .filter(|(name, registered)| {
+                !self
+                    .state
+                    .plan
+                    .stored_layout(name, registered.arity)
+                    .prunes()
+            })
+            .filter_map(|(name, registered)| {
+                let types = previous.get(name)?;
+                (types.len() == registered.arity).then(|| (registered.table, types.clone()))
+            })
+            .collect()
     }
 
     /// Resolves a fact for tracing into its predicate's table and its values.

@@ -171,15 +171,14 @@ pub struct Commit<'a> {
     /// The resolved names of the protected predicates of the written program
     /// (see [is_protected](Self::is_protected)), found on first use.
     protected: OnceCell<HashSet<String>>,
+    /// The resolved names of the predicates that rules of the written program derive
+    /// (see [written_derives](Self::written_derives)), found on first use.
+    written_derived: OnceCell<HashSet<String>>,
     /// The resolved names that [fresh](Self::fresh) must not return:
-    /// those of the predicates in use, of the [imported](Self::imported) predicates,
-    /// and the names that it returned before.
+    /// those of the predicates in use and the names that it returned before.
     ///
     /// They are collected on first use.
     taken: Option<HashSet<String>>,
-    /// The resolved names of the predicates with rows given through
-    /// [import_rows](crate::engine::Engine::import_rows), which no statement shows.
-    imported: &'a [String],
 }
 
 impl<'a> Commit<'a> {
@@ -195,24 +194,9 @@ impl<'a> Commit<'a> {
             created: Vec::new(),
             scope: OnceCell::new(),
             protected: OnceCell::new(),
+            written_derived: OnceCell::new(),
             taken: None,
-            imported: &[],
         }
-    }
-
-    /// Returns the commit, telling the stage which predicates have rows given through
-    /// [import_rows](crate::engine::Engine::import_rows), by resolved name.
-    pub(crate) fn with_imported(mut self, imported: &'a [String]) -> Self {
-        self.imported = imported;
-        self
-    }
-
-    /// Returns the resolved names of the predicates with rows given through
-    /// [import_rows](crate::engine::Engine::import_rows).
-    ///
-    /// No statement shows these rows, so the engine's own stages leave their predicates alone.
-    pub(crate) fn imported_predicates(&self) -> &[String] {
-        self.imported
     }
 
     /// Returns whether a predicate, given by its resolved name, is protected:
@@ -224,29 +208,46 @@ impl<'a> Commit<'a> {
     /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
         let protected = self.protected.get_or_init(|| {
+            let written = self.pipeline.written_revision(self.base);
+            let statements = self
+                .pipeline
+                .statements(written)
+                .map(|(_, statement)| statement);
+            let declared = self.scope().declared_outputs(statements);
+            match declared.is_empty() {
+                true => self.written_derived().clone(),
+                false => declared.into_iter().collect(),
+            }
+        });
+
+        protected.contains(predicate)
+    }
+
+    /// Returns whether a rule of the written program derives a predicate,
+    /// given by its resolved name.
+    ///
+    /// The written program is the one that the first stage read,
+    /// so this holds of a predicate even if an earlier stage replaced its rules,
+    /// as by an import.
+    pub fn written_derives(&self, predicate: &str) -> bool {
+        self.written_derived().contains(predicate)
+    }
+
+    /// Returns the resolved names of the predicates that rules of the written program derive.
+    fn written_derived(&self) -> &HashSet<String> {
+        self.written_derived.get_or_init(|| {
             let scope = self.scope();
             let written = self.pipeline.written_revision(self.base);
-            let statements = || {
-                self.pipeline
-                    .statements(written)
-                    .map(|(_, statement)| statement)
-            };
-            let declared = scope.declared_outputs(statements());
-            if !declared.is_empty() {
-                return declared.into_iter().collect();
-            }
-
-            statements()
-                .filter_map(|statement| match statement {
+            self.pipeline
+                .statements(written)
+                .filter_map(|(_, statement)| match statement {
                     Statement::Rule(rule) => Some(&rule.head),
                     _ => None,
                 })
                 .flatten()
                 .filter_map(|atom| scope.lookup(&atom.predicate))
                 .collect()
-        });
-
-        protected.contains(predicate)
+        })
     }
 
     /// Returns the live statements, in program order.
@@ -271,8 +272,7 @@ impl<'a> Commit<'a> {
     }
 
     /// Returns a bare name for a predicate that the stage introduces,
-    /// which neither a statement nor the rows given through
-    /// [import_rows](crate::engine::Engine::import_rows) use yet.
+    /// which no statement uses yet.
     ///
     /// The name is `stem`, an underscore, and eight hexadecimal digits that `meaning` determines.
     /// `meaning` says what the predicate stands for, such as the text of its definition
@@ -285,9 +285,7 @@ impl<'a> Commit<'a> {
     /// A name that this method returns counts as used from then on.
     pub fn fresh(&mut self, stem: &str, meaning: &str) -> Identifier {
         if self.taken.is_none() {
-            let mut taken = self.names_of(&self.statements);
-            taken.extend(self.imported.iter().cloned());
-            self.taken = Some(taken);
+            self.taken = Some(self.names_of(&self.statements));
         }
 
         let base = format!("{stem}_{:08x}", stable_hash(meaning));

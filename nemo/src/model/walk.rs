@@ -6,8 +6,9 @@
 //! so walks leave it out.
 
 use crate::model::{
-    Aggregate, Atom, Attribute, Directive, Fact, Literal, Operation, Program, Rule, Statement,
-    Term, TermKind, Variable, VariableKind,
+    Aggregate, Atom, Attribute, DefineDirective, Directive, ExportDirective, Fact, ImportDirective,
+    Literal, Operation, ParameterDirective, Program, Rule, Statement, Term, TermKind, UseDirective,
+    Variable, VariableKind,
 };
 
 /// A component whose terms can be visited in place, nested terms included.
@@ -185,31 +186,46 @@ impl Walk for Literal {
     }
 }
 
+// The walks of rules and directives destructure them,
+// so that a new field is a compile error until the walks decide about it.
+
 impl Walk for Rule {
     fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Term)) {
-        for attribute in &self.attributes {
+        let Rule {
+            attributes,
+            head,
+            body,
+            span: _,
+        } = self;
+        for attribute in attributes {
             attribute.walk(visit);
         }
 
-        for atom in &self.head {
+        for atom in head {
             atom.walk(visit);
         }
 
-        for literal in &self.body {
+        for literal in body {
             literal.walk(visit);
         }
     }
 
     fn walk_mut(&mut self, visit: &mut impl FnMut(&mut Term)) {
-        for attribute in &mut self.attributes {
+        let Rule {
+            attributes,
+            head,
+            body,
+            span: _,
+        } = self;
+        for attribute in attributes {
             attribute.walk_mut(visit);
         }
 
-        for atom in &mut self.head {
+        for atom in head {
             atom.walk_mut(visit);
         }
 
-        for literal in &mut self.body {
+        for literal in body {
             literal.walk_mut(visit);
         }
     }
@@ -218,39 +234,74 @@ impl Walk for Rule {
 impl Walk for Directive {
     fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Term)) {
         match self {
-            Directive::Import(import) => {
-                for (_, value) in &import.options {
+            Directive::Import(ImportDirective {
+                predicate: _,
+                variables: _,
+                format: _,
+                options,
+                guards,
+                bindings,
+                conditions,
+                span: _,
+            }) => {
+                for (_, value) in options {
                     value.walk(visit);
                 }
 
-                for (_, value) in &import.guards {
+                for (_, value) in guards {
                     value.walk(visit);
                 }
 
-                for atom in &import.bindings {
+                for atom in bindings {
                     atom.walk(visit);
                 }
+
+                for condition in conditions {
+                    condition.walk(visit);
+                }
             }
-            Directive::Export(export) => {
-                for (_, value) in &export.options {
+            Directive::Export(ExportDirective {
+                predicate: _,
+                format: _,
+                options,
+                guards,
+                span: _,
+            }) => {
+                for (_, value) in options {
                     value.walk(visit);
                 }
 
-                for (_, value) in &export.guards {
+                for (_, value) in guards {
                     value.walk(visit);
                 }
             }
-            Directive::Parameter(parameter) => {
-                if let Some(value) = &parameter.value {
+            Directive::Parameter(ParameterDirective {
+                variable: _,
+                datatype: _,
+                value,
+                span: _,
+            }) => {
+                if let Some(value) = value {
                     value.walk(visit);
                 }
             }
-            Directive::Use(using) => {
-                for (_, value) in &using.values {
+            Directive::Use(UseDirective {
+                module: _,
+                bindings: _,
+                values,
+                alias: _,
+                span: _,
+            }) => {
+                for (_, value) in values {
                     value.walk(visit);
                 }
             }
-            Directive::Define(define) => define.body.walk(visit),
+            Directive::Define(DefineDirective {
+                name: _,
+                parameters: _,
+                body,
+                span: _,
+            }) => body.walk(visit),
             Directive::Base(_)
             | Directive::Prefix(_)
             | Directive::Output(_)
@@ -263,39 +314,74 @@ impl Walk for Directive {
 
     fn walk_mut(&mut self, visit: &mut impl FnMut(&mut Term)) {
         match self {
-            Directive::Import(import) => {
-                for (_, value) in &mut import.options {
+            Directive::Import(ImportDirective {
+                predicate: _,
+                variables: _,
+                format: _,
+                options,
+                guards,
+                bindings,
+                conditions,
+                span: _,
+            }) => {
+                for (_, value) in options {
                     value.walk_mut(visit);
                 }
 
-                for (_, value) in &mut import.guards {
+                for (_, value) in guards {
                     value.walk_mut(visit);
                 }
 
-                for atom in &mut import.bindings {
+                for atom in bindings {
                     atom.walk_mut(visit);
                 }
+
+                for condition in conditions {
+                    condition.walk_mut(visit);
+                }
             }
-            Directive::Export(export) => {
-                for (_, value) in &mut export.options {
+            Directive::Export(ExportDirective {
+                predicate: _,
+                format: _,
+                options,
+                guards,
+                span: _,
+            }) => {
+                for (_, value) in options {
                     value.walk_mut(visit);
                 }
 
-                for (_, value) in &mut export.guards {
+                for (_, value) in guards {
                     value.walk_mut(visit);
                 }
             }
-            Directive::Parameter(parameter) => {
-                if let Some(value) = &mut parameter.value {
+            Directive::Parameter(ParameterDirective {
+                variable: _,
+                datatype: _,
+                value,
+                span: _,
+            }) => {
+                if let Some(value) = value {
                     value.walk_mut(visit);
                 }
             }
-            Directive::Use(using) => {
-                for (_, value) in &mut using.values {
+            Directive::Use(UseDirective {
+                module: _,
+                bindings: _,
+                values,
+                alias: _,
+                span: _,
+            }) => {
+                for (_, value) in values {
                     value.walk_mut(visit);
                 }
             }
-            Directive::Define(define) => define.body.walk_mut(visit),
+            Directive::Define(DefineDirective {
+                name: _,
+                parameters: _,
+                body,
+                span: _,
+            }) => body.walk_mut(visit),
             Directive::Base(_)
             | Directive::Prefix(_)
             | Directive::Output(_)

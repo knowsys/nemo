@@ -79,21 +79,6 @@ fn a_typed_input_types_the_module_from_within() {
     assert_eq!(warning.code(), codes::NEVER_FIRES, "{warning:?}");
 }
 
-/// Loading a program with an `@input` that nothing supplies warns about the input.
-#[test]
-fn an_unsupplied_input_is_warned_about_at_load_only() {
-    let source = "@input edge .\nreach(?x, ?y) :- edge(?x, ?y) .\n@output reach .";
-    let (program, _) = Program::parse(source);
-    let mut engine = Engine::new();
-    engine.load(program).expect("the module runs on its own");
-    let [warning] = engine.reports() else {
-        panic!("expected the one warning: {:?}", engine.reports());
-    };
-
-    assert_eq!(warning.code(), codes::INPUT_UNSUPPLIED, "{warning:?}");
-    assert_eq!(warning.field("predicate"), Some("edge"));
-}
-
 /// A check reads a parameter without a value as any value of its declared type,
 /// and accepts the program.
 #[test]
@@ -365,4 +350,28 @@ fn a_check_leaves_no_reports_behind() {
     let report = engine.check(parse("q(?x, ?y) :- p(?x) ."));
     assert!(!report.diagnostics().is_empty());
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+}
+
+/// A blank node in an import's `where` condition is checked as a blank node elsewhere is.
+#[test]
+fn a_blank_node_in_an_import_condition_checks() {
+    let problems = check(
+        "@import p(?a, ?b) from csv { resource = \"p.csv\" } where ?b = _:n .
+         q(?a) :- p(?a, ?b) .",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+/// A condition of an import reads the columns that the import names,
+/// so a check finds a condition on an import that names none,
+/// though only the data would fix its number of columns.
+#[test]
+fn a_condition_on_an_import_without_column_names_is_checked() {
+    let problems = check("@import p from csv { resource = \"p.csv\" } where ?x > 3 .");
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.code() == codes::BINDING_VARIABLE_UNKNOWN),
+        "{problems:?}"
+    );
 }

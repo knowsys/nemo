@@ -294,7 +294,7 @@ fn a_suspended_run_continues_at_its_application() {
 #[test]
 fn a_change_is_refused_while_a_run_is_suspended() {
     let mut engine = Engine::new();
-    let program = parse_into(&mut engine, ANCESTORS);
+    let program = parse_into(&mut engine, &format!("@input anc .\n{ANCESTORS}"));
     engine
         .load(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));

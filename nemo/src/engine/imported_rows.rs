@@ -1,8 +1,8 @@
 //! Rows given through [import_rows](crate::engine::Engine::import_rows):
 //! blocks of values, one per predicate, with the types of their columns.
 //!
-//! The rows are kept apart from the program's statements,
-//! so the pipeline stages see only the names of their predicates.
+//! A predicate that receives them is an `@input` of the program,
+//! which is how the pipeline stages know of them.
 //! The translation checks a block against the program as a whole,
 //! reading values one by one only where the column types do not already show that they pass.
 
@@ -239,14 +239,6 @@ impl UnloadedRows {
     /// Returns the blocks, one per predicate.
     pub(in crate::engine) fn blocks(&self) -> &[RowBlock] {
         &self.blocks
-    }
-
-    /// Returns the names of the predicates that were given rows.
-    pub(in crate::engine) fn predicates(&self) -> Vec<String> {
-        self.blocks
-            .iter()
-            .map(|block| block.predicate.clone())
-            .collect()
     }
 }
 

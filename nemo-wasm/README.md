@@ -5,14 +5,16 @@ import { NemoProgram, NemoEngine } from "nemo-wasm";
 
 const program = NemoProgram.parse(`
     @import p from csv { resource = "data.csv" } .
+    @input extra .
     q(?x) :- p(?x, ?y) .
+    q(?x) :- extra(?x, ?y) .
 `);
 console.log(program.ok, program.predicates);   // inspection fetches nothing
 
 const engine = new NemoEngine();
 engine.addResource("data.csv", bytesOrString); // a browser has no filesystem
 engine.addModule("lib::tc", text);             // read by `@use lib::tc`
-engine.importRows("p", [["a", 1], ["b", 2]]);  // rows from JS, before load
+engine.importRows("extra", [["a", 1]]);        // rows of an `@input`, from JS
 engine.setParameter("limit", 3);               // the value of `@parameter $limit`
 await engine.loadAsync(program);               // remote imports fetched
 await engine.reasonAsync();                    // bound imports fetched

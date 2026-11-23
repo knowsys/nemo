@@ -176,17 +176,16 @@ impl Engine {
         Self::default()
     }
 
-    /// Adds rows from memory to a predicate.
+    /// Adds rows from memory to a predicate that the program declares with `@input`.
     ///
     /// `rows` is an iterable of rows, each an iterable of values,
     /// which are converted by the module's conversion table.
     /// Before `load`, the rows are kept, and `load` checks them as it checks the program's facts
     /// and stores them with these.
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
-    /// The predicate must then be one that the program uses or that rows were given to,
-    /// since only `extend` adds new ones.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
+    /// with code N0495 for a predicate without `@input`,
     /// or with code N0493 while a run is suspended (see `discard_pending`).
     fn import_rows(
         &self,

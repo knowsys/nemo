@@ -7,13 +7,10 @@ use nemo::{
         remote::{Client, Failure, Progress, Request, Response},
     },
     fact,
-    model::{Directive, ImportDirective, Program, Statement, Term},
+    model::{Directive, Fact, Identifier, ImportDirective, Program, Statement, Term},
     rule,
 };
-use nemo_physical::{
-    diagnostics::{Code, Diagnostic, Location},
-    value::DataValue,
-};
+use nemo_physical::diagnostics::{Code, Diagnostic, Location};
 
 use crate::common::parse;
 
@@ -534,41 +531,6 @@ fn a_report_has_the_locations_of_its_labels() {
     );
 }
 
-/// Rows that a rule of a module instance cannot take are refused
-/// with the location of the `@use` that made the instance.
-#[test]
-fn imported_rows_that_a_module_instance_refuses_are_refused_at_its_use() {
-    let mut engine = Engine::new();
-
-    // The module copies its input into `q`, which it declares to hold integers.
-    engine
-        .add_module(
-            "lib::typed",
-            "@input p .
-@declare q(x: int) .
-@output q .
-q(?x) :- p(?x) .
-",
-        )
-        .expect("the name is a module name");
-    engine
-        .load_source(
-            "main.rls",
-            "base(1) .
-@use lib::typed { p = base } as t .
-",
-        )
-        .expect("the program loads");
-    let refused = engine
-        .import_rows("base", [vec![DataValue::string("a")]])
-        .expect_err("the module's `q` holds no string");
-    assert_eq!(
-        refused.location(),
-        Some(&at("main.rls", 2, 1)),
-        "{refused:?}"
-    );
-}
-
 /// A label of a program whose text is not registered has no location,
 /// since the engine has no text to count the lines of.
 #[test]
@@ -650,4 +612,24 @@ fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
         panic!("expected one warning: {:?}", checked.diagnostics());
     };
     assert_eq!(warning.notes().last().map(String::as_str), Some(quote));
+}
+
+/// A problem that the planning of imports finds in a statement built in code quotes the
+/// statement, as the problems of the statements' translation do.
+#[test]
+fn a_planning_problem_quotes_a_statement_built_in_code() {
+    let fact = Fact::new(
+        Identifier::Prefixed {
+            prefix: "ex".into(),
+            name: "p".into(),
+        },
+        vec![Term::integer(1)],
+    );
+    let refused = Engine::new()
+        .load(Program::new(vec![Statement::Fact(fact)]))
+        .expect_err("the prefix is not declared");
+    assert!(
+        refused.notes().iter().any(|note| note.starts_with("in `")),
+        "{refused:?}"
+    );
 }

@@ -9,7 +9,7 @@ use nemo_physical::{
 
 use crate::{
     analysis::PredicateDeclaration,
-    diagnostics::{AboutPredicate, ModuleError, TranslationError, TypeError},
+    diagnostics::{ModuleError, TranslationError, TypeError},
     engine::{compile::translation::Validator, stores::Registered},
     model::{
         BaseType, DeclareDirective, Identifier, InputDirective, Operator, Span, TypeDirective,
@@ -289,17 +289,16 @@ impl Validator<'_> {
     }
 
     /// Records an `@input` directive, which names a predicate that a `@use` of the program
-    /// binds to a predicate of the using program.
+    /// binds to a predicate of the using program,
+    /// or that gets rows through [import_rows](crate::engine::Engine::import_rows).
     ///
     /// Returns the resolved predicate if the directive declares columns,
     /// which declare the predicate like a `@declare`.
     /// The predicate is marked open, since it may contain anything that its column types allow.
     /// A second `@input` of the same predicate is refused, as linking refuses it in a module.
-    /// `preloaded` says whether the directive's statement was already loaded.
     pub(super) fn input_directive(
         &mut self,
         input: &InputDirective,
-        preloaded: bool,
     ) -> Result<Option<String>, Diagnostic> {
         let name = self.resolve(&input.predicate, input.span)?;
         if self.state.inputs.contains(&name) {
@@ -332,19 +331,6 @@ impl Validator<'_> {
             }
 
             declared = Some(name.clone());
-        }
-
-        // Running the program directly leaves the input unbound, which gets a warning.
-        // A check looks at a module on its own, whose inputs are bound later,
-        // and a preloaded statement was already warned about, so neither warns.
-        if !self.is_check() && !preloaded {
-            self.warn(
-                TranslationError::InputUnsupplied {
-                    predicate: input.predicate.to_string(),
-                }
-                .at(input.span)
-                .with_predicate(name.clone()),
-            );
         }
 
         self.state.inputs.insert(name.clone());

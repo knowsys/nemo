@@ -143,8 +143,7 @@ fn parquet_rejects_stream_compression() {
     assert_eq!(problem.field("format"), Some("parquet"));
 }
 
-/// Column variables naming another number of columns than the file has are counted against
-/// the file.
+/// Column variables fix the predicate's number of columns, which the file must have.
 #[test]
 fn named_columns_are_counted_against_the_file() {
     let temporary = TempDirectory::new();
@@ -156,9 +155,34 @@ fn named_columns_are_counted_against_the_file() {
     let program = parse(r#"@import q(?n) from parquet { resource = "p.parquet" } ."#);
     reader.set_import_directory(directory);
     let problem = reader.load(program).expect_err("the file has two columns");
-    assert_eq!(problem.code(), codes::IMPORT_COLUMN_COUNT, "{problem:?}");
+    assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
     assert_eq!(
-        (problem.field("declared"), problem.field("arity")),
-        (Some("1"), Some("2"))
+        (problem.field("columns"), problem.field("arity")),
+        (Some("2"), Some("1"))
     );
+}
+
+/// A file with another number of columns than its predicate is refused with the same error,
+/// whether the pipeline stages name the import's columns or not.
+#[test]
+fn a_file_of_another_width_is_refused_alike_when_a_stage_names_its_columns() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let mut engine = run("p(1, \"alpha\") .\n@export p to parquet .\n");
+    engine.export(directory).expect("the export writes");
+
+    for retained in [false, true] {
+        let mut reader = Engine::new();
+        if retained {
+            reader.retain_imports();
+        }
+        let program = parse(
+            r#"@import q from parquet { resource = "p.parquet" } .
+r(?a) :- q(?a, ?b, 5) .
+@output r ."#,
+        );
+        reader.set_import_directory(directory);
+        let problem = reader.load(program).expect_err("the file has two columns");
+        assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
+    }
 }

@@ -10,7 +10,7 @@ use crate::{
     diagnostics::TranslationError,
     engine::{
         ExportFormat, ExportSpec,
-        compile::translation::{Validator, unsupported},
+        compile::translation::{Validator, options::distinct_options, unsupported},
         stores::Registered,
     },
     model::{ExportDirective, Identifier, Span},
@@ -70,6 +70,7 @@ impl<'a> Validator<'a> {
         predicate: String,
         format: FileFormat,
     ) -> Result<Option<ExportSpec>, Diagnostic> {
+        distinct_options(&export.options, format.name())?;
         let bindings = self.guard_bindings(&export.guards)?;
         let spec = match format {
             FileFormat::Csv | FileFormat::Tsv | FileFormat::Dsv => {
