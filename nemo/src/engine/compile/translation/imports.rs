@@ -63,7 +63,7 @@ use crate::{
         Atom, Identifier, ImportDirective, Operation, Span, Substitution, Term, Variable,
         VariableKind, Walk,
     },
-    pipeline::Pipeline,
+    pipeline::{Pipeline, StatementId},
     telemetry::EngineEvent,
     values::TypeSyntax,
 };
@@ -267,7 +267,12 @@ impl<'a> Validator<'a> {
     /// Every import passes the checks of its directive, and gets its table, unless it is
     /// [unsized](UnsizedImport), and the request for its resource if that is remote.
     /// An import whose directive has a problem is left out.
-    pub(super) fn resolve_imports(&mut self) -> Result<Vec<ResolvedImport>, Diagnostic> {
+    /// `ids` contains the pipeline id of each statement,
+    /// by which the problem of a directive built in code quotes the directive.
+    pub(super) fn resolve_imports(
+        &mut self,
+        ids: &[StatementId],
+    ) -> Result<Vec<ResolvedImport>, Diagnostic> {
         let imports = std::mem::take(&mut self.imports);
         let mut resolved = Vec::with_capacity(imports.len());
         for import in imports {
@@ -292,7 +297,14 @@ impl<'a> Validator<'a> {
                     reading,
                     request,
                 }),
-                Err(problem) => self.report_or_fail(problem)?,
+                Err(problem) => {
+                    let directive = ids[import.statement];
+                    let problem = self
+                        .stores
+                        .pipeline
+                        .quote_built_statement(problem, directive);
+                    self.report_or_fail(problem)?;
+                }
             }
         }
 

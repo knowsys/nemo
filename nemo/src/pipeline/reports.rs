@@ -1,5 +1,6 @@
 //! The pipeline's reports, which are warnings and non-fatal errors,
-//! and the labels added to diagnostics about statement versions.
+//! and what is added to diagnostics about statement versions: the labels of module instances,
+//! and the quote of a statement that was built in code.
 //!
 //! Every label of a report has its location if its file is registered,
 //! since the functions that add a report or a label [locate](Pipeline::locate) it.
@@ -71,6 +72,45 @@ impl Pipeline {
                 report.with_label(*span, label.clone())
             });
             let report = self.locate(report);
+            self.reports.push(report);
+        }
+    }
+
+    /// Returns a diagnostic about a statement version that was built in code,
+    /// with a note that quotes the statement.
+    ///
+    /// Such a statement has no place in a text that a label could point at,
+    /// so the diagnostic would not say which statement it is about.
+    /// A diagnostic that has a label, and one about a statement that was read from a text,
+    /// are returned as they are.
+    pub(crate) fn quote_built_statement(
+        &self,
+        diagnostic: Diagnostic,
+        statement: StatementId,
+    ) -> Diagnostic {
+        let statement = self.statement(statement);
+        if statement.span().is_some() || !diagnostic.labels().is_empty() {
+            return diagnostic;
+        }
+
+        // A rule is printed with its attributes on lines of their own.
+        let printed = statement.to_string().replace('\n', " ");
+        diagnostic.with_note(format!("in `{printed}`"))
+    }
+
+    /// Quotes a statement version that was built in code in the reports made since `mark`,
+    /// as [quote_built_statement](Self::quote_built_statement) does.
+    pub(crate) fn quote_built_statement_in_reports(
+        &mut self,
+        mark: ReportMark,
+        statement: StatementId,
+    ) {
+        if self.statement(statement).span().is_some() {
+            return;
+        }
+
+        for report in self.take_reports(mark) {
+            let report = self.quote_built_statement(report, statement);
             self.reports.push(report);
         }
     }

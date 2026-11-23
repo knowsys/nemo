@@ -6,7 +6,9 @@ use nemo::{
         CheckReport, Engine,
         remote::{Client, Failure, Progress, Request, Response},
     },
-    model::Program,
+    fact,
+    model::{Directive, ImportDirective, Program, Statement, Term},
+    rule,
 };
 use nemo_physical::{
     diagnostics::{Code, Diagnostic, Location},
@@ -574,4 +576,78 @@ fn a_label_of_an_unregistered_text_has_no_location() {
     let problem = refusal(UNSAFE);
     assert_eq!(problem.labels().len(), 1, "{problem:?}");
     assert_eq!(problem.location(), None);
+}
+
+/// A problem with a program built in code has no place in a text to point at,
+/// so it quotes the statement that it is about.
+#[test]
+fn a_problem_with_a_statement_built_in_code_quotes_the_statement() {
+    // A statement of each kind that the validation refuses: a rule with an unbound head
+    // variable, a fact with another number of columns, and an import with an unknown option.
+    let unbound = Program::new(vec![
+        Statement::Fact(fact!(q(1))),
+        Statement::Rule(rule!(p(?x, ?y) :- q(?x))),
+    ]);
+    let columns = Program::new(vec![
+        Statement::Fact(fact!(p(1))),
+        Statement::Fact(fact!(p(1, 2))),
+    ]);
+    let option = Program::new(vec![Statement::Directive(Directive::Import(
+        ImportDirective::new(
+            "p",
+            "csv",
+            vec![
+                (Term::constant("resource"), Term::string("p.csv")),
+                (Term::constant("bogus"), Term::integer(1)),
+            ],
+        ),
+    ))]);
+    let cases = [
+        (unbound, "in `p(?x, ?y) :- q(?x) .`"),
+        (columns, "in `p(1, 2) .`"),
+        (
+            option,
+            "in `@import p from csv { resource = \"p.csv\", bogus = 1 } .`",
+        ),
+    ];
+    for (program, quote) in cases {
+        // The same program read from its text has a label instead of the quote.
+        let labelled = refusal(&program.to_string());
+        assert_eq!(labelled.labels().len(), 1, "{labelled:?}");
+        assert!(!labelled.notes().iter().any(|note| note == quote));
+
+        let refused = Engine::new()
+            .load(program)
+            .expect_err("the program is refused");
+        assert!(refused.labels().is_empty(), "{refused:?}");
+        assert_eq!(refused.notes().last().map(String::as_str), Some(quote));
+    }
+}
+
+/// A warning about a rule built in code quotes the rule, in a load and in a check.
+#[test]
+fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
+    // `?x` joins a string column with an integer column, so the rule can never fire.
+    let program = || {
+        Program::new(vec![
+            Statement::Fact(fact!(word("a"))),
+            Statement::Fact(fact!(value(1))),
+            Statement::Rule(rule!(dead(?x) :- word(?x), value(?x))),
+        ])
+    };
+    let quote = "in `dead(?x) :- word(?x), value(?x) .`";
+
+    let mut engine = Engine::new();
+    engine.load(program()).expect("the program loads");
+    let [warning] = engine.reports() else {
+        panic!("expected one warning: {:?}", engine.reports());
+    };
+    assert_eq!(warning.code(), codes::NEVER_FIRES);
+    assert_eq!(warning.notes().last().map(String::as_str), Some(quote));
+
+    let checked = Engine::new().check(program());
+    let [warning] = checked.diagnostics() else {
+        panic!("expected one warning: {:?}", checked.diagnostics());
+    };
+    assert_eq!(warning.notes().last().map(String::as_str), Some(quote));
 }

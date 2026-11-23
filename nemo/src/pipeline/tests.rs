@@ -5,7 +5,8 @@ use nemo_physical::diagnostics::Code;
 use super::*;
 
 use crate::model::{
-    Atom, Fact, FileId, Identifier, Literal, ModuleName, Rule, Span, Term, UseDirective, Variable,
+    Atom, Attribute, Fact, FileId, Identifier, Literal, ModuleName, Rule, Span, Term, UseDirective,
+    Variable,
 };
 
 /// Returns the fact `predicate(value) .`.
@@ -529,4 +530,42 @@ fn line_columns_agree_with_a_scan_of_the_text() {
             "an instance shares the text's lines"
         );
     }
+}
+
+/// A diagnostic about a statement built in code quotes the statement, on one line.
+/// A diagnostic that has a label stays as it is,
+/// and so does one about a statement that was read from a text.
+#[test]
+fn a_diagnostic_about_a_statement_built_in_code_quotes_it() {
+    let mut pipeline = Pipeline::new();
+    let file = pipeline.add_source("program.rls", "edge(1) .");
+    let (parsed, problems) = Program::parse_with_file("edge(1) .", file);
+    assert!(problems.is_empty(), "{problems:?}");
+    let read = parsed.statements[0].clone();
+    let place = read.span().expect("the parser sets the span");
+
+    let Statement::Rule(mut named) = rule("reach", "edge") else {
+        unreachable!("the helper returns a rule");
+    };
+    named.attributes.push(Attribute {
+        name: Identifier::bare("name"),
+        arguments: vec![Term::string("r")],
+        span: None,
+    });
+    let revision = pipeline.load(Program::new(vec![read, Statement::Rule(named)]));
+    let ids = pipeline.revision_statements(revision).to_vec();
+    let problem = || Diagnostic::error(Code::new(1), "refused");
+
+    let quoted = pipeline.quote_built_statement(problem(), ids[1]);
+    assert_eq!(
+        quoted.notes(),
+        ["in `#[name(\"r\")] reach(?x) :- edge(?x) .`"]
+    );
+
+    let labelled = problem().with_label(place, "here");
+    assert_eq!(
+        pipeline.quote_built_statement(labelled.clone(), ids[1]),
+        labelled
+    );
+    assert_eq!(pipeline.quote_built_statement(problem(), ids[0]), problem());
 }

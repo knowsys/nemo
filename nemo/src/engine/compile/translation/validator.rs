@@ -270,6 +270,18 @@ impl<'a> Validator<'a> {
         }
     }
 
+    /// Returns a problem about a statement with what places it in the program beyond its own
+    /// labels: the module instance that the statement belongs to,
+    /// and the statement itself if it was built in code.
+    pub(super) fn about_statement(
+        &self,
+        problem: Diagnostic,
+        statement: StatementId,
+    ) -> Diagnostic {
+        let pipeline = &*self.stores.pipeline;
+        pipeline.quote_built_statement(pipeline.label_instances(problem, statement), statement)
+    }
+
     /// Reports a warning about the program's statements,
     /// except in the validation of a program that is loaded,
     /// since the warnings about its written program were already reported.
@@ -342,7 +354,7 @@ impl<'a> Validator<'a> {
 
         // Imports are resolved last, when every predicate's arity is known,
         // and so are the export checks that need an arity.
-        let imports = self.resolve_imports()?;
+        let imports = self.resolve_imports(ids)?;
         let opened = self.open_unsized(&imports);
         self.validate_exports()?;
         let compiled = self.finish_program(compiled)?;
@@ -518,11 +530,12 @@ impl<'a> Validator<'a> {
 
             // What the statement's translation reported is about the statement,
             // and so, in a module instance, about that instance.
-            self.stores
-                .pipeline
-                .label_instances_in_reports(mark, ids[index]);
+            // A statement built in code is quoted, since no label can point at it.
+            let pipeline = &mut *self.stores.pipeline;
+            pipeline.label_instances_in_reports(mark, ids[index]);
+            pipeline.quote_built_statement_in_reports(mark, ids[index]);
             if let Err(problem) = outcome {
-                let problem = self.stores.pipeline.label_instances(problem, ids[index]);
+                let problem = self.about_statement(problem, ids[index]);
                 self.report_or_fail(problem)?;
             }
         }
@@ -562,10 +575,7 @@ impl<'a> Validator<'a> {
         );
         for types::TypeFinding { rule, diagnostic } in findings {
             let problem = match rule {
-                Some(rule) => self
-                    .stores
-                    .pipeline
-                    .label_instances(diagnostic, compiled.sources[rule].statement),
+                Some(rule) => self.about_statement(diagnostic, compiled.sources[rule].statement),
                 None => diagnostic,
             };
             if problem.severity() == Severity::Error {
