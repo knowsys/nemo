@@ -1,6 +1,6 @@
-//! The compiler of one rule: its body atoms, negated atoms, heads and aggregates.
+//! The compiler of one rule, from its [normal form](crate::analysis::normalize):
+//! its body atoms and their conditions, negated atoms, heads and aggregates.
 //!
-//! The *operation fixpoint* resolves the body's operations into assignments and filters.
 //! The compiler refers to values by [rule column](crate::engine::compile::compiled).
 
 use std::collections::HashMap;
@@ -8,28 +8,25 @@ use std::collections::HashMap;
 use nemo_physical::{
     diagnostics::Diagnostic,
     function::{OpCode, StackProgram},
-    value::DataValue,
+    management::TableId,
+    value::{DataValue, ValueRef},
 };
 
 use crate::{
+    analysis::{
+        AGGREGATE_RESULT, Condition, FilterOrigin, StackProgramBuilder, TermResolver,
+        VariableScope, evaluate, hidden::is_hidden, terms::collect_aggregates,
+    },
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{
             AggregateColumn, BodyAtom, CompiledAggregate, CompiledAggregateFunction,
-            ComputedColumn, ExistentialAtom, ExistentialTerm, FilterOrigin, HeadAtom, NegatedAtom,
-            NegatedColumn, RuleBinding, RuleFilter, VariableId,
+            ComputedColumn, ExistentialAtom, ExistentialTerm, HeadAtom, NegatedAtom, NegatedColumn,
+            RuleBinding, RuleFilter, VariableId,
         },
-        compile::hidden::{Hidden, is_hidden},
-        compile::translation::{
-            AGGREGATE_RESULT, StackProgramBuilder, Translator, VariableScope,
-            terms::{collect_aggregates, is_pattern, mentions},
-            unsupported,
-        },
+        compile::{layout::ColumnLayout, translation::unsupported},
     },
-    model::{
-        Aggregate, Atom, Fact, Identifier, Operation, Operator, Span, Term, TermKind, Variable,
-        VariableKind, Walk,
-    },
+    model::{Aggregate, Atom, Identifier, Operation, Span, Term, TermKind, VariableKind},
 };
 
 /// Returns the diagnostic of an unsafe rule, for a variable that the body does not bind.
@@ -43,10 +40,47 @@ fn unsafe_variable(role: &str, variable: &str, span: Option<Span>) -> Diagnostic
     .at(span)
 }
 
+/// What the compilation of a normalized rule reads and registers besides the rule:
+/// what the program's terms stand for, a table per predicate,
+/// which columns of a predicate are stored, and where warnings go.
+///
+/// The translation compiles into the engine's tables, with the columns that its import plan
+/// stores.
+pub(crate) trait RuleCompilation {
+    /// Returns what the terms of the program stand for.
+    fn resolver(&self) -> &dyn TermResolver;
+
+    /// Returns the table of a predicate that an atom reads or writes with `arity` stored
+    /// columns, and registers it on first use.
+    ///
+    /// Fails for a name that does not resolve,
+    /// and for another number of columns than an earlier use of the predicate.
+    fn table(
+        &mut self,
+        predicate: &Identifier,
+        arity: usize,
+        span: Option<Span>,
+    ) -> Result<TableId, Diagnostic>;
+
+    /// Returns which of the `arity` columns of a predicate, given by its resolved name,
+    /// are stored.
+    fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout;
+
+    /// Returns the table of the [unit predicate](crate::analysis::hidden::Hidden::Unit) with its one row,
+    /// which a body without positive atoms reads.
+    fn unit_table(&mut self) -> Result<TableId, Diagnostic>;
+
+    /// Reports a warning about a rule.
+    fn warn(&mut self, warning: Diagnostic);
+
+    /// Returns whether a value can be stored, as a constant that a head creates must be.
+    fn representable(&mut self, value: ValueRef<'_>) -> bool;
+}
+
 /// The state of the compilation of one rule.
-pub(super) struct RuleCompiler<'a, 'b> {
-    /// The translator that compiles the rule.
-    pub(super) translator: &'b mut Translator<'a>,
+pub(crate) struct RuleCompiler<'c> {
+    /// What the compilation reads and registers besides the rule.
+    pub(super) context: &'c mut dyn RuleCompilation,
     /// The rule column of each variable, by name.
     pub(super) names: HashMap<String, VariableId>,
     /// The number of variables so far.
@@ -59,26 +93,21 @@ pub(super) struct RuleCompiler<'a, 'b> {
     pub(super) bindings: Vec<RuleBinding>,
     /// The computed columns compiled so far.
     pub(super) computed: Vec<ComputedColumn>,
-    /// The equalities created for the expression arguments of body atoms.
-    ///
-    /// Each of them becomes a binding, or joins the operation fixpoint.
-    pub(super) deferred: Vec<Operation>,
     /// Whether a constant condition proved the rule can never fire.
     pub(super) never_fires: bool,
 }
 
-impl<'a, 'b> RuleCompiler<'a, 'b> {
+impl<'c> RuleCompiler<'c> {
     /// Creates a compiler with nothing compiled yet.
-    pub(super) fn new(translator: &'b mut Translator<'a>) -> Self {
+    pub(crate) fn new(context: &'c mut dyn RuleCompilation) -> Self {
         Self {
-            translator,
+            context,
             names: HashMap::new(),
             variables: 0,
             body: Vec::new(),
             filters: Vec::new(),
             bindings: Vec::new(),
             computed: Vec::new(),
-            deferred: Vec::new(),
             never_fires: false,
         }
     }
@@ -126,12 +155,12 @@ fn post_columns(raw_posts: Vec<RawPost>, group: &[usize]) -> Vec<ComputedColumn>
         .collect()
 }
 
-impl RuleCompiler<'_, '_> {
+impl RuleCompiler<'_> {
     /// Returns the written name of each of the first `width` rule columns,
     /// for the messages of the type analysis.
     ///
     /// A column without a written name has `None`,
-    /// which includes the column of a [hidden](Hidden) variable.
+    /// which includes the column of a [hidden](crate::analysis::hidden::Hidden) variable.
     /// A name can also belong to a computed column, for a variable that an assignment binds.
     pub(super) fn source_names(&self, width: usize) -> Vec<Option<String>> {
         let mut names = vec![None; width];
@@ -148,20 +177,16 @@ impl RuleCompiler<'_, '_> {
         names
     }
 
-    /// Compiles a positive body atom.
-    ///
-    /// A constant or a repeated variable becomes a fresh variable with an identity filter,
-    /// since a repeated variable or a constant in an atom means term identity (`=`),
-    /// not value equality.
+    /// Compiles a positive body atom of a normalized body,
+    /// which has a variable of its own at every column.
     pub(super) fn body_atom(&mut self, atom: &Atom) -> Result<(), Diagnostic> {
-        let name = self.translator.resolve(&atom.predicate, atom.span)?;
-        let layout = self
-            .translator
-            .state
-            .plan
-            .layout_of(&name, atom.terms.len());
+        let name = self
+            .context
+            .resolver()
+            .resolve(&atom.predicate, atom.span)?;
+        let layout = self.context.layout(&name, atom.terms.len());
         let table = self
-            .translator
+            .context
             .table(&atom.predicate, layout.delivered(), atom.span)?;
 
         let mut variables = Vec::with_capacity(layout.delivered());
@@ -172,109 +197,101 @@ impl RuleCompiler<'_, '_> {
                 continue;
             }
 
-            let variable = self.body_column(term, &variables)?;
-            variables.push(variable);
+            let TermKind::Variable(variable) = &term.kind else {
+                unreachable!("a normalized atom has a variable at every column")
+            };
+            let id = match variable.kind {
+                // Each `_` gets its own fresh variable, which nothing reads.
+                VariableKind::Anonymous => self.fresh(),
+                _ => self.variable(&variable.name),
+            };
+            variables.push(id);
         }
 
         self.body.push(BodyAtom { table, variables });
         Ok(())
     }
 
+    /// Compiles a condition of a normalized body.
+    ///
+    /// A constant, a parameter or a repeated variable at a column becomes an identity filter,
+    /// since it means term identity (`=`), not value equality.
+    /// A binding constrains its column, an assignment becomes a computed column,
+    /// and a filter a condition over bound variables.
+    pub(super) fn condition(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
+        match condition {
+            Condition::Constant {
+                variable,
+                term,
+                value,
+            } => {
+                let id = self.column_of(variable);
+                self.equality_filter(
+                    vec![id],
+                    vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
+                    vec![value.clone()],
+                    FilterOrigin::Constant(term.span),
+                );
+            }
+            Condition::Repeated {
+                variable,
+                first,
+                span,
+            } => {
+                let inputs = vec![self.column_of(variable), self.column_of(first)];
+                self.equality_filter(
+                    inputs,
+                    vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same],
+                    Vec::new(),
+                    FilterOrigin::Repeated(*span),
+                );
+            }
+            Condition::Binding { target, expression } => {
+                let (inputs, program) =
+                    self.compile_term(expression, VariableScope::Rule(&self.names))?;
+                let target = self.column_of(target);
+                self.bindings.push(RuleBinding {
+                    target,
+                    inputs,
+                    program,
+                    span: expression.span,
+                });
+            }
+            Condition::Assignment {
+                variable,
+                expression,
+            } => {
+                let (inputs, program) =
+                    self.compile_term(expression, VariableScope::Rule(&self.names))?;
+                let column = self.computed_program(inputs, program);
+                self.names.insert(variable.clone(), column);
+            }
+            Condition::Filter { operation, origin } => self.filter(operation, *origin)?,
+        }
+
+        Ok(())
+    }
+
+    /// Returns the rule column of a variable that a body atom binds.
+    fn column_of(&self, variable: &str) -> VariableId {
+        *self
+            .names
+            .get(variable)
+            .expect("the conditions of a normalized body read variables that its atoms bind")
+    }
+
     /// Adds the atom that a body without positive atoms reads,
-    /// which matches the one row of the [unit predicate](Hidden::Unit).
+    /// which matches the one row of the [unit predicate](crate::analysis::hidden::Hidden::Unit).
     ///
     /// So the body's conditions are evaluated once.
     pub(super) fn unit_atom(&mut self) -> Result<(), Diagnostic> {
-        let predicate = Identifier::Iri(Hidden::Unit.name());
-        let unit = Fact::new(predicate, vec![Term::integer(0)]);
-        self.translator.fact(&unit)?;
-        let table = self.translator.table(&unit.predicate, 1, None)?;
+        let table = self.context.unit_table()?;
         let variable = self.fresh();
         self.body.push(BodyAtom {
             table,
             variables: vec![variable],
         });
         Ok(())
-    }
-
-    /// Returns the variable that one term of a positive body atom binds.
-    ///
-    /// `earlier` contains the variables that the atom's earlier columns bind.
-    fn body_column(
-        &mut self,
-        term: &Term,
-        earlier: &[VariableId],
-    ) -> Result<VariableId, Diagnostic> {
-        match &term.kind {
-            TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
-                let id = self.variable(&variable.name);
-                if !earlier.contains(&id) {
-                    return Ok(id);
-                }
-
-                // A variable repeated within one atom gets a fresh column variable,
-                // which must be identical to the first occurrence.
-                let fresh = self.fresh();
-                self.equality_filter(
-                    vec![fresh, id],
-                    vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same],
-                    Vec::new(),
-                    FilterOrigin::Repeated(term.span),
-                );
-                Ok(fresh)
-            }
-
-            // Each `_` gets its own fresh variable, which nothing reads.
-            TermKind::Variable(variable) if variable.kind == VariableKind::Anonymous => {
-                Ok(self.fresh())
-            }
-            TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
-                // A parameter becomes a column constrained to its value.
-                let value = self.translator.global(&variable.name, term.span)?;
-                Ok(self.constant_column(value, term.span))
-            }
-            TermKind::Variable(_) => Err(unsupported(
-                "an existential variable in a rule body",
-                term.span,
-            )),
-            _ if mentions(term, VariableKind::Universal) || is_pattern(term) => {
-                // An expression argument, or a pattern whose only variables are anonymous.
-                // The column gets a hidden variable, and a deferred equality with the
-                // term constrains it. An expression is compared once the operation
-                // fixpoint has bound its inputs, and a pattern is destructured.
-                let name = Hidden::Expression(self.deferred.len()).name();
-                let id = self.variable(&name);
-                self.deferred.push(Operation {
-                    operator: Operator::Equal,
-                    arguments: vec![
-                        Term {
-                            kind: TermKind::Variable(Variable::universal(name)),
-                            span: term.span,
-                        },
-                        term.clone(),
-                    ],
-                    span: term.span,
-                });
-                Ok(id)
-            }
-            _ => {
-                // A ground term gets a fresh column variable constrained to its value.
-                let value = self.translator.evaluate(term)?;
-                Ok(self.constant_column(value, term.span))
-            }
-        }
-    }
-
-    /// Returns a fresh column variable constrained to a constant written at the given position.
-    fn constant_column(&mut self, value: DataValue, span: Option<Span>) -> VariableId {
-        let fresh = self.fresh();
-        self.equality_filter(
-            vec![fresh],
-            vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
-            vec![value],
-            FilterOrigin::Constant(span),
-        );
-        fresh
     }
 
     /// Compiles a negated body atom.
@@ -291,14 +308,13 @@ impl RuleCompiler<'_, '_> {
         atom: &Atom,
         foreign: &mut HashMap<String, Option<Span>>,
     ) -> Result<NegatedAtom, Diagnostic> {
-        let name = self.translator.resolve(&atom.predicate, atom.span)?;
-        let layout = self
-            .translator
-            .state
-            .plan
-            .layout_of(&name, atom.terms.len());
+        let name = self
+            .context
+            .resolver()
+            .resolve(&atom.predicate, atom.span)?;
+        let layout = self.context.layout(&name, atom.terms.len());
         let table = self
-            .translator
+            .context
             .table(&atom.predicate, layout.delivered(), atom.span)?;
 
         let mut negated = NegatedColumns::default();
@@ -384,7 +400,7 @@ impl RuleCompiler<'_, '_> {
             _ => {
                 // A ground term, or a parameter, becomes a private column constrained to its
                 // value.
-                let value = self.translator.evaluate(term)?;
+                let value = evaluate(self.context.resolver(), term)?;
                 negated.filters.push(RuleFilter {
                     inputs: vec![position],
                     program: StackProgram::new(
@@ -412,7 +428,7 @@ impl RuleCompiler<'_, '_> {
         existentials: &mut HashMap<String, usize>,
     ) -> Result<ExistentialAtom, Diagnostic> {
         let table = self
-            .translator
+            .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
         let mut columns = Vec::with_capacity(atom.terms.len());
         for term in &atom.terms {
@@ -440,16 +456,13 @@ impl RuleCompiler<'_, '_> {
                     return Err(TranslationError::AnonymousAsValue.at(term.span));
                 }
                 _ => {
-                    let value = self.translator.evaluate(term)?;
+                    let value = evaluate(self.context.resolver(), term)?;
 
-                    // The constant is encoded here, so that a constant that the dictionary
-                    // cannot hold is an error at its position,
+                    // A constant that cannot be stored is an error at its position,
                     // rather than at the first row that the head creates.
-                    self.translator
-                        .stores
-                        .dictionary
-                        .encode(value.as_ref())
-                        .ok_or_else(|| TranslationError::Unrepresentable.at(term.span))?;
+                    if !self.context.representable(value.as_ref()) {
+                        return Err(TranslationError::Unrepresentable.at(term.span));
+                    }
                     ExistentialTerm::Constant(value)
                 }
             };
@@ -468,7 +481,7 @@ impl RuleCompiler<'_, '_> {
     /// output.
     pub(super) fn aggregate_head(&mut self, atom: &Atom) -> Result<CompiledAggregate, Diagnostic> {
         let table = self
-            .translator
+            .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
         let mut group: Vec<usize> = Vec::new();
@@ -592,7 +605,7 @@ impl RuleCompiler<'_, '_> {
     }
 
     /// Returns the written name of a variable that binds a rule column,
-    /// or `None` if only a [hidden](Hidden) variable binds it.
+    /// or `None` if only a [hidden](crate::analysis::hidden::Hidden) variable binds it.
     fn written_name(&self, column: usize) -> Option<String> {
         self.names
             .iter()
@@ -625,7 +638,7 @@ impl RuleCompiler<'_, '_> {
                 warning = warning.with_label(span, "write `per` before the variables");
             }
 
-            self.translator.warn(warning);
+            self.context.warn(warning);
         }
 
         let mut scope = Vec::new();
@@ -686,7 +699,7 @@ impl RuleCompiler<'_, '_> {
     /// Constants, parameters, expressions and repeated variables become computed columns.
     pub(super) fn head_atom(&mut self, atom: &Atom) -> Result<HeadAtom, Diagnostic> {
         let table = self
-            .translator
+            .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
         let mut columns = Vec::with_capacity(atom.terms.len());
@@ -708,7 +721,10 @@ impl RuleCompiler<'_, '_> {
                 }
                 TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
                     // A parameter becomes a computed column with its value.
-                    let value = self.translator.global(&variable.name, term.span)?;
+                    let value = self
+                        .context
+                        .resolver()
+                        .parameter(&variable.name, term.span)?;
                     self.computed_column(Vec::new(), vec![OpCode::Constant(0)], vec![value])
                 }
                 TermKind::Variable(_) => {
@@ -728,7 +744,7 @@ impl RuleCompiler<'_, '_> {
                     let (inputs, program) =
                         self.compile_term(term, VariableScope::Rule(&self.names))?;
                     if inputs.is_empty() && !program.is_nondeterministic() {
-                        let value = self.translator.evaluate(term)?;
+                        let value = evaluate(self.context.resolver(), term)?;
                         self.computed_column(Vec::new(), vec![OpCode::Constant(0)], vec![value])
                     } else {
                         self.computed_program(inputs, program)
@@ -736,7 +752,7 @@ impl RuleCompiler<'_, '_> {
                 }
                 _ => {
                     // A ground term becomes a computed column with its value.
-                    let value = self.translator.evaluate(term)?;
+                    let value = evaluate(self.context.resolver(), term)?;
                     self.computed_column(Vec::new(), vec![OpCode::Constant(0)], vec![value])
                 }
             };
@@ -744,117 +760,6 @@ impl RuleCompiler<'_, '_> {
         }
 
         Ok(HeadAtom { table, columns })
-    }
-
-    /// Resolves the body's operations by the operation fixpoint.
-    ///
-    /// An equality between an unbound variable and an expression over bound variables is an
-    /// [assignment](Self::assignment), which becomes a computed column.
-    /// The operations are passed over in body order until a pass finds no further assignment,
-    /// so a chain of assignments may be written in any order.
-    /// Every other operation becomes a filter,
-    /// which comes from the part of the rule's text that its origin in `pending` names.
-    pub(super) fn operations(
-        &mut self,
-        mut pending: Vec<(&Operation, FilterOrigin)>,
-    ) -> Result<(), Diagnostic> {
-        loop {
-            let mut remaining = Vec::with_capacity(pending.len());
-            let mut progressed = false;
-            for (operation, origin) in pending {
-                if self.assignment(operation)? {
-                    progressed = true;
-                } else {
-                    remaining.push((operation, origin));
-                }
-            }
-
-            pending = remaining;
-            if !progressed {
-                break;
-            }
-        }
-
-        for (operation, origin) in pending {
-            self.filter(operation, origin)?;
-        }
-
-        Ok(())
-    }
-
-    /// Compiles a deferred equality into a binding if the body atoms bind every variable of
-    /// its expression, and returns whether it did.
-    pub(super) fn binding(&mut self, operation: &Operation) -> Result<bool, Diagnostic> {
-        let target = &operation.arguments[0];
-        let expression = &operation.arguments[1];
-        let TermKind::Variable(variable) = &target.kind else {
-            return Ok(false);
-        };
-        if !self.bound(expression) {
-            return Ok(false);
-        }
-
-        let (inputs, program) = self.compile_term(expression, VariableScope::Rule(&self.names))?;
-        let target = *self
-            .names
-            .get(&variable.name)
-            .expect("deferred targets are atom columns");
-        self.bindings.push(RuleBinding {
-            target,
-            inputs,
-            program,
-            span: expression.span,
-        });
-        Ok(true)
-    }
-
-    /// Compiles an operation as an assignment if it is one, and returns whether it did.
-    ///
-    /// An assignment is an equality with an unbound universal variable on one side,
-    /// and only bound variables on the other side.
-    fn assignment(&mut self, operation: &Operation) -> Result<bool, Diagnostic> {
-        if operation.operator != Operator::Equal || operation.arguments.len() != 2 {
-            return Ok(false);
-        }
-
-        // Either side may be the unbound variable.
-        for (target, expression) in [(0usize, 1usize), (1, 0)] {
-            let target = &operation.arguments[target];
-            let expression = &operation.arguments[expression];
-            let TermKind::Variable(variable) = &target.kind else {
-                continue;
-            };
-            if variable.kind != VariableKind::Universal
-                || self.names.contains_key(&variable.name)
-                || !self.bound(expression)
-            {
-                continue;
-            }
-
-            let (inputs, program) =
-                self.compile_term(expression, VariableScope::Rule(&self.names))?;
-            let column = self.computed_program(inputs, program);
-            self.names.insert(variable.name.clone(), column);
-            return Ok(true);
-        }
-
-        Ok(false)
-    }
-
-    /// Returns whether every variable of a term is bound.
-    ///
-    /// A parameter stands for its value, so it is always bound.
-    /// A term with an aggregate is never bound.
-    fn bound(&self, term: &Term) -> bool {
-        !term.any_term(|term| match &term.kind {
-            TermKind::Variable(variable) => match variable.kind {
-                VariableKind::Universal => !self.names.contains_key(&variable.name),
-                VariableKind::Global => false,
-                _ => true,
-            },
-            TermKind::Aggregate(_) => true,
-            _ => false,
-        })
     }
 
     /// Compiles a body operation into a filter over bound variables.
@@ -865,7 +770,7 @@ impl RuleCompiler<'_, '_> {
     fn filter(&mut self, operation: &Operation, origin: FilterOrigin) -> Result<(), Diagnostic> {
         let mut builder = StackProgramBuilder::default();
         builder.operation(
-            &*self.translator,
+            self.context.resolver(),
             VariableScope::Rule(&self.names),
             operation,
         )?;
@@ -889,7 +794,7 @@ impl RuleCompiler<'_, '_> {
         scope: VariableScope<'_>,
     ) -> Result<(Vec<VariableId>, StackProgram), Diagnostic> {
         let mut builder = StackProgramBuilder::default();
-        builder.term(&*self.translator, scope, term)?;
+        builder.term(self.context.resolver(), scope, term)?;
         let inputs = builder.inputs.clone();
         Ok((inputs, builder.finish(term.span)?))
     }

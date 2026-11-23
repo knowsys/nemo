@@ -17,7 +17,7 @@ use crate::{
         variables::{joined_variables, universal, universal_variables},
     },
     model::{Atom, DeclareDirective, Identifier, ImportDirective, Literal, Rule, Term, Variable},
-    pipeline::{Commit, StatementId},
+    pipeline::Commit,
 };
 
 /// Returns a rule variable's name in a query: the query's name for it, or its own.
@@ -35,9 +35,9 @@ pub(super) struct RuleRewrite {
     /// The rewritten rule,
     /// or `None` if the rule was folded into the import of its one replacement.
     pub(super) rule: Option<Rule>,
-    /// The candidate imports that the rule read,
-    /// which are sources of the added statements besides the rule.
-    pub(super) imports: Vec<StatementId>,
+    /// For each literal of the written rule's body, its position in the rewritten rule's body,
+    /// or `None` if an import replaced it.
+    pub(super) kept_at: Vec<Option<usize>>,
 }
 
 /// What replaces one component: the bound import that replaces its atoms,
@@ -49,10 +49,6 @@ pub(super) struct ComponentReplacement {
     pub(super) declaration: Option<DeclareDirective>,
     /// The bound import.
     pub(super) import: ImportDirective,
-    /// The literals that define the import's rows, made from the atoms that it replaces.
-    pub(super) definition: Vec<Literal>,
-    /// The body positions of the atoms that the import replaces.
-    pub(super) positions: Vec<usize>,
 }
 
 impl RewriteContext {
@@ -101,8 +97,6 @@ pub(super) struct RuleRewriter<'a, 'c> {
     instances: usize,
     /// The replacements of the components replaced so far, in order.
     pub(super) replacements: Vec<ComponentReplacement>,
-    /// The candidate imports read so far.
-    imports: Vec<StatementId>,
     /// Per replaced component, the literal that replaces it,
     /// with the position of the component's first atom.
     literals: Vec<(usize, Literal)>,
@@ -122,15 +116,19 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
             head_variables: rule.head.iter().flat_map(universal).collect(),
             instances: 0,
             replacements: Vec::new(),
-            imports: Vec::new(),
             literals: Vec::new(),
             removed: HashSet::new(),
         }
     }
 
-    /// Returns a fresh bare predicate name from a stem and a role.
-    pub(super) fn fresh(&mut self, stem: &str, role: &str) -> String {
-        match self.commit.fresh(&format!("{stem}_{role}")) {
+    /// Returns a fresh bare predicate name from a stem, a role,
+    /// and the text of what the predicate stands for in the rule (see [Commit::fresh]).
+    ///
+    /// The name depends on the rule's text as well,
+    /// so the predicates of two rules get the names that each would get alone.
+    pub(super) fn fresh(&mut self, stem: &str, role: &str, meaning: &str) -> String {
+        let meaning = format!("{}\n{meaning}", self.rule);
+        match self.commit.fresh(&format!("{stem}_{role}"), &meaning) {
             Identifier::Bare(name) => name,
             other => unreachable!("fresh names are bare: {other}"),
         }
@@ -254,33 +252,24 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
             .iter()
             .map(|group| self.binding_rule(&stem, group, variables))
             .unzip();
-        let name = self.fresh(&stem, "query");
+
+        // The import stands for its query, restricted by its bindings.
+        let restrictions: Vec<String> = binding_atoms.iter().map(ToString::to_string).collect();
+        let meaning = format!("{} where {}", query.text(), restrictions.join(", "));
+        let name = self.fresh(&stem, "query", &meaning);
 
         // The fresh predicate copies the candidates' declarations, so its
         // rows are checked against the same types.
         let declaration = self.context.declaration_for(&name, projected, atoms);
         let import = self.bound_import(atoms[0], &name, projected, &query, binding_atoms);
         for atom in atoms {
-            let id = self.context.candidate(atom).id;
-            if !self.imports.contains(&id) {
-                self.imports.push(id);
-            }
-
             self.removed.insert(atom.position);
         }
-
-        let mut positions: Vec<usize> = atoms.iter().map(|atom| atom.position).collect();
-        positions.sort_unstable();
-        let definition = positions
+        let first = atoms
             .iter()
-            .map(|&position| {
-                let atom = atoms
-                    .iter()
-                    .find(|atom| atom.position == position)
-                    .expect("every position is a replaced atom's");
-                self.defining_literal(atom, component.negative())
-            })
-            .collect();
+            .map(|atom| atom.position)
+            .min()
+            .expect("a component has atoms");
 
         // The rule reads a computed argument's column as written.
         let terms: Vec<Term> = projected
@@ -298,7 +287,7 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
             .collect();
         let replacement = Atom::new(Identifier::bare(&name), terms);
         self.literals.push((
-            positions[0],
+            first,
             if component.negative() {
                 Literal::Negative(replacement)
             } else {
@@ -309,35 +298,8 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
             bindings,
             declaration,
             import,
-            definition,
-            positions,
         });
         Some(())
-    }
-
-    /// Returns a replaced atom as the import's definition reads it.
-    ///
-    /// A computed argument becomes its fresh variable.
-    /// The atom is positive if the component is read negatively,
-    /// since the import contains what the atom matches.
-    fn defining_literal(&self, atom: &RemoteAtom, negative: bool) -> Literal {
-        let (Literal::Positive(written) | Literal::Negative(written)) =
-            &self.rule.body[atom.position]
-        else {
-            unreachable!("a remote atom is an atom of the body")
-        };
-
-        let mut defining = written.clone();
-        for argument in &atom.computed {
-            defining.terms[argument.position] =
-                Term::variable(Variable::universal(&argument.variable));
-        }
-
-        if atom.negated && !negative {
-            Literal::Negative(defining)
-        } else {
-            Literal::Positive(defining)
-        }
     }
 
     /// Returns a component's query: the atoms' patterns, instantiated and joined,
@@ -440,6 +402,7 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
     /// predicate itself.
     fn finish(mut self) -> RuleRewrite {
         let mut body = Vec::with_capacity(self.rule.body.len());
+        let mut kept_at = Vec::with_capacity(self.rule.body.len());
         for (position, literal) in self.rule.body.iter().enumerate() {
             for (at, replacement) in &self.literals {
                 if *at == position {
@@ -447,7 +410,10 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
                 }
             }
 
-            if !self.removed.contains(&position) {
+            if self.removed.contains(&position) {
+                kept_at.push(None);
+            } else {
+                kept_at.push(Some(body.len()));
                 body.push(literal.clone());
             }
         }
@@ -462,7 +428,7 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
         RuleRewrite {
             replacements: self.replacements,
             rule,
-            imports: self.imports,
+            kept_at,
         }
     }
 }

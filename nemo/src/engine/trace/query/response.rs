@@ -1,11 +1,11 @@
-//! The response: the facts of every written node with their entry ids and slice,
+//! The response: the facts of every node with their entry ids and slice,
 //! the written rules around its predicate, and its expansion.
 //!
 //! The nodes are a flat list for a shaped request, and a tree for an expanded one.
 
 use std::{
     collections::{HashMap, HashSet},
-    ops::{ControlFlow, Range},
+    ops::ControlFlow,
 };
 
 use nemo_physical::{
@@ -16,36 +16,21 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
+        staging::PredicateReading,
         trace::{
             proof::Responder,
-            query::request::{Neighborhood, NodeFacts, QueryArenas, WrittenHead, WrittenNode},
+            query::request::{Neighborhood, QueryTree, TreeNode, WrittenHead},
         },
     },
-    model::{Atom, Directive, Identifier, Literal, Statement, Term},
+    model::{Atom, Directive, Identifier, Literal, Statement},
     pipeline::StatementId,
     trace::query::{
-        MetaInformation, NodeResponse, PageInfo, Pagination, PredicateWithParameters, QueryRule,
-        TableEntries, TableEntry, TreeChildren, TreeForTableResponse,
+        MetaInformation, NodeResponse, PageInfo, PredicateWithParameters, QueryRule, TableEntries,
+        TableEntry, TreeChildren, TreeForTableResponse,
     },
 };
 
-/// Returns the written ground terms that a response renders,
-/// which are the written columns of remote facts.
-pub(super) fn constants(arenas: &QueryArenas) -> Vec<Term> {
-    let mut constants = Vec::new();
-    for node in &arenas.written {
-        if let NodeFacts::Remote { columns, .. } = &node.facts {
-            constants.extend(columns.iter().filter_map(|column| match column {
-                Err(term) if term.is_ground() => Some(term.clone()),
-                _ => None,
-            }));
-        }
-    }
-
-    constants
-}
-
-/// The part of the response that both kinds of query return for one written node.
+/// The part of the response that both kinds of query return for one node.
 struct NodeAnswer {
     /// The node's predicate.
     predicate: String,
@@ -63,27 +48,30 @@ struct NodeAnswer {
 pub(super) struct ResponseAssembly<'a> {
     /// The queried engine.
     engine: &'a Engine,
-    /// The query's nodes.
-    arenas: &'a QueryArenas,
+    /// The query's tree.
+    tree: &'a QueryTree,
+    /// What was read of each node's facts: their number and the requested slice.
+    readings: &'a [PredicateReading],
     /// Per predicate, the written rules around it.
     neighborhoods: &'a HashMap<String, Neighborhood>,
-    /// The renderer of stored values and written terms.
+    /// The renderer of stored values.
     responder: Responder<'a>,
 }
 
 impl<'a> ResponseAssembly<'a> {
-    /// Prepares the assembly over a query's evaluated nodes.
+    /// Prepares the assembly over a query's tree and what was read of its nodes' facts.
     pub(super) fn new(
         engine: &'a Engine,
-        arenas: &'a QueryArenas,
+        tree: &'a QueryTree,
+        readings: &'a [PredicateReading],
         neighborhoods: &'a HashMap<String, Neighborhood>,
-        canonical_constants: HashMap<Term, String>,
     ) -> Self {
         Self {
             engine,
-            arenas,
+            tree,
+            readings,
             neighborhoods,
-            responder: Responder::new(engine, canonical_constants),
+            responder: Responder::new(engine, HashMap::new()),
         }
     }
 
@@ -92,8 +80,8 @@ impl<'a> ResponseAssembly<'a> {
         let mut nodes = Vec::new();
         let mut stack = vec![0usize];
         while let Some(index) = stack.pop() {
-            let node = &self.arenas.written[index];
-            let answer = self.answer(node);
+            let node = &self.tree.nodes[index];
+            let answer = self.answer(index);
             nodes.push(NodeResponse {
                 address_in_tree: node.address.clone(),
                 predicate: answer.predicate,
@@ -108,10 +96,10 @@ impl<'a> ResponseAssembly<'a> {
         nodes
     }
 
-    /// Returns the nodes as a tree, from the node at the given written index.
+    /// Returns the nodes as a tree, from the node at the given index.
     pub(super) fn tree(&self, index: usize) -> TreeForTableResponse {
-        let node = &self.arenas.written[index];
-        let answer = self.answer(node);
+        let node = &self.tree.nodes[index];
+        let answer = self.answer(index);
 
         TreeForTableResponse {
             predicate: answer.predicate,
@@ -132,21 +120,26 @@ impl<'a> ResponseAssembly<'a> {
         }
     }
 
-    /// Returns one written node's answer: the slice of its facts,
-    /// with their entry ids if they are stored, and the rules around its predicate.
+    /// Returns one node's answer: the slice of its facts,
+    /// with their entry ids where the engine stores them, and the rules around its predicate.
     ///
     /// A listing has no rules around it, since no rule reads or writes it as a premise.
-    fn answer(&self, node: &WrittenNode) -> NodeAnswer {
-        // Without a requested slice, the answer has every fact.
-        let page = node.pagination.unwrap_or(Pagination {
-            start: 0,
-            count: usize::MAX,
-        });
-        let start = page.start;
-        let (entries, total) = match &node.facts {
-            NodeFacts::Compiled(compiled) => self.stored_entries(*compiled, page),
-            NodeFacts::Remote { leaf, columns } => self.remote_entries(*leaf, columns, page),
-        };
+    fn answer(&self, index: usize) -> NodeAnswer {
+        let node: &TreeNode = &self.tree.nodes[index];
+        let reading = &self.readings[index];
+        let start = node.page.map_or(0, |page| page.start);
+        let ids = self.entry_ids(&node.predicate, &reading.rows);
+        let entries: Vec<TableEntry> = reading
+            .rows
+            .iter()
+            .map(|row| TableEntry {
+                entry_id: ids.get(row).copied(),
+                term_tuple: row
+                    .iter()
+                    .map(|&value| self.responder.rendered(value))
+                    .collect(),
+            })
+            .collect();
         let (above, below, nanos) = match self.neighborhoods.get(&node.predicate) {
             Some(neighborhood) if !node.listing => (
                 self.rules_above(&neighborhood.above),
@@ -161,7 +154,7 @@ impl<'a> ResponseAssembly<'a> {
             table_entries: TableEntries {
                 pagination: PageInfo {
                     start,
-                    more_entries_exist: start.saturating_add(entries.len()) < total,
+                    more_entries_exist: start.saturating_add(entries.len()) < reading.total,
                 },
                 entries,
             },
@@ -274,122 +267,21 @@ impl<'a> ResponseAssembly<'a> {
             .unwrap_or_else(|| predicate.to_string())
     }
 
-    /// Returns the fact set of a node over the compiled program, and the revision range
-    /// to read it over.
-    fn fact_set(&self, compiled: usize) -> (TableId, Range<Revision>) {
-        let node = &self.arenas.compiled[compiled];
-        match node.filtered {
-            Some(set) => (set, Revision(0)..Revision(1)),
-            None => (
-                node.table,
-                Revision(0)..Revision(self.engine.run.step.max(1)),
-            ),
-        }
-    }
-
-    /// Returns the facts of a node over the compiled program in the slice `page`,
-    /// with their entry ids, and the total number of the node's facts.
-    fn stored_entries(&self, compiled: usize, page: Pagination) -> (Vec<TableEntry>, usize) {
-        let Pagination { start, count } = page;
-        let node = &self.arenas.compiled[compiled];
-        let now = Revision(self.engine.run.step.max(1));
-        let identity = ColumnOrder::identity(node.arity);
-        let (set, range) = self.fact_set(compiled);
-        let total = self.engine.stores.manager.row_count(set, range.clone());
-        let rows = self.page_rows(set, range, &identity, start, count);
-        let ids = self.entry_ids(node.table, now, &identity, &rows);
-        let entries = rows
-            .iter()
-            .map(|row| TableEntry {
-                entry_id: ids.get(row).copied(),
-                term_tuple: row
-                    .iter()
-                    .map(|&value| self.responder.rendered(value))
-                    .collect(),
-            })
-            .collect();
-        (entries, total)
-    }
-
-    /// Returns the facts of a remote literal in the slice `page`,
-    /// and the total number of its facts.
-    ///
-    /// The facts are the leaf's rows instantiated at the written literal, each once.
-    /// They are not stored, so they have no entry ids.
-    fn remote_entries(
-        &self,
-        leaf: usize,
-        columns: &[Result<usize, Term>],
-        page: Pagination,
-    ) -> (Vec<TableEntry>, usize) {
-        let Pagination { start, count } = page;
-        let identity = ColumnOrder::identity(self.arenas.compiled[leaf].arity);
-        let (set, range) = self.fact_set(leaf);
-        let mut seen = HashSet::new();
-        let mut facts: Vec<Vec<String>> = Vec::new();
-        for row in self.page_rows(set, range, &identity, 0, usize::MAX) {
-            let terms: Vec<String> = columns
-                .iter()
-                .map(|column| match column {
-                    Ok(position) => self.responder.rendered(row[*position]),
-                    Err(term) => self.responder.term(term),
-                })
-                .collect();
-            if seen.insert(terms.clone()) {
-                facts.push(terms);
-            }
-        }
-
-        let total = facts.len();
-        let entries = facts
-            .into_iter()
-            .skip(start)
-            .take(count)
-            .map(|terms| TableEntry {
-                entry_id: None,
-                term_tuple: terms,
-            })
-            .collect();
-        (entries, total)
-    }
-
-    /// Returns at most `count` rows of the set, in identity order, from position `start` on.
-    fn page_rows(
-        &self,
-        set: TableId,
-        range: Range<Revision>,
-        identity: &ColumnOrder,
-        start: usize,
-        count: usize,
-    ) -> Vec<Vec<StorageValue>> {
-        let mut rows: Vec<Vec<StorageValue>> = Vec::new();
-        if count == 0 {
-            return rows;
-        }
-
-        self.engine
-            .stores
-            .manager
-            .for_each_row_from(set, range, identity, start, |row| {
-                rows.push(row.to_vec());
-                if rows.len() < count {
-                    ControlFlow::Continue(())
-                } else {
-                    ControlFlow::Break(())
-                }
-            });
-        rows
-    }
-
-    /// Returns the entry ids of the rows of a slice,
+    /// Returns the entry ids of the rows of a slice of a predicate's facts,
     /// which are their positions among the rows of the predicate's table, found in one walk.
+    ///
+    /// A row has none if the engine does not store the predicate whole, or not that row.
     fn entry_ids(
         &self,
-        table: TableId,
-        now: Revision,
-        identity: &ColumnOrder,
+        predicate: &str,
         rows: &[Vec<StorageValue>],
     ) -> HashMap<Vec<StorageValue>, usize> {
+        let Ok(registered) = self.engine.whole_predicate(predicate) else {
+            return HashMap::new();
+        };
+        let table: TableId = registered.table;
+        let now = Revision(self.engine.run.step.max(1));
+        let identity = &ColumnOrder::identity(registered.arity);
         let mut ids: HashMap<Vec<StorageValue>, usize> = HashMap::new();
         let wanted: HashSet<Vec<StorageValue>> = rows.iter().cloned().collect();
         let mut position = 0usize;

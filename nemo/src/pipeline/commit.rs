@@ -1,51 +1,34 @@
 //! Commits: rewriting one revision into the next.
 //!
 //! A commit rewrites its *input*, the base revision it starts from, under the name of one stage.
-//! Statements that produce no facts, such as `@declare` directives, outputs and exports,
-//! change freely.
-//! Rules, facts and imports change only through *declared rewrites*.
-//! Each statement that a declared rewrite creates comes with a *rewrite declaration*,
-//! which says how the statement relates to the input.
-//! The statement does one of the following:
-//!
-//! - It replaces an input rule.
-//! - It defines a new predicate.
-//! - It defines a *filter*: a new predicate that other statements use
-//!   only to restrict their matches, and that proofs never expand.
-//!
-//! A rule that replaces an input rule comes with the [path](crate::pipeline::LiteralPath)
-//! of each literal of the input rule in it.
-//! When the commit [finishes](Commit::finish),
-//! it computes the *correspondence* of the two rules from these paths.
-//! The shorthands, such as [fold](Commit::fold), make the rewrite declarations
-//! of common rewrites, paths included.
-
-mod declare;
-mod shorthand;
-#[cfg(test)]
-mod tests;
+//! Keeping a statement is the default,
+//! and the stage adds, replaces and removes statements of any kind.
+//! A new statement takes the place of a statement of the input or of one that the commit added:
+//! it stands where that statement stands,
+//! and takes that statement's span if it has none of its own,
+//! so that a diagnostic about it points into the written program.
 
 use std::{cell::OnceCell, collections::HashSet};
 
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    model::{Directive, Identifier, Statement},
-    pipeline::{
-        NameScope, Pipeline, RevisionId, StatementId, UnlinkedConstruct,
-        provenance::ProvenanceEdge, revision::ProgramRevision,
-    },
+    analysis::NameScope,
+    model::{Identifier, Statement},
+    pipeline::{Pipeline, RevisionId, StatementId, UnlinkedConstruct, revision::ProgramRevision},
 };
 
-use self::declare::PendingDeclaration;
+/// Returns a 32-bit hash of a text that does not depend on the run or on the build:
+/// the 64-bit FNV-1a hash, with its halves combined.
+fn stable_hash(text: &str) -> u32 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
 
-/// An import that a commit removed with [remove_import](Commit::remove_import).
-#[derive(Debug)]
-struct RemovedImport {
-    /// The import's statement.
-    import: StatementId,
-    /// The resolved name of its predicate.
-    predicate: String,
+    let folded = (hash >> 32) ^ (hash & 0xffff_ffff);
+    u32::try_from(folded).expect("the folded hash has 32 bits")
 }
 
 /// A commit in progress, which rewrites a base revision under the name of one stage.
@@ -53,55 +36,105 @@ struct RemovedImport {
 /// Keeping a statement is the default.
 /// The working list starts as the list of the base revision,
 /// and a statement leaves it only through a method that replaces or [removes](Self::remove) it.
-/// Every method records its provenance edge as it runs.
-/// A new statement without a span gets the span of its first source.
 /// Dropping a commit without calling [finish](Self::finish) creates no revision.
 /// The statement versions that its methods created then stay in the arena, unreachable.
 ///
-/// A commit over an extension freezes the statements of the program that the extension is
-/// appended to.
-/// Those statements were rewritten when that program was loaded,
-/// so the stage may read them but not rewrite them.
-///
 /// # Example
 ///
-/// A stage that splits long rule bodies, added to an engine:
+/// A stage that splits long rule bodies, added to an engine.
+/// The first two literals of a rule become a rule of their own, which defines a new predicate,
+/// and the rule reads that predicate in their place.
+/// The stage's record maps each rule that it wrote to the rule that it replaced,
+/// and it recovers a proof by putting the premises of the new predicate's fact in that fact's
+/// place.
 ///
 /// ```
+/// use std::collections::HashMap;
+///
 /// use nemo::{
 ///     engine::Engine,
-///     model::{Literal, Program, Statement},
-///     pipeline::{Commit, Transformation},
+///     model::{Atom, Fact, Literal, Program, Rule, Statement, Term, Variable, Walk},
+///     pipeline::{
+///         Commit, Justification, ProofDag, ProofNode, RecoveryContext, StatementId,
+///         Transformation,
+///     },
 /// };
 /// use nemo_physical::diagnostics::Diagnostic;
 ///
-/// /// Splits long rule bodies: the first two atoms become a rule of their own.
+/// /// Splits long rule bodies: the first two literals, if positive, become a rule of their own.
 /// struct SplitBodies;
 ///
 /// impl Transformation for SplitBodies {
+///     type TransformationRecord = HashMap<StatementId, StatementId>;
+///
 ///     fn name(&self) -> &'static str {
 ///         "split-bodies"
 ///     }
 ///
-///     fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+///     fn apply(&self, commit: &mut Commit<'_>) -> Self::TransformationRecord {
+///         let mut replaced = HashMap::new();
 ///         for id in commit.ids() {
-///             let atoms: Vec<usize> = match commit.statement(id) {
-///                 Statement::Rule(rule) if rule.body.len() > 2 => rule
-///                     .body
-///                     .iter()
-///                     .enumerate()
-///                     .filter(|(_, literal)| matches!(literal, Literal::Positive(_)))
-///                     .map(|(position, _)| position)
-///                     .take(2)
-///                     .collect(),
-///                 _ => continue,
+///             let Statement::Rule(rule) = commit.statement(id).clone() else {
+///                 continue;
 ///             };
-///             if atoms.len() == 2 {
-///                 let name = commit.fresh("part");
-///                 commit.fold(id, &atoms, name);
+///             let [first @ Literal::Positive(_), second @ Literal::Positive(_), rest @ ..] =
+///                 rule.body.as_slice()
+///             else {
+///                 continue;
+///             };
+///             if rest.is_empty() {
+///                 continue;
 ///             }
+///
+///             // The new predicate has a column for each variable of the two literals.
+///             let mut variables: Vec<Variable> = Vec::new();
+///             for variable in first.variables().into_iter().chain(second.variables()) {
+///                 if !variables.contains(variable) {
+///                     variables.push(variable.clone());
+///                 }
+///             }
+///             let name = commit.fresh("part", &format!("{first}, {second}"));
+///             let part = Atom::new(name, variables.into_iter().map(Term::variable));
+///             let definition = Rule::new(vec![part.clone()], vec![first.clone(), second.clone()]);
+///             let mut body = vec![Literal::Positive(part)];
+///             body.extend(rest.iter().cloned());
+///
+///             let replacing = commit.replace(id, Statement::Rule(Rule { body, ..rule.clone() }));
+///             commit.add(Statement::Rule(definition), replacing);
+///             replaced.insert(replacing, id);
 ///         }
-///         Ok(())
+///         replaced
+///     }
+///
+///     fn recover_proof(
+///         &self,
+///         replaced: &Self::TransformationRecord,
+///         proof: &ProofDag,
+///         context: &RecoveryContext<'_>,
+///     ) -> ProofDag {
+///         context.recover_node_by_node(proof, |id, recovered| {
+///             let original = recovered.original();
+///             let node = original.node(id);
+///             let Justification::Derived(instance) = &node.justification else {
+///                 return None;
+///             };
+///             let &written = replaced.get(&instance.statement)?;
+///             let (&part, rest) = instance.premises.split_first()?;
+///             let Justification::Derived(definition) = &original.node(part).justification else {
+///                 return None;
+///             };
+///
+///             let mut assignment = definition.assignment_by_variable();
+///             assignment.extend(instance.assignment_by_variable());
+///             let premises = definition.premises.iter().chain(rest);
+///             let premises = premises.map(|&premise| recovered.image(premise)).collect();
+///             let instance = context.statement_instance(written, &assignment, premises, Some(instance));
+///             Some(ProofNode {
+///                 predicate: node.predicate.clone(),
+///                 cells: node.cells.clone(),
+///                 justification: Justification::Derived(instance),
+///             })
+///         })
 ///     }
 /// }
 ///
@@ -110,9 +143,16 @@ struct RemovedImport {
 /// let (program, _) = Program::parse(
 ///     "e(1, 2) . e(2, 3) . f(3) . p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
 /// );
-/// engine.load(program).expect("the program loads");
-/// engine.reason().expect("reasoning reaches the fixpoint");
-/// assert_eq!(engine.rows("p").expect("p is a predicate").len(), 1);
+/// engine.load(program)?;
+/// engine.reason()?;
+/// assert_eq!(engine.rows("p")?.len(), 1);
+///
+/// // The proof of `p(1)` uses the written rule, with its three premises.
+/// let response = engine.trace(&[Fact::parse("p(1) .").expect("the fact parses")])?;
+/// let proof = response.proof(0).expect("the fact holds");
+/// let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+/// assert_eq!(premises, ["e(1, 2)", "e(2, 3)", "f(3)"]);
+/// # Ok::<(), Diagnostic>(())
 /// ```
 #[derive(Debug)]
 pub struct Commit<'a> {
@@ -124,61 +164,34 @@ pub struct Commit<'a> {
     stage: &'static str,
     /// The working list of live statements.
     statements: Vec<StatementId>,
-    /// The statements that the stage may read but not rewrite.
-    frozen: HashSet<StatementId>,
     /// The statement versions that this commit created.
     created: Vec<StatementId>,
-    /// The rewrite declarations made so far,
-    /// which are recorded on the provenance edges when the commit finishes.
-    pending: Vec<PendingDeclaration>,
     /// The name scope of the base revision, built on first use.
     scope: OnceCell<NameScope>,
-    /// The resolved names of the predicates that the base revision uses,
-    /// and of the [imported](Self::imported) predicates.
-    ///
-    /// They are collected on first use.
-    input_names: OnceCell<HashSet<String>>,
     /// The resolved names that [fresh](Self::fresh) must not return:
     /// those of the predicates in use, of the [imported](Self::imported) predicates,
     /// and the names that it returned before.
     ///
     /// They are collected on first use.
     taken: Option<HashSet<String>>,
-    /// The imports removed with [remove_import](Self::remove_import),
-    /// each with the resolved name of its predicate.
-    ///
-    /// When the commit finishes, no statement other than a `@declare` directive may name these
-    /// predicates.
-    removed_imports: Vec<RemovedImport>,
     /// The resolved names of the predicates with rows given through
     /// [import_rows](crate::engine::Engine::import_rows), which no statement shows.
     imported: &'a [String],
 }
 
 impl<'a> Commit<'a> {
-    /// Starts a commit over a base revision whose first `frozen` statements
-    /// the stage may not rewrite.
-    pub(crate) fn new(
-        pipeline: &'a mut Pipeline,
-        base: RevisionId,
-        stage: &'static str,
-        frozen: usize,
-    ) -> Self {
+    /// Starts a commit over a base revision.
+    pub(crate) fn new(pipeline: &'a mut Pipeline, base: RevisionId, stage: &'static str) -> Self {
         let statements = pipeline.revision_statements(base).to_vec();
-        let frozen = statements.iter().take(frozen).copied().collect();
 
         Self {
             pipeline,
             base,
             stage,
             statements,
-            frozen,
             created: Vec::new(),
-            pending: Vec::new(),
             scope: OnceCell::new(),
-            input_names: OnceCell::new(),
             taken: None,
-            removed_imports: Vec::new(),
             imported: &[],
         }
     }
@@ -198,23 +211,9 @@ impl<'a> Commit<'a> {
         self.imported
     }
 
-    /// Returns the live statements that the stage may rewrite, in program order.
+    /// Returns the live statements, in program order.
     pub fn ids(&self) -> Vec<StatementId> {
-        self.statements
-            .iter()
-            .copied()
-            .filter(|id| !self.frozen.contains(id))
-            .collect()
-    }
-
-    /// Returns every live statement, in program order, including the frozen ones.
-    pub fn all_ids(&self) -> Vec<StatementId> {
         self.statements.clone()
-    }
-
-    /// Returns whether a statement is frozen, so that the stage may read it but not rewrite it.
-    pub fn is_frozen(&self, id: StatementId) -> bool {
-        self.frozen.contains(&id)
     }
 
     /// Returns the statement version with the given id.
@@ -233,20 +232,33 @@ impl<'a> Commit<'a> {
         self.scope().resolve(identifier, None)
     }
 
-    /// Returns a bare predicate name that neither a statement nor the rows given through
+    /// Returns a bare name for a predicate that the stage introduces,
+    /// which neither a statement nor the rows given through
     /// [import_rows](crate::engine::Engine::import_rows) use yet.
     ///
-    /// The name is `stem` followed by the first number from 1 that makes it unused.
+    /// The name is `stem`, an underscore, and eight hexadecimal digits that `meaning` determines.
+    /// `meaning` says what the predicate stands for, such as the text of its definition
+    /// without the head predicate.
+    /// So the predicate gets the same name in every program that the stage rewrites,
+    /// whatever else the stage introduces,
+    /// and an extension of the program keeps what the predicate derived.
+    /// If the name is in use, as when two predicates stand for the same,
+    /// it gets `_2`, `_3` and so on, the first number that makes it unused.
     /// A name that this method returns counts as used from then on.
-    pub fn fresh(&mut self, stem: &str) -> Identifier {
+    pub fn fresh(&mut self, stem: &str, meaning: &str) -> Identifier {
         if self.taken.is_none() {
             let mut taken = self.names_of(&self.statements);
             taken.extend(self.imported.iter().cloned());
             self.taken = Some(taken);
         }
 
+        let base = format!("{stem}_{:08x}", stable_hash(meaning));
         for index in 1.. {
-            let identifier = Identifier::bare(format!("{stem}{index}"));
+            let identifier = if index == 1 {
+                Identifier::bare(base.clone())
+            } else {
+                Identifier::bare(format!("{base}_{index}"))
+            };
             let name = self
                 .scope()
                 .resolve(&identifier, None)
@@ -264,82 +276,51 @@ impl<'a> Commit<'a> {
         unreachable!("the naturals run out before the names do")
     }
 
-    /// Adds a diagnostic to the pipeline's [reports](Pipeline::reports),
-    /// without aborting the stage.
-    pub fn report(&mut self, diagnostic: Diagnostic) {
-        self.pipeline.report(diagnostic);
+    /// Adds a statement in the place of `place`, a statement of the input or one that this
+    /// commit added, and returns the new statement's id.
+    ///
+    /// The new statement stands before `place` if `place` is live, and at the end otherwise,
+    /// and takes the span of `place` if it has none of its own.
+    pub fn add(&mut self, statement: Statement, place: StatementId) -> StatementId {
+        let position = self
+            .statements
+            .iter()
+            .position(|&id| id == place)
+            .unwrap_or(self.statements.len());
+        self.create(statement, place, position)
     }
 
-    /// Adds a statement that produces no facts, such as a `@declare` directive, an output or an
-    /// export, derived from `sources`.
+    /// Replaces a live statement by another, in place, and returns the new statement's id.
     ///
-    /// The statement is inserted before the first of `sources` that is live and not frozen,
-    /// or at the end of the program if there is none.
+    /// The new statement takes the span of the replaced one if it has none of its own.
     ///
     /// # Panics
     ///
-    /// Panics if the statement is a rule, a fact or an import,
-    /// since those change only through declared rewrites.
-    pub fn add(&mut self, statement: Statement, sources: &[StatementId]) -> StatementId {
-        self.expect_no_facts(&statement);
-        self.insert(sources, statement)
-    }
-
-    /// Replaces a statement that produces no facts by another, in place.
-    ///
-    /// # Panics
-    ///
-    /// Panics if either is a rule, a fact or an import, or if the
-    /// replaced statement is frozen or not live.
+    /// Panics if the replaced statement is not live.
     pub fn replace(&mut self, old: StatementId, new: Statement) -> StatementId {
-        self.expect_no_facts(self.pipeline.statement(old));
-        self.expect_no_facts(&new);
         let position = self.position(old);
         self.statements.remove(position);
-        self.derive_at(&[old], vec![new], position)[0]
+        self.create(new, old, position)
     }
 
-    /// Removes a statement that produces no facts,
-    /// and records the removal as a provenance edge without targets.
+    /// Removes a live statement.
     ///
     /// The version stays in the arena.
     ///
     /// # Panics
     ///
-    /// Panics if the statement is frozen or not live,
-    /// or if it is a rule, a fact or an import,
-    /// since those change only through declared rewrites.
+    /// Panics if the statement is not live.
     pub fn remove(&mut self, old: StatementId) {
-        self.position(old);
-        self.expect_no_facts(self.pipeline.statement(old));
-        self.take_out(old);
-    }
-
-    /// Removes a live statement from the working list,
-    /// and records the removal as a provenance edge without targets.
-    fn take_out(&mut self, old: StatementId) {
-        self.pipeline.record_edge(ProvenanceEdge {
-            stage: self.stage,
-            sources: vec![old],
-            targets: Vec::new(),
-            declaration: None,
-        });
-        self.statements.retain(|&id| id != old);
+        let position = self.position(old);
+        self.statements.remove(position);
     }
 
     /// Finishes the commit, creating the revision.
     ///
     /// # Panics
     ///
-    /// Panics if the commit broke a rule of its methods:
-    /// - a predicate is defined twice;
-    /// - an input rule does not match the rule that replaces it along the given literal paths;
-    /// - a statement other than a `@declare` directive names the predicate of an import removed
-    ///   with [remove_import](Self::remove_import);
-    /// - the commit wrote a construct that a loaded program cannot contain.
-    pub fn finish(mut self) -> RevisionId {
-        self.record_declarations();
-        self.expect_unread();
+    /// Panics if the commit wrote a construct that a loaded program cannot contain.
+    pub fn finish(self) -> RevisionId {
         for &id in &self.created {
             if !self.statements.contains(&id) {
                 continue;
@@ -359,109 +340,45 @@ impl<'a> Commit<'a> {
         self.pipeline.push_revision(ProgramRevision {
             parent: Some(self.base),
             stage: Some(self.stage),
+            application: None,
             statements: self.statements,
         })
     }
 
-    /// Replaces a statement by several of any kind, in place and in order,
-    /// under one provenance edge and without a rewrite declaration.
-    ///
-    /// It lets tests build provenance edges without rewrite declarations.
-    #[cfg(test)]
-    pub(crate) fn split(&mut self, old: StatementId, new: Vec<Statement>) -> Vec<StatementId> {
-        let position = self.position(old);
-        self.statements.remove(position);
-        self.derive_at(&[old], new, position)
-    }
-
-    /// Adds a statement of any kind at the end of the program,
-    /// derived from `sources` and without a rewrite declaration.
-    ///
-    /// The sources stay live.
-    pub(crate) fn derive(&mut self, sources: &[StatementId], new: Statement) -> StatementId {
-        self.derive_at(sources, vec![new], self.statements.len())[0]
-    }
-
-    /// Adds a statement derived from `sources`,
-    /// before the first of them that is live and not frozen, or at the end if there is none.
-    fn insert(&mut self, sources: &[StatementId], statement: Statement) -> StatementId {
-        let position = sources
-            .iter()
-            .filter(|id| !self.frozen.contains(id))
-            .find_map(|id| self.statements.iter().position(|candidate| candidate == id))
-            .unwrap_or(self.statements.len());
-        self.derive_at(sources, vec![statement], position)[0]
-    }
-
-    /// Records one provenance edge from `sources` to the statements `new`,
-    /// and inserts them into the working list at `position`.
-    ///
-    /// A new statement without a span gets the span of the first source.
-    fn derive_at(
+    /// Adds a new statement at `position` of the working list,
+    /// with the span of `place` if it has none of its own.
+    fn create(
         &mut self,
-        sources: &[StatementId],
-        new: Vec<Statement>,
+        mut statement: Statement,
+        place: StatementId,
         position: usize,
-    ) -> Vec<StatementId> {
-        let inherited = sources
-            .first()
-            .and_then(|&source| self.pipeline.statement(source).span());
-        let edge = self.pipeline.record_edge(ProvenanceEdge {
-            stage: self.stage,
-            sources: sources.to_vec(),
-            targets: Vec::new(),
-            declaration: None,
-        });
-
-        let mut ids = Vec::with_capacity(new.len());
-        for (offset, mut statement) in new.into_iter().enumerate() {
-            if statement.span().is_none() {
-                statement.set_span(inherited);
-            }
-
-            let id = self.pipeline.intern(statement, Some(edge));
-            self.pipeline.edge_mut(edge).targets.push(id);
-            self.statements.insert(position + offset, id);
-            self.created.push(id);
-            ids.push(id);
+    ) -> StatementId {
+        if statement.span().is_none() {
+            statement.set_span(self.pipeline.statement(place).span());
         }
 
-        ids
+        let id = self.pipeline.intern(statement);
+        self.statements.insert(position, id);
+        self.created.push(id);
+        id
     }
 
     /// Returns the position of a statement in the working list.
     ///
     /// # Panics
     ///
-    /// Panics if the statement is frozen or not live.
+    /// Panics if the statement is not live.
     fn position(&self, id: StatementId) -> usize {
-        assert!(
-            !self.frozen.contains(&id),
-            "the `{}` stage rewrote a frozen statement: `{}`",
-            self.stage,
-            self.pipeline.statement(id)
-        );
-
         self.statements
             .iter()
             .position(|&candidate| candidate == id)
-            .expect("rewritten statements are live in the commit")
-    }
-
-    /// Panics, naming the stage, if a statement produces facts,
-    /// as a rule, a fact or an import does.
-    fn expect_no_facts(&self, statement: &Statement) {
-        assert!(
-            !matches!(
-                statement,
-                Statement::Rule(_)
-                    | Statement::Fact(_)
-                    | Statement::Directive(Directive::Import(_))
-            ),
-            "the `{}` stage changed `{statement}` without declaring it; rules, facts and \
-             imports change through declared rewrites",
-            self.stage
-        );
+            .unwrap_or_else(|| {
+                panic!(
+                    "the `{}` stage changed `{}`, which is not live",
+                    self.stage,
+                    self.pipeline.statement(id)
+                )
+            })
     }
 
     /// Returns the name scope of the base revision.

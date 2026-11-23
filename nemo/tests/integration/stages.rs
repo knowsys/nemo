@@ -1,40 +1,51 @@
 //! Stages an embedder adds to the engine's pipeline: they run after the
-//! modules stage, at every load, and over every extension, where the
-//! loaded program's statements are frozen.
+//! modules stage, at every load, and again over the whole program at every extension.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use nemo::{
     codes,
     engine::{Engine, PredicateRole},
-    model::{Fact, Identifier, ImportDirective, Literal, Statement, Term},
-    pipeline::{Commit, Transformation},
+    model::{
+        Atom, Directive, Fact, Identifier, ImportDirective, Literal, Rule, Statement, Term,
+        TermKind, Variable, Walk,
+    },
+    pipeline::{
+        Commit, Justification, ProofDag, ProofNode, RecoveryContext, StatementId, Transformation,
+    },
     telemetry::Recorder,
-    trace::query::TreeForTableQuery,
+    trace::query::{TableEntriesForTreeNodesQuery, TreeForTableQuery},
 };
-use nemo_physical::diagnostics::Diagnostic;
 
 use crate::common::{arities, parse, roles, rows};
 
-/// A stage noting, per run, how many statements it may rewrite and how many it sees.
+/// A stage noting, per run, how many statements it sees.
 ///
 /// It rewrites nothing.
 struct Observe {
-    /// Per run, the rewritable and the visible statement counts.
-    seen: Arc<Mutex<Vec<(usize, usize)>>>,
+    /// Per run, the number of statements.
+    seen: Arc<Mutex<Vec<usize>>>,
 }
 
 impl Transformation for Observe {
+    type TransformationRecord = ();
+
     fn name(&self) -> &'static str {
         "observe"
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+    fn apply(&self, commit: &mut Commit<'_>) {
         self.seen
             .lock()
             .expect("no test thread panicked holding the lock")
-            .push((commit.ids().len(), commit.all_ids().len()));
-        Ok(())
+            .push(commit.ids().len());
+    }
+
+    fn recover_proof(&self, _: &(), proof: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        proof.clone()
     }
 }
 
@@ -56,13 +67,12 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
 
     assert_eq!(rows(&mut engine, "out"), ["1", "2", "3", "4"]);
 
-    // At load the stage may rewrite everything; over the extension only
-    // its two statements, beside the four the load left.
+    // The stage runs over the loaded program, and again over it with the extension.
     assert_eq!(
         *seen
             .lock()
             .expect("no test thread panicked holding the lock"),
-        [(4, 4), (2, 6)]
+        [4, 6]
     );
 }
 
@@ -77,36 +87,6 @@ fn the_engines_own_stages_take_neighbours() {
         },
     );
     assert_eq!(engine.stages_mut().names(), ["observe", "sparql"]);
-}
-
-/// A stage removing the facts of one predicate: it changes what the
-/// program says, which no stage may.
-struct DropFacts(&'static str);
-
-impl Transformation for DropFacts {
-    fn name(&self) -> &'static str {
-        "drop-facts"
-    }
-
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
-        let predicate = Identifier::bare(self.0);
-        for id in commit.ids() {
-            if matches!(commit.statement(id), Statement::Fact(fact) if fact.predicate == predicate)
-            {
-                commit.remove(id);
-            }
-        }
-
-        Ok(())
-    }
-}
-
-#[test]
-#[should_panic(expected = "without declaring it")]
-fn a_stage_removing_facts_panics() {
-    let mut engine = Engine::new();
-    engine.stages_mut().push(DropFacts("noise"));
-    let _ = engine.load(parse("noise(1) . keep(2) ."));
 }
 
 /// Dropping the facts of a predicate is an edit before the load: what
@@ -136,36 +116,215 @@ fn an_edit_before_the_load_is_the_program() {
     assert_eq!(rule.text, "out(?x) :- keep(?x) .");
 }
 
-/// A stage splitting long rule bodies: the first two positive literals
-/// become a rule of their own.
+/// The name that the splitting stages give the first two literals of the tests' long rule,
+/// `e(?x, ?y), e(?y, ?z)`.
+const PART: &str = "part_406b99e5";
+
+/// What one application of a splitting stage did.
+#[derive(Debug, Default)]
+struct Splits {
+    /// The names of the predicates that the application made, in order.
+    names: Vec<String>,
+    /// For each rule that replaces a split rule, the split rule.
+    written: HashMap<StatementId, StatementId>,
+}
+
+/// Splits every long rule body of a commit whose first two literals are positive:
+/// they become a rule of their own, which defines a new predicate over their variables,
+/// and the rule reads that predicate in their place.
+fn split_bodies(commit: &mut Commit<'_>) -> Splits {
+    let mut splits = Splits::default();
+    for id in commit.ids() {
+        let Statement::Rule(rule) = commit.statement(id).clone() else {
+            continue;
+        };
+        let [
+            first @ Literal::Positive(_),
+            second @ Literal::Positive(_),
+            rest @ ..,
+        ] = rule.body.as_slice()
+        else {
+            continue;
+        };
+        if rest.is_empty() {
+            continue;
+        }
+
+        let mut variables: Vec<Variable> = Vec::new();
+        for variable in first.variables().into_iter().chain(second.variables()) {
+            if !variables.contains(variable) {
+                variables.push(variable.clone());
+            }
+        }
+        let name = commit.fresh("part", &format!("{first}, {second}"));
+        splits.names.push(name.to_string());
+        let part = Atom::new(name, variables.into_iter().map(Term::variable));
+        let definition = Rule::new(vec![part.clone()], vec![first.clone(), second.clone()]);
+        let mut body = vec![Literal::Positive(part)];
+        body.extend(rest.iter().cloned());
+
+        let replacing = commit.replace(
+            id,
+            Statement::Rule(Rule {
+                body,
+                ..rule.clone()
+            }),
+        );
+        commit.add(Statement::Rule(definition), replacing);
+        splits.written.insert(replacing, id);
+    }
+
+    splits
+}
+
+/// Returns a proof over a program that [split_bodies] wrote as a proof over the program that it
+/// read.
+///
+/// A node of a rule that replaces a split rule becomes a node of the split rule:
+/// the premises of its first premise, which is a fact of the new predicate,
+/// take that premise's place.
+fn recover_splits(splits: &Splits, proof: &ProofDag, context: &RecoveryContext<'_>) -> ProofDag {
+    context.recover_node_by_node(proof, |id, recovered| {
+        let original = recovered.original();
+        let node = original.node(id);
+        let Justification::Derived(instance) = &node.justification else {
+            return None;
+        };
+        let &written = splits.written.get(&instance.statement)?;
+
+        let Some((&part, rest)) = instance.premises.split_first() else {
+            unreachable!("the rules in the tests aggregate nothing")
+        };
+        let Justification::Derived(definition) = &original.node(part).justification else {
+            unreachable!("only its definition derives a new predicate")
+        };
+        let mut assignment = definition.assignment_by_variable();
+        assignment.extend(instance.assignment_by_variable());
+        let premises = definition
+            .premises
+            .iter()
+            .chain(rest)
+            .map(|&premise| recovered.image(premise))
+            .collect();
+
+        Some(ProofNode {
+            predicate: node.predicate.clone(),
+            cells: node.cells.clone(),
+            justification: Justification::Derived(context.statement_instance(
+                written,
+                &assignment,
+                premises,
+                Some(instance),
+            )),
+        })
+    })
+}
+
+/// A stage splitting long rule bodies, as [split_bodies] does.
 struct SplitBodies;
 
 impl Transformation for SplitBodies {
+    type TransformationRecord = Splits;
+
     fn name(&self) -> &'static str {
         "split-bodies"
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
-        for id in commit.ids() {
-            let atoms: Vec<usize> = match commit.statement(id) {
-                Statement::Rule(rule) if rule.body.len() > 2 => rule
-                    .body
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, literal)| matches!(literal, Literal::Positive(_)))
-                    .map(|(position, _)| position)
-                    .take(2)
-                    .collect(),
-                _ => continue,
-            };
-            if atoms.len() == 2 {
-                let name = commit.fresh("part");
-                commit.fold(id, &atoms, name);
-            }
-        }
-
-        Ok(())
+    fn apply(&self, commit: &mut Commit<'_>) -> Splits {
+        split_bodies(commit)
     }
+
+    fn recover_proof(
+        &self,
+        splits: &Splits,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        recover_splits(splits, proof, context)
+    }
+}
+
+/// A stage splitting long rule bodies, as [split_bodies] does,
+/// which notes the names in every record that it is given back.
+struct RecordedSplit {
+    /// The names of the records given back so far, in order.
+    given_back: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl Transformation for RecordedSplit {
+    type TransformationRecord = Splits;
+
+    fn name(&self) -> &'static str {
+        "recorded-split"
+    }
+
+    fn apply(&self, commit: &mut Commit<'_>) -> Splits {
+        split_bodies(commit)
+    }
+
+    fn recover_proof(
+        &self,
+        splits: &Splits,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        self.given_back
+            .lock()
+            .expect("no test thread panicked holding the lock")
+            .push(splits.names.clone());
+        recover_splits(splits, proof, context)
+    }
+}
+
+/// A stage recovers a proof with the record of the application that wrote the program.
+/// An extension runs the stage again over the whole program,
+/// and the new application's record covers the loaded rules and the extension's.
+#[test]
+fn a_stage_recovers_a_proof_with_the_record_of_its_application() {
+    let given_back = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = Engine::new();
+    engine.stages_mut().push(RecordedSplit {
+        given_back: given_back.clone(),
+    });
+    engine
+        .load(parse(
+            "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let fact = Fact::parse("p(1) .").expect("the fact parses");
+    engine.trace(&[fact]).expect("tracing answers");
+    let taken = std::mem::take(
+        &mut *given_back
+            .lock()
+            .expect("no test thread panicked holding the lock"),
+    );
+    assert_eq!(taken, [[PART]]);
+
+    engine
+        .extend(parse("q(?x) :- p(?x), e(?x, ?y), f(?z) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let fact = Fact::parse("q(1) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let taken = std::mem::take(
+        &mut *given_back
+            .lock()
+            .expect("no test thread panicked holding the lock"),
+    );
+    assert_eq!(taken, [[PART, "part_17bbf584"]]);
+
+    // The proof names written rules and their literals only.
+    let proof = response.proof(0).expect("the fact holds");
+    let rule = proof.rule().expect("a derived fact");
+    assert_eq!(rule.text, "q(?x) :- p(?x), e(?x, ?y), f(?z) .");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["p(1)", "e(1, 2)", "f(3)"]);
+    let inner = proof.premises().next().expect("a first premise");
+    let rule = inner.rule().expect("a derived fact");
+    assert_eq!(rule.text, "p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .");
 }
 
 #[test]
@@ -201,7 +360,7 @@ fn a_folded_rule_traces_as_written() {
     assert!(
         !serde_json::to_string(&response)
             .expect("the response serializes")
-            .contains("part1"),
+            .contains(PART),
         "the folded predicate stays hidden"
     );
 }
@@ -248,10 +407,7 @@ fn queries_over_a_folded_rule_name_the_written_rule() {
         })
         .expect("the query answers");
     let json = serde_json::to_string(&response).expect("the response serializes");
-    assert!(
-        !json.contains("part1"),
-        "the folded predicate shows: {json}"
-    );
+    assert!(!json.contains(PART), "the folded predicate shows: {json}");
     let expansion = response
         .child_information
         .as_ref()
@@ -294,7 +450,7 @@ fn the_listings_name_the_written_predicates_only() {
         ]
     );
     let refusal = engine
-        .rows("part1")
+        .rows(PART)
         .expect_err("the folded predicate is hidden");
     assert_eq!(refusal.code(), codes::UNKNOWN_PREDICATE);
 
@@ -304,15 +460,20 @@ fn the_listings_name_the_written_predicates_only() {
 
 /// A stage replacing the rule of `event` by an import of what it
 /// derives.
+///
+/// Its record is the rule that it replaced, if it replaced one.
 struct Precomputed;
 
 impl Transformation for Precomputed {
+    type TransformationRecord = Option<StatementId>;
+
     fn name(&self) -> &'static str {
         "precomputed"
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+    fn apply(&self, commit: &mut Commit<'_>) -> Option<StatementId> {
         let event = Identifier::bare("event");
+        let mut replaced = None;
         for id in commit.ids() {
             if matches!(commit.statement(id), Statement::Rule(rule) if rule.head[0].predicate == event)
             {
@@ -321,11 +482,65 @@ impl Transformation for Precomputed {
                     Identifier::bare("csv"),
                     vec![(Term::constant("resource"), Term::string("events.csv"))],
                 );
-                commit.extract_rule(id, import, &[]);
+                commit.replace(id, Statement::Directive(Directive::Import(import)));
+                replaced = Some(id);
             }
         }
 
-        Ok(())
+        replaced
+    }
+
+    /// A row of the import becomes a fact of the replaced rule,
+    /// whose positive literals become facts of the input under the row's values.
+    fn recover_proof(
+        &self,
+        replaced: &Option<StatementId>,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        let Some(written) = *replaced else {
+            return proof.clone();
+        };
+        let Statement::Rule(rule) = context.statement(written) else {
+            unreachable!("the stage replaces a rule")
+        };
+
+        context.recover_node_by_node(proof, |id, recovered| {
+            let node = recovered.original().node(id);
+            if !matches!(node.justification, Justification::Input) || node.predicate != "event" {
+                return None;
+            }
+
+            let assignment = rule.head[0]
+                .terms
+                .iter()
+                .zip(&node.cells)
+                .filter_map(|(term, cell)| match &term.kind {
+                    TermKind::Variable(variable) => Some((variable.clone(), cell.clone())),
+                    _ => None,
+                })
+                .collect();
+            let premises = rule
+                .body
+                .iter()
+                .filter_map(|literal| match literal {
+                    Literal::Positive(atom) => Some(atom),
+                    _ => None,
+                })
+                .map(|atom| recovered.add(context.input_fact(atom, &assignment)))
+                .collect();
+
+            Some(ProofNode {
+                predicate: node.predicate.clone(),
+                cells: node.cells.clone(),
+                justification: Justification::Derived(context.statement_instance(
+                    written,
+                    &assignment,
+                    premises,
+                    None,
+                )),
+            })
+        })
     }
 }
 
@@ -360,30 +575,260 @@ fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     assert_eq!((engine.loaded_facts(), engine.derived_facts()), (2, 4));
 }
 
+/// A stage that applies another only to a program without `@output` directives,
+/// so that an extension that adds one changes how the loaded program is rewritten.
+struct UnlessOutput<T>(T);
+
+impl<T> Transformation for UnlessOutput<T>
+where
+    T: Transformation,
+{
+    type TransformationRecord = Option<T::TransformationRecord>;
+
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn apply(&self, commit: &mut Commit<'_>) -> Option<T::TransformationRecord> {
+        let outputs = commit.ids().into_iter().any(|id| {
+            matches!(
+                commit.statement(id),
+                Statement::Directive(Directive::Output(_))
+            )
+        });
+        if outputs {
+            return None;
+        }
+
+        Some(self.0.apply(commit))
+    }
+
+    fn recover_proof(
+        &self,
+        record: &Option<T::TransformationRecord>,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        match record {
+            Some(record) => self.0.recover_proof(record, proof, context),
+            None => proof.clone(),
+        }
+    }
+}
+
+/// An extension that changes how a stage rewrites a loaded rule derives that rule's facts
+/// again, and drops what only the rewritten rule and its new predicate derived.
+#[test]
+fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
+    let mut engine = Engine::new();
+    engine.stages_mut().push(UnlessOutput(SplitBodies));
+    engine
+        .load(parse(
+            "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let fact = || Fact::parse("p(1) .").expect("the fact parses");
+    let response = engine.trace(&[fact()]).expect("tracing answers");
+    let step = |response: &nemo::trace::TraceResponse| {
+        let proof = response.proof(0).expect("the fact holds");
+        proof.derivation().expect("a rule derived the fact").step
+    };
+    let split_at = step(&response);
+    assert_eq!(engine.derived_facts(), 1);
+
+    // With an output, the stage leaves the rule as written.
+    engine
+        .extend(parse("@output p ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    assert_eq!(rows(&mut engine, "p"), ["1"]);
+    let response = engine.trace(&[fact()]).expect("tracing answers");
+    assert!(
+        step(&response) > split_at,
+        "the written rule derived the fact again"
+    );
+    let proof = response.proof(0).expect("the fact holds");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["e(1, 2)", "e(2, 3)", "f(3)"]);
+    assert_eq!(engine.derived_facts(), 1);
+}
+
+/// An extension after which a stage no longer replaces a rule by an import rebuilds the
+/// import's predicate: its rows are dropped, the rule derives it,
+/// and what was derived from the import's rows is derived again.
+#[test]
+fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
+    let mut engine = Engine::new();
+    engine.stages_mut().push(UnlessOutput(Precomputed));
+    engine.add_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec());
+    engine
+        .load(parse(
+            "source(1, 2) . source(3, 4) .\n\
+             event(?e, ?n) :- source(?e, ?n) .\n\
+             kind(?n) :- event(_, ?n) .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    // The import stored three events, one more than the rule derives.
+    assert_eq!(rows(&mut engine, "event"), ["1,2", "3,4", "5,6"]);
+    assert_eq!(rows(&mut engine, "kind"), ["2", "4", "6"]);
+
+    engine
+        .extend(parse("@output kind ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    assert_eq!(rows(&mut engine, "event"), ["1,2", "3,4"]);
+    assert_eq!(rows(&mut engine, "kind"), ["2", "4"]);
+}
+
+/// A stage that narrows the rule of `r` to the pairs that start at `a`,
+/// which is all that the protected `out` reads of `r`.
+///
+/// It does not say that it keeps `r` whole, so a node query derives `r` again.
+/// Its record is the narrowed rule and the written rule, if it narrowed one.
+struct NarrowedStart;
+
+impl Transformation for NarrowedStart {
+    type TransformationRecord = Option<(StatementId, StatementId)>;
+
+    fn name(&self) -> &'static str {
+        "narrowed-start"
+    }
+
+    fn apply(&self, commit: &mut Commit<'_>) -> Option<(StatementId, StatementId)> {
+        let r = Identifier::bare("r");
+        for id in commit.ids() {
+            if matches!(commit.statement(id), Statement::Rule(rule) if rule.head[0].predicate == r)
+            {
+                let narrowed = Rule::parse("r(a, ?y) :- e(a, ?y) .").expect("the rule parses");
+                let narrowed = commit.replace(id, Statement::Rule(narrowed));
+                return Some((narrowed, id));
+            }
+        }
+
+        None
+    }
+
+    /// A fact of the narrowed rule is a fact of the written rule,
+    /// with `?x` bound to the first column of its premise.
+    fn recover_proof(
+        &self,
+        record: &Option<(StatementId, StatementId)>,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        let Some((narrowed, written)) = *record else {
+            return proof.clone();
+        };
+
+        context.recover_node_by_node(proof, |id, recovered| {
+            let original = recovered.original();
+            let node = original.node(id);
+            let Justification::Derived(instance) = &node.justification else {
+                return None;
+            };
+            if instance.statement != narrowed {
+                return None;
+            }
+
+            let mut assignment = instance.assignment_by_variable();
+            let premise = original.node(instance.premises[0]);
+            assignment.insert(Variable::universal("x"), premise.cells[0].clone());
+            let premises = vec![recovered.image(instance.premises[0])];
+            Some(ProofNode {
+                predicate: node.predicate.clone(),
+                cells: node.cells.clone(),
+                justification: Justification::Derived(context.statement_instance(
+                    written,
+                    &assignment,
+                    premises,
+                    Some(instance),
+                )),
+            })
+        })
+    }
+}
+
+/// A node query shows what the written program derives,
+/// also for a predicate that a stage narrowed and did not keep whole:
+/// the query derives it again, and the facts that the engine did not store have no entry id.
+#[test]
+fn a_query_derives_a_narrowed_predicate_again() {
+    let mut engine = Engine::new();
+    engine.stages_mut().push(NarrowedStart);
+    engine
+        .load(parse(
+            "e(a, b) . e(c, d) .\n\
+             r(?x, ?y) :- e(?x, ?y) .\n\
+             out(?y) :- r(a, ?y) .\n\
+             @output out .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "out"), ["b"]);
+
+    // The trace of the protected fact names the written rules.
+    let fact = Fact::parse("out(b) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let proof = response.proof(0).expect("the fact holds");
+    let premise = proof.premises().next().expect("one premise");
+    assert_eq!(
+        premise.rule().expect("a derived fact").text,
+        "r(?x, ?y) :- e(?x, ?y) ."
+    );
+
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "r".into(),
+            table_entries: None,
+            child_information: None,
+        })
+        .expect("the query answers");
+    let facts: Vec<(String, bool)> = response[0]
+        .table_entries
+        .entries
+        .iter()
+        .map(|entry| (entry.term_tuple.join(", "), entry.entry_id.is_some()))
+        .collect();
+    assert_eq!(
+        facts,
+        [("a, b".to_owned(), true), ("c, d".to_owned(), false)]
+    );
+}
+
 /// A stage defining a predicate by a rule that translation refuses:
 /// its head variable `?y` occurs in no body literal.
 struct UnsafeDefinition;
 
 impl Transformation for UnsafeDefinition {
+    type TransformationRecord = ();
+
     fn name(&self) -> &'static str {
         "unsafe-definition"
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+    fn apply(&self, commit: &mut Commit<'_>) {
         let Some(source) = commit
             .ids()
             .into_iter()
             .find(|&id| matches!(commit.statement(id), Statement::Rule(_)))
         else {
-            return Ok(());
+            return;
         };
         let Statement::Rule(rule) = parse("helper(?x, ?y) :- keep(?x) .").statements.remove(0)
         else {
             panic!("the text is a rule");
         };
 
-        commit.define(rule, &[source]);
-        Ok(())
+        commit.add(Statement::Rule(rule), source);
+    }
+
+    fn recover_proof(&self, _: &(), _: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        unreachable!("loading the program panics before anything is traced")
     }
 }
 

@@ -14,17 +14,19 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::{Revision, TableId},
+    value::DataValue,
 };
 
 use crate::{
     diagnostics::EngineError,
     engine::{
         Engine,
-        compile::translation::{Purpose, TranslationState},
+        compile::translation::TranslationState,
         evaluate::extensional::ExtensionalOrigin,
         remote::{LoadKind, Progress, SuspendedLoad},
         staging::{
-            Loaded, Staged,
+            Loaded,
+            rebuild::{ReplacedTable, input_predicate, unregister_from},
             translate::{StagedProgram, Translated},
         },
         stores::Registered,
@@ -40,54 +42,6 @@ struct RebuildScope {
     all: bool,
     /// Otherwise, the predicates whose defining statements changed.
     predicates: HashSet<String>,
-}
-
-/// A table that a reload replaces: the old table of a rebuilt predicate,
-/// or the scratch table of its bound import.
-struct ReplacedTable {
-    /// The resolved name of the predicate.
-    predicate: String,
-    /// The table.
-    table: TableId,
-}
-
-/// Removes the predicates named in `names` from a translation state and the registered
-/// predicates, and returns their tables, including the scratch tables of bound imports.
-fn unregister_from(
-    state: &mut TranslationState,
-    predicates: &mut HashMap<String, Registered>,
-    names: &[String],
-) -> Vec<ReplacedTable> {
-    let mut replaced: Vec<ReplacedTable> = Vec::new();
-    for name in names {
-        if let Some(Registered { table, .. }) = predicates.remove(name) {
-            state.seeds.remove(&table);
-            state.plan.remove(name);
-            state.open.remove(name);
-            replaced.push(ReplacedTable {
-                predicate: name.clone(),
-                table,
-            });
-        }
-        if let Some(scratch) = state.scratch.remove(name) {
-            replaced.push(ReplacedTable {
-                predicate: name.clone(),
-                table: scratch,
-            });
-        }
-    }
-
-    replaced
-}
-
-/// Returns the predicate that a statement gives input rows, which is that of a fact or an
-/// import, or `None` for any other statement.
-fn input_predicate(statement: &Statement) -> Option<&Identifier> {
-    match statement {
-        Statement::Fact(fact) => Some(&fact.predicate),
-        Statement::Directive(Directive::Import(import)) => Some(&import.predicate),
-        _ => None,
-    }
 }
 
 /// Returns, per statement, whether its data is already stored,
@@ -128,39 +82,45 @@ impl Engine {
         self.start_loading(LoadKind::Reload, program)
     }
 
-    /// Translates the written program of a staged replacement as
-    /// [reload_staged](Self::reload_staged) first translates the program that the stages made
-    /// of it, but reads no data and stores nothing.
-    pub(super) fn validate_reload(&mut self, staged: &Staged) -> Result<(), Diagnostic> {
-        let held = self.held().revision;
-        let new_statements = self.statements_of(staged.revision);
+    /// Validates the written revision of a replacement as
+    /// [reload_staged](Self::reload_staged) validates the program that the stages make of it,
+    /// but in stores apart from the engine's.
+    ///
+    /// What it rebuilds comes from comparing the written statements of the loaded program
+    /// with the new ones, and grows by the stored imports that do not cover what the new
+    /// program reads, as in the reload.
+    /// Returns the values of the new program's parameters.
+    pub(super) fn validate_reload(
+        &mut self,
+        written: RevisionId,
+    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
+        let held = self.held().written.revision();
+        let new_statements = self.statements_of(written);
         let rebuild = self.rebuild_by_diff(&self.statements_of(held), &new_statements);
-        let rebuilt = self.rebuilt_predicates(&rebuild, &HashSet::new(), &new_statements);
-        let mut state = self.translation.clone();
-        let mut predicates = self.stores.predicates.clone();
-        unregister_from(&mut state, &mut predicates, &rebuilt);
-        let preloaded = preloaded(
-            &self.statements_of(staged.written),
-            &self.translation,
-            &predicates,
-        );
-        state.clear_statement_state();
-        self.translate_written(
-            staged.written,
-            state,
-            predicates,
-            preloaded,
-            Purpose::Validate,
-        )?;
-        Ok(())
-    }
 
-    /// Returns the statements of a revision.
-    fn statements_of(&self, revision: RevisionId) -> Vec<Statement> {
-        self.pipeline
-            .statements(revision)
-            .map(|(_, statement)| statement.clone())
-            .collect()
+        let mut unstable = HashSet::new();
+        loop {
+            let rebuilt = self.rebuilt_predicates(&rebuild, &unstable, &new_statements);
+            let mut state = self.translation.clone();
+            let mut predicates = self.stores.predicates.clone();
+            unregister_from(&mut state, &mut predicates, &rebuilt);
+            let preloaded = preloaded(&new_statements, &self.translation, &predicates);
+            state.clear_statement_state();
+
+            let validation = self.validate_written(written, state, predicates, preloaded)?;
+            let found = validation.unstable;
+            if found.is_empty() {
+                return Ok(validation.parameters);
+            }
+
+            // A rebuilt predicate has no stored import,
+            // so each repetition rebuilds more predicates than the one before.
+            let before = unstable.len();
+            unstable.extend(found.iter().map(|import| import.predicate.clone()));
+            if unstable.len() == before {
+                return Err(super::refuse_unstable(&found));
+            }
+        }
     }
 
     /// Translates a staged replacement and rebuilds the stored data.
@@ -171,7 +131,7 @@ impl Engine {
     /// A kept import may have been stored without columns or rows that the new rules read.
     /// The translation then lists these imports,
     /// and is repeated with their predicates rebuilt as well.
-    /// `load` keeps them, for a reload that is suspended before it commits.
+    /// `load` keeps them, for a reload that is suspended before its input is read.
     pub(super) fn reload_staged(
         &mut self,
         load: &mut SuspendedLoad,
@@ -332,23 +292,8 @@ impl Engine {
 
     /// Drops the replaced tables with their extensional blocks,
     /// and the derived rows of every kept table.
-    ///
-    /// The rows that were added through [import_rows](crate::engine::Engine::import_rows) to a
-    /// replaced table cannot be reproduced from statements,
-    /// so dropping them is reported with a warning.
     fn replace_store(&mut self, replaced: Vec<ReplacedTable>) {
-        for ReplacedTable { predicate, table } in replaced {
-            let blocks = self.stores.extensional.remove(&table).unwrap_or_default();
-            if blocks
-                .iter()
-                .any(|block| block.origin == ExtensionalOrigin::ImportRows)
-            {
-                self.pipeline
-                    .report(EngineError::ImportedRowsDropped { predicate }.diagnostic());
-            }
-
-            self.stores.manager.drop_table(table);
-        }
+        self.drop_replaced(replaced);
 
         let tables: Vec<TableId> = self
             .stores

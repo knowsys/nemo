@@ -31,6 +31,18 @@ pub(in crate::engine) struct RunState {
     /// The next run first drops the derived facts that depend on them through negation or
     /// aggregation, so that it derives them again (see `drop_invalidated`).
     pub(in crate::engine) dirty: HashSet<TableId>,
+    /// The tables whose derived rows may no longer follow from the program,
+    /// since an extension changed the rules that derived them.
+    ///
+    /// The next run drops their derived rows, and treats them as dropped tables:
+    /// the rules that read them start over (see `drop_invalidated`).
+    pub(in crate::engine) invalidated: HashSet<TableId>,
+    /// The tables that the run reads and must leave as they are,
+    /// which consolidation does not merge.
+    ///
+    /// They are the loaded program's tables while a node query runs its own program on the
+    /// engine's stores.
+    pub(in crate::engine) read_only: HashSet<TableId>,
     /// Whether the last run reached the fixpoint and nothing was added since.
     ///
     /// A cancelled run leaves it false.
@@ -84,6 +96,7 @@ impl RunState {
     pub(in crate::engine) fn forget_derivations(&mut self) {
         self.last_applied.clear();
         self.dirty.clear();
+        self.invalidated.clear();
         self.fixpoint = false;
         self.applications.clear();
         self.contexts.clear();

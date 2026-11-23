@@ -72,18 +72,15 @@ diagnostic_kinds! {
                explain "A traced fact names a blank node that the program never created. \
                         No stored null has that label.",
                hint "refer to a null by the label the engine prints for it";
-        RemoteSelectors
-            => REMOTE_SELECTORS = 513, error,
-               "cannot select facts of a premise that is queried at its endpoint",
-               explain "A query constrains a premise whose facts were queried at the \
-                        endpoint of its import, such as a SPARQL endpoint. These facts are \
-                        not stored, so no selector can pick among them.";
-        RemoteExpansion
-            => REMOTE_EXPANSION = 514, error,
-               "a premise that is queried at its endpoint has no derivation to expand",
-               explain "A query expands a premise whose facts were queried at the endpoint \
-                        of its import, such as a SPARQL endpoint. No rule derives these \
-                        facts.";
+        UnstoredEntries { predicate: String }
+            => UNSTORED_ENTRIES = 513, error,
+               "cannot select facts of `{predicate}` by entry id, since the engine does not \
+                store all of them",
+               explain "A query selects facts by entry id, which is a position among the \
+                        stored facts of a predicate. The engine does not store all facts of \
+                        this predicate, such as those of an import that is queried at its \
+                        endpoint, so its facts have no entry ids.",
+               hint "select the facts by their terms";
         NegatedExpansion
             => NEGATED_EXPANSION = 515, error,
                "the node of a negated literal has no derivation to expand",

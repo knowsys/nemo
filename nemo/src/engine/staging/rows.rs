@@ -10,7 +10,7 @@ use nemo_physical::{
 
 use crate::engine::{
     Engine,
-    compile::translation::{Purpose, Translator},
+    compile::translation::{InputReader, ValidationPurpose, Validator},
     compile::types,
     evaluate::extensional::ExtensionalOrigin,
     imported_rows::RowBlock,
@@ -57,13 +57,19 @@ impl Engine {
         let seeds_before = self.translation.seeds.get(&table).cloned();
         let state = std::mem::take(&mut self.translation);
         let context = self.loading_context();
-        let (stores, setup) = self.translation_parts(Purpose::Load, context);
-        let mut translator = Translator::new(stores, setup, state, Vec::new());
-        let outcome = translator.imported_rows(&block);
-        let (state, _) = translator.finish();
+        let (stores, setup, reading) = self.translation_parts(ValidationPurpose::Validate, context);
+        let mut validator = Validator::new(stores, setup, state, Vec::new());
+        let (outcome, state) = match validator.register_imported_rows(&block) {
+            Ok(()) => {
+                let mut reader = InputReader::new(validator, reading, HashMap::new());
+                let encoded = reader.encode_imported_rows(&block);
+                (encoded, reader.finish().0)
+            }
+            Err(problem) => (Err(problem), validator.finish().0),
+        };
         self.translation = state;
         let rows = match outcome {
-            Ok(encoded) => encoded.expect("a load reads data").1,
+            Ok((_, rows)) => rows,
             Err(problem) => {
                 self.restore_seeds(table, seeds_before);
                 return Err(problem);

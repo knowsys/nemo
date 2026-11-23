@@ -11,12 +11,15 @@ const MARK: char = '\u{0}';
 ///
 /// No two of them have the same name.
 #[derive(Debug, Clone, Copy)]
-pub(in crate::engine) enum Hidden<'a> {
+pub(crate) enum Hidden<'a> {
     /// The predicate with one row, which a rule body without positive atoms reads.
     Unit,
     /// The variable for an expression argument of a rule's body atoms,
     /// numbered among such arguments of the rule.
     Expression(usize),
+    /// The variable for a column of a rule's body atom that holds a constant, a parameter,
+    /// or a variable written again in the atom, numbered among such columns of the rule.
+    Column(usize),
     /// The predicate and the variable that stand for the named parameter,
     /// where a check has no value for it.
     Parameter(&'a str),
@@ -24,10 +27,11 @@ pub(in crate::engine) enum Hidden<'a> {
 
 impl Hidden<'_> {
     /// Returns the hidden name.
-    pub(in crate::engine) fn name(self) -> String {
+    pub(crate) fn name(self) -> String {
         match self {
             Hidden::Unit => format!("{MARK}unit"),
             Hidden::Expression(index) => format!("{MARK}expression{index}"),
+            Hidden::Column(index) => format!("{MARK}column{index}"),
             // No other hidden name has a `$`.
             Hidden::Parameter(name) => format!("{MARK}${name}"),
         }
@@ -35,7 +39,7 @@ impl Hidden<'_> {
 }
 
 /// Returns whether a name is hidden.
-pub(in crate::engine) fn is_hidden(name: &str) -> bool {
+pub(crate) fn is_hidden(name: &str) -> bool {
     name.starts_with(MARK)
 }
 
@@ -49,8 +53,10 @@ mod test {
         let names = [
             Hidden::Unit.name(),
             Hidden::Expression(0).name(),
+            Hidden::Column(0).name(),
             Hidden::Parameter("unit").name(),
             Hidden::Parameter("expression0").name(),
+            Hidden::Parameter("column0").name(),
         ];
 
         for (index, name) in names.iter().enumerate() {

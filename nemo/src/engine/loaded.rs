@@ -1,6 +1,8 @@
 //! The program that an engine holds.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+
+use nemo_physical::value::DataValue;
 
 use crate::{
     engine::{compile::compiled::CompiledProgram, written::WrittenProgram},
@@ -19,4 +21,9 @@ pub(in crate::engine) struct LoadedProgram {
     ///
     /// A run shares it, and nothing changes it while a run holds it.
     pub(in crate::engine) compiled: Arc<CompiledProgram>,
+    /// The values of the written program's parameters, by name,
+    /// which the parameter stage put in their place.
+    ///
+    /// An extension keeps them, so that a value such as `NOW()` is not evaluated again.
+    pub(in crate::engine) parameters: HashMap<String, DataValue>,
 }

@@ -1,31 +1,20 @@
 //! Checking a program without loading it, and what a
 //! [check](crate::engine::Engine::check) reports:
 //! its diagnostics, and the types that its analysis inferred.
-//!
-//! It also contains the rewrite through which a check reads the parameters without a value.
 
 mod inferred_types;
 mod report;
 mod rule_types;
-mod unvalued;
 
 pub use self::{inferred_types::InferredTypes, report::CheckReport, rule_types::RuleTypes};
-
-pub(in crate::engine) use self::unvalued::rewrite_unvalued;
-
-use std::collections::HashMap;
 
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
+    analysis::NameScope,
     diagnostics::EngineError,
-    engine::{
-        Engine,
-        compile::translation::{Purpose, TranslationState},
-        written::WrittenProgram,
-    },
+    engine::{Engine, written::WrittenProgram},
     model::Program,
-    pipeline::NameScope,
 };
 
 impl Engine {
@@ -62,12 +51,12 @@ impl Engine {
         CheckReport::new(diagnostics, types)
     }
 
-    /// Runs a check: stages the program,
-    /// and translates the written program into scratch stores.
+    /// Runs a check: validates the written program in stores apart from the engine's,
+    /// with every problem reported.
     ///
-    /// Returns the types that the translation's type analysis inferred.
+    /// Returns the types that the validation's type analysis inferred.
     /// Fails for a problem that ends the check early:
-    /// the engine holds a program, the program is not linked, or a pipeline stage fails.
+    /// the engine holds a program, or the program is not linked.
     pub(in crate::engine) fn check_inner(
         &mut self,
         program: Program,
@@ -77,27 +66,22 @@ impl Engine {
         }
 
         tracing::debug!(statements = program.statements.len(), "checking a program");
-        let staged = self.stage(program, &[])?;
+        let written = self.write(program)?;
 
-        // The sources that only earlier calls needed go, now that this call's program is staged.
+        // The sources that only earlier calls needed go, now that this call's program is written.
         self.pipeline.sweep_sources();
 
-        let (compiled, tables) = self.translate_written(
-            staged.written,
-            TranslationState::default(),
-            HashMap::new(),
-            Vec::new(),
-            Purpose::Check,
-        )?;
-        let written = WrittenProgram::new(&self.pipeline, staged.written, staged.revision);
+        let (compiled, tables) = self.check_written(written)?;
+
+        let program = WrittenProgram::new(&self.pipeline, written, written);
         let texts = self
             .pipeline
-            .statements(staged.written)
+            .statements(written)
             .map(|(_, statement)| statement);
 
         Ok(InferredTypes::of_check(
             NameScope::of(texts),
-            written.predicates(),
+            program.predicates(),
             &tables,
             &compiled,
         ))

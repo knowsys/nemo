@@ -1,5 +1,5 @@
 //! Facts: translating a fact into an encoded row of its table,
-//! with the checks, the encoding and the seeding that imported rows share.
+//! with the checks of its values, the encoding and the seeding that imported rows share.
 
 use nemo_physical::{
     diagnostics::Diagnostic,
@@ -10,13 +10,14 @@ use nemo_physical::{
 };
 
 use crate::{
+    analysis::check_value_types,
     diagnostics::{AboutPredicate, TranslationError, TypeError},
-    engine::{compile::layout::ColumnLayout, compile::translation::Translator, compile::types},
+    engine::{compile::layout::ColumnLayout, compile::translation::Validator, compile::types},
     model::{Fact, Span},
     values::TypeSyntax,
 };
 
-impl<'a> Translator<'a> {
+impl<'a> Validator<'a> {
     /// Translates a fact into an encoded row of its table.
     ///
     /// Every value is checked against the declaration of its kept column, even a pruned one,
@@ -62,7 +63,7 @@ impl<'a> Translator<'a> {
         value: ValueRef<'_>,
         span: Option<Span>,
     ) -> Result<(), Diagnostic> {
-        self.check_value_types(value, span)?;
+        check_value_types(&self.state.label_types, value, span)?;
         self.check_fact_declaration(name, position, value, span)
     }
 
@@ -80,33 +81,6 @@ impl<'a> Translator<'a> {
                 .is_none_or(|declared| column_type.is_subset(declared, &self.state.label_types))
     }
 
-    /// Encodes a value for its table.
-    ///
-    /// A value that the dictionary cannot represent is an error.
-    pub(super) fn encode_value(
-        &mut self,
-        value: ValueRef<'_>,
-        span: Option<Span>,
-    ) -> Result<StorageValue, Diagnostic> {
-        self.stores
-            .dictionary
-            .encode(value)
-            .ok_or_else(|| TranslationError::Unrepresentable.at(span))
-    }
-
-    /// Adds the types of the values stored in a table to the types that the type analysis
-    /// starts its columns from.
-    pub(super) fn seed(&mut self, table: TableId, column_types: &[Type]) {
-        let seeds = self
-            .state
-            .seeds
-            .entry(table)
-            .or_insert_with(|| vec![Type::EMPTY; column_types.len()]);
-        for (seed, column_type) in seeds.iter_mut().zip(column_types) {
-            *seed = seed.union(column_type);
-        }
-    }
-
     /// Returns the type that a predicate's declaration gives its kept column at `position`,
     /// if it has one.
     fn column_declaration(&self, name: &str, position: usize) -> Option<&Type> {
@@ -114,36 +88,6 @@ impl<'a> Translator<'a> {
             .declarations
             .get(name)
             .and_then(|declaration| declaration.types.get(position))
-    }
-
-    /// Returns the layout that maps the columns of a fact or a row with `arity` values to its
-    /// table's columns.
-    ///
-    /// For a pruned predicate, these are the delivered columns, and otherwise every column.
-    /// A row with as many values as a pruned predicate has delivered columns is an error,
-    /// since its values would land in the wrong columns.
-    pub(super) fn row_layout(
-        &self,
-        name: &str,
-        arity: usize,
-        span: Option<Span>,
-    ) -> Result<ColumnLayout, Diagnostic> {
-        let layout = self.state.plan.layout_of(name, arity);
-        if layout.prunes() {
-            return Ok(layout);
-        }
-
-        let kept = self.state.plan.stored_layout(name, arity).kept();
-        if kept != arity {
-            return Err(TranslationError::PrunedPredicateRows {
-                name: name.to_owned(),
-                written: kept.into(),
-                stored: arity.into(),
-            }
-            .at(span));
-        }
-
-        Ok(layout)
     }
 
     /// Checks a fact's value against the declared type of its kept column,
@@ -181,5 +125,62 @@ impl<'a> Translator<'a> {
         }
 
         Err(problem)
+    }
+
+    /// Encodes a value for its table.
+    ///
+    /// A value that the dictionary cannot represent is an error.
+    pub(super) fn encode_value(
+        &mut self,
+        value: ValueRef<'_>,
+        span: Option<Span>,
+    ) -> Result<StorageValue, Diagnostic> {
+        self.stores
+            .dictionary
+            .encode(value)
+            .ok_or_else(|| TranslationError::Unrepresentable.at(span))
+    }
+
+    /// Adds the types of the values stored in a table to the types that the type analysis
+    /// starts its columns from.
+    pub(super) fn seed(&mut self, table: TableId, column_types: &[Type]) {
+        let seeds = self
+            .state
+            .seeds
+            .entry(table)
+            .or_insert_with(|| vec![Type::EMPTY; column_types.len()]);
+        for (seed, column_type) in seeds.iter_mut().zip(column_types) {
+            *seed = seed.union(column_type);
+        }
+    }
+
+    /// Returns the layout that maps the columns of a fact or a row with `arity` values to its
+    /// table's columns.
+    ///
+    /// For a pruned predicate, these are the delivered columns, and otherwise every column.
+    /// A row with as many values as a pruned predicate has delivered columns is an error,
+    /// since its values would land in the wrong columns.
+    pub(super) fn row_layout(
+        &self,
+        name: &str,
+        arity: usize,
+        span: Option<Span>,
+    ) -> Result<ColumnLayout, Diagnostic> {
+        let layout = self.state.plan.layout_of(name, arity);
+        if layout.prunes() {
+            return Ok(layout);
+        }
+
+        let kept = self.state.plan.stored_layout(name, arity).kept();
+        if kept != arity {
+            return Err(TranslationError::PrunedPredicateRows {
+                name: name.to_owned(),
+                written: kept.into(),
+                stored: arity.into(),
+            }
+            .at(span));
+        }
+
+        Ok(layout)
     }
 }

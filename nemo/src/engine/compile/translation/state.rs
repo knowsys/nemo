@@ -8,9 +8,10 @@ use nemo_physical::{
 };
 
 use crate::{
-    engine::compile::{import_plan::ImportPlan, types},
-    model::{Atom, Identifier, Term, TypeExpression, Variable},
-    pipeline::NameScope,
+    analysis::{self, NameScope, PredicateDeclaration},
+    engine::compile::import_plan::ImportPlan,
+    model::{Atom, Identifier, Term, TypeExpression},
+    pipeline::ProgramNames,
 };
 
 /// The translation state that outlives one translation.
@@ -32,7 +33,7 @@ pub(crate) struct TranslationState {
     /// The values of the global parameters, by name.
     pub(crate) globals: HashMap<String, DataValue>,
     /// The declared column types, by resolved predicate name.
-    pub(crate) declarations: HashMap<String, types::PredicateDeclaration>,
+    pub(crate) declarations: HashMap<String, PredicateDeclaration>,
     /// The `@type` definitions, by resolved label.
     pub(crate) type_definitions: HashMap<String, TypeExpression>,
     /// The types that the `@type` definitions declare, by resolved label.
@@ -81,23 +82,16 @@ impl TranslationState {
     /// An atom without named arguments, or of a predicate without a declaration,
     /// keeps its terms.
     pub(crate) fn positional(&self, atom: &Atom) -> Vec<Term> {
-        let Some(labels) = &atom.labels else {
-            return atom.terms.clone();
-        };
-        let Some(declaration) = self
-            .resolve(&atom.predicate)
-            .and_then(|name| self.declarations.get(&name))
-        else {
-            return atom.terms.clone();
-        };
+        analysis::positional(atom, &self.scope, &self.declarations)
+    }
+}
 
-        let mut placed = vec![Term::variable(Variable::anonymous()); declaration.names.len()];
-        for (label, term) in labels.iter().zip(&atom.terms) {
-            if let Some(position) = declaration.position(label) {
-                placed[position] = term.clone();
-            }
-        }
+impl ProgramNames for TranslationState {
+    fn resolve(&self, identifier: &Identifier) -> Option<String> {
+        TranslationState::resolve(self, identifier)
+    }
 
-        placed
+    fn positional(&self, atom: &Atom) -> Vec<Term> {
+        TranslationState::positional(self, atom)
     }
 }

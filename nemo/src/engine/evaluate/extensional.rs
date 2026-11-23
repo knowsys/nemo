@@ -51,6 +51,8 @@ impl Engine {
     /// derivable, so they are dropped and derived again.
     /// The tables that gained input facts are those the engine marked since the last run,
     /// and this clears the marks.
+    /// So does an extension that changed the rules deriving a table:
+    /// the table is dropped from the start, and so are its derived rows.
     /// The rules to reset are found by a fixpoint over the rules:
     ///
     /// - A table *grows* if it gained input facts,
@@ -73,13 +75,13 @@ impl Engine {
     /// A reset rule starts over, as if it had never been applied.
     /// Programs without negation or aggregation never drop a row.
     pub(super) fn drop_invalidated(&mut self, program: &CompiledProgram) {
-        if self.run.dirty.is_empty() {
+        if self.run.dirty.is_empty() && self.run.invalidated.is_empty() {
             return;
         }
 
         let mut grown: HashSet<TableId> = std::mem::take(&mut self.run.dirty);
         let mut reset = vec![false; program.rules.len()];
-        let mut dropped: HashSet<TableId> = HashSet::new();
+        let mut dropped: HashSet<TableId> = std::mem::take(&mut self.run.invalidated);
         loop {
             let mut changed = false;
             for (index, rule) in program.rules.iter().enumerate() {

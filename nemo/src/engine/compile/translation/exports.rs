@@ -10,10 +10,10 @@ use crate::{
     diagnostics::TranslationError,
     engine::{
         ExportFormat, ExportSpec,
-        compile::translation::{Translator, unsupported},
+        compile::translation::{Validator, unsupported},
         stores::Registered,
     },
-    model::{ExportDirective, Identifier},
+    model::{ExportDirective, Identifier, Span},
 };
 
 /// Returns the error for an RDF export whose predicate's arity does not fit the serialization.
@@ -37,7 +37,7 @@ pub(crate) fn rdf_export_arity(
     }
 }
 
-impl<'a> Translator<'a> {
+impl<'a> Validator<'a> {
     /// Resolves one export directive into its specification.
     ///
     /// The arity checks happen later, in [validate_exports](Self::validate_exports).
@@ -65,7 +65,7 @@ impl<'a> Translator<'a> {
     /// or `None` for a Parquet export that a check accepts in a build without the `parquet`
     /// feature.
     fn export_spec(
-        &mut self,
+        &self,
         export: &ExportDirective,
         predicate: String,
         format: FileFormat,
@@ -134,7 +134,7 @@ impl<'a> Translator<'a> {
                 // A check accepts what this build cannot write,
                 // since the program may be meant for a build that can.
                 #[cfg(not(feature = "parquet"))]
-                return if self.setup.purpose == super::Purpose::Check {
+                return if self.is_check() {
                     Ok(None)
                 } else {
                     Err(TranslationError::FeatureUnavailable {
@@ -163,68 +163,85 @@ impl<'a> Translator<'a> {
         Ok(Some(spec))
     }
 
-    /// Runs the export checks that need every predicate's arity.
-    ///
-    /// An RDF export needs three columns, or four for quads,
-    /// and the `format` and `columns` options of a DSV export must list one format and one
-    /// name per column.
+    /// Runs the export checks that need every predicate's arity,
+    /// as [export_arity_problems] does, and handles their problems.
     pub(super) fn validate_exports(&mut self) -> Result<(), Diagnostic> {
-        let mut problems = Vec::new();
-        for (spec, &span) in self.exports.iter().zip(&self.export_spans) {
-            let Some(&Registered { arity, .. }) = self.stores.predicates.get(&spec.predicate)
-            else {
-                continue;
-            };
-
-            match &spec.format {
-                ExportFormat::Rdf { variant, .. } if arity != variant.width() => {
-                    problems.push(rdf_export_arity(*variant, &spec.predicate, arity).at(span));
-                }
-                ExportFormat::Dsv {
-                    formats: Some(formats),
-                    ..
-                }
-                | ExportFormat::Json {
-                    formats: Some(formats),
-                    ..
-                } if formats.len() != arity => {
-                    problems.push(
-                        TranslationError::ExportFormatArity {
-                            predicate: spec.predicate.clone(),
-                            declared: formats.len().into(),
-                            arity: arity.into(),
-                        }
-                        .at(span),
-                    );
-                }
-
-                // With formats, the names were counted against them already.
-                ExportFormat::Dsv {
-                    formats: None,
-                    columns: Some(names),
-                    ..
-                }
-                | ExportFormat::Json {
-                    formats: None,
-                    columns: Some(names),
-                    ..
-                } if names.len() != arity => {
-                    problems.push(
-                        TranslationError::ColumnNameCount {
-                            names: names.len().into(),
-                            columns: arity.into(),
-                        }
-                        .at(span),
-                    );
-                }
-                _ => {}
-            }
-        }
-
+        let predicates = &*self.stores.predicates;
+        let problems = export_arity_problems(&self.exports, &self.export_spans, &|predicate| {
+            predicates
+                .get(predicate)
+                .map(|&Registered { arity, .. }| arity)
+        });
         for problem in problems {
             self.report_or_fail(problem)?;
         }
 
         Ok(())
     }
+}
+
+/// Returns the problems of the exports that need their predicates' arities,
+/// which `arity_of` gives, or `None` for a predicate without one.
+///
+/// An RDF export needs three columns, or four for quads,
+/// and the `format` and `columns` options of a DSV or JSON export must list one format and one
+/// name per column.
+/// `spans` contains the position of each export directive.
+pub(crate) fn export_arity_problems(
+    exports: &[ExportSpec],
+    spans: &[Option<Span>],
+    arity_of: &dyn Fn(&str) -> Option<usize>,
+) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    for (spec, &span) in exports.iter().zip(spans) {
+        let Some(arity) = arity_of(&spec.predicate) else {
+            continue;
+        };
+
+        match &spec.format {
+            ExportFormat::Rdf { variant, .. } if arity != variant.width() => {
+                problems.push(rdf_export_arity(*variant, &spec.predicate, arity).at(span));
+            }
+            ExportFormat::Dsv {
+                formats: Some(formats),
+                ..
+            }
+            | ExportFormat::Json {
+                formats: Some(formats),
+                ..
+            } if formats.len() != arity => {
+                problems.push(
+                    TranslationError::ExportFormatArity {
+                        predicate: spec.predicate.clone(),
+                        declared: formats.len().into(),
+                        arity: arity.into(),
+                    }
+                    .at(span),
+                );
+            }
+
+            // With formats, the names were counted against them already.
+            ExportFormat::Dsv {
+                formats: None,
+                columns: Some(names),
+                ..
+            }
+            | ExportFormat::Json {
+                formats: None,
+                columns: Some(names),
+                ..
+            } if names.len() != arity => {
+                problems.push(
+                    TranslationError::ColumnNameCount {
+                        names: names.len().into(),
+                        columns: arity.into(),
+                    }
+                    .at(span),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    problems
 }

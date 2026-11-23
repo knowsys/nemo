@@ -7,7 +7,6 @@
 //! - [hidden] names what the engine adds to a program.
 
 pub(super) mod compiled;
-pub(super) mod hidden;
 pub(super) mod import_plan;
 pub(super) mod layout;
 pub(super) mod optimize;

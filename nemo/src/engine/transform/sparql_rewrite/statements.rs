@@ -36,7 +36,6 @@ impl RuleRewriter<'_, '_> {
             .filter(|variable| variables.contains(*variable))
             .cloned()
             .collect();
-        let name = self.fresh(stem, "bindings");
         let computations = group.computed.iter().map(|argument| {
             Literal::Operation(Operation::new(
                 Operator::Equal,
@@ -52,6 +51,11 @@ impl RuleRewriter<'_, '_> {
             .map(|&position| self.rule.body[position].clone())
             .chain(computations)
             .collect();
+
+        // The binding predicate stands for its body over the shared variables.
+        let literals: Vec<String> = body.iter().map(ToString::to_string).collect();
+        let meaning = format!("{} :- {}", shared.join(", "), literals.join(", "));
+        let name = self.fresh(stem, "bindings", &meaning);
         let atom = Atom::new(Identifier::bare(&name), variable_terms(&shared));
         (Rule::new(vec![atom.clone()], body), atom)
     }
@@ -60,6 +64,8 @@ impl RuleRewriter<'_, '_> {
     ///
     /// It is the directive of `source`, the component's first atom,
     /// under the fresh predicate `name` and with the `projected` columns.
+    /// It keeps the directive's span, since it reads a part of what that import reads,
+    /// so that a diagnostic about it points at that import.
     /// The composed query replaces the source's `query`, `format` and `base` options,
     /// and `bindings` are the atoms of its `where` clause.
     pub(super) fn bound_import(
@@ -81,7 +87,6 @@ impl RuleRewriter<'_, '_> {
             .options
             .push((Term::constant("query"), Term::string(query.text())));
         directive.bindings = bindings;
-        directive.span = None;
         directive
     }
 

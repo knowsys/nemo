@@ -1,23 +1,22 @@
-//! The response: the lifted proofs, converted to the types of [crate::trace].
+//! The response: a proof over the written program, converted to the types of [crate::trace].
 
 use std::collections::HashMap;
 
 use nemo_physical::{management::TableId, storage::StorageValue, value::DataValue};
 
 use crate::{
-    engine::{
-        Engine,
-        trace::proof::lift::{LiftedCell, LiftedGraph, LiftedProof},
-    },
+    engine::Engine,
     model::{Identifier, Span, Statement, Term, TermKind},
-    pipeline::StatementId,
+    pipeline::{
+        CellContent, Justification, ProofCell, ProofDag, ProofNode, ProofNodeId, StatementId,
+    },
     trace::{
         AggregateSummary, Derivation, SourceLocation, TraceNode, TracePart, TracedFact,
         VariableBinding, WrittenRule, WrittenStatement, fact_text,
     },
 };
 
-/// The builder of a trace response from lifted proofs,
+/// The builder of a trace response from a proof over the written program,
 /// which also renders stored values and written terms.
 pub(crate) struct Responder<'a> {
     /// The traced engine.
@@ -58,14 +57,14 @@ impl<'a> Responder<'a> {
         self.engine.term_text(value)
     }
 
-    /// Returns the text of a lifted cell.
+    /// Returns the text of a cell.
     ///
     /// A value and an evaluated ground term are in canonical term syntax,
     /// and any other term is as written.
-    fn cell(&self, cell: &LiftedCell) -> String {
-        match cell {
-            LiftedCell::Value(value) => self.engine.term_text(value.as_ref()),
-            LiftedCell::Term(term) => self.term(term),
+    fn cell(&self, cell: &ProofCell) -> String {
+        match cell.content() {
+            CellContent::Value(value) => self.engine.term_text(value.as_ref()),
+            CellContent::Term(term) => self.term(term),
         }
     }
 
@@ -79,38 +78,28 @@ impl<'a> Responder<'a> {
             .unwrap_or_else(|| term.to_string())
     }
 
-    /// Returns the text of a fact from lifted cells.
-    fn lifted_fact(&self, predicate: &str, cells: &[LiftedCell]) -> String {
+    /// Returns the text of a fact from its cells.
+    fn fact_of(&self, predicate: &str, cells: &[ProofCell]) -> String {
         let terms: Vec<String> = cells.iter().map(|cell| self.cell(cell)).collect();
         fact_text(predicate, &terms)
     }
 
-    /// Takes the batch's nodes out of the graph, as the part of a response that they make.
+    /// Returns the part of a response that some nodes of a proof make.
     ///
     /// `listed` gives the position of each rule listed so far, by its statement.
     /// The part lists the rules that the nodes apply and that are not in `listed` yet,
     /// and adds them to `listed`.
     pub(super) fn part(
         &self,
-        graph: &mut LiftedGraph,
+        nodes: &[ProofNode],
         listed: &mut HashMap<StatementId, usize>,
     ) -> TracePart {
-        let lifted = graph.take();
         let mut rules = Vec::new();
-        let nodes = lifted
+        let nodes = nodes
             .iter()
             .map(|node| {
-                let fact = self.lifted_fact(&node.predicate, &node.terms);
-                let LiftedProof::Derived {
-                    statement,
-                    step,
-                    assignment,
-                    premises,
-                    absences,
-                    matches,
-                    nondeterministic,
-                } = &node.proof
-                else {
+                let fact = self.fact_of(&node.predicate, &node.cells);
+                let Justification::Derived(instance) = &node.justification else {
                     return TraceNode {
                         fact,
                         derivation: None,
@@ -118,29 +107,37 @@ impl<'a> Responder<'a> {
                 };
 
                 let next = listed.len();
-                let rule = *listed.entry(*statement).or_insert_with_key(|statement| {
-                    rules.push(written_rule(self.engine, *statement));
-                    next
-                });
+                let rule = *listed
+                    .entry(instance.statement)
+                    .or_insert_with_key(|statement| {
+                        rules.push(written_rule(self.engine, *statement));
+                        next
+                    });
                 TraceNode {
                     fact,
                     derivation: Some(Derivation {
                         rule,
-                        step: *step,
-                        assignment: assignment
+                        step: instance.step,
+                        assignment: instance
+                            .assignment
                             .iter()
-                            .map(|(variable, cell)| VariableBinding {
-                                variable: variable.to_string(),
-                                value: self.cell(cell),
+                            .map(|binding| VariableBinding {
+                                variable: binding.variable.to_string(),
+                                value: self.cell(&binding.cell),
                             })
                             .collect(),
-                        premises: premises.clone(),
-                        absences: absences
+                        premises: instance
+                            .premises
                             .iter()
-                            .map(|(predicate, cells)| self.lifted_fact(predicate, cells))
+                            .map(|premise| premise.index())
                             .collect(),
-                        aggregate: matches.map(|matches| AggregateSummary { matches }),
-                        nondeterministic: *nondeterministic,
+                        absences: instance
+                            .absences
+                            .iter()
+                            .map(|absent| self.fact_of(&absent.predicate, &absent.cells))
+                            .collect(),
+                        aggregate: instance.matches.map(|matches| AggregateSummary { matches }),
+                        nondeterministic: instance.nondeterministic,
                     }),
                 }
             })
@@ -153,17 +150,45 @@ impl<'a> Responder<'a> {
     pub(super) fn traced(
         &self,
         facts: &[(TableId, Vec<DataValue>)],
-        roots: &[Option<usize>],
+        roots: &[Option<ProofNodeId>],
     ) -> Vec<TracedFact> {
         facts
             .iter()
             .zip(roots)
-            .map(|((table, values), &node)| TracedFact {
+            .map(|((table, values), node)| TracedFact {
                 fact: self.fact(*table, values),
-                node,
+                node: node.map(ProofNodeId::index),
             })
             .collect()
     }
+}
+
+/// Returns the written ground terms in a proof, which the responder evaluates.
+pub(super) fn constants(proof: &ProofDag) -> Vec<Term> {
+    let constant = |cell: &ProofCell| match cell.content() {
+        CellContent::Term(term) if term.is_ground() => Some(term.clone()),
+        _ => None,
+    };
+    let mut constants = Vec::new();
+    for node in proof.nodes() {
+        constants.extend(node.cells.iter().filter_map(constant));
+        if let Justification::Derived(instance) = &node.justification {
+            constants.extend(
+                instance
+                    .assignment
+                    .iter()
+                    .filter_map(|binding| constant(&binding.cell)),
+            );
+            constants.extend(
+                instance
+                    .absences
+                    .iter()
+                    .flat_map(|absent| absent.cells.iter().filter_map(constant)),
+            );
+        }
+    }
+
+    constants
 }
 
 /// Returns a span as a [SourceLocation], or `None` if its file is not registered.
@@ -200,8 +225,8 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
         }),
         _ => None,
     };
-    let instances = pipeline
-        .source_span(statement)
+    let instances = written
+        .span()
         .map(|span| pipeline.instances(span.file))
         .unwrap_or_default()
         .into_iter()
@@ -219,8 +244,8 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
             .expect("rule references name written statements"),
         text: written.to_string(),
         name,
-        source: pipeline
-            .source_span(statement)
+        source: written
+            .span()
             .and_then(|span| source_location(engine, span)),
         instances,
     }

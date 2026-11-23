@@ -12,7 +12,7 @@ use crate::{
             ImportPass, ImportSurvey,
             survey::{counts_matches, occurrences},
         },
-        compile::translation::Translator,
+        compile::translation::Validator,
     },
     model::{Term, TermKind, VariableKind},
 };
@@ -39,7 +39,7 @@ impl ImportPass for ProjectionPushdown {
     fn run(
         &self,
         survey: &ImportSurvey,
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
         plan: &mut ImportPlan,
     ) -> Result<(), Diagnostic> {
         // Per predicate, whether some rule reads each position,
@@ -53,7 +53,7 @@ impl ImportPass for ProjectionPushdown {
                     continue;
                 };
 
-                let name = translator.resolve(&atom.predicate, atom.span)?;
+                let name = validator.resolve(&atom.predicate, atom.span)?;
                 if !survey.optimizable(&name) {
                     continue;
                 }

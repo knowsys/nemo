@@ -78,8 +78,6 @@ pub(crate) struct BodySpace<'r> {
     pub(crate) markers: Vec<Marker>,
     /// The join order: the variables' markers in the rule's order.
     pub(crate) order: Vec<Marker>,
-    /// The order of a body result: the join order, then the computed columns.
-    pub(crate) result_columns: Vec<Marker>,
 }
 
 impl<'r> BodySpace<'r> {
@@ -89,17 +87,11 @@ impl<'r> BodySpace<'r> {
             .map(|_| plan.marker())
             .collect();
         let order: Vec<Marker> = rule.order.iter().map(|&id| markers[id]).collect();
-        let result_columns: Vec<Marker> = order
-            .iter()
-            .copied()
-            .chain(markers[rule.variables..].iter().copied())
-            .collect();
 
         Self {
             rule,
             markers,
             order,
-            result_columns,
         }
     }
 

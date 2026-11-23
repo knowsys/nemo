@@ -379,6 +379,45 @@ fn rules_are_found_by_their_statement_id() {
     );
 }
 
+/// A query runs a program of its own on the engine's stores and undoes it:
+/// the engine's program, results, reports and traces are as before,
+/// and it reasons on from where it was.
+#[test]
+fn a_query_leaves_the_engine_as_it_was() {
+    let mut engine = chain();
+    let revisions = engine.revisions();
+    let reports = engine.reports().len();
+    let derived = engine.derived_facts();
+    let trace = |engine: &mut Engine| {
+        let fact = nemo::model::Fact::parse("reach(a, c) .").expect("the fact parses");
+        let response = engine.trace(&[fact]).expect("tracing answers");
+        serde_json::to_string(&response).expect("the response serializes")
+    };
+    let traced = trace(&mut engine);
+
+    engine
+        .tree_for_table(tree("reach", vec![EntryQuery::Terms("a, c".into())]))
+        .expect("the query answers");
+
+    assert_eq!(engine.revisions(), revisions);
+    assert_eq!(engine.reports().len(), reports);
+    assert_eq!(engine.derived_facts(), derived);
+    assert_eq!(trace(&mut engine), traced);
+    let predicates: Vec<String> = engine
+        .predicates()
+        .into_iter()
+        .map(|info| info.name)
+        .collect();
+    assert_eq!(predicates, ["edge", "reach"]);
+
+    engine
+        .extend(crate::common::parse("edge(c, e) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+    // reach(c, e), reach(b, e) and reach(a, e).
+    assert_eq!(engine.rows("reach").expect("reach").len(), derived + 3);
+}
+
 #[test]
 fn scratch_tables_do_not_accumulate() {
     let mut engine = chain();

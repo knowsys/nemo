@@ -302,7 +302,8 @@ fn the_rewrite_stage_binds_generic_imports_before_reasoning() {
     assert!(
         texts
             .iter()
-            .any(|text| text.starts_with("@import triple_query1(?c, ?p) from sparql")),
+            .any(|text| text.starts_with("@import triple_query_")
+                && text.contains("(?c, ?p) from sparql")),
         "{texts:?}"
     );
 }

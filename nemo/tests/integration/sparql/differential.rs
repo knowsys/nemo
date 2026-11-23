@@ -10,7 +10,11 @@
 
 use std::sync::Arc;
 
-use nemo::{codes, engine::Engine, pipeline::Stages};
+use nemo::{
+    codes,
+    engine::Engine,
+    pipeline::{RevisionText, Stages},
+};
 use nemo_io::sparql::spargebra::SparqlParser;
 use nemo_physical::diagnostics::Code;
 use oxrdf::{Dataset, GraphName};
@@ -128,6 +132,8 @@ struct Run {
     fetched: usize,
     /// The codes of the reports of the run.
     reports: Vec<Code>,
+    /// The program's revisions, as the stages wrote them.
+    revisions: Vec<RevisionText>,
 }
 
 /// Runs a program against the endpoint, with or without the rewrite stage.
@@ -170,6 +176,7 @@ fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) ->
             .iter()
             .map(|report| report.code())
             .collect(),
+        revisions: engine.revisions(),
     }
 }
 
@@ -218,6 +225,10 @@ fn check(program: &str, outputs: &[&str], fetch: ExpectedFetch) {
         "expected {fetch:?}: {:#?}",
         rewritten.queries
     );
+
+    // The stage writes the same program for the same program.
+    let again = run(&source, outputs, true, &dataset);
+    assert_eq!(rewritten.revisions, again.revisions);
 }
 
 /// Checks that a bound import derives what the same query does as a plain import whose rows

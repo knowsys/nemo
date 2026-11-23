@@ -17,19 +17,24 @@
 //!
 //! - [search] finds proofs over the compiled program.
 //! - `fetch` proves the facts that a bound import fetched from an endpoint.
-//! - [lift] maps each proof onto the written program.
-//! - [response] converts the lifted proofs to the types of [crate::trace].
+//! - [convert] states the proofs as one proof over the statements of the compiled program.
+//! - [response] converts the proof to the types of [crate::trace].
 //! - [parts] traces every row of some predicates, and hands the response out in parts.
+//! - `validity` checks in debug builds that a proof is valid over the program it is over.
+//!
+//! Between the conversion and the response, each pipeline stage that wrote statements of the
+//! compiled program maps the proof back onto the program that it read,
+//! from the last stage to the first, which leaves a proof over the written program.
 
+mod convert;
 mod fetch;
-mod lift;
 mod parts;
 mod response;
 mod search;
+#[cfg(debug_assertions)]
+mod validity;
 
 pub(crate) use response::{Responder, written_rule};
-
-use lift::{LiftedGraph, Lifter};
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -39,13 +44,15 @@ use nemo_physical::{
 
 use crate::{
     engine::{Engine, compile::compiled::CompiledRule},
-    pipeline::StatementId,
-    trace::{TracePart, TraceResponse, TracedFact, VERSION},
+    pipeline::{ProofDag, ProofNodeId},
+    trace::{TraceResponse, VERSION},
 };
+
+use self::convert::Converter;
 
 /// One proven fact, with how it holds.
 #[derive(Debug)]
-struct ProofNode {
+struct ProvenRow {
     /// The fact's table.
     table: TableId,
     /// The fact's encoded row.
@@ -72,7 +79,7 @@ enum Explanation {
         /// It is empty for an aggregate node without a witness row.
         witness: Vec<StorageValue>,
         /// The positive premises.
-        premises: Vec<Rc<ProofNode>>,
+        premises: Vec<Rc<ProvenRow>>,
         /// For an aggregate rule, the number of distinct contributions
         /// the group's first aggregate ranged over.
         matches: Option<usize>,
@@ -82,63 +89,98 @@ enum Explanation {
     },
 }
 
-/// A trace in batches, which keeps what one batch of facts has in common with the next.
+/// The proofs that the search found for the facts of one trace.
 ///
-/// It keeps the facts proven, the facts lifted with their nodes, and the rules listed,
-/// so that the batches add up to one response in which each fact is proven and listed once.
+/// The facts may be searched in several calls, and every proof is kept,
+/// so that a fact which several of them use is proven once.
 #[derive(Debug, Default)]
-struct BatchedTrace {
+struct FoundProofs {
     /// The outcome of every fact that the search met.
     outcomes: search::Outcomes,
-    /// The facts lifted, with their nodes.
-    graph: LiftedGraph,
-    /// The position in the response of each rule listed so far, by its statement.
-    listed: HashMap<StatementId, usize>,
+    /// The proof of each requested fact, in the order of the requests,
+    /// or `None` for a fact that has none.
+    requested: Vec<Option<Rc<ProvenRow>>>,
 }
 
-/// What one batch of facts adds to a trace response.
-struct Batch {
-    /// The nodes and rules the batch adds.
-    part: TracePart,
-    /// Each fact of the batch, with its node.
-    facts: Vec<TracedFact>,
+/// A proof over the written program, for the facts of one trace.
+struct WrittenProof {
+    /// The proof.
+    proof: ProofDag,
+    /// The node of each requested fact, in the order of the requests,
+    /// or `None` for a fact that has no proof.
+    requested: Vec<Option<ProofNodeId>>,
 }
 
-impl BatchedTrace {
-    /// Traces a batch of facts, given by table and decoded values.
-    fn batch(
+impl FoundProofs {
+    /// Searches the proofs of more requested facts, given by table and decoded values.
+    fn search(
         &mut self,
         engine: &mut Engine,
         facts: &[(TableId, Vec<DataValue>)],
-    ) -> Result<Batch, Diagnostic> {
-        let mut proofs: Vec<Option<Rc<ProofNode>>> = Vec::with_capacity(facts.len());
-        {
-            let mut search = search::ProofSearch::over(engine, &mut self.outcomes)?;
-            for (table, values) in facts {
-                proofs.push(search.prove(*table, values)?);
-            }
+    ) -> Result<(), Diagnostic> {
+        let mut search = search::ProofSearch::over(engine, &mut self.outcomes)?;
+        for (table, values) in facts {
+            self.requested.push(search.prove(*table, values)?);
         }
 
-        let roots: Vec<Option<usize>> = {
-            let lifter = Lifter::new(engine);
-            proofs
-                .iter()
-                .map(|proof| {
-                    proof
-                        .as_ref()
-                        .map(|node| lifter.lift(node, &mut self.graph))
-                })
-                .collect()
-        };
-        let canonical_constants = engine.render_constants(self.graph.constants());
+        Ok(())
+    }
 
-        let responder = Responder::new(engine, canonical_constants);
-        let part = responder.part(&mut self.graph, &mut self.listed);
+    /// Returns the proofs found as one proof over the written program.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a debug build if the proof is not valid, which is a bug of the engine or of a
+    /// pipeline stage.
+    fn written(&self, engine: &Engine) -> WrittenProof {
+        let mut converter = Converter::new(engine);
+        for row in self.requested.iter().flatten() {
+            converter.convert(row);
+        }
 
-        Ok(Batch {
-            part,
-            facts: responder.traced(facts, &roots),
-        })
+        let loaded = engine.loaded.as_ref().expect("a proof needs a program");
+        let applications = engine.pipeline.applications(loaded.revision);
+        let mut proof = converter.finish();
+        #[cfg(debug_assertions)]
+        if !applications.is_empty() {
+            assert_valid(engine, &proof, ProofProgram::Compiled);
+        }
+        for application in applications {
+            proof = application.recover_proof(&proof, &engine.pipeline, &engine.translation);
+        }
+        #[cfg(debug_assertions)]
+        assert_valid(engine, &proof, ProofProgram::Written);
+        let mut roots = proof.roots().iter().copied();
+        let requested = self
+            .requested
+            .iter()
+            .map(|row| row.as_ref().and_then(|_| roots.next()))
+            .collect();
+
+        WrittenProof { proof, requested }
+    }
+}
+
+/// The program that a proof is over.
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy)]
+enum ProofProgram {
+    /// The program that the pipeline stages made, which is compiled.
+    Compiled,
+    /// The written program.
+    Written,
+}
+
+/// Panics if a proof is not valid over the program that it is over.
+#[cfg(debug_assertions)]
+fn assert_valid(engine: &Engine, proof: &ProofDag, program: ProofProgram) {
+    let loaded = engine.loaded.as_ref().expect("a proof needs a program");
+    let revision = match program {
+        ProofProgram::Compiled => loaded.revision,
+        ProofProgram::Written => loaded.written.revision(),
+    };
+    if let Some(defect) = validity::defect(engine, proof, revision) {
+        panic!("the proof over the {program:?} program is not valid: {defect}");
     }
 }
 
@@ -147,11 +189,17 @@ pub(crate) fn run(
     engine: &mut Engine,
     facts: Vec<(TableId, Vec<DataValue>)>,
 ) -> Result<TraceResponse, Diagnostic> {
-    let Batch { part, facts } = BatchedTrace::default().batch(engine, &facts)?;
+    let mut found = FoundProofs::default();
+    found.search(engine, &facts)?;
+    let written = found.written(engine);
+    let canonical_constants = engine.render_constants(response::constants(&written.proof));
+
+    let responder = Responder::new(engine, canonical_constants);
+    let part = responder.part(written.proof.nodes(), &mut HashMap::new());
 
     Ok(TraceResponse {
         version: VERSION,
-        facts,
+        facts: responder.traced(&facts, &written.requested),
         nodes: part.nodes,
         rules: part.rules,
     })

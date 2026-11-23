@@ -312,7 +312,7 @@ impl Engine {
 
     /// Ends a run that was discarded while it was suspended, as a cancellation ends one.
     ///
-    /// It reports what the run's fetches skipped, against the written program.
+    /// It reports what the run's fetches skipped, naming written predicates only.
     pub(in crate::engine) fn end_discarded_run(&mut self) {
         let mark = self.pipeline.mark_reports();
         self.report_fetch_tallies();
@@ -766,6 +766,7 @@ impl Engine {
             .predicates
             .values()
             .map(|&Registered { table, .. }| table)
+            .filter(|table| !self.run.read_only.contains(table))
             .collect();
         for table in tables {
             self.consolidate_table(table, &walls, MergePolicy::TwoLevel);

@@ -30,6 +30,7 @@ use nemo_physical::{
 };
 
 use crate::{
+    analysis::PredicateDeclaration,
     diagnostics::TypeError,
     engine::{
         compile::compiled::CompiledRule, compile::import_plan::ImportPlan, stores::Registered,
@@ -55,27 +56,6 @@ pub(crate) struct RuleSourceInfo<'a> {
     ///
     /// The columns that the compilation introduced have none.
     pub(crate) names: &'a [Option<String>],
-}
-
-/// A predicate's declared columns:
-/// the types that a `@declare` states, and the names by which atoms can fill the columns.
-#[derive(Debug, Clone)]
-pub(crate) struct PredicateDeclaration {
-    /// The declared types, one per kept column, refined up to the analysis's depth.
-    pub(crate) types: Vec<Type>,
-    /// The declared column names, matching [types](Self::types) by index.
-    pub(crate) names: Vec<Option<String>>,
-    /// The declaration's source position.
-    pub(crate) span: Option<Span>,
-}
-
-impl PredicateDeclaration {
-    /// Returns the position of the column with the given name.
-    pub(crate) fn position(&self, label: &str) -> Option<usize> {
-        self.names
-            .iter()
-            .position(|declared| declared.as_deref() == Some(label))
-    }
 }
 
 /// What the program declares about values:
@@ -243,29 +223,64 @@ fn initial_types(
     plan: &ImportPlan,
     labels: &LabelTypes,
 ) -> HashMap<TableId, Vec<Type>> {
-    let mut types = HashMap::new();
-    for (name, &Registered { table, arity }) in predicates {
-        let columns = if open.contains(name.as_str()) {
-            // A declaration refers to the kept columns, and a pruned
-            // import stores only the delivered ones.
-            let declared = declarations.get(name.as_str()).map(|declaration| {
-                plan.layout_of(name, declaration.types.len())
-                    .deliver(declaration.types.clone())
-            });
-            match declared {
-                Some(declared) if declared.len() == arity => declared,
-                _ => vec![Type::ANY; arity],
-            }
-        } else {
-            seeds.get(&table).map_or_else(
-                || vec![Type::EMPTY; arity],
-                |seeds| seeds.iter().map(|seed| nominal(seed, labels)).collect(),
-            )
+    predicates
+        .iter()
+        .map(|(name, &registered)| {
+            let columns =
+                initial_columns(name, registered, seeds, declarations, open, plan, labels);
+            (registered.table, columns)
+        })
+        .collect()
+}
+
+/// Returns the column types that the analysis starts one predicate's table from.
+///
+/// An open predicate may hold anything that its declaration allows,
+/// and any other predicate what its seeds say.
+fn initial_columns(
+    name: &str,
+    Registered { table, arity }: Registered,
+    seeds: &HashMap<TableId, Vec<Type>>,
+    declarations: &HashMap<String, PredicateDeclaration>,
+    open: &HashSet<String>,
+    plan: &ImportPlan,
+    labels: &LabelTypes,
+) -> Vec<Type> {
+    if open.contains(name) {
+        // A declaration refers to the kept columns, and a pruned
+        // import stores only the delivered ones.
+        let declared = declarations.get(name).map(|declaration| {
+            plan.layout_of(name, declaration.types.len())
+                .deliver(declaration.types.clone())
+        });
+        return match declared {
+            Some(declared) if declared.len() == arity => declared,
+            _ => vec![Type::ANY; arity],
         };
-        types.insert(table, columns);
     }
 
-    types
+    seeds.get(&table).map_or_else(
+        || vec![Type::EMPTY; arity],
+        |seeds| seeds.iter().map(|seed| nominal(seed, labels)).collect(),
+    )
+}
+
+/// Returns the column types of a registered predicate, given by its resolved name,
+/// that no rule reads or writes: the types that its input gives it.
+///
+/// # Panics
+///
+/// Panics if the predicate is not registered.
+pub(crate) fn input_column_types(name: &str, inputs: &AnalysisInputs<'_>) -> Vec<Type> {
+    initial_columns(
+        name,
+        inputs.predicates[name],
+        inputs.seeds,
+        inputs.declared.predicates,
+        inputs.open,
+        inputs.plan,
+        inputs.declared.labels,
+    )
 }
 
 /// Returns the errors of declarations whose number of columns differs from their predicate's,

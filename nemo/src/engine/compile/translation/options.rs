@@ -18,8 +18,9 @@ use nemo_physical::{
 };
 
 use crate::{
+    analysis::{StackProgramBuilder, VariableScope},
     diagnostics::TranslationError,
-    engine::compile::translation::Translator,
+    engine::compile::translation::Validator,
     model::{Identifier, OnError, Span, Term, TermKind},
 };
 
@@ -314,7 +315,7 @@ impl ResourceDirectiveOptions {
 }
 
 /// The evaluated options of a DSV directive, for imports and exports alike.
-pub(super) struct DsvDirectiveOptions {
+pub(crate) struct DsvDirectiveOptions {
     /// The column delimiter.
     pub(super) delimiter: u8,
     /// The format's name, which is also the default file extension.
@@ -336,7 +337,7 @@ pub(super) struct DsvDirectiveOptions {
 }
 
 /// The evaluated options of a JSON, RDF, or Parquet directive.
-pub(super) struct PlainDirectiveOptions {
+pub(crate) struct PlainDirectiveOptions {
     /// The resource, if given.
     pub(super) resource: Option<String>,
     /// The base IRI, if given and the format accepts one.
@@ -355,7 +356,45 @@ pub(super) struct PlainDirectiveOptions {
     pub(super) path: Option<String>,
 }
 
-impl<'a> Translator<'a> {
+impl Validator<'_> {
+    /// Evaluates the guard bindings of a directive.
+    ///
+    /// Fails for a variable bound twice.
+    pub(super) fn guard_bindings(
+        &self,
+        guards: &[(String, Term)],
+    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
+        let mut bindings = HashMap::new();
+        for (name, term) in guards {
+            if bindings.contains_key(name) {
+                return Err(TranslationError::GuardBoundTwice { name: name.clone() }.at(term.span));
+            }
+
+            bindings.insert(name.clone(), self.evaluate(term)?);
+        }
+
+        Ok(bindings)
+    }
+
+    /// Evaluates the value of a directive's option to one ground value,
+    /// with the guard bindings in scope.
+    pub(super) fn option_value(
+        &self,
+        term: &Term,
+        bindings: &HashMap<String, DataValue>,
+    ) -> Result<DataValue, Diagnostic> {
+        let mut builder = StackProgramBuilder::default();
+        builder.term(self, VariableScope::Bindings(bindings), term)?;
+        let program = builder.finish(term.span)?;
+        let mut stack = Vec::with_capacity(program.stack_bound());
+
+        program
+            .evaluate(self.setup.context, &mut stack, &[])
+            .as_result()
+            .map(|value| value.to_owned())
+            .map_err(|_| TranslationError::OptionUnevaluable.at(term.span))
+    }
+
     /// Parses the format name and options of a DSV directive,
     /// of an import if `reading` is set and of an export otherwise.
     ///

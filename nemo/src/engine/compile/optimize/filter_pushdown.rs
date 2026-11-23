@@ -9,7 +9,7 @@ use crate::{
     engine::{
         compile::import_plan::ImportPlan,
         compile::optimize::{ImportPass, ImportSurvey},
-        compile::translation::Translator,
+        compile::translation::Validator,
     },
     model::{
         Literal, Operation, Operator, Rule, Substitution, Term, TermKind, Variable, VariableKind,
@@ -59,7 +59,7 @@ impl ImportPass for FilterPushdown {
     fn run(
         &self,
         survey: &ImportSurvey,
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
         plan: &mut ImportPlan,
     ) -> Result<(), Diagnostic> {
         // Per predicate, the readers' constraints over delivered columns,
@@ -72,7 +72,7 @@ impl ImportPass for FilterPushdown {
                     continue;
                 };
 
-                let name = translator.resolve(&atom.predicate, atom.span)?;
+                let name = validator.resolve(&atom.predicate, atom.span)?;
                 if !survey.optimizable(&name) || survey.negated.contains(&name) {
                     continue;
                 }
@@ -132,7 +132,7 @@ impl ImportPass for FilterPushdown {
 
             // A condition that cannot be compiled is dropped,
             // and the rule's own compilation reports what is wrong with it.
-            let Ok((inputs, program)) = translator.condition(&disjunction) else {
+            let Ok((inputs, program)) = validator.condition(&disjunction) else {
                 continue;
             };
 

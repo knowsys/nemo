@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    engine::compile::translation::Translator,
+    engine::compile::translation::Validator,
     model::{
         Atom, Directive, Identifier, ImportDirective, Literal, Rule, Statement, Term, TermKind,
         Variable, VariableKind, Walk,
@@ -50,7 +50,7 @@ pub(crate) struct ImportSurvey {
 impl ImportSurvey {
     /// Surveys the statements of one translation.
     pub(crate) fn new(
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
         statements: &[Statement],
     ) -> Result<Self, Diagnostic> {
         let mut survey = Self {
@@ -64,41 +64,41 @@ impl ImportSurvey {
 
         // A predicate the written program derives is stored whole, even
         // if a pipeline stage replaced its rules with an import.
-        if let Some(written) = translator.setup.written {
+        if let Some(written) = validator.setup.written {
             survey.sealed.extend(written.derived().map(str::to_owned));
         }
 
         // So is a predicate with rows given through `import_rows`, as one with facts is.
         survey
             .sealed
-            .extend(translator.imported_predicates().map(str::to_owned));
+            .extend(validator.imported_predicates().map(str::to_owned));
         for statement in statements {
             match statement {
                 Statement::Fact(fact) => {
                     survey
                         .sealed
-                        .insert(translator.resolve(&fact.predicate, fact.span)?);
+                        .insert(validator.resolve(&fact.predicate, fact.span)?);
                 }
-                Statement::Rule(rule) => survey.take_rule(translator, rule)?,
+                Statement::Rule(rule) => survey.take_rule(validator, rule)?,
                 Statement::Directive(Directive::Import(import)) => {
-                    survey.take_import(translator, import)?;
+                    survey.take_import(validator, import)?;
                 }
                 Statement::Directive(Directive::Export(export)) => {
                     survey
                         .sealed
-                        .insert(translator.resolve(&export.predicate, export.span)?);
+                        .insert(validator.resolve(&export.predicate, export.span)?);
                 }
                 Statement::Directive(Directive::Output(output)) => {
                     for predicate in &output.predicates {
                         survey
                             .sealed
-                            .insert(translator.resolve(predicate, output.span)?);
+                            .insert(validator.resolve(predicate, output.span)?);
                     }
                 }
                 Statement::Directive(Directive::Input(input)) => {
                     survey
                         .sealed
-                        .insert(translator.resolve(&input.predicate, input.span)?);
+                        .insert(validator.resolve(&input.predicate, input.span)?);
                 }
                 Statement::Directive(_) => {}
             }
@@ -111,19 +111,19 @@ impl ImportSurvey {
     ///
     /// Its head predicates are added to [sealed](Self::sealed),
     /// and its negated predicates to [negated](Self::negated).
-    fn take_rule(&mut self, translator: &Translator<'_>, rule: &Rule) -> Result<(), Diagnostic> {
-        let rule = translator
+    fn take_rule(&mut self, validator: &Validator<'_>, rule: &Rule) -> Result<(), Diagnostic> {
+        let rule = validator
             .positional_rule(rule)?
             .unwrap_or_else(|| rule.clone());
         for atom in &rule.head {
             self.sealed
-                .insert(translator.resolve(&atom.predicate, atom.span)?);
+                .insert(validator.resolve(&atom.predicate, atom.span)?);
         }
 
         for literal in &rule.body {
             if let Literal::Negative(atom) = literal {
                 self.negated
-                    .insert(translator.resolve(&atom.predicate, atom.span)?);
+                    .insert(validator.resolve(&atom.predicate, atom.span)?);
             }
         }
 
@@ -138,10 +138,10 @@ impl ImportSurvey {
     /// so they are also added as a rule whose head is the imported predicate.
     fn take_import(
         &mut self,
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
         import: &ImportDirective,
     ) -> Result<(), Diagnostic> {
-        let name = translator.resolve(&import.predicate, import.span)?;
+        let name = validator.resolve(&import.predicate, import.span)?;
         self.imported.insert(name.clone());
         if !import.conditions.is_empty() {
             match tested_columns(import) {

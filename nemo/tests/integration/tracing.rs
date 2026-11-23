@@ -794,10 +794,7 @@ fn stored_rows_trace_into_one_response_in_parts() {
         )
         .expect("every row traces");
     check(&mut engine, &response);
-    assert_eq!(
-        parts, 3,
-        "one part per predicate, and one for the named facts"
-    );
+    assert_eq!(parts, 1, "twelve nodes fit into one part");
 
     let mut facts: Vec<&str> = response
         .nodes
@@ -824,6 +821,45 @@ fn stored_rows_trace_into_one_response_in_parts() {
         .expect_err("an unknown predicate is refused");
     assert_eq!(refusal.code(), codes::UNKNOWN_PREDICATE, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("nowhere"));
+}
+
+/// A response with more nodes than a part holds comes in several parts.
+/// A node names its premises by their position in the whole response,
+/// and a rule is listed in the first part that applies it.
+#[test]
+fn a_long_response_comes_in_several_parts() {
+    let items: String = (0..1100).map(|item| format!("item({item}) . ")).collect();
+    let mut engine = run(&format!("{items} kept(?x) :- item(?x) ."));
+    let mut nodes = Vec::new();
+    let mut sizes = Vec::new();
+    let mut rules = Vec::new();
+    engine
+        .trace_predicates(&[String::from("kept")], &[], |part| {
+            sizes.push(part.nodes.len());
+            rules.push(part.rules.len());
+            nodes.extend(part.nodes);
+            Ok(())
+        })
+        .expect("every row traces");
+
+    // Each of the 1100 rows is one node, and so is the fact it follows from.
+    assert_eq!(sizes, [1024, 1024, 152]);
+    assert_eq!(rules, [1, 0, 0]);
+    for (id, node) in nodes.iter().enumerate() {
+        let Some(derivation) = &node.derivation else {
+            continue;
+        };
+
+        let [premise] = derivation.premises[..] else {
+            panic!("{} has one premise", node.fact);
+        };
+        assert!(premise < id, "a premise comes before its node");
+        assert_eq!(
+            node.fact.replace("kept", "item"),
+            nodes[premise].fact,
+            "the premise is the fact that the rule read"
+        );
+    }
 }
 
 /// A loaded program is enough to check the facts that a trace is to explain,

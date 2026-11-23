@@ -40,16 +40,31 @@ use std::{
     fmt,
 };
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::{
     diagnostics::EngineError,
-    engine::{
-        Engine, compile::translation::TranslationState, evaluate::reason::SuspendedReasoning,
-        staging::Staged,
-    },
+    engine::{Engine, evaluate::reason::SuspendedReasoning, staging::Staged},
     pipeline::{ArenaMark, ReportMark},
 };
+
+/// Why requests that the engine sent through its client got no responses.
+pub(super) enum Unanswered {
+    /// The engine has no client, which this diagnostic reports.
+    NoClient(Diagnostic),
+    /// The engine's cancel token stopped the wait.
+    Cancelled,
+}
+
+impl Unanswered {
+    /// Returns the diagnostic that reports the failure.
+    pub(super) fn diagnostic(self) -> Diagnostic {
+        match self {
+            Unanswered::NoClient(problem) => problem,
+            Unanswered::Cancelled => EngineError::WaitCancelled.diagnostic(),
+        }
+    }
+}
 
 /// A remote resource that a loading method needs: the import that reads it, its name,
 /// and the request that fetches it.
@@ -185,22 +200,20 @@ pub(super) struct LoadMarks {
 }
 
 /// The state of a loading method after the pipeline stages ran:
-/// its prepared translation, and the remote resources it fetched and still needs.
+/// its staged program, and the remote resources it fetched and still needs.
 ///
-/// A loading method first prepares its translation, which registers and stores nothing,
-/// and lists the remote resources it needs.
-/// While the method is suspended for them, it is kept as this state.
-/// Once every response is in, it commits from the prepared translation state,
-/// and passes each response to the import that asked for it.
+/// A loading method first validates its program, which stores nothing,
+/// and lists the remote resources that its imports ask for.
+/// While the method is suspended for them, it is kept as this state,
+/// and the engine is as it was before the method.
+/// Once every response is in, it validates the program again and stores it,
+/// passing each response to the import that asked for it.
 #[derive(Debug)]
 pub(super) struct SuspendedLoad {
     /// The loading method.
     pub(super) kind: LoadKind,
     /// The program, with the revisions the pipeline made of it.
     pub(super) staged: Staged,
-    /// The translation state that the preparation left, once the method was suspended,
-    /// from which it commits without preparing again.
-    pub(super) prepared: Option<TranslationState>,
     /// For a reload, the predicates it rebuilds because a stored import no longer covers what
     /// the new rules read.
     pub(super) unstable: HashSet<String>,
@@ -217,16 +230,24 @@ pub(super) struct SuspendedLoad {
     pub(super) chose_context: bool,
     /// Where the method began in the pipeline.
     pub(super) marks: LoadMarks,
+    /// The values of the program's parameters, by name, which the parameter stage put in
+    /// their place.
+    pub(super) parameters: HashMap<String, DataValue>,
 }
 
 impl SuspendedLoad {
     /// Creates the state of a loading method that began at `marks`, before any request.
-    pub(super) fn new(kind: LoadKind, staged: Staged, marks: LoadMarks) -> Self {
+    pub(super) fn new(
+        kind: LoadKind,
+        staged: Staged,
+        parameters: HashMap<String, DataValue>,
+        marks: LoadMarks,
+    ) -> Self {
         Self {
             kind,
             staged,
             marks,
-            prepared: None,
+            parameters,
             unstable: HashSet::new(),
             fetched: HashMap::new(),
             slots: RequestSlots::default(),
@@ -235,7 +256,7 @@ impl SuspendedLoad {
         }
     }
 
-    /// Returns the requests, among those a preparation listed, whose resources have not been
+    /// Returns the requests, among those a validation listed, whose resources have not been
     /// fetched.
     pub(super) fn missing(&self, requests: Vec<ResourceRequest>) -> Vec<ResourceRequest> {
         requests
@@ -313,7 +334,7 @@ impl SuspendedLoad {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub(in crate::engine) enum Suspension {
-    /// A suspended loading method, with its staged program and prepared translation.
+    /// A suspended loading method, with its staged program.
     Load(SuspendedLoad),
     /// A run suspended in the rule application of a bound import.
     Reason(SuspendedReasoning),
@@ -459,50 +480,68 @@ impl Engine {
                 return Ok(());
             };
 
-            let (ids, requests): (Vec<RequestId>, Vec<Request>) = pending
-                .into_iter()
-                .map(|pending| (pending.id, pending.request))
-                .unzip();
-            let token = self.settings.cancel.clone();
-            let responses = match &self.settings.client.0 {
-                Some(client) => client.fetch_all(&requests, &|| token.is_cancelled()),
-                None => {
-                    let problem = EngineError::NoClient {
-                        count: requests.len().into(),
-                        first: requests
-                            .first()
-                            .map(|request| request.url.clone())
-                            .unwrap_or_default(),
-                    }
-                    .diagnostic();
+            let responses = match self.fetch_with_client(pending) {
+                Ok(responses) => responses,
+                Err(Unanswered::NoClient(problem)) => {
                     self.abandon();
                     return Err(problem);
                 }
-            };
-            let Some(responses) = responses else {
-                if matches!(self.suspension, Some(Suspension::Load(_))) {
-                    self.abandon();
+                Err(Unanswered::Cancelled) => {
+                    if matches!(self.suspension, Some(Suspension::Load(_))) {
+                        self.abandon();
+                    }
+
+                    return Err(EngineError::WaitCancelled.diagnostic());
                 }
-
-                return Err(EngineError::WaitCancelled.diagnostic());
             };
-
-            // If the client gives fewer responses than requests, the rest fail,
-            // rather than be sent again forever.
-            let mut responses = responses.into_iter();
-            let responses: Vec<(RequestId, Response)> = ids
-                .into_iter()
-                .map(|id| {
-                    let response = responses.next().unwrap_or_else(|| {
-                        Err(Failure::transport(
-                            "the client gave no response to the request",
-                        ))
-                    });
-                    (id, response)
-                })
-                .collect();
             progress = self.pass_responses(responses)?;
         }
+    }
+
+    /// Sends requests through the engine's client, and returns a response for each.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the engine has no client, or if the engine's cancel token stops the wait.
+    pub(super) fn fetch_with_client(
+        &self,
+        pending: Vec<PendingRequest>,
+    ) -> Result<Vec<(RequestId, Response)>, Unanswered> {
+        let (ids, requests): (Vec<RequestId>, Vec<Request>) = pending
+            .into_iter()
+            .map(|pending| (pending.id, pending.request))
+            .unzip();
+        let token = self.settings.cancel.clone();
+        let Some(client) = &self.settings.client.0 else {
+            return Err(Unanswered::NoClient(
+                EngineError::NoClient {
+                    count: requests.len().into(),
+                    first: requests
+                        .first()
+                        .map(|request| request.url.clone())
+                        .unwrap_or_default(),
+                }
+                .diagnostic(),
+            ));
+        };
+        let Some(responses) = client.fetch_all(&requests, &|| token.is_cancelled()) else {
+            return Err(Unanswered::Cancelled);
+        };
+
+        // If the client gives fewer responses than requests, the rest fail,
+        // rather than be sent again forever.
+        let mut responses = responses.into_iter();
+        Ok(ids
+            .into_iter()
+            .map(|id| {
+                let response = responses.next().unwrap_or_else(|| {
+                    Err(Failure::transport(
+                        "the client gave no response to the request",
+                    ))
+                });
+                (id, response)
+            })
+            .collect())
     }
 
     /// Continues the suspended method with the responses given, if a method is suspended.

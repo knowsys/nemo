@@ -3,7 +3,8 @@
 
 use nemo::{
     codes,
-    engine::Engine,
+    diagnostics::Diagnostic,
+    engine::{Engine, remote::Failure},
     model::Fact,
     trace::{
         Proof,
@@ -45,6 +46,20 @@ fn node_facts(response: &[NodeResponse], address: &[usize]) -> Vec<(String, bool
             )
         })
         .collect()
+}
+
+/// Calls a method of an engine of the generic ancestor program while its endpoint answers,
+/// as a node query asks the endpoint for the facts of the import that it reads.
+fn served<T>(
+    engine: &mut Engine,
+    call: impl FnOnce(&mut Engine) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
+    let mut answer = None;
+    parents_generic().serve(engine, |engine| {
+        answer = Some(call(engine)?);
+        Ok(())
+    })?;
+    Ok(answer.expect("the call answered"))
 }
 
 /// A selection of facts by their terms.
@@ -255,17 +270,68 @@ fn predicates_a_stage_introduced_cannot_be_traced() {
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
-    let fact = Fact::parse("triple_query1(<urn:a>, <urn:b>) .").expect("parses");
+    let rewritten = engine
+        .revisions()
+        .pop()
+        .expect("the program is loaded")
+        .text;
+    let start = rewritten
+        .find("triple_query_")
+        .unwrap_or_else(|| panic!("the stage made a predicate: {rewritten}"));
+    let made = &rewritten[start..start + "triple_query_".len() + 8];
+    let fact = Fact::parse(&format!("{made}(<urn:a>, <urn:b>) .")).expect("parses");
     let problem = engine.trace(&[fact]).expect_err("no such predicate");
     assert_eq!(problem.code(), codes::UNKNOWN_PREDICATE, "{problem:?}");
-    assert_eq!(problem.field("predicate"), Some("triple_query1"));
+    assert_eq!(problem.field("predicate"), Some(made));
+}
+
+/// A node query that fetches the facts of a rewritten import again, and fails to,
+/// reports the failure at the written import, and names nothing that the stage made.
+#[test]
+fn a_failed_fetch_of_a_query_names_the_written_import() {
+    let mut engine = generic_ancestors();
+    let failing =
+        Responder::failing_endpoint(|_| Err(Failure::response(503, "Service Unavailable")));
+    let mut answer = None;
+    let outcome = failing.serve(&mut engine, |engine| {
+        answer = Some(
+            engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "anc".into(),
+                table_entries: selecting("<urn:c>"),
+                // The recursive rule, the third written statement.
+                child_information: Some(QueryChildren {
+                    rule: 2,
+                    head_index: 0,
+                    children: Vec::new(),
+                }),
+            }),
+        );
+        Ok(())
+    });
+    outcome.unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    let problem = answer
+        .expect("the query ran")
+        .expect_err("the endpoint fails");
+    assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
+    let lines: Vec<u32> = problem
+        .labels()
+        .iter()
+        .filter_map(|label| label.location.as_ref().map(|location| location.line))
+        .collect();
+    assert_eq!(lines, [2], "the import of `triple` begins on line 2");
+    let shown = format!("{problem:?}");
+    assert!(
+        !shown.contains("_query") && !shown.contains("_bindings"),
+        "a stage's predicate shows: {shown}"
+    );
 }
 
 #[test]
 fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
     let mut engine = generic_ancestors();
-    let response = engine
-        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+    let response = served(&mut engine, |engine| {
+        engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
             predicate: "anc".into(),
             table_entries: selecting("<urn:c>"),
             // The recursive rule, the third written statement.
@@ -275,7 +341,8 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
                 children: Vec::new(),
             }),
         })
-        .expect("the query answers");
+    })
+    .expect("the query answers");
     assert_eq!(
         node_facts(&response, &[]),
         [("anc(<urn:c>)".to_owned(), true)]
@@ -285,7 +352,7 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
         [("anc(<urn:b>)".to_owned(), true)]
     );
 
-    // The remote premise, matched at the endpoint and never stored.
+    // The remote premise, fetched again for the query and never stored.
     assert_eq!(
         node_facts(&response, &[1]),
         [("triple(<urn:b>, <urn:parent>, <urn:c>)".to_owned(), false)]
@@ -295,12 +362,13 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
 #[test]
 fn shapeless_queries_expand_rewritten_rules_as_written() {
     let mut engine = generic_ancestors();
-    let response = engine
-        .tree_for_table(TreeForTableQuery {
+    let response = served(&mut engine, |engine| {
+        engine.tree_for_table(TreeForTableQuery {
             predicate: "anc".into(),
             table_entries: selecting("<urn:b>"),
         })
-        .expect("the query answers");
+    })
+    .expect("the query answers");
     let json = serde_json::to_string(&response).expect("the response serializes");
     assert!(
         !json.contains("_query") && !json.contains("_bindings"),
@@ -339,8 +407,9 @@ fn shapeless_queries_expand_rewritten_rules_as_written() {
     );
 }
 
+/// A premise whose facts the engine does not store has no entry ids to select by.
 #[test]
-fn remote_premises_take_no_selectors() {
+fn remote_premises_take_no_entry_selectors() {
     let mut engine = generic_ancestors();
     let problem = engine
         .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
@@ -362,5 +431,6 @@ fn remote_premises_take_no_selectors() {
             }),
         })
         .expect_err("a remote premise is not stored");
-    assert_eq!(problem.code(), codes::REMOTE_SELECTORS, "{problem:?}");
+    assert_eq!(problem.code(), codes::UNSTORED_ENTRIES, "{problem:?}");
+    assert_eq!(problem.field("predicate"), Some("triple"));
 }

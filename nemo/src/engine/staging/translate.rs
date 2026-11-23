@@ -1,4 +1,5 @@
-//! The translation of a staged program for a loading method.
+//! The translation of a staged program for a loading method:
+//! its validation in the engine's stores, and the reading of its input.
 //!
 //! A loading method changes the engine only if its translation is done.
 //! It takes a [Checkpoint] before the translation,
@@ -6,9 +7,9 @@
 //! if the translation fails, if it needs remote resources that are not fetched yet,
 //! or if it would have to read a stored import again.
 //!
-//! The written program of a staged program that the pipeline stages changed is translated
-//! first, into [ScratchStores], so that its problems are reported against the statements as
-//! written ([translate_written](Engine::translate_written)).
+//! The written program of a staged program is validated first, in [ScratchStores],
+//! so that its problems are reported against the statements as written
+//! ([validate_written](Engine::validate_written)).
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,23 +19,22 @@ use nemo_physical::{
     function::EvaluationContext,
     management::{TableId, TableManager},
     trie::RowBuffer,
-    value::ErrorCounts,
+    value::{DataValue, ErrorCounts},
 };
 
 use crate::{
     engine::{
         Engine,
-        check::rewrite_unvalued,
         compile::{
             compiled::CompiledProgram,
             import_plan::Instability,
             translation::{
-                Prepared, Purpose, TranslationSetup, TranslationState, TranslationStores,
-                Translator,
+                InputReader, ReadingSetup, TranslationState, Validation, ValidationPurpose,
+                ValidationSetup, ValidationStores, Validator,
             },
         },
         remote::{ResourceRequest, SuspendedLoad},
-        staging::Staged,
+        staging::{Staged, refuse_unstable},
         stores::Registered,
         written::WrittenProgram,
     },
@@ -42,7 +42,7 @@ use crate::{
     pipeline::{RevisionId, StatementId},
 };
 
-/// Stores that a translation writes to in place of the engine's,
+/// Stores that a validation registers and encodes in, in place of the engine's,
 /// so that the engine's stores stay as they were.
 ///
 /// They are the engine's tables without their rows, a dictionary, registered predicates
@@ -52,7 +52,7 @@ pub(super) struct ScratchStores {
     manager: TableManager,
     /// A dictionary separate from the engine's.
     dictionary: Dictionary,
-    /// The registered predicates that the translation starts from.
+    /// The registered predicates that the validation starts from.
     predicates: HashMap<String, Registered>,
     /// Error counts separate from the engine's.
     errors: ErrorCounts,
@@ -95,7 +95,7 @@ pub(super) enum Translated {
     /// The translation is done.
     /// The engine has the predicates that it registered and the translation state that it left.
     Done(Box<TranslatedProgram>),
-    /// The translation is prepared, and commits once these requests have responses.
+    /// The program is valid, and is stored once these requests have responses.
     Missing(Vec<ResourceRequest>),
     /// The translation cannot commit,
     /// since these stored imports do not cover what the program reads of them.
@@ -108,6 +108,15 @@ pub(super) struct Checkpoint {
     pub(super) translation: TranslationState,
     /// The registered predicates.
     predicates: HashMap<String, Registered>,
+}
+
+/// What the validation of a written program found, besides the problems it reported.
+pub(in crate::engine) struct WrittenValidation {
+    /// The stored imports that do not cover what the program reads of them,
+    /// or none if the program passes.
+    pub(in crate::engine) unstable: Vec<Instability>,
+    /// The values of the program's parameters, by name.
+    pub(in crate::engine) parameters: HashMap<String, DataValue>,
 }
 
 impl Engine {
@@ -139,8 +148,9 @@ impl Engine {
     /// Returns the engine to a checkpoint.
     ///
     /// Every table registered since, for a predicate or as the scratch table of a bound import,
-    /// is dropped, and the registered predicates and the translation state are restored.
-    fn roll_back(&mut self, checkpoint: Checkpoint) {
+    /// is dropped with its extensional blocks,
+    /// and the registered predicates and the translation state are restored.
+    pub(super) fn roll_back(&mut self, checkpoint: Checkpoint) {
         let kept: HashSet<TableId> = checkpoint
             .predicates
             .values()
@@ -156,6 +166,7 @@ impl Engine {
             .filter(|table| !kept.contains(table))
             .collect();
         for table in stale {
+            self.stores.extensional.remove(&table);
             self.stores.manager.drop_table(table);
         }
 
@@ -167,8 +178,9 @@ impl Engine {
     ///
     /// `preloaded` says, per statement, whether its data is already stored.
     /// Unless the translation is done, the engine is returned to `checkpoint`.
-    /// A translation that needs remote resources leaves its prepared state in `load`,
-    /// and the next call for `load` commits from it, with the resources that `load` fetched.
+    /// A translation that needs remote resources stores nothing,
+    /// and the next call for `load` validates the program again,
+    /// and stores it with the resources that `load` fetched.
     pub(super) fn translate(
         &mut self,
         load: &mut SuspendedLoad,
@@ -176,7 +188,7 @@ impl Engine {
         preloaded: Vec<bool>,
         checkpoint: Checkpoint,
     ) -> Result<Translated, Diagnostic> {
-        let outcome = self.prepare_and_commit(load, program, preloaded);
+        let outcome = self.validate_and_read(load, program, preloaded);
         if !matches!(outcome, Ok(Translated::Done(_))) {
             self.roll_back(checkpoint);
         }
@@ -184,132 +196,148 @@ impl Engine {
         outcome
     }
 
-    /// Prepares the translation of a staged program, unless `load` holds its prepared state,
-    /// and commits it if nothing stands in the way.
+    /// Validates a staged program, and reads its input if nothing stands in the way.
     ///
-    /// Preparing registers and stores nothing.
-    /// A commit that fails leaves the engine with what it registered.
-    fn prepare_and_commit(
+    /// The validation registers the program's predicates and reads nothing.
+    /// The input is read only if every stored import covers what the program reads of it,
+    /// and every remote resource that its imports ask for is fetched.
+    /// Whatever happens, the engine has the translation state that names the tables
+    /// registered here, which a roll-back drops.
+    fn validate_and_read(
         &mut self,
         load: &mut SuspendedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
     ) -> Result<Translated, Diagnostic> {
         let context = self.loading_context();
-        let purpose = Purpose::of_load(&program.stages);
+        let purpose = ValidationPurpose::Load {
+            stages: &program.stages,
+        };
 
-        let state = match load.prepared.take() {
-            Some(state) => state,
-            None => {
-                // The part of the state that statements determine is rebuilt from the full
-                // list of statements. The part that stored data determines is kept,
-                // since the facts and imports that are not read again cannot rebuild it.
-                let mut state = self.translation.clone();
-                state.clear_statement_state();
+        // The part of the state that statements determine is rebuilt from the full
+        // list of statements. The part that stored data determines is kept,
+        // since the facts and imports that are not read again cannot rebuild it.
+        let mut state = self.translation.clone();
+        state.clear_statement_state();
 
-                let (stores, mut setup) = self.translation_parts(purpose, context);
-                setup.written = Some(&program.written);
-                let mut translator = Translator::new(stores, setup, state, preloaded.clone());
-                let prepared = translator.prepare(&program.statements, &program.ids);
-                let (state, _) = translator.finish();
-
-                let Prepared { requests, unstable } = prepared?;
-                if !unstable.is_empty() {
-                    return Ok(Translated::Unstable(unstable));
+        let (stores, mut setup, reading) = self.translation_parts(purpose, context);
+        setup.written = Some(&program.written);
+        let mut validator = Validator::new(stores, setup, state, preloaded);
+        let validated = match validator.validate(&program.statements, &program.ids) {
+            Ok(Validation::Valid(validated)) => {
+                let missing = load.missing(validated.requests());
+                if missing.is_empty() {
+                    Ok(validated)
+                } else {
+                    Err(Ok(Translated::Missing(missing)))
                 }
-
-                let missing = load.missing(requests);
-                if !missing.is_empty() {
-                    load.prepared = Some(state);
-                    return Ok(Translated::Missing(missing));
-                }
-
-                state
+            }
+            Ok(Validation::Unstable(unstable)) => Err(Ok(Translated::Unstable(unstable))),
+            Err(problem) => Err(Err(problem)),
+        };
+        let validated = match validated {
+            Ok(validated) => validated,
+            Err(ended) => {
+                let (state, _) = validator.finish();
+                self.translation = state;
+                return ended;
             }
         };
 
-        let (stores, mut setup) = self.translation_parts(purpose, context);
-        setup.written = Some(&program.written);
-        let mut translator = Translator::new(stores, setup, state, preloaded);
         let fetched = std::mem::take(&mut load.fetched);
-        let compiled = translator.commit(&program.statements, &program.ids, fetched);
-        let imported = translator.take_imported_rows();
-        let (state, facts) = translator.finish();
-
-        // The state names the scratch tables that the commit registered,
-        // which a roll-back drops.
+        let mut reader = InputReader::new(validator, reading, fetched);
+        let compiled = reader.read(*validated);
+        let (state, input) = reader.finish();
         self.translation = state;
 
         Ok(Translated::Done(Box::new(TranslatedProgram {
             compiled: compiled?,
-            facts,
-            imported,
+            facts: input.facts,
+            imported: input.imported,
         })))
     }
 
-    /// Translates a written program as its load would, but reads no data and stores nothing,
+    /// Validates a written program as its load would validate what the pipeline stages make
+    /// of it, but in stores apart from the engine's,
     /// so that its problems are reported against the statements as written.
     ///
-    /// The translation starts from the given state and registered predicates,
+    /// The validation starts from the given state and registered predicates,
     /// and `preloaded` says, per statement, whether its data is already stored.
-    /// `purpose` is [Purpose::Validate] or [Purpose::Check].
     /// The type analysis and the stratification are thus checked on the written statements.
-    /// The translation of the program that the pipeline stages made of them then reports only
+    /// The translation of the program that the pipeline stages make of them then reports only
     /// what reading the data finds.
-    /// A check first reads the program's names and parameters,
-    /// and then rewrites the parameters that it has no value for into inputs
-    /// (see [rewrite_unvalued]).
     ///
-    /// Returns the compiled program and the predicates registered for it.
-    pub(in crate::engine) fn translate_written(
+    /// Returns the stored imports that do not cover what the program reads of them,
+    /// which the import plan finds before any statement is validated, or none if the program
+    /// passes, and the values of the program's parameters.
+    pub(in crate::engine) fn validate_written(
         &mut self,
         written: RevisionId,
         state: TranslationState,
         predicates: HashMap<String, Registered>,
         preloaded: Vec<bool>,
-        purpose: Purpose<'_>,
-    ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
-        let statements: Vec<(StatementId, Statement)> = self
+    ) -> Result<WrittenValidation, Diagnostic> {
+        let (ids, statements): (Vec<StatementId>, Vec<Statement>) = self
             .pipeline
             .statements(written)
             .map(|(id, statement)| (id, statement.clone()))
-            .collect();
+            .unzip();
 
-        // The rewrite of a check may leave statements out, so `preloaded` would not match them.
-        debug_assert!(
-            purpose != Purpose::Check || preloaded.is_empty(),
-            "a check preloads nothing"
-        );
+        // The validation is part of a loading method, and evaluates in its context,
+        // so that the parameters' values are those that the load's own evaluations see.
+        let context = self.loading_context();
         let mut scratch = self.scratch_stores(predicates);
-        let (stores, setup) = self.scratch_translation_parts(purpose, &mut scratch);
-        let mut translator = Translator::new(stores, setup, state, preloaded);
-        let compiled = if purpose == Purpose::Check {
-            let written: Vec<Statement> = statements
-                .iter()
-                .map(|(_, statement)| statement.clone())
-                .collect();
-            let unvalued = translator.check_names(&written)?;
-            let (ids, statements): (Vec<_>, Vec<_>) =
-                rewrite_unvalued(statements, &unvalued).into_iter().unzip();
-            translator.check_statements(&statements, &ids)?
-        } else {
-            let (ids, statements): (Vec<_>, Vec<_>) = statements.into_iter().unzip();
-            translator.program(&statements, &ids)?
+        let (stores, setup, _) =
+            self.parts(ValidationPurpose::Validate, Some(&mut scratch), context);
+        let mut validator = Validator::new(stores, setup, state, preloaded);
+        let unstable = match validator.validate(&statements, &ids)? {
+            Validation::Valid(_) => Vec::new(),
+            Validation::Unstable(unstable) => unstable,
+        };
+
+        let (state, _) = validator.finish();
+        Ok(WrittenValidation {
+            unstable,
+            parameters: state.globals,
+        })
+    }
+
+    /// Validates a written program that is checked, in stores apart from the engine's,
+    /// reporting every problem, and returns the compiled program and the predicates
+    /// registered for it.
+    pub(in crate::engine) fn check_written(
+        &mut self,
+        written: RevisionId,
+    ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
+        let (ids, statements): (Vec<StatementId>, Vec<Statement>) = self
+            .pipeline
+            .statements(written)
+            .map(|(id, statement)| (id, statement.clone()))
+            .unzip();
+
+        let mut scratch = self.scratch_stores(HashMap::new());
+        let (stores, setup, _) =
+            self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
+        let mut validator = Validator::new(stores, setup, TranslationState::default(), Vec::new());
+        let compiled = match validator.validate(&statements, &ids)? {
+            Validation::Valid(validated) => validated.compiled,
+            Validation::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
         };
 
         Ok((compiled, scratch.into_predicates()))
     }
 
-    /// Returns the stores and the setup of one translation.
+    /// Returns the stores and the setup of a validation in the engine's stores,
+    /// and what reading the validated program's input takes.
     ///
     /// They are borrowed separately,
     /// so that the translation can write the stores while it reads the rest of the engine.
-    /// The translation evaluates its ground expressions in `context`.
+    /// The validation evaluates its ground expressions in `context`.
     pub(in crate::engine) fn translation_parts<'a>(
         &'a mut self,
-        purpose: Purpose<'a>,
+        purpose: ValidationPurpose<'a>,
         context: EvaluationContext,
-    ) -> (TranslationStores<'a>, TranslationSetup<'a>) {
+    ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
         self.parts(purpose, None, context)
     }
 
@@ -324,30 +352,31 @@ impl Engine {
         }
     }
 
-    /// Returns the stores and the setup of a translation that writes to `scratch`,
+    /// Returns the stores and the setup of a validation in `scratch`,
     /// so that the engine's stores stay as they were.
     ///
-    /// The translation still reports to the engine's pipeline.
+    /// The validation still reports to the engine's pipeline.
     /// Its ground expressions are evaluated at the instant chosen for the next run,
     /// if one is chosen, and otherwise at the current instant, which this does not choose.
     fn scratch_translation_parts<'a>(
         &'a mut self,
-        purpose: Purpose<'a>,
+        purpose: ValidationPurpose<'a>,
         scratch: &'a mut ScratchStores,
-    ) -> (TranslationStores<'a>, TranslationSetup<'a>) {
+    ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
         let context = self.run.next_context.unwrap_or_else(EvaluationContext::now);
         self.parts(purpose, Some(scratch), context)
     }
 
-    /// Returns the stores and the setup of a translation.
+    /// Returns the stores and the setup of a validation,
+    /// and what reading the validated program's input takes.
     ///
     /// The stores are `scratch` if it is given, and the engine's otherwise.
     fn parts<'a>(
         &'a mut self,
-        purpose: Purpose<'a>,
+        purpose: ValidationPurpose<'a>,
         scratch: Option<&'a mut ScratchStores>,
         context: EvaluationContext,
-    ) -> (TranslationStores<'a>, TranslationSetup<'a>) {
+    ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
         let (manager, dictionary, predicates, errors) = match scratch {
             Some(scratch) => (
                 &mut scratch.manager,
@@ -364,17 +393,14 @@ impl Engine {
         };
 
         (
-            TranslationStores {
+            ValidationStores {
                 manager,
                 dictionary,
                 predicates,
                 pipeline: &mut self.pipeline,
-                errors,
             },
-            TranslationSetup {
-                import_directory: self.settings.import_directory.as_deref(),
+            ValidationSetup {
                 resources: &self.settings.resources,
-                telemetry: &self.settings.telemetry,
                 passes: &self.settings.passes,
                 purpose,
                 written: None,
@@ -384,6 +410,11 @@ impl Engine {
                     .map(|loaded| &loaded.compiled.column_types),
                 context,
                 imported: self.unloaded_rows.blocks(),
+            },
+            ReadingSetup {
+                import_directory: self.settings.import_directory.as_deref(),
+                telemetry: &self.settings.telemetry,
+                errors,
             },
         )
     }

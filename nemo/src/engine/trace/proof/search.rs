@@ -29,7 +29,7 @@ use crate::{
             contexts::RunContexts,
             extensional::ExtensionalBlock,
         },
-        trace::proof::{Explanation, ProofNode, targets},
+        trace::proof::{Explanation, ProvenRow, targets},
     },
     model::AggregateKind,
 };
@@ -53,11 +53,11 @@ impl CandidateApplication<'_> {
     pub(super) fn derived(
         &self,
         witness: Vec<StorageValue>,
-        premises: Vec<Rc<ProofNode>>,
+        premises: Vec<Rc<ProvenRow>>,
         matches: Option<usize>,
         nondeterministic: bool,
-    ) -> Rc<ProofNode> {
-        Rc::new(ProofNode {
+    ) -> Rc<ProvenRow> {
+        Rc::new(ProvenRow {
             table: self.table,
             row: self.row.to_vec(),
             proof: Explanation::Derived {
@@ -74,7 +74,7 @@ impl CandidateApplication<'_> {
 
 /// The outcome of every fact that a search met, by table and row,
 /// which is the fact's proof, or `None` if it has none.
-pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Option<Rc<ProofNode>>>;
+pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Option<Rc<ProvenRow>>>;
 
 /// The proof search over one engine's stores.
 pub(super) struct ProofSearch<'a> {
@@ -132,7 +132,7 @@ impl<'a> ProofSearch<'a> {
         &mut self,
         table: TableId,
         values: &[DataValue],
-    ) -> Result<Option<Rc<ProofNode>>, Diagnostic> {
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let row: Option<Vec<StorageValue>> = values
             .iter()
             .map(|value| self.dictionary.encode(value.as_ref()))
@@ -215,7 +215,7 @@ impl<'a> ProofSearch<'a> {
         &mut self,
         table: TableId,
         row: &[StorageValue],
-    ) -> Result<Option<Rc<ProofNode>>, Diagnostic> {
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let key = (table, row.to_vec());
         if let Some(known) = self.outcomes.get(&key) {
             return Ok(known.clone());
@@ -227,7 +227,7 @@ impl<'a> ProofSearch<'a> {
         let mut proven = None;
         if let Some(revision) = self.manager.revision_of(table, row) {
             if self.is_extensional(table, revision) {
-                proven = Some(Rc::new(ProofNode {
+                proven = Some(Rc::new(ProvenRow {
                     table,
                     row: row.to_vec(),
                     proof: Explanation::Loaded,
@@ -260,7 +260,7 @@ impl<'a> ProofSearch<'a> {
     fn attempt(
         &mut self,
         candidate: &CandidateApplication<'_>,
-    ) -> Result<Option<Rc<ProofNode>>, Diagnostic> {
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let program = self.program;
         let rule = &program.rules[candidate.rule];
         let values = self.decode(candidate.row);
@@ -335,7 +335,7 @@ impl<'a> ProofSearch<'a> {
         &mut self,
         candidate: &CandidateApplication<'_>,
         values: &[DataValue],
-    ) -> Result<Option<Rc<ProofNode>>, Diagnostic> {
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let program = self.program;
         let rule = &program.rules[candidate.rule];
         let aggregate = rule
@@ -429,7 +429,7 @@ impl<'a> ProofSearch<'a> {
         rule: &CompiledRule,
         positions: &[usize],
         witness: &[StorageValue],
-    ) -> Result<Option<Vec<Rc<ProofNode>>>, Diagnostic> {
+    ) -> Result<Option<Vec<Rc<ProvenRow>>>, Diagnostic> {
         let mut premises = Vec::with_capacity(rule.body.len());
         for atom in &rule.body {
             let premise: Vec<StorageValue> = atom

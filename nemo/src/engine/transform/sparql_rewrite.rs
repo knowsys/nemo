@@ -96,42 +96,30 @@
 mod components;
 mod context;
 mod ground;
+mod recovery;
 mod rule;
 mod statements;
 mod variables;
 
 use std::collections::HashSet;
 
-use nemo_physical::diagnostics::Diagnostic;
-
 use crate::{
-    model::{Atom, Directive, Identifier, ImportDirective, Rule, Statement},
-    pipeline::{Commit, StatementId, Transformation, grouped_paths},
+    model::{Directive, Identifier, ImportDirective, Rule, Statement},
+    pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
-use self::{
-    context::RewriteContext,
-    rule::{ComponentReplacement, RuleRewrite},
-    variables::variable_terms,
-};
+use self::{context::RewriteContext, recovery::SparqlRewriteRecord, rule::RuleRewrite};
 
 /// The SPARQL rewrite stage (see the module documentation).
-///
-/// When a program is extended, the statements loaded earlier are frozen,
-/// since they were rewritten when they were loaded, and their rules must keep their indices.
-/// The extension's rules are rewritten with the whole program in scope.
 #[derive(Debug, Default)]
 pub(crate) struct SparqlRewrite;
 
 impl SparqlRewrite {
     /// Removes each candidate import that no rule reads after the rewrite,
-    /// since the rewritten rules query its endpoint directly
-    /// (see [Commit::remove_import]).
-    ///
-    /// A frozen import is kept, even if nothing reads it.
+    /// since the rewritten rules query its endpoint directly.
     fn remove_unread(&self, commit: &mut Commit<'_>, context: &RewriteContext) {
         let mut read: HashSet<String> = HashSet::new();
-        for id in commit.all_ids() {
+        for id in commit.ids() {
             let Statement::Rule(rule) = commit.statement(id) else {
                 continue;
             };
@@ -147,100 +135,104 @@ impl SparqlRewrite {
         }
 
         for (name, candidate) in &context.candidates {
-            if !read.contains(name) && !commit.is_frozen(candidate.id) {
-                commit.remove_import(candidate.id);
+            if !read.contains(name) {
+                commit.remove(candidate.id);
             }
         }
     }
 }
 
 impl Transformation for SparqlRewrite {
+    type TransformationRecord = SparqlRewriteRecord;
+
     fn name(&self) -> &'static str {
         "sparql"
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
-        let ids = commit.all_ids();
+    fn apply(&self, commit: &mut Commit<'_>) -> SparqlRewriteRecord {
+        let mut record = SparqlRewriteRecord::default();
+        let ids = commit.ids();
         let statements: Vec<Statement> =
             ids.iter().map(|&id| commit.statement(id).clone()).collect();
         if !used(&statements) {
-            return Ok(());
+            return record;
         }
 
         let mut context = RewriteContext::new(&statements, &ids, commit.imported_predicates());
         if context.candidates.is_empty() {
-            return Ok(());
+            return record;
         }
 
         for (&id, statement) in ids.iter().zip(&statements) {
             let Statement::Rule(rule) = statement else {
                 continue;
             };
-            if commit.is_frozen(id) {
-                continue;
-            }
             if let Some(rewrite) = context.rewrite(rule, commit) {
-                declare(commit, id, rule, rewrite);
+                let head = &rule.head[0];
+                let predicate = context.scope.resolve(&head.predicate, head.span).ok();
+                write(commit, id, rule, rewrite, predicate, &mut record);
             }
         }
 
         self.remove_unread(commit, &context);
-        Ok(())
+        record
+    }
+
+    fn recover_proof(
+        &self,
+        record: &SparqlRewriteRecord,
+        proof: &ProofDag,
+        context: &RecoveryContext<'_>,
+    ) -> ProofDag {
+        record.recover(proof, context)
+    }
+
+    /// The rewritten rules derive what the written ones derive,
+    /// and a folded rule's import delivers what the rule derived.
+    /// A plain import that the stage removes is not stored at all.
+    fn keeps_whole(&self, _: &SparqlRewriteRecord, _: &str) -> bool {
+        true
     }
 }
 
-/// Writes a rule's rewrite into the commit.
+/// Writes a rule's rewrite into the commit, and notes it in the record.
 ///
-/// Each binding rule is added as a filter ([Commit::define_filter]),
-/// a rule whose predicate other statements use only to restrict their matches.
-/// Each bound import defines its predicate by the atoms that it replaces,
-/// and the rewritten rule replaces the written one.
+/// The binding rules, the copied declarations and the bound imports take the place of the
+/// rule, before it, and the rewritten rule replaces it.
 /// If the rule was folded into its one import, that import replaces the rule instead.
-fn declare(commit: &mut Commit<'_>, id: StatementId, rule: &Rule, rewrite: RuleRewrite) {
-    let mut sources = vec![id];
-    sources.extend(rewrite.imports.iter().copied());
+/// `predicate` is the resolved name of the rule's head predicate.
+fn write(
+    commit: &mut Commit<'_>,
+    id: StatementId,
+    rule: &Rule,
+    rewrite: RuleRewrite,
+    predicate: Option<String>,
+    record: &mut SparqlRewriteRecord,
+) {
     let folded = rewrite.rule.is_none();
-
-    // The rule reads each replacement's import at the position of its first atom.
-    let groups: Vec<&[usize]> = rewrite
-        .replacements
-        .iter()
-        .map(|replacement| replacement.positions.as_slice())
-        .collect();
-    let literals = grouped_paths(rule.body.len(), &groups);
     for replacement in rewrite.replacements {
-        for binding in &replacement.bindings {
-            commit.define_filter(binding.clone(), &sources);
+        for binding in replacement.bindings {
+            commit.add(Statement::Rule(binding), id);
+        }
+        if let Some(declaration) = replacement.declaration {
+            commit.add(Statement::Directive(Directive::Declare(declaration)), id);
         }
 
-        if let Some(declaration) = &replacement.declaration {
-            commit.add(
-                Statement::Directive(Directive::Declare(declaration.clone())),
-                &sources,
-            );
-        }
+        let import = Statement::Directive(Directive::Import(replacement.import));
         if folded {
-            commit.extract_rule(id, replacement.import, &rewrite.imports);
+            commit.replace(id, import);
+            if let Some(predicate) = &predicate {
+                record.folded(id, predicate.clone());
+            }
         } else {
-            let view = view(&replacement);
-            commit.define_import(replacement.import, view, &sources);
+            commit.add(import, id);
         }
     }
 
     if let Some(rewritten) = rewrite.rule {
-        commit.replace_rule(id, rewritten, literals);
+        let statement = commit.replace(id, Statement::Rule(rewritten.clone()));
+        record.rewritten(id, rule, statement, &rewritten, &rewrite.kept_at);
     }
-}
-
-/// Returns the view of a replacement's import:
-/// a rule whose head is the import's atom and whose body is the atoms that the import replaces.
-fn view(replacement: &ComponentReplacement) -> Rule {
-    let atom = Atom::new(
-        replacement.import.predicate.clone(),
-        variable_terms(&replacement.import.variables),
-    );
-
-    Rule::new(vec![atom], replacement.definition.clone())
 }
 
 /// Returns whether a program has a plain `sparql` import and a rule,
@@ -266,12 +258,6 @@ fn is_sparql(import: &ImportDirective) -> bool {
     matches!(&import.format, Identifier::Bare(name) if name == "sparql")
 }
 
-/// Returns whether a statement is a plain `sparql` import,
-/// over which the stage may rewrite rules, and which it removes once no rule reads it.
-pub(crate) fn is_plain_sparql_import(statement: &Statement) -> bool {
-    matches!(statement, Statement::Directive(Directive::Import(import)) if is_plain(import))
-}
-
 /// Returns whether an import directive is a plain `sparql` import: one without a `where` clause.
 ///
 /// The stage gives a rewritten import other columns,
@@ -284,22 +270,91 @@ fn is_plain(import: &ImportDirective) -> bool {
 mod tests {
     use super::*;
 
+    use std::collections::HashMap;
+
     use crate::{
         pipeline::{Pipeline, Stages},
         testing::parse,
     };
 
-    /// Runs the stage over a program, and returns the revision's text.
+    /// Runs the stage over a program, and returns the revision's text,
+    /// with the predicates that the stage made [numbered](numbered_names).
+    ///
+    /// The stage runs twice, over two copies of the program,
+    /// and must write the same program both times.
     fn rewrite(source: &str) -> String {
+        let text = rewrite_once(source);
+        assert_eq!(
+            rewrite_once(source),
+            text,
+            "the stage writes the same program for the same program"
+        );
+
+        numbered_names(&text)
+    }
+
+    /// Returns a text in which each name that the stage made, such as `t_query_1a2b3c4d`,
+    /// is replaced by its stem and role followed by a number, such as `t_query1`.
+    ///
+    /// The names of one stem and role are numbered from 1 in the order in which the text first
+    /// mentions them, so that the tests describe the shape of a rewrite and not its hashes.
+    fn numbered_names(text: &str) -> String {
+        let mut numbers: HashMap<String, String> = HashMap::new();
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut result = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(found) = ["_query_", "_bindings_"]
+            .iter()
+            .filter_map(|role| Some((rest.find(role)?, *role)))
+            .min()
+        {
+            let (start, role) = found;
+            let stem_start = rest[..start]
+                .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .map_or(0, |position| position + 1);
+            let digits = &rest[start + role.len()..];
+            let hash_length = digits
+                .find(|c: char| !c.is_ascii_hexdigit())
+                .unwrap_or(digits.len());
+            if hash_length != 8 {
+                result.push_str(&rest[..start + role.len()]);
+                rest = &rest[start + role.len()..];
+                continue;
+            }
+
+            let mut end = start + role.len() + 8;
+            let suffix = &rest[end..];
+            if let Some(number) = suffix.strip_prefix('_') {
+                end += 1 + number
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(number.len());
+            }
+            let name = &rest[stem_start..end];
+            let prefix = format!("{}{}", &rest[stem_start..start], role.trim_end_matches('_'));
+            let numbered = numbers.entry(name.to_owned()).or_insert_with(|| {
+                let count = counts.entry(prefix.clone()).or_default();
+                *count += 1;
+                format!("{prefix}{count}")
+            });
+
+            result.push_str(&rest[..stem_start]);
+            result.push_str(numbered);
+            rest = &rest[end..];
+        }
+
+        result.push_str(rest);
+        result
+    }
+
+    /// Runs the stage once over a program, and returns the revision's text.
+    fn rewrite_once(source: &str) -> String {
         let program = parse(source);
         assert!(used(&program.statements));
         let mut pipeline = Pipeline::new();
         let mut stages = Stages::new();
         stages.push(SparqlRewrite);
         let base = pipeline.load(program);
-        let revision = pipeline
-            .apply(&stages, base)
-            .unwrap_or_else(|problem| panic!("{problem:?}"));
+        let revision = pipeline.apply(&stages, base);
         let program = pipeline.program(revision);
         let text = program.to_string();
 
@@ -319,7 +374,7 @@ mod tests {
     #[test]
     fn a_constant_atom_specialises_the_query_and_folds_into_its_head() {
         let text = rewrite(&format!(
-            "{TRIPLES}@parameter $kind = wd:Q1 .\nevent(?e) :- t(?e, wdt:P31, $kind) .\n@output event .\n"
+            "{TRIPLES}event(?e) :- t(?e, wdt:P31, wd:Q1) .\n@output event .\n"
         ));
         assert!(
             text.contains("@import event(?e) from sparql { endpoint = <https://query.wikidata.org/sparql>, query = \"SELECT ?e WHERE { ?e <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q1> . }\" } ."),
@@ -330,6 +385,29 @@ mod tests {
             "the plain import is gone: {text}"
         );
         assert!(!text.contains(":- "), "the copying rule folded: {text}");
+    }
+
+    /// The predicates that a rule's rewrite makes have the same names
+    /// whatever other rules the program has, even rules that the stage rewrites alike.
+    #[test]
+    fn a_rule_names_its_predicates_the_same_in_every_program() {
+        let later = "later(?e, ?n) :- sportsEvent(?e), t(?e, wdt:P3, ?n) .\n";
+        let alone = rewrite_once(&format!(
+            "{TRIPLES}sportsEvent(a) .\n{later}@output later .\n"
+        ));
+        let among = rewrite_once(&format!(
+            "{TRIPLES}sportsEvent(a) .\n\
+             next(?e, ?n) :- sportsEvent(?e), t(?e, wdt:P1, ?n) .\n\
+             {later}@output next, later .\n"
+        ));
+
+        assert!(
+            alone.contains("later(?e, ?n) :- sportsEvent(?e), t_query_"),
+            "{alone}"
+        );
+        for line in alone.lines().filter(|line| !line.starts_with("@output")) {
+            assert!(among.contains(line), "{line}\nis missing from\n{among}");
+        }
     }
 
     /// Remote atoms that share a variable merge into one query, which the local atom binds.
@@ -443,7 +521,7 @@ mod tests {
 
         // One import for the whole body, bound by the local atom.
         assert!(
-            text.contains("@import t_query2(?prop, ?stmt, ?inverse) from sparql"),
+            text.contains("@import t_query1(?prop, ?stmt, ?inverse) from sparql"),
             "{text}"
         );
         assert!(
@@ -451,7 +529,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("violation(?stmt, ?prop, ?inverse) :- inverse(?prop, ?inverse), t_query2(?prop, ?stmt, ?inverse) ."),
+            text.contains("violation(?stmt, ?prop, ?inverse) :- inverse(?prop, ?inverse), t_query1(?prop, ?stmt, ?inverse) ."),
             "{text}"
         );
     }

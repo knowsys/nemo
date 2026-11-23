@@ -1,61 +1,52 @@
 //! The evaluation of the derivation-structure queries of [trace::query](crate::trace::query).
 //!
-//! One evaluation serves both kinds of request.
-//! A *shaped* request (`tableEntriesForTreeNodes`) is evaluated in two passes:
-//! - The *valid* pass, bottom-up, gives each node the facts that the constraints of its
-//!   subtree allow.
-//! - The *filter* pass, top-down, shrinks each node's set to the facts that take part in a
-//!   surviving derivation of its parent.
+//! A query describes a tree over the written program,
+//! and its answer is every instance of the written rules that fits the tree,
+//! over the facts that the written program derives.
+//! The engine answers it with a program of its own (see [program]),
+//! which it runs on its stores in place of the loaded program and undoes afterwards
+//! ([run_query_program](Engine::run_query_program)).
+//! The query program reads the predicates that the engine keeps whole from the store,
+//! and derives every other predicate again.
 //!
+//! A *shaped* request (`tableEntriesForTreeNodes`) gives the tree,
+//! and one program computes the facts of all its nodes.
 //! An *expanded* request (`treeForTable`) is grown by the server, one rule per node,
 //! as long as a single rule derives the node's whole fact set.
-//!
-//! The request names rules and literals of the written program.
-//! It is mapped onto a tree over the compiled program, which the passes evaluate,
-//! and the response maps the results back onto the written nodes.
-//! The fact sets are computed with ordinary operation plans and stored as intermediate tables,
-//! which are dropped when the query ends.
+//! The growth finds the nodes' facts, and one more program those of the listings.
 //!
 //! The submodules:
 //!
-//! - [request] validates the request into the two arenas.
-//! - [route] follows written literals into the compiled program.
-//! - [passes] compute the sets of a shaped request.
+//! - [request] validates the request into a tree over the written program.
+//! - [program] writes the query program.
 //! - [expand] grows the tree of an expanded request.
 //! - [response] assembles the protocol types.
 
 mod expand;
-mod passes;
+mod program;
 mod request;
 mod response;
-mod route;
-
-use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    dictionary::Dictionary,
-    function::EvaluationContext,
-    management::{ColumnOrder, Revision, TableId, TableManager},
-    plan::{Marker, NodeId, OperationPlan},
-    trie::Trie,
-    value::DataValue,
+    management::{ColumnOrder, Revision},
+    storage::StorageValue,
 };
 
 use crate::{
     engine::{
         Engine,
-        compile::compiled::CompiledProgram,
-        stores::Registered,
+        staging::{PredicateReading, Reading},
         trace::query::{
-            request::{QueryArenas, QueryContext, negated_literals},
+            expand::name,
+            program::{listing_program, tree_program},
+            request::{QueryTree, neighborhoods},
             response::ResponseAssembly,
         },
     },
-    model::Statement,
     trace::query::{
-        EntriesQuery, NodeResponse, QueryChildren, TableEntriesForTreeNodesQuery,
-        TreeForTableQuery, TreeForTableResponse,
+        NodeResponse, Pagination, TableEntriesForTreeNodesQuery, TreeForTableQuery,
+        TreeForTableResponse,
     },
 };
 
@@ -70,38 +61,6 @@ const MAX_DEPTH: usize = 32;
 /// so the depth bound alone allows exponentially many nodes.
 const MAX_NODES: usize = 1024;
 
-/// The query evaluation over one engine's stores.
-struct QueryEvaluation<'a> {
-    /// The table store.
-    manager: &'a mut TableManager,
-    /// The dictionary.
-    dictionary: &'a mut Dictionary,
-    /// The compiled program.
-    program: &'a CompiledProgram,
-    /// The engine's current step.
-    ///
-    /// Every stored row's revision lies below it.
-    now: u64,
-    /// The evaluation context of rule bodies, which is that of the latest reasoning run.
-    ///
-    /// A table that several runs derived contains rows computed at several instants,
-    /// as `NOW()` returns them, and a query over all of them evaluates at the last.
-    context: EvaluationContext,
-    /// Every intermediate table that this query created, which are dropped when it ends.
-    scratch: Vec<TableId>,
-    /// The grounded term selectors of each node over the compiled program.
-    grounded: HashMap<usize, Vec<Vec<DataValue>>>,
-}
-
-/// How a request's tree takes its shape.
-#[derive(Debug, Clone, Copy)]
-enum TreeShape<'a> {
-    /// The server expands it from the root.
-    Expanded,
-    /// The request gives it, as the root's expansion, if any.
-    Given(Option<&'a QueryChildren>),
-}
-
 /// Answers a `treeForTable` query against an engine at the fixpoint.
 pub(crate) fn tree_for_table(
     engine: &mut Engine,
@@ -112,13 +71,32 @@ pub(crate) fn tree_for_table(
         table_entries,
     } = query;
 
-    run(
-        engine,
-        predicate,
-        table_entries.as_ref(),
-        TreeShape::Expanded,
-        |assembly| assembly.tree(0),
-    )
+    let mut tree = QueryTree::root(engine, predicate, table_entries.as_ref())?;
+    let neighborhoods = neighborhoods(engine);
+    let found = expand::grow(engine, &mut tree, &neighborhoods)?;
+
+    // The growth found the facts of every node but the listings.
+    let listings: Vec<usize> = (0..tree.nodes.len())
+        .filter(|&node| found[node].is_none())
+        .collect();
+    let (program, facts) = listing_program(engine, &tree, &listings);
+    let reads: Vec<(String, Reading)> = listings
+        .iter()
+        .zip(&facts)
+        .map(|(&node, facts)| (name(facts), Reading::Page(page(&tree, node))))
+        .collect();
+    let mut listed = engine.run_query_program(program, &reads)?.into_iter();
+    let readings: Vec<PredicateReading> = found
+        .into_iter()
+        .enumerate()
+        .map(|(node, rows)| match rows {
+            Some(rows) => sliced(rows, page(&tree, node)),
+            None => listed.next().expect("every listing was read"),
+        })
+        .collect();
+
+    arrange_for_entry_ids(engine, &tree);
+    Ok(ResponseAssembly::new(engine, &tree, &readings, &neighborhoods).tree(0))
 }
 
 /// Answers a `tableEntriesForTreeNodes` query against an engine at the fixpoint.
@@ -132,218 +110,56 @@ pub(crate) fn table_entries_for_tree_nodes(
         child_information,
     } = query;
 
-    run(
-        engine,
-        predicate,
-        table_entries.as_ref(),
-        TreeShape::Given(child_information.as_ref()),
-        |assembly| assembly.flat(),
-    )
-}
-
-/// Evaluates a query against an engine at the fixpoint.
-///
-/// `predicate` and `entries` give the root's predicate and selection,
-/// and `shape` says how the tree takes its shape.
-/// `answer` builds the response from the assembled nodes.
-fn run<T>(
-    engine: &mut Engine,
-    predicate: String,
-    entries: Option<&EntriesQuery>,
-    shape: TreeShape<'_>,
-    answer: impl FnOnce(&ResponseAssembly<'_>) -> T,
-) -> Result<T, Diagnostic> {
-    // The tree's shape and predicates are checked against the written
-    // program before anything runs.
-    engine.whole_predicate(&predicate)?;
-    let listings = listings(engine);
-    let mut arenas = QueryArenas::default();
-    let expansion = match shape {
-        TreeShape::Expanded => None,
-        TreeShape::Given(expansion) => expansion,
-    };
-    arenas.build(&context(engine, &listings), predicate, entries, expansion)?;
-
-    // Term selectors get the checks of a fact of the program, as traced facts do.
-    // Entry selectors are resolved against the stored order later.
-    let grounded = request::ground_selectors(engine, &arenas.compiled)?;
-
-    let loaded = engine
-        .loaded
-        .as_ref()
-        .expect("a query checked for a program");
-    let program = &*loaded.compiled;
-    let mut context = QueryContext::new(
-        &engine.pipeline,
-        &engine.translation,
-        &engine.stores.predicates,
-        program,
-        &loaded.written,
-        &listings,
-    );
-    let mut evaluation = QueryEvaluation {
-        manager: &mut engine.stores.manager,
-        dictionary: &mut engine.stores.dictionary,
-        program,
-        now: engine.run.step.max(1),
-        context: engine.run.contexts.latest(),
-        scratch: Vec::new(),
-        grounded,
-    };
-    let expand = matches!(shape, TreeShape::Expanded);
-    let outcome = evaluation.evaluate(&mut arenas, &context, expand);
-    let scratch = std::mem::take(&mut evaluation.scratch);
-    let neighborhoods = std::mem::take(&mut context.neighborhoods);
-    let result = outcome.map(|()| {
-        let canonical_constants = engine.render_constants(response::constants(&arenas));
-        answer(&ResponseAssembly::new(
-            engine,
-            &arenas,
-            &neighborhoods,
-            canonical_constants,
-        ))
-    });
-    for table in scratch {
-        engine.stores.manager.drop_table(table);
+    let mut tree = QueryTree::root(engine, predicate, table_entries.as_ref())?;
+    if let Some(expansion) = &child_information {
+        tree.shape(engine, 0, expansion)?;
     }
-
-    result
+    let neighborhoods = neighborhoods(engine);
+    let readings = answer(engine, &tree)?;
+    Ok(ResponseAssembly::new(engine, &tree, &readings, &neighborhoods).flat())
 }
 
-/// Returns, for every predicate that a written rule negates,
-/// its table and arity if the engine stores it whole, and the error otherwise.
-fn listings(engine: &Engine) -> HashMap<String, Result<Registered, Diagnostic>> {
-    let loaded = engine.loaded.as_ref();
-    let written = &loaded.expect("a query checked for a program").written;
-    let mut listings = HashMap::new();
-    for (_, statement) in engine.pipeline.statements(written.revision()) {
-        let Statement::Rule(rule) = statement else {
-            continue;
-        };
+/// Computes the facts of a tree's nodes, and returns what the response needs of them:
+/// each node's number of facts and its requested slice.
+fn answer(engine: &mut Engine, tree: &QueryTree) -> Result<Vec<PredicateReading>, Diagnostic> {
+    let (program, facts) = tree_program(engine, tree);
+    let reads: Vec<(String, Reading)> = facts
+        .iter()
+        .enumerate()
+        .map(|(node, facts)| (name(facts), Reading::Page(page(tree, node))))
+        .collect();
+    let readings = engine.run_query_program(program, &reads)?;
 
-        for atom in negated_literals(rule) {
-            // The key is the resolved name, by which the expansion looks up listings.
-            let name = engine
-                .translation
-                .resolve(&atom.predicate)
-                .unwrap_or_else(|| atom.predicate.to_string());
-            if let Entry::Vacant(vacant) = listings.entry(name) {
-                let found = engine.whole_predicate(vacant.key());
-                vacant.insert(found);
-            }
-        }
-    }
-
-    listings
+    arrange_for_entry_ids(engine, tree);
+    Ok(readings)
 }
 
-/// Returns what a query reads of a loaded engine.
-fn context<'a>(
-    engine: &'a Engine,
-    listings: &'a HashMap<String, Result<Registered, Diagnostic>>,
-) -> QueryContext<'a> {
-    let loaded = engine
-        .loaded
-        .as_ref()
-        .expect("a query checked for a program");
-
-    QueryContext::new(
-        &engine.pipeline,
-        &engine.translation,
-        &engine.stores.predicates,
-        &loaded.compiled,
-        &loaded.written,
-        listings,
-    )
+/// Returns the slice of its facts that a node asks for, which is all of them by default.
+fn page(tree: &QueryTree, node: usize) -> Pagination {
+    tree.nodes[node].page.unwrap_or(Pagination {
+        start: 0,
+        count: usize::MAX,
+    })
 }
 
-impl QueryEvaluation<'_> {
-    /// Evaluates the whole tree.
-    ///
-    /// The valid sets are computed bottom-up.
-    /// Then a given shape is filtered top-down, or the server expands the tree if `expand` is
-    /// true.
-    /// The listings come last, each over its own selection.
-    fn evaluate(
-        &mut self,
-        arenas: &mut QueryArenas,
-        context: &QueryContext<'_>,
-        expand: bool,
-    ) -> Result<(), Diagnostic> {
-        self.valid(&mut arenas.compiled, 0)?;
-        arenas.compiled[0].filtered = arenas.compiled[0].valid;
-        if expand {
-            self.expand(arenas, context, 0, MAX_DEPTH);
-        } else {
-            self.filter(&mut arenas.compiled, 0);
-        }
+/// Returns the number of facts and the slice `page` of them.
+fn sliced(rows: Vec<Vec<StorageValue>>, page: Pagination) -> PredicateReading {
+    let total = rows.len();
+    let rows = rows.into_iter().skip(page.start).take(page.count).collect();
+    PredicateReading { total, rows }
+}
 
-        for listing in arenas.listings.clone() {
-            self.valid(&mut arenas.compiled, listing)?;
-            arenas.compiled[listing].filtered = arenas.compiled[listing].valid;
-        }
-
-        // Everything that the response reads is arranged in identity order now,
-        // so that the assembly can borrow the engine immutably.
-        let identity: HashSet<TableId> = arenas
-            .compiled
-            .iter()
-            .flat_map(|node| {
-                [Some(node.table), node.valid, node.filtered]
-                    .into_iter()
-                    .flatten()
-            })
-            .collect();
-
-        // Every table's rows lie before `now`.
-        // The rows of the scratch tables are at revision 0, which is below `now`.
-        for table in identity {
-            let arity = self.manager.arity(table);
-            self.manager.ensure_order(
-                table,
-                Revision(0)..Revision(self.now),
-                &ColumnOrder::identity(arity),
+/// Arranges the tables of the stored predicates of a tree's nodes in the order that entry ids
+/// count in, so that the response finds the entry ids of the nodes' facts.
+fn arrange_for_entry_ids(engine: &mut Engine, tree: &QueryTree) {
+    let now = Revision(engine.run.step.max(1));
+    for node in &tree.nodes {
+        if let Ok(registered) = engine.whole_predicate(&node.predicate) {
+            engine.stores.manager.ensure_order(
+                registered.table,
+                Revision(0)..now,
+                &ColumnOrder::identity(registered.arity),
             );
-        }
-
-        Ok(())
-    }
-
-    /// Stores a plan's output trie as a new intermediate table of the given arity,
-    /// and returns the table.
-    fn store(&mut self, arity: usize, rows: Trie) -> TableId {
-        let table = self
-            .manager
-            .register(format!("trace-query-{}", self.scratch.len()), arity);
-        self.scratch.push(table);
-        self.manager
-            .add_trie(table, Revision(0), ColumnOrder::identity(arity), rows);
-        table
-    }
-
-    /// Returns a load of a node's current fact set,
-    /// which is `table` if `set` is `None`, and the intermediate table `set` otherwise.
-    fn set_load(
-        &self,
-        plan: &mut OperationPlan,
-        table: TableId,
-        set: Option<TableId>,
-        markers: Vec<Marker>,
-    ) -> NodeId {
-        match set {
-            Some(set) => plan.load(set, Revision(0)..Revision(1), markers),
-            None => plan.load(table, Revision(0)..Revision(self.now), markers),
-        }
-    }
-
-    /// Returns the number of rows of a node's fact set, given as for
-    /// [set_load](Self::set_load).
-    fn count(&self, table: TableId, set: Option<TableId>) -> usize {
-        match set {
-            Some(set) => self.manager.row_count(set, Revision(0)..Revision(1)),
-            None => self
-                .manager
-                .row_count(table, Revision(0)..Revision(self.now)),
         }
     }
 }

@@ -13,7 +13,7 @@ mod rule;
 
 pub(crate) use self::{
     aggregate::{AggregateColumn, CompiledAggregate, CompiledAggregateFunction},
-    body::{BodyAtom, ComputedColumn, FilterOrigin, RuleBinding, RuleFilter},
+    body::{BodyAtom, ComputedColumn, RuleBinding, RuleFilter},
     fetch::{CompiledFetch, FetchColumn},
     head::{ExistentialAtom, ExistentialHead, ExistentialTerm, HeadAtom},
     negation::{NegatedAtom, NegatedColumn},
@@ -26,11 +26,7 @@ use nemo_physical::{management::TableId, value::Type};
 
 use crate::{engine::ExportSpec, model::Span, pipeline::StatementId};
 
-/// A rule column, which is a variable or, for a variable that an assignment binds,
-/// the assignment's computed column.
-///
-/// The variables are numbered in the order in which the positive body atoms first bind them.
-pub(crate) type VariableId = usize;
+pub(crate) use crate::analysis::{FilterOrigin, VariableId};
 
 /// What a compiled rule is in the program: its statement, and what messages show of it.
 #[derive(Debug, Clone)]

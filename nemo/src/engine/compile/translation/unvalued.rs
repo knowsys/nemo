@@ -9,14 +9,15 @@
 //! a one-column predicate that may contain any value of the parameter's declared type,
 //! as an `@input` predicate may contain any rows its declaration allows.
 //! Every statement that reads the parameter is then checked as for any value it may take.
-//! The translation of the check finds these parameters when it resolves the parameters.
-//! Before it translates the statements, [rewrite_unvalued] rewrites them to this end,
+//! The validation of the check finds these parameters when it resolves the parameters.
+//! Before it validates the statements, [rewrite_unvalued] rewrites them to this end,
 //! with a [hidden](Hidden::Parameter) predicate and variable for each such parameter.
 
 use std::collections::HashSet;
 
 use crate::{
-    engine::compile::{hidden::Hidden, translation::ParametersWithoutValue},
+    analysis::hidden::Hidden,
+    engine::compile::translation::parameters::ParametersWithoutValue,
     model::{
         Atom, ColumnDeclaration, Directive, Identifier, InputDirective, Literal, Rule, Statement,
         Substitution, Term, TermKind, Variable, VariableKind, Walk,
@@ -42,7 +43,7 @@ use crate::{
 ///
 /// The rewritten statements keep their ids, and their terms their source positions,
 /// so that diagnostics point at the program as written.
-pub(in crate::engine) fn rewrite_unvalued(
+pub(super) fn rewrite_unvalued(
     statements: Vec<(StatementId, Statement)>,
     unvalued: &ParametersWithoutValue,
 ) -> Vec<(StatementId, Statement)> {

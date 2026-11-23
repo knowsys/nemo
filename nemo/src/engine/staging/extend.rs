@@ -1,32 +1,95 @@
 //! Extending the loaded program with new statements.
 //!
-//! An extension keeps everything that is stored.
-//! The whole program is compiled again, and the rules of the loaded program continue their
-//! semi-naive evaluation where they left off.
+//! The extension is appended to the written program,
+//! and the pipeline stages run over the whole of it again,
+//! so that the loaded statements are rewritten with the extension in view.
+//! The program that the stages make is compared with the loaded one, statement by statement:
+//!
+//! - A rule that both have keeps its progress: it continues its semi-naive evaluation where it
+//!   left off, and the application log keeps its entries.
+//! - A rule that only the loaded program has may have derived rows that no longer follow,
+//!   so its head tables are *invalidated*: the next run drops their derived rows,
+//!   and every rule that reads them starts over.
+//! - A fact or an import that only the loaded program has makes its predicate rebuilt,
+//!   as a reload does: its table is dropped, and the new program loads it anew.
+//! - A fact or an import that both have is not read again.
+//!
+//! Since the stages are deterministic, a program that only gains statements usually keeps
+//! everything that it stored.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::{Revision, TableId},
+    value::DataValue,
 };
 
 use crate::{
     diagnostics::EngineError,
     engine::{
         Engine,
-        compile::translation::Purpose,
+        compile::compiled::CompiledProgram,
         evaluate::extensional::ExtensionalOrigin,
         remote::{LoadKind, Progress, SuspendedLoad},
         staging::{
-            Loaded, Staged, expect_linked, refuse_unstable,
+            Loaded, expect_linked,
+            rebuild::{input_predicate, unregister_from},
+            refuse_unstable,
             translate::{StagedProgram, Translated},
         },
-        transform::sparql_rewrite,
     },
     model::{Directive, Program, Statement},
-    pipeline::{RevisionId, StatementId},
+    pipeline::RevisionId,
 };
+
+/// The statements that a loaded program and the program that replaces it have in common,
+/// compared by their rendering.
+///
+/// Two statements that render the same are the same, apart from their spans.
+/// A statement that one program has more often than the other counts as missing from the other
+/// as often.
+struct CommonStatements {
+    /// Per statement of the new program, whether the loaded program has it too.
+    kept: Vec<bool>,
+    /// The statements of the loaded program that the new program lacks.
+    dropped: Vec<Statement>,
+}
+
+impl CommonStatements {
+    /// Compares the statements of the loaded program with those of the new one.
+    fn between(loaded: &[Statement], new: &[Statement]) -> Self {
+        let mut unmatched: HashMap<String, usize> = HashMap::new();
+        for statement in loaded {
+            *unmatched.entry(statement.to_string()).or_default() += 1;
+        }
+
+        let kept = new
+            .iter()
+            .map(
+                |statement| match unmatched.get_mut(&statement.to_string()) {
+                    Some(count) if *count > 0 => {
+                        *count -= 1;
+                        true
+                    }
+                    _ => false,
+                },
+            )
+            .collect();
+        let mut dropped = Vec::new();
+        for statement in loaded.iter().rev() {
+            if let Some(count) = unmatched.get_mut(&statement.to_string())
+                && *count > 0
+            {
+                *count -= 1;
+                dropped.push(statement.clone());
+            }
+        }
+        dropped.reverse();
+
+        Self { kept, dropped }
+    }
+}
 
 impl Engine {
     /// Runs the pipeline stages over an extension and loads it.
@@ -47,62 +110,23 @@ impl Engine {
         self.start_loading(LoadKind::Extend, program)
     }
 
-    /// Stages an extension: checks it, and appends it to the loaded revision.
+    /// Checks an extension, and adds the written program with the extension appended to the
+    /// pipeline as a written revision.
     ///
     /// The extension's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
     /// The check fails for an extension that is not linked,
     /// or that changes the `@base`, a prefix or a parameter of the loaded program.
-    /// The pipeline stages then run over the whole program without rewriting the loaded
-    /// statements.
-    /// So a rule of the extension that reads a loaded import is rewritten with the loaded
-    /// program in view, and the names that the stages introduce are new to the whole program.
-    pub(super) fn stage_extension(&mut self, mut program: Program) -> Result<Staged, Diagnostic> {
-        let held = self.held().revision;
+    pub(super) fn write_extension(
+        &mut self,
+        mut program: Program,
+    ) -> Result<RevisionId, Diagnostic> {
         expect_linked(&program)?;
         self.supply_parameters(&mut program, true)?;
         let addition = self.pipeline.load(program);
         self.check_extension(addition)?;
-        let frozen = self.pipeline.statements(held).count();
-        let merged = self.pipeline.merge(held, addition);
         let held_written = self.held().written.revision();
-        let written = self.pipeline.merge(held_written, addition);
-        let merged = self.revive_sparql_imports(held, merged);
-        let imported = self.imported_predicates();
-        let revision = self
-            .pipeline
-            .extend(&self.settings.stages.0, merged, frozen, &imported)?;
-        Ok(Staged { written, revision })
-    }
-
-    /// Restores the SPARQL imports without a `where` clause that the `sparql` stage removed
-    /// from the loaded program because no rule read them, so that the extension's rules can
-    /// read them.
-    ///
-    /// `held` is the loaded revision, and `merged` the revision with the extension appended.
-    /// Returns the revision with the restored imports, or `merged` if there are none.
-    /// The stage removes them again if they stay unread.
-    fn revive_sparql_imports(&mut self, held: RevisionId, merged: RevisionId) -> RevisionId {
-        let root = self.pipeline.lineage(held)[0];
-        let live: HashSet<StatementId> = self.pipeline.statements(held).map(|(id, _)| id).collect();
-        let revived: Vec<(StatementId, Statement)> = self
-            .pipeline
-            .statements(root)
-            .filter(|(id, statement)| {
-                !live.contains(id) && sparql_rewrite::is_plain_sparql_import(statement)
-            })
-            .map(|(id, statement)| (id, statement.clone()))
-            .collect();
-        if revived.is_empty() {
-            return merged;
-        }
-
-        let mut commit = self.pipeline.commit(merged, "extension");
-        for (id, statement) in revived {
-            commit.derive(&[id], statement);
-        }
-
-        commit.finish()
+        Ok(self.pipeline.merge(held_written, addition))
     }
 
     /// Checks that an extension changes no `@base`, prefix, or parameter of the loaded
@@ -134,8 +158,8 @@ impl Engine {
                 }
                 Directive::Parameter(parameter)
                     if self
-                        .translation
-                        .globals
+                        .held()
+                        .parameters
                         .contains_key(&parameter.variable.name) =>
                 {
                     Some((
@@ -160,48 +184,77 @@ impl Engine {
         Ok(())
     }
 
-    /// Translates the written program of a staged extension as
-    /// [extend_staged](Self::extend_staged) translates the program that the stages made of it,
-    /// but reads no data and stores nothing.
+    /// Validates the written revision of an extended program as
+    /// [extend_staged](Self::extend_staged) validates the program that the stages make of it,
+    /// but in stores apart from the engine's.
     ///
     /// The statements of the loaded program come first, and their data is stored.
-    pub(super) fn validate_extension(&mut self, staged: &Staged) -> Result<(), Diagnostic> {
+    /// An extension that reads more of a stored import than was stored is refused,
+    /// as its load would be.
+    /// Returns the values of the parameters of the extended program.
+    pub(super) fn validate_extension(
+        &mut self,
+        written: RevisionId,
+    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
         let held_written = self.held().written.revision();
         let mut preloaded = vec![true; self.pipeline.statements(held_written).count()];
-        preloaded.resize(self.pipeline.statements(staged.written).count(), false);
+        preloaded.resize(self.pipeline.statements(written).count(), false);
         let mut state = self.translation.clone();
         state.clear_statement_state();
         let predicates = self.stores.predicates.clone();
-        self.translate_written(
-            staged.written,
-            state,
-            predicates,
-            preloaded,
-            Purpose::Validate,
-        )?;
-        Ok(())
+        let validation = self.validate_written(written, state, predicates, preloaded)?;
+        match validation.unstable.is_empty() {
+            true => Ok(validation.parameters),
+            false => Err(refuse_unstable(&validation.unstable)),
+        }
     }
 
-    /// Translates a staged extension and stores its data.
-    ///
-    /// The statements of the loaded program come first in the staged program,
-    /// and their data is stored, so only the extension's facts and imports are read.
+    /// Translates a staged extension and stores its data,
+    /// keeping what the loaded program stored as far as the new program has the same
+    /// statements (see the module documentation).
     pub(super) fn extend_staged(
         &mut self,
         load: &mut SuspendedLoad,
         program: &StagedProgram,
     ) -> Result<Loaded, Diagnostic> {
-        let held = self.held().revision;
-        let mut preloaded = vec![true; self.pipeline.statements(held).count()];
-        preloaded.resize(program.statements.len(), false);
+        let held = self.held();
+        let loaded_program = std::sync::Arc::clone(&held.compiled);
+        let common =
+            CommonStatements::between(&self.statements_of(held.revision), &program.statements);
+
+        // A predicate that lost a fact or an import is rebuilt, and so not read from the store.
+        let mut rebuilt: Vec<String> = common
+            .dropped
+            .iter()
+            .filter_map(input_predicate)
+            .filter_map(|predicate| self.translation.resolve(predicate))
+            .collect();
+        rebuilt.sort_unstable();
+        rebuilt.dedup();
+        let preloaded = program
+            .statements
+            .iter()
+            .zip(&common.kept)
+            .map(|(statement, &kept)| {
+                kept && !input_predicate(statement)
+                    .and_then(|predicate| self.translation.resolve(predicate))
+                    .is_some_and(|name| rebuilt.contains(&name))
+            })
+            .collect();
 
         let checkpoint = self.checkpoint();
+        let replaced =
+            unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
         let translated = match self.translate(load, program, preloaded, checkpoint)? {
             Translated::Done(translated) => *translated,
             Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
             Translated::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
         };
         let compiled = translated.compiled;
+
+        let replaced_tables: HashSet<TableId> =
+            replaced.iter().map(|replaced| replaced.table).collect();
+        self.drop_replaced(replaced);
 
         // The extension's rows go into one new revision.
         self.assert_stored_types_of(&compiled, &translated.facts);
@@ -212,19 +265,83 @@ impl Engine {
         }
 
         self.run.dirty.extend(grown);
-
-        // The loaded statements come first in the staged program, so the loaded rules keep
-        // their indices, and with them the steps of their last applications:
-        // their semi-naive evaluation continues where it left off.
-        // A new rule may add facts to its head predicates for the first time.
-        // Their tables are conservatively marked as gaining input facts,
-        // so the derived facts that depend on them through negation or aggregation are
-        // dropped and derived again.
-        let added = compiled.rules.iter().skip(self.run.last_applied.len());
-        let heads: Vec<TableId> = added.flat_map(Self::head_tables).collect();
-        self.run.dirty.extend(heads);
+        self.carry_progress(&loaded_program, &compiled, &replaced_tables, &rebuilt);
         self.run.fixpoint = false;
 
         Ok(Loaded::Done(compiled))
+    }
+
+    /// Carries the progress of the loaded program's rules over to the new program's.
+    ///
+    /// A rule of the new program whose statement renders as that of a loaded rule continues
+    /// where that rule left off, and the application log names it in place of that rule.
+    /// A new rule starts over, and its head tables are marked as gaining rows,
+    /// so that the derived rows that depend on them through negation or aggregation are
+    /// derived again.
+    /// The head tables of a loaded rule that the new program lacks are invalidated,
+    /// unless they are among `replaced`, the tables that are dropped already,
+    /// and so are the new tables of the `rebuilt` predicates.
+    fn carry_progress(
+        &mut self,
+        loaded: &CompiledProgram,
+        new: &CompiledProgram,
+        replaced: &HashSet<TableId>,
+        rebuilt: &[String],
+    ) {
+        let text = |program: &CompiledProgram, index: usize| {
+            self.pipeline
+                .statement(program.sources[index].statement)
+                .to_string()
+        };
+        let mut unmatched: HashMap<String, VecDeque<usize>> = HashMap::new();
+        for index in 0..new.rules.len() {
+            unmatched
+                .entry(text(new, index))
+                .or_default()
+                .push_back(index);
+        }
+        let moved: Vec<Option<usize>> = (0..loaded.rules.len())
+            .map(|index| unmatched.get_mut(&text(loaded, index))?.pop_front())
+            .collect();
+
+        let mut last_applied = vec![0; new.rules.len()];
+        let mut continued = vec![false; new.rules.len()];
+        for (index, target) in moved.iter().enumerate() {
+            if let Some(target) = *target {
+                last_applied[target] = self.run.last_applied.get(index).copied().unwrap_or(0);
+                continued[target] = true;
+            }
+        }
+        self.run.last_applied = last_applied;
+        self.run.applications.retain_mut(|logged| {
+            let Some(target) = moved.get(logged.rule as usize).copied().flatten() else {
+                return false;
+            };
+
+            logged.rule = u32::try_from(target).expect("rule counts stay below u32");
+            true
+        });
+
+        let lost = moved
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| target.is_none())
+            .flat_map(|(index, _)| Self::head_tables(&loaded.rules[index]))
+            .filter(|table| !replaced.contains(table));
+        let renewed = rebuilt
+            .iter()
+            .filter_map(|name| self.stores.predicates.get(name))
+            .map(|registered| registered.table);
+        let invalidated: Vec<TableId> = lost.chain(renewed).collect();
+        self.run.invalidated.extend(invalidated);
+
+        let added: Vec<TableId> = new
+            .rules
+            .iter()
+            .zip(&continued)
+            .filter(|(_, continued)| !**continued)
+            .flat_map(|(rule, _)| Self::head_tables(rule))
+            .collect();
+        self.run.dirty.extend(added);
     }
 }

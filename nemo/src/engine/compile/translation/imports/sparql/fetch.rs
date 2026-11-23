@@ -10,11 +10,12 @@ use nemo_physical::{
 };
 
 use crate::{
+    analysis::{Condition, normalize_body},
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{CompiledFetch, CompiledRule, FetchColumn, HeadAtom},
         compile::translation::{
-            Translator,
+            Validator,
             compiler::RuleCompiler,
             imports::{PendingImport, sparql::SparqlImportSpec},
             unsupported,
@@ -50,7 +51,7 @@ fn column_positions(
         .collect())
 }
 
-impl<'a> Translator<'a> {
+impl<'a> Validator<'a> {
     /// Compiles a bound import into its fetch rule,
     /// and returns the rule with the written names of its rule columns.
     ///
@@ -76,16 +77,27 @@ impl<'a> Translator<'a> {
 
         let scratch = self.fetch_scratch(&import.predicate, spec.layout.delivered())?;
 
-        let mut compiler = RuleCompiler::new(self);
         let mut atoms = Vec::with_capacity(import.bindings.len());
         for atom in &import.bindings {
-            atoms.push(compiler.binding_atom(atom, &import.predicate, &positions)?);
+            atoms.push(self.binding_columns(atom, &import.predicate, &positions)?);
         }
 
+        let written: Vec<&Atom> = import.bindings.iter().collect();
+        let body = normalize_body(&written, Vec::new(), &*self)?;
+        let mut compiler = RuleCompiler::new(self);
         debug_assert!(
-            compiler.deferred.is_empty(),
+            body.conditions.iter().all(|condition| matches!(
+                condition,
+                Condition::Constant { .. } | Condition::Repeated { .. }
+            )),
             "binding atoms hold no expressions"
         );
+        for atom in &body.atoms {
+            compiler.body_atom(atom)?;
+        }
+        for condition in &body.conditions {
+            compiler.condition(condition)?;
+        }
 
         // The head has the delivered columns, each the id of its column's variable,
         // which an atom binds, or which is fresh if no atom binds it.
@@ -160,19 +172,18 @@ impl<'a> Translator<'a> {
             }
         })
     }
-}
 
-impl RuleCompiler<'_, '_> {
-    /// Compiles one atom of a bound import's `where` clause as a body atom,
+    /// Checks one atom of a bound import's `where` clause,
     /// and returns how the fetch reads each of the atom's stored columns.
     ///
-    /// The columns are read off the atom before the compiler normalizes it.
+    /// The columns are read off the atom as written, which is then normalized and compiled as a
+    /// body atom.
     /// A variable repeated within the atom binds its projected variable at its first column
     /// only, since a `VALUES` block names each variable once,
     /// and the compiler's identity filter keeps the meaning of the repetition.
     /// `positions` contains the position in the projection of each named column.
-    fn binding_atom(
-        &mut self,
+    fn binding_columns(
+        &self,
         atom: &Atom,
         predicate: &str,
         positions: &HashMap<&str, usize>,
@@ -181,16 +192,12 @@ impl RuleCompiler<'_, '_> {
             return Err(unsupported("a named argument in a binding atom", atom.span));
         }
 
-        let name = self.translator.resolve(&atom.predicate, atom.span)?;
+        let name = self.resolve(&atom.predicate, atom.span)?;
         if name == predicate {
             return Err(TranslationError::BindingSelf { predicate: name }.at(atom.span));
         }
 
-        let layout = self
-            .translator
-            .state
-            .plan
-            .layout_of(&name, atom.terms.len());
+        let layout = self.state.plan.layout_of(&name, atom.terms.len());
         let mut columns = Vec::with_capacity(atom.terms.len());
         let mut bound_here: HashSet<usize> = HashSet::new();
         for (position, term) in atom.terms.iter().enumerate() {
@@ -213,12 +220,12 @@ impl RuleCompiler<'_, '_> {
                     FetchColumn::Free
                 }
                 TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
-                    FetchColumn::Constant(self.translator.global(&variable.name, term.span)?)
+                    FetchColumn::Constant(self.global(&variable.name, term.span)?)
                 }
                 TermKind::Variable(_) => {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }
-                _ if term.is_ground() => FetchColumn::Constant(self.translator.evaluate(term)?),
+                _ if term.is_ground() => FetchColumn::Constant(self.evaluate(term)?),
                 _ => {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }
@@ -228,7 +235,6 @@ impl RuleCompiler<'_, '_> {
             }
         }
 
-        self.body_atom(atom)?;
         Ok(columns)
     }
 }

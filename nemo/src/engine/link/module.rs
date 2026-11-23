@@ -8,13 +8,14 @@ use std::{
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
+    analysis::NameScope,
     diagnostics::{AboutResource, ModuleError},
     engine::link::{
         INSTANCE_SEPARATOR, InstanceRenaming, anchor_import_resources, directory_of,
         files::identity, location::Location,
     },
     model::{Directive, Identifier, Statement, UseDirective},
-    pipeline::{NameScope, Pipeline},
+    pipeline::Pipeline,
 };
 
 /// A module file as one instantiation reads it.

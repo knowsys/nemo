@@ -2,7 +2,10 @@
 
 use nemo_physical::{function::StackProgram, management::TableId};
 
-use crate::{engine::compile::compiled::VariableId, model::Span};
+use crate::{
+    engine::compile::compiled::{FilterOrigin, VariableId},
+    model::Span,
+};
 
 /// One positive body atom, which binds a variable to each column of its table.
 #[derive(Debug)]
@@ -22,36 +25,6 @@ pub(crate) struct RuleFilter {
     pub(crate) program: StackProgram,
     /// The part of the rule's text that the filter comes from.
     pub(crate) origin: FilterOrigin,
-}
-
-/// The part of a rule's text that a filter comes from,
-/// so that a message about the filter can point at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FilterOrigin {
-    /// A condition written in the body.
-    Condition(Option<Span>),
-    /// A structured pattern in a body atom,
-    /// for the test of its shape or for the equality of one of its positions with a variable.
-    Pattern(Option<Span>),
-    /// A constant or a parameter as the argument of an atom.
-    Constant(Option<Span>),
-    /// An expression as the argument of an atom.
-    Expression(Option<Span>),
-    /// A variable written again in the same atom.
-    Repeated(Option<Span>),
-}
-
-impl FilterOrigin {
-    /// Returns the position of the part of the text.
-    pub(crate) fn span(self) -> Option<Span> {
-        match self {
-            Self::Condition(span)
-            | Self::Pattern(span)
-            | Self::Constant(span)
-            | Self::Expression(span)
-            | Self::Repeated(span) => span,
-        }
-    }
 }
 
 /// A column of a body atom whose argument is an expression over variables

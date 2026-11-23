@@ -13,6 +13,7 @@
 //! They return the pending requests, and [resume](engine::Engine::resume) accepts the responses
 //! (see [engine::remote]).
 
+pub(crate) mod analysis;
 pub mod codes;
 
 pub mod diagnostics;

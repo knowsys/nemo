@@ -7,21 +7,13 @@ mod temp_directory;
 
 pub(crate) use temp_directory::TempDirectory;
 
-use crate::{
-    engine::Engine,
-    model::{Program, Rule},
-};
+use crate::{engine::Engine, model::Program};
 
 /// Parses a program, and panics if parsing reports any diagnostic.
 pub(crate) fn parse(source: &str) -> Program {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
     program
-}
-
-/// Parses a rule, and panics if the text is not a rule.
-pub(crate) fn rule(text: &str) -> Rule {
-    Rule::parse(text).expect("the rule parses")
 }
 
 /// Returns a new engine that has loaded the program in `source` and reasoned to the fixpoint.

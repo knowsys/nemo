@@ -35,7 +35,7 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::engine::compile::{
     compiled::{CompiledRule, RuleSource},
     import_plan::ImportPlan,
-    translation::Translator,
+    translation::Validator,
 };
 
 /// An import pass, which decides what the loads of imported predicates may leave out
@@ -48,7 +48,7 @@ pub(crate) trait ImportPass: fmt::Debug + Send + Sync {
     fn run(
         &self,
         survey: &ImportSurvey,
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
         plan: &mut ImportPlan,
     ) -> Result<(), Diagnostic>;
 }
@@ -99,11 +99,11 @@ impl OptimizationPasses {
     pub(crate) fn plan_imports(
         &self,
         survey: &ImportSurvey,
-        translator: &Translator<'_>,
+        validator: &Validator<'_>,
     ) -> Result<ImportPlan, Diagnostic> {
         let mut plan = ImportPlan::default();
         for pass in &self.imports {
-            pass.run(survey, translator, &mut plan)?;
+            pass.run(survey, validator, &mut plan)?;
             tracing::debug!(pass = pass.name(), entries = plan.len(), "import pass ran");
         }
 

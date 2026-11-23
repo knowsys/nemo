@@ -64,13 +64,14 @@ use self::{
 pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
 
 use crate::{
+    analysis::NameScope,
     diagnostics::ModuleError,
     engine::Engine,
     model::{
         Directive, FileId, Identifier, IdentifierRenaming, IdentifierRole, Program, Span,
         Statement, UseDirective,
     },
-    pipeline::{NameScope, Pipeline},
+    pipeline::Pipeline,
 };
 
 /// What separates the alias of a `@use` from a name of the instance that it makes,

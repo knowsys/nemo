@@ -2,8 +2,9 @@
 //! and adding rows through [import_rows](crate::engine::Engine::import_rows).
 //!
 //! A loading method first *stages* its program: it adds the program to the pipeline as the
-//! written revision, and runs the pipeline stages over it.
-//! It then [translates](translate) the staged program and stores its data.
+//! written revision, validates it, and runs the pipeline stages over it.
+//! It then [translates](translate) the staged program, which validates what the stages made
+//! of it and reads its input, and stores the input rows.
 //! The three loading methods share these steps, and differ in what they keep:
 //! a first load starts from nothing, an [extension](extend) keeps everything that is stored,
 //! and a [reload] keeps the input rows of the predicates that the change leaves alone.
@@ -15,34 +16,35 @@
 
 mod context;
 mod extend;
+mod query;
+mod rebuild;
 mod reload;
 mod rows;
 mod translate;
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
     management::{ColumnOrder, Revision, TableId},
     trie::RowBuffer,
+    value::DataValue,
 };
+
+pub(in crate::engine) use self::query::{InputRows, PredicateReading, QueryProgram, Reading};
 
 use self::translate::{StagedProgram, Translated};
 use crate::{
     diagnostics::EngineError,
     engine::{
         Engine,
-        compile::{
-            compiled::CompiledProgram,
-            import_plan::Instability,
-            translation::{Purpose, TranslationState},
-        },
+        compile::{compiled::CompiledProgram, import_plan::Instability},
         evaluate::extensional::ExtensionalOrigin,
         imported_rows::UnloadedRows,
         link::is_instance_parameter,
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
-        transform::sparql_rewrite,
+        transform::{parameters::SubstituteParameters, sparql_rewrite},
     },
     model::{Directive, Program, Statement},
     pipeline::{ReportMark, RevisionId, Stages},
@@ -149,7 +151,7 @@ impl Engine {
             program_reports: self.linked_from.take().unwrap_or(reports),
             statements: self.pipeline.mark(),
         };
-        let staged = match self.stage_for(kind, program) {
+        let (staged, parameters) = match self.stage_for(kind, program) {
             Ok(staged) => staged,
             Err(problem) => {
                 self.pipeline.rewind(marks.statements);
@@ -160,37 +162,63 @@ impl Engine {
         // The sources that only earlier calls needed go, now that this call's program is staged.
         self.pipeline.sweep_sources();
 
-        let load = SuspendedLoad::new(kind, staged, marks);
+        let load = SuspendedLoad::new(kind, staged, parameters, marks);
         self.continue_loading(load, reports)
     }
 
-    /// Stages a program as its loading method does.
+    /// Stages a program as its loading method does,
+    /// and returns it with the values of its parameters.
     ///
-    /// If the pipeline stages changed the program, the program as written is translated first,
-    /// without reading data or storing anything.
-    /// So the type analysis and the stratification are checked on the written statements,
-    /// and the translation of the staged program reports only what reading the data finds.
-    fn stage_for(&mut self, kind: LoadKind, program: Program) -> Result<Staged, Diagnostic> {
-        let staged = match kind {
-            LoadKind::Extend => self.stage_extension(program)?,
-            LoadKind::Load | LoadKind::Reload => {
-                // The stages are told which predicates have rows added through
-                // `import_rows`, which no statement shows.
-                let imported = self.imported_predicates();
-                self.stage(program, &imported)?
-            }
+    /// The program as written is validated before the stages run,
+    /// in stores apart from the engine's, which also resolves its parameters.
+    /// So the stages see only a program that passes,
+    /// the type analysis and the stratification are checked on the written statements,
+    /// and the translation of the program that the stages make of it reports only what
+    /// reading the data finds.
+    /// The parameter stage then replaces the parameters by their values,
+    /// and the registered stages follow.
+    fn stage_for(
+        &mut self,
+        kind: LoadKind,
+        program: Program,
+    ) -> Result<(Staged, HashMap<String, DataValue>), Diagnostic> {
+        let written = match kind {
+            LoadKind::Extend => self.write_extension(program)?,
+            LoadKind::Load | LoadKind::Reload => self.write(program)?,
         };
-        if self.rewriting_stages(&staged).is_empty() {
-            return Ok(staged);
+
+        let mut parameters = match kind {
+            LoadKind::Load => self.validate_load(written)?,
+            LoadKind::Extend => self.validate_extension(written)?,
+            LoadKind::Reload => self.validate_reload(written)?,
+        };
+        if kind == LoadKind::Extend {
+            // The loaded program's parameters keep the values that its load gave them.
+            parameters.extend(self.held().parameters.clone());
         }
 
-        match kind {
-            LoadKind::Load => self.validate_load(&staged)?,
-            LoadKind::Extend => self.validate_extension(&staged)?,
-            LoadKind::Reload => self.validate_reload(&staged)?,
-        }
+        // The stages are told which predicates have rows added through `import_rows`,
+        // which no statement shows.
+        let imported = self.imported_predicates();
+        let stages = self.stages_with(&parameters, written);
+        let revision = self.pipeline.apply_imported(&stages, written, &imported);
 
-        Ok(staged)
+        Ok((Staged { written, revision }, parameters))
+    }
+
+    /// Returns the stages that a written program passes through:
+    /// the parameter stage with the given values, then the registered stages.
+    pub(in crate::engine) fn stages_with(
+        &self,
+        parameters: &HashMap<String, DataValue>,
+        written: RevisionId,
+    ) -> Stages {
+        let statements = self
+            .pipeline
+            .statements(written)
+            .map(|(_, statement)| statement);
+        let substitution = SubstituteParameters::new(parameters, statements);
+        self.settings.stages.0.preceded_by(substitution)
     }
 
     /// Continues a loading method from its staged program.
@@ -232,6 +260,7 @@ impl Engine {
                     written: program.written,
                     revision: program.revision,
                     compiled: Arc::new(compiled),
+                    parameters: std::mem::take(&mut load.parameters),
                 });
 
                 // The statements of a replaced program go with it, and so do the reports
@@ -264,19 +293,23 @@ impl Engine {
         }
     }
 
-    /// Translates the written program of a staged first program as
-    /// [load_staged](Self::load_staged) translates the program that the stages made of it,
-    /// but reads no data and stores nothing.
-    fn validate_load(&mut self, staged: &Staged) -> Result<(), Diagnostic> {
+    /// Validates the written revision of a first program as
+    /// [load_staged](Self::load_staged) validates the program that the stages make of it,
+    /// but in stores apart from the engine's.
+    ///
+    /// Returns the values of the program's parameters.
+    fn validate_load(
+        &mut self,
+        written: RevisionId,
+    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
+        let mut state = self.translation.clone();
+        state.clear_statement_state();
         let predicates = self.stores.predicates.clone();
-        self.translate_written(
-            staged.written,
-            TranslationState::default(),
-            predicates,
-            Vec::new(),
-            Purpose::Validate,
-        )?;
-        Ok(())
+        let validation = self.validate_written(written, state, predicates, Vec::new())?;
+        match validation.unstable.is_empty() {
+            true => Ok(validation.parameters),
+            false => Err(refuse_unstable(&validation.unstable)),
+        }
     }
 
     /// Translates a staged first program and stores its data.
@@ -383,7 +416,7 @@ impl Engine {
         }
 
         if extension {
-            let loaded = self.translation.globals.keys();
+            let loaded = self.held().parameters.keys();
             declared.extend(loaded.filter(|name| !is_instance_parameter(name)).cloned());
         }
 
@@ -412,27 +445,19 @@ impl Engine {
         Err(problem)
     }
 
-    /// Stages a program: adds it to the pipeline as the written revision,
-    /// and runs the pipeline stages over it.
+    /// Adds a program to the pipeline as a written revision, and returns the revision.
     ///
-    /// `imported` names the predicates with rows added through
-    /// [import_rows](Engine::import_rows), which the stages see only by name.
     /// The program's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
-    /// Fails for a program that is not linked, for a value set for a parameter that the
-    /// program does not declare, and for a problem a stage reports.
-    pub(in crate::engine) fn stage(
+    /// Fails for a program that is not linked,
+    /// and for a value set for a parameter that the program does not declare.
+    pub(in crate::engine) fn write(
         &mut self,
         mut program: Program,
-        imported: &[String],
-    ) -> Result<Staged, Diagnostic> {
+    ) -> Result<RevisionId, Diagnostic> {
         expect_linked(&program)?;
         self.supply_parameters(&mut program, false)?;
-        let written = self.pipeline.load(program);
-        let revision = self
-            .pipeline
-            .apply_imported(&self.settings.stages.0, written, imported)?;
-        Ok(Staged { written, revision })
+        Ok(self.pipeline.load(program))
     }
 
     /// Returns the pipeline stages that changed a staged program, in order,

@@ -23,7 +23,7 @@ use nemo_physical::value::DataValue;
 
 use crate::common::{Responder, parse_into, query_text};
 
-use super::{ANCESTORS, parent_of, parents, values_blocks};
+use super::{ANCESTORS, ANCESTORS_GENERIC, parent_of, parents, values_blocks};
 
 /// A client whose first wait is cancelled, as Ctrl-C cancels one, and which responds through
 /// a responder afterwards.
@@ -549,6 +549,66 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
             .iter()
             .any(|text| values_blocks(text)[0].len() == 1),
         "the cut requests were halved"
+    );
+}
+
+/// A warning about the fetches of an import that the rewrite stage made names the written
+/// import that it reads a part of, points at that import, and names nothing that the stage
+/// made.
+#[test]
+fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
+    let endpoint = Responder::failing_endpoint(|text| {
+        if values_blocks(text)
+            .concat()
+            .iter()
+            .any(|iri| iri == "urn:b")
+        {
+            return Err(Failure::response(503, "Service Unavailable"));
+        }
+
+        let mut body = String::from("?c\t?p\n");
+        for iri in values_blocks(text).into_iter().flatten() {
+            if let Some(parent) = parent_of(&iri) {
+                body.push_str(&format!("<{iri}>\t<{parent}>\n"));
+            }
+        }
+
+        Ok(body)
+    });
+    let mut engine = Engine::new();
+    let program = parse_into(
+        &mut engine,
+        &ANCESTORS_GENERIC.replace(
+            "endpoint = <http://example.org/sparql>,",
+            "endpoint = <http://example.org/sparql>, on_error = warn,",
+        ),
+    );
+    endpoint
+        .serve(&mut engine, |engine| engine.load(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    let warnings: Vec<_> = engine
+        .reports()
+        .iter()
+        .filter(|report| report.code() == codes::REQUESTS_FAILED)
+        .collect();
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning: {:?}", engine.reports());
+    };
+    assert_eq!(warning.field("predicate"), Some("triple"));
+    let lines: Vec<u32> = warning
+        .labels()
+        .iter()
+        .filter_map(|label| label.location.as_ref().map(|location| location.line))
+        .collect();
+    assert_eq!(lines, [2], "the import of `triple` begins on line 2");
+    let shown = format!("{warning:?}");
+    assert!(
+        !shown.contains("_query") && !shown.contains("_bindings"),
+        "a stage's predicate shows: {shown}"
     );
 }
 

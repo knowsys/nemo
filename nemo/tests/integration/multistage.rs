@@ -6,7 +6,7 @@
 //! computed again.
 //! A reload replaces the program while unchanged imports stay unread.
 
-use nemo::{codes, engine::Engine};
+use nemo::{codes, engine::Engine, model::Fact};
 use nemo_physical::value::DataValue;
 
 use crate::common::{TempDirectory, parse, rows, run};
@@ -213,6 +213,33 @@ fn extension_adds_facts_as_deltas() {
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("reach").expect("reach").len(), 2);
     assert_eq!(engine.derived_facts(), derived_before + 1);
+}
+
+/// The step at which the engine derived a fact, as its trace gives it.
+fn derivation_step(engine: &mut Engine, fact: &str) -> u64 {
+    let fact = Fact::parse(fact).expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let proof = response.proof(0).expect("the fact holds");
+    proof.derivation().expect("a rule derived the fact").step
+}
+
+/// An extension compiles the whole program again, and a loaded rule that comes out the same
+/// keeps what it derived: its facts keep the steps at which they were derived.
+#[test]
+fn extension_keeps_the_derivations_of_the_loaded_rules() {
+    let mut engine = run("edge(1, 2) . edge(2, 3) .
+         reach(?x, ?y) :- edge(?x, ?y) .
+         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .");
+    let step = derivation_step(&mut engine, "reach(1, 3) .");
+    let derived_before = engine.derived_facts();
+
+    engine
+        .extend(parse("start(?x) :- edge(?x, _) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+
+    assert_eq!(derivation_step(&mut engine, "reach(1, 3) ."), step);
+    assert_eq!(engine.derived_facts(), derived_before + 2);
 }
 
 #[test]

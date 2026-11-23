@@ -49,6 +49,30 @@ q(?a) :- p(?a, 5) .
     assert_eq!(count(&mut engine, "r"), 1);
 }
 
+/// An extension that reads a column the import left out is refused for the stored table,
+/// not for its rule, which is valid as written.
+#[test]
+fn an_extension_reading_a_pruned_column_is_an_error() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let path = directory.join("nemo_engine_pruned_extend.csv");
+    std::fs::write(&path, "1,5\n2,7\n").expect("the temp file writes");
+    let source =
+        "@import p from csv{resource=\"nemo_engine_pruned_extend.csv\", format=(int,int)} .
+q(?a) :- p(?a, ?b) .
+@output q .
+";
+
+    let mut engine = Engine::new();
+    engine.set_import_directory(directory);
+    engine.load(parse(source)).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let refusal = engine
+        .extend(parse("r(?a, ?b) :- p(?a, ?b) ."))
+        .expect_err("the second column was never stored");
+    assert_eq!(refusal.code(), codes::PRUNING_INSTABILITY, "{refusal:?}");
+}
+
 /// `limit` caps what an import reads and what an export writes,
 /// and on RDF and SPARQL imports, `format` keeps or skips columns of terms.
 #[test]

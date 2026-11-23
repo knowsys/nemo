@@ -1,4 +1,4 @@
-//! What the SPARQL rewrite knows of the program: its name scope and parameters,
+//! What the SPARQL rewrite knows of the program: its name scope,
 //! the candidate imports, and the declarations, writers and dependencies of its predicates.
 //!
 //! A *candidate* is a plain import over which the stage may rewrite rules.
@@ -8,12 +8,13 @@ use std::collections::{HashMap, HashSet};
 use nemo_io::sparql::{DEFAULT_QUERY, QueryShape, SparqlQuery};
 
 use crate::{
+    analysis::NameScope,
     engine::transform::sparql_rewrite::is_sparql,
     model::{
         DeclareDirective, Directive, Identifier, ImportDirective, Literal, OnError, Rule,
         Statement, Term, TermKind,
     },
-    pipeline::{NameScope, StatementId},
+    pipeline::StatementId,
 };
 
 /// A plain import over which the stage may rewrite rules.
@@ -55,8 +56,6 @@ impl CandidateImport {
 pub(super) struct RewriteContext {
     /// The name scope.
     pub(super) scope: NameScope,
-    /// The parameters with values, by name.
-    pub(super) parameters: HashMap<String, Term>,
     /// The candidate imports by resolved predicate name.
     pub(super) candidates: HashMap<String, CandidateImport>,
     /// How many rule heads write each predicate.
@@ -73,7 +72,7 @@ pub(super) struct RewriteContext {
 }
 
 impl RewriteContext {
-    /// Surveys the program: its scope, parameters, candidates, and predicates.
+    /// Surveys the program: its scope, candidates, and predicates.
     ///
     /// `imported` names the predicates with rows given through
     /// [import_rows](crate::engine::Engine::import_rows),
@@ -126,8 +125,6 @@ impl RewriteContext {
 struct RewriteContextBuilder<'a> {
     /// The name scope.
     scope: NameScope,
-    /// The parameters with values, by name.
-    parameters: HashMap<String, Term>,
     /// How many rule heads write each predicate.
     writers: HashMap<String, usize>,
     /// The predicates that cannot be candidates.
@@ -148,7 +145,6 @@ impl<'a> RewriteContextBuilder<'a> {
     fn new(scope: NameScope) -> Self {
         Self {
             scope,
-            parameters: HashMap::new(),
             writers: HashMap::new(),
             sealed: HashSet::new(),
             imports: HashMap::new(),
@@ -187,12 +183,6 @@ impl<'a> RewriteContextBuilder<'a> {
                 }
             }
             Statement::Directive(Directive::Input(input)) => self.seal(&input.predicate),
-            Statement::Directive(Directive::Parameter(parameter)) => {
-                if let Some(value) = &parameter.value {
-                    self.parameters
-                        .insert(parameter.variable.name.clone(), value.clone());
-                }
-            }
             Statement::Directive(_) => {}
         }
     }
@@ -282,7 +272,6 @@ impl<'a> RewriteContextBuilder<'a> {
 
         RewriteContext {
             scope: self.scope,
-            parameters: self.parameters,
             candidates,
             writers: self.writers,
             declarations: self.declarations,

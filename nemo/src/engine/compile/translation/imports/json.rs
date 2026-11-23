@@ -1,5 +1,5 @@
 //! JSON imports: resolving a directive into the formats and keys of its columns,
-//! and loading the records of the resource as the rows of a predicate.
+//! and reading the records of the resource as the rows of a predicate.
 
 use std::sync::Arc;
 
@@ -10,39 +10,121 @@ use nemo_io::{
     load::Reader,
     value_format::{ColumnFormat, ValueFormat},
 };
-use nemo_physical::value::Type;
+use nemo_physical::{diagnostics::Diagnostic, value::Type};
 
 use crate::{
     diagnostics::AboutResource,
-    engine::{
-        compile::translation::{
-            Translator,
-            imports::{ImportFailure, PendingImport, required_resource},
-            options::PlainDirectiveOptions,
-        },
-        stores::Registered,
+    engine::compile::translation::{
+        InputReader, Validator,
+        imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
+        options::PlainDirectiveOptions,
     },
 };
 
-impl<'a> Translator<'a> {
-    /// Executes one JSON import (see [execute_imports](Self::execute_imports)).
+/// What the program fixes of an import with plain options, such as a JSON import,
+/// before anything is read.
+pub(crate) struct PlainShape {
+    /// The directive's evaluated options.
+    pub(crate) directive: PlainDirectiveOptions,
+    /// The resource that the import reads.
+    pub(crate) resource: String,
+    /// The format of each column,
+    /// or `None` if only the predicate's other uses or the data fix the number of columns.
+    pub(crate) formats: Option<Vec<ColumnFormat>>,
+}
+
+/// What reading a JSON import takes, once its columns are known.
+pub(crate) struct JsonReading {
+    /// How the resource is read: the formats and keys of its columns,
+    /// and the selection of its rows.
+    options: JsonReaderOptions,
+    /// The resource that the import reads.
+    resource: String,
+    /// The number of columns that the import delivers to its table.
+    arity: usize,
+}
+
+impl Validator<'_> {
+    /// Returns what the program fixes of a JSON import: its options, its resource,
+    /// and the formats of its columns if the program gives them.
     ///
-    /// The resource is a document that holds an array of records,
-    /// or has one record per line for the format `jsonl`.
-    pub(super) fn json_import(
-        &mut self,
-        import: &PendingImport,
-        fetched: Option<Arc<[u8]>>,
-    ) -> Result<(), ImportFailure> {
+    /// - The directive's `format` option fixes them.
+    /// - Otherwise the `columns` option, the directive's column variables or a `@declare` fix
+    ///   the number of columns, and every column is read as `term`.
+    ///
+    /// A `@declare` chooses no format: it is checked against the types that the formats give.
+    fn json_shape(&self, import: &PendingImport) -> Result<PlainShape, Diagnostic> {
         let bindings = self.guard_bindings(&import.guards)?;
         let directive = self.plain_directive(import.format, &import.options, &bindings, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
-        let lines = import.format == FileFormat::Jsonl;
-        let Some(formats) =
-            self.json_formats(import, &directive, &resource, lines, fetched.as_ref())?
-        else {
-            return Ok(());
+        let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Term); columns];
+        let formats = if let Some(formats) = &directive.formats {
+            Some(formats.clone())
+        } else if let Some(names) = &directive.columns {
+            Some(terms(names.len()))
+        } else if !import.variables.is_empty() {
+            Some(terms(import.variables.len()))
+        } else {
+            self.state
+                .declarations
+                .get(&import.predicate)
+                .map(|declaration| terms(declaration.types.len()))
         };
+
+        Ok(PlainShape {
+            directive,
+            resource,
+            formats,
+        })
+    }
+
+    /// Resolves one JSON import: its evaluated options, its column formats and its table.
+    ///
+    /// The import is unsized if neither its shape nor its predicate's registration fixes the
+    /// number of columns.
+    pub(super) fn resolve_json(
+        &mut self,
+        import: &PendingImport,
+    ) -> Result<ImportReading, Diagnostic> {
+        let shape = self.json_shape(import)?;
+        if shape.formats.is_some() {
+            return self.formatted_json(import, shape);
+        }
+
+        match self.registered_width(&import.predicate) {
+            Some(width) => self.sized_json(import, shape, width),
+            None => Ok(ImportReading::Unsized(UnsizedImport::Json(shape))),
+        }
+    }
+
+    /// Resolves a JSON import whose shape gives no formats, with `width` kept columns,
+    /// each of which is read as `term`.
+    pub(super) fn sized_json(
+        &mut self,
+        import: &PendingImport,
+        mut shape: PlainShape,
+        width: usize,
+    ) -> Result<ImportReading, Diagnostic> {
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); width]);
+        self.formatted_json(import, shape)
+    }
+
+    /// Resolves a JSON import whose shape has the formats of its columns:
+    /// registers its table, and settles how its resource is read.
+    ///
+    /// The resource is a document that holds an array of records,
+    /// or has one record per line for the format `jsonl`.
+    fn formatted_json(
+        &mut self,
+        import: &PendingImport,
+        shape: PlainShape,
+    ) -> Result<ImportReading, Diagnostic> {
+        let PlainShape {
+            directive,
+            resource,
+            formats,
+        } = shape;
+        let formats = formats.expect("the import's columns have their formats");
 
         // The directive's formats keep or skip the columns of the records,
         // the plan prunes some of the kept ones, and the reader delivers only the rest.
@@ -59,105 +141,88 @@ impl<'a> Translator<'a> {
             .map(|format| Type::of_domains(format.domains()))
             .collect();
         let mut options = JsonReaderOptions::new(formats);
-        options.lines = lines;
+        options.lines = import.format == FileFormat::Jsonl;
         options.columns = directive.columns;
         options.path = directive.path;
         options.limit = directive.limit;
         options.compression = directive.compression;
         options.selection = self.import_selection(import, &layout)?;
-        let table = self.register_import(import, kept_types, &layout)?;
-        if self.options_only(import) {
-            return Ok(());
-        }
+        self.register_import(import, kept_types, &layout)?;
 
+        Ok(ImportReading::Json(JsonReading {
+            options,
+            resource,
+            arity: layout.delivered(),
+        }))
+    }
+}
+
+impl InputReader<'_> {
+    /// Reads one resolved JSON import, and adds its records to its predicate's facts.
+    pub(super) fn read_json(
+        &mut self,
+        import: &PendingImport,
+        reading: JsonReading,
+        fetched: Option<Arc<[u8]>>,
+    ) -> Result<(), Diagnostic> {
+        let JsonReading {
+            options,
+            resource,
+            arity,
+        } = reading;
         let compression = options.compression;
         let reader = JsonReader::new(options);
         let loaded = match self.source_stream(&resource, compression, fetched) {
             Some(source) => reader
-                .read(source, self.stores.dictionary, self.setup.context)
+                .read(
+                    source,
+                    self.validator.stores.dictionary,
+                    self.validator.setup.context,
+                )
                 .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
             None => reader.read_path(
                 self.resource_path(import.span, &resource),
-                self.stores.dictionary,
-                self.setup.context,
+                self.validator.stores.dictionary,
+                self.validator.setup.context,
             ),
-        }
-        .map_err(ImportFailure::Reading)?;
-        self.absorb(table, layout.delivered(), loaded, &resource, true);
+        }?;
+        self.absorb(
+            self.validator.import_table(import),
+            arity,
+            loaded,
+            &resource,
+            true,
+        );
 
         Ok(())
     }
 
-    /// Returns the column formats of a JSON import, one per column of its records,
-    /// or `None` if nothing fixes the number of columns.
+    /// Returns the number of kept columns that the resource of an unsized JSON import has,
+    /// read from its first record.
     ///
-    /// - The directive's `format` option fixes them.
-    /// - Otherwise the `columns` option, the directive's column variables, a `@declare` or the
-    ///   predicate's registration fix the number of columns, and every column is read as
-    ///   `term`.
-    /// - Otherwise the first record of the resource gives the number of columns,
-    ///   which a translation that reads no data does not look at.
-    ///
-    /// A `@declare` chooses no format: it is checked against the types that the formats give.
-    fn json_formats(
-        &mut self,
+    /// Returns `None` for a resource without a record, or whose first record is no array.
+    pub(super) fn sniff_json(
+        &self,
         import: &PendingImport,
-        directive: &PlainDirectiveOptions,
-        resource: &str,
-        lines: bool,
+        shape: &PlainShape,
         fetched: Option<&Arc<[u8]>>,
-    ) -> Result<Option<Vec<ColumnFormat>>, ImportFailure> {
-        let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Term); columns];
-
-        if let Some(formats) = &directive.formats {
-            return Ok(Some(formats.clone()));
-        }
-        if let Some(names) = &directive.columns {
-            return Ok(Some(terms(names.len())));
-        }
-        if !import.variables.is_empty() {
-            return Ok(Some(terms(import.variables.len())));
-        }
-        if let Some(declaration) = self.state.declarations.get(&import.predicate) {
-            return Ok(Some(terms(declaration.types.len())));
-        }
-        if let Some(&Registered { arity, .. }) = self.stores.predicates.get(&import.predicate) {
-            // The table of a pruned predicate has only the delivered columns,
-            // but a record still has every kept column.
-            let kept = self
-                .state
-                .plan
-                .stored_layout(&import.predicate, arity)
-                .kept();
-
-            return Ok(Some(terms(kept)));
-        }
-        if !self.setup.purpose.reads() {
-            self.state.open.insert(import.predicate.clone());
-            return Ok(None);
-        }
-
+    ) -> Result<Option<usize>, Diagnostic> {
+        let PlainShape {
+            directive,
+            resource,
+            ..
+        } = shape;
+        let lines = import.format == FileFormat::Jsonl;
         let pointer = directive.path.as_deref();
-        let sniffed = match self.source_stream(resource, Compression::Auto, fetched.cloned()) {
+        match self.source_stream(resource, Compression::Auto, fetched.cloned()) {
             Some(source) => JsonReader::sniff_width_from(source, lines, pointer)
-                .map_err(|diagnostic| diagnostic.with_resource(resource.to_owned())),
+                .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
             None => JsonReader::sniff_width(
                 self.resource_path(import.span, resource),
                 lines,
                 pointer,
                 directive.compression,
             ),
-        }
-        .map_err(ImportFailure::Reading)?;
-
-        match sniffed {
-            Some(width) => Ok(Some(terms(width))),
-            // A resource without a record, or whose first record is no array,
-            // gives no number of columns, so there is nothing to register.
-            None => {
-                self.state.open.insert(import.predicate.clone());
-                Ok(None)
-            }
         }
     }
 }

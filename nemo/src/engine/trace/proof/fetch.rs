@@ -19,7 +19,7 @@ use crate::engine::{
     compile::compiled::{CompiledFetch, FetchColumn},
     evaluate::body::{filtered, same_constant},
     trace::proof::{
-        ProofNode,
+        ProvenRow,
         search::{CandidateApplication, ProofSearch, added_before},
     },
 };
@@ -47,7 +47,7 @@ impl ProofSearch<'_> {
     pub(super) fn attempt_fetch(
         &mut self,
         candidate: &CandidateApplication<'_>,
-    ) -> Result<Option<Rc<ProofNode>>, Diagnostic> {
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let program = self.program;
         let rule = &program.rules[candidate.rule];
         let fetch = rule

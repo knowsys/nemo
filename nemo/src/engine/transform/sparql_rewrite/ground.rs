@@ -3,10 +3,7 @@
 use nemo_io::sparql::{SparqlQuery, spargebra::term::GroundTerm};
 use nemo_physical::value::DataValue;
 
-use crate::{
-    engine::transform::sparql_rewrite::context::RewriteContext,
-    model::{TermKind, VariableKind},
-};
+use crate::{engine::transform::sparql_rewrite::context::RewriteContext, model::TermKind};
 
 impl RewriteContext {
     /// Returns a ground term as the SPARQL terms in which an endpoint may store its value
@@ -20,9 +17,10 @@ impl RewriteContext {
 
     /// Returns the value of a ground term.
     ///
-    /// Constants are resolved in the scope, and parameters to their declared values.
+    /// Constants are resolved in the scope.
     /// Returns `None` for any other term, such as a structured term, an operation or a blank
     /// node.
+    /// A program has no parameters here, since the parameter stage replaced them.
     fn value(&self, kind: &TermKind) -> Option<DataValue> {
         match kind {
             TermKind::Constant(name) => Some(DataValue::iri(self.scope.resolve(name, None).ok()?)),
@@ -35,9 +33,6 @@ impl RewriteContext {
             TermKind::RdfLiteral { lexical, datatype } => {
                 let datatype = self.scope.resolve(datatype, None).ok()?;
                 DataValue::typed_literal(&datatype, lexical)
-            }
-            TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
-                self.value(&self.parameters.get(&variable.name)?.kind)
             }
             _ => None,
         }

@@ -294,6 +294,33 @@ impl Engine {
         }
     }
 
+    /// Returns the table of a predicate of the written program if the engine stores every
+    /// fact that the written program derives for it, and `None` otherwise.
+    ///
+    /// The predicate must be stored with all its columns and rows,
+    /// and the pipeline stages must keep it whole:
+    /// it is protected, or every stage that rewrote the program says that its rewrite derives
+    /// all of the predicate's facts.
+    /// A node query reads such a predicate from the store, and derives any other again.
+    pub(crate) fn kept_whole(&self, predicate: &str) -> Option<TableId> {
+        let LoadedProgram {
+            written, revision, ..
+        } = self.loaded.as_ref()?;
+        let StoredExtent::Whole(table) = self.stored_extent(predicate) else {
+            return None;
+        };
+
+        let outputs = written.declared_outputs();
+        let protected = outputs.is_empty() || outputs.iter().any(|output| output == predicate);
+        let kept = protected
+            || self
+                .pipeline
+                .applications(*revision)
+                .iter()
+                .all(|application| application.keeps_whole(predicate));
+        kept.then_some(table)
+    }
+
     /// Returns how much of a predicate's facts the engine stores.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
         let Some(&Registered {

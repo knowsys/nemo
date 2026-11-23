@@ -521,10 +521,12 @@ impl Engine {
     /// Extends the loaded program with new statements.
     ///
     /// The new facts are stored and the new imports read.
-    /// The whole program is compiled again, since its strata and join orders depend on every
-    /// rule.
-    /// Every table is kept, and every loaded rule continues semi-naive evaluation where it
-    /// left off.
+    /// The pipeline stages run over the whole program again, and it is compiled again,
+    /// since its strata and join orders depend on every rule.
+    /// Every table is kept, and every loaded rule that the stages rewrite as before continues
+    /// semi-naive evaluation where it left off.
+    /// If the extension makes the stages rewrite a loaded rule differently,
+    /// what the old rewrite derived is dropped at the next run and derived again.
     /// The next [reason](Self::reason) continues to the new fixpoint,
     /// and evaluates `NOW()` at the same instant as the extension's facts and option values.
     /// If a new statement adds facts to a predicate that a rule reads under negation or
@@ -925,7 +927,8 @@ impl Engine {
     /// Starts or continues a run, until the fixpoint or until the run is suspended for data
     /// from the network.
     ///
-    /// The run's reports and error are rewritten to refer to the written program.
+    /// The run's reports and error name written predicates only
+    /// ([present](crate::engine::written::WrittenProgram::present)).
     pub(in crate::engine) fn reason_until_suspended(&mut self) -> Result<Progress, Diagnostic> {
         let mark = self.pipeline.mark_reports();
         let outcome = self.reason_to_fixpoint();
@@ -1122,7 +1125,8 @@ impl Engine {
     pub fn trace(&mut self, facts: &[Fact]) -> Result<TraceResponse, Diagnostic> {
         self.traceable()?;
         let resolved = self.ground_facts(facts)?;
-        trace::proof::run(self, resolved)
+        let traced = trace::proof::run(self, resolved);
+        self.located(traced)
     }
 
     /// Answers a `treeForTable` query of the [query format](crate::trace::query).
@@ -1141,7 +1145,8 @@ impl Engine {
         query: TreeForTableQuery,
     ) -> Result<TreeForTableResponse, Diagnostic> {
         self.traceable()?;
-        trace::query::tree_for_table(self, query)
+        let answered = trace::query::tree_for_table(self, query);
+        self.located(answered)
     }
 
     /// Answers a `tableEntriesForTreeNodes` query of the [query format](crate::trace::query).
@@ -1160,7 +1165,8 @@ impl Engine {
         query: TableEntriesForTreeNodesQuery,
     ) -> Result<Vec<NodeResponse>, Diagnostic> {
         self.traceable()?;
-        trace::query::table_entries_for_tree_nodes(self, query)
+        let answered = trace::query::table_entries_for_tree_nodes(self, query);
+        self.located(answered)
     }
 
     /// Returns the rule with the given statement id, by which traces and queries refer to it.

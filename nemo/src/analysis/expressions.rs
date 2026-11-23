@@ -1,21 +1,204 @@
-//! Compiling model expressions into stack programs.
+//! The evaluation of ground terms, and the compilation of expressions into stack programs.
+//!
+//! Both read what a program's names, parameters and blank nodes stand for through a
+//! [TermResolver], and need no tables or dictionary:
+//! the constants of a stack program are values, not dictionary codes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::{OpCode, StackProgram},
-    value::{DataValue, DomainSet, ValueDomain},
+    function::{EvaluationContext, OpCode, StackProgram},
+    value::{DataValue, DomainSet, LabelTypes, MapValue, TupleValue, ValueDomain},
 };
 
 use crate::{
+    analysis::{check_map_construction, check_tuple_construction, check_value_types},
     diagnostics::TranslationError,
-    engine::{
-        compile::compiled::VariableId,
-        compile::translation::{AGGREGATE_RESULT, Translator, terms::is_volatile, unsupported},
-    },
-    model::{Operation, Operator, Span, Term, TermKind, Variable, VariableKind},
+    model::{Identifier, Operation, Operator, Span, Term, TermKind, Variable, VariableKind, Walk},
 };
+
+/// A rule column, which is a variable or, for a variable that an assignment binds,
+/// the assignment's computed column.
+///
+/// In a compiled rule, the variables are numbered in the order in which the positive body
+/// atoms first bind them.
+pub(crate) type VariableId = usize;
+
+/// The column that stands for an aggregate's result while the head expression around the
+/// aggregate is compiled.
+///
+/// The compilation of the rule replaces it by the result's position in a row of the
+/// aggregation's output.
+pub(crate) const AGGREGATE_RESULT: VariableId = usize::MAX;
+
+/// What the terms of a program stand for, beyond their own text:
+/// the absolute names of its identifiers, the values of its parameters and blank nodes,
+/// the types that its `@type` definitions declare, and the context in which its expressions
+/// are evaluated.
+pub(crate) trait TermResolver {
+    /// Returns the absolute name that an identifier stands for.
+    ///
+    /// Fails for a prefix that is not declared, and for a module-qualified name,
+    /// with a diagnostic at `span`.
+    fn resolve(&self, identifier: &Identifier, span: Option<Span>) -> Result<String, Diagnostic>;
+
+    /// Returns the value of the parameter `$name`.
+    ///
+    /// Fails for a parameter without a value, with a diagnostic at `span`.
+    fn parameter(&self, name: &str, span: Option<Span>) -> Result<DataValue, Diagnostic>;
+
+    /// Returns the value that the blank node `_:label` stands for.
+    ///
+    /// Every occurrence of a label in the program stands for the same value.
+    fn blank_node(&self, label: &str) -> DataValue;
+
+    /// Returns the types that the `@type` definitions declare, by resolved label.
+    fn label_types(&self) -> &LabelTypes;
+
+    /// Returns the context in which ground expressions are evaluated,
+    /// which gives functions such as `NOW()` their values.
+    fn context(&self) -> EvaluationContext;
+}
+
+/// Returns whether a term calls a
+/// [nondeterministic](crate::model::Operator::is_nondeterministic) function anywhere inside,
+/// so that two evaluations of it may disagree.
+fn is_volatile(term: &Term) -> bool {
+    term.any_term(|term| {
+        matches!(&term.kind, TermKind::Operation(operation) if operation.operator.is_nondeterministic())
+    })
+}
+
+/// Evaluates a ground term into a value.
+///
+/// Fails for a term that is not ground, for a constant that is not valid,
+/// and for an expression whose evaluation fails.
+pub(crate) fn evaluate(resolver: &dyn TermResolver, term: &Term) -> Result<DataValue, Diagnostic> {
+    match &term.kind {
+        TermKind::Constant(name) => Ok(DataValue::iri(resolver.resolve(name, term.span)?)),
+        TermKind::String(value) => Ok(DataValue::string(value.as_str())),
+        TermKind::LanguageString { text, language } => {
+            DataValue::language_string(text.as_str(), language).ok_or_else(|| {
+                TranslationError::InvalidLanguageTag {
+                    language: language.clone(),
+                }
+                .at(term.span)
+            })
+        }
+        TermKind::Boolean(value) => Ok(DataValue::boolean(*value)),
+        TermKind::Number(value) => Ok(DataValue::from(value.clone())),
+        TermKind::RdfLiteral { lexical, datatype } => {
+            let datatype = resolver.resolve(datatype, term.span)?;
+            DataValue::typed_literal(&datatype, lexical)
+                .ok_or_else(|| TranslationError::InvalidLiteral.at(term.span))
+        }
+        TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
+            resolver.parameter(&variable.name, term.span)
+        }
+        TermKind::Variable(_) => Err(TranslationError::NotGround.at(term.span)),
+        TermKind::BlankNode(label) => Ok(resolver.blank_node(label)),
+        TermKind::Tuple(elements) => Ok(DataValue::tuple(TupleValue::new(elements_of(
+            resolver, elements,
+        )?))),
+
+        // A function term is a labeled tuple: `point(1, 2)` names the shape of its
+        // elements by position. Named arguments belong to atoms,
+        // whose declaration resolves them.
+        TermKind::Function {
+            name,
+            arguments,
+            labels,
+        } => {
+            if labels.is_some() {
+                return Err(TranslationError::LabeledTupleNamedFields.at(term.span));
+            }
+
+            let label = resolver.resolve(name, term.span)?;
+            Ok(DataValue::tuple(TupleValue::labeled(
+                label,
+                elements_of(resolver, arguments)?,
+            )))
+        }
+        TermKind::Map { label, pairs } => {
+            let mut entries = Vec::with_capacity(pairs.len());
+            for (key, value) in pairs {
+                entries.push((evaluate(resolver, key)?, evaluate(resolver, value)?));
+            }
+
+            if let Some(position) = first_repeat(entries.iter().map(|(key, _)| key)) {
+                return Err(duplicate_key(&pairs[position].0, term.span));
+            }
+
+            let map = match label {
+                None => MapValue::new(entries),
+                Some(name) => MapValue::labeled(resolver.resolve(name, term.span)?, entries),
+            };
+            Ok(DataValue::map(map.expect("a map of distinct keys builds")))
+        }
+        TermKind::Operation(operation) => {
+            // A ground expression is evaluated here.
+            let mut builder = StackProgramBuilder::default();
+            builder.operation(resolver, VariableScope::Ground, operation)?;
+            let program = builder.finish(term.span)?;
+            let mut stack = Vec::with_capacity(program.stack_bound());
+            match program
+                .evaluate(resolver.context(), &mut stack, &[])
+                .as_result()
+            {
+                Ok(value) => Ok(value.to_owned()),
+                Err(error) => {
+                    let problem = TranslationError::ConstantExpressionErrors.diagnostic();
+                    Err(match term.span {
+                        Some(span) => problem.with_label(span, error.to_string()),
+                        None => problem.with_note(error.to_string()),
+                    })
+                }
+            }
+        }
+        TermKind::Aggregate(aggregate) => {
+            Err(TranslationError::AggregateOutsideHead.at(aggregate.span))
+        }
+    }
+}
+
+/// Evaluates the ground terms that a structured value is built from.
+fn elements_of(resolver: &dyn TermResolver, terms: &[Term]) -> Result<Vec<DataValue>, Diagnostic> {
+    terms.iter().map(|term| evaluate(resolver, term)).collect()
+}
+
+/// Returns the error for the first ground key of a map that repeats an earlier one,
+/// labeled at the repetition, or `None` if no ground key repeats.
+///
+/// Keys that call a nondeterministic function are not compared,
+/// since two evaluations of them may disagree.
+fn repeated_key(
+    resolver: &dyn TermResolver,
+    pairs: &[(Term, Term)],
+    span: Option<Span>,
+) -> Option<Diagnostic> {
+    let known: Vec<(&Term, DataValue)> = pairs
+        .iter()
+        .filter(|(key, _)| key.is_ground() && !is_volatile(key))
+        .filter_map(|(key, _)| Some((key, evaluate(resolver, key).ok()?)))
+        .collect();
+    let position = first_repeat(known.iter().map(|(_, value)| value))?;
+    Some(duplicate_key(known[position].0, span))
+}
+
+/// Returns the position of the first value that equals an earlier one.
+fn first_repeat<'v>(values: impl IntoIterator<Item = &'v DataValue>) -> Option<usize> {
+    let mut seen = BTreeSet::new();
+    values.into_iter().position(|value| !seen.insert(value))
+}
+
+/// Returns the error for a map key written again, labeled at the repetition.
+fn duplicate_key(key: &Term, span: Option<Span>) -> Diagnostic {
+    TranslationError::DuplicateMapKey {
+        key: key.to_string(),
+    }
+    .at(key.span.or(span))
+}
 
 /// Returns the diagnostic of a builtin applied to more arguments than a program
 /// can pass.
@@ -56,7 +239,7 @@ fn arguments_noun(count: &str, last: usize) -> String {
 
 /// The variables that a compiled expression may read.
 #[derive(Clone, Copy)]
-pub(super) enum VariableScope<'s> {
+pub(crate) enum VariableScope<'s> {
     /// A rule body or head, where variables resolve to the rule columns of bound variables.
     Rule(&'s HashMap<String, VariableId>),
     /// A ground context, such as a fact, where no variable may appear.
@@ -238,13 +421,13 @@ const fn in_domain(domain: ValueDomain) -> OpCode {
 /// The builder of a stack program from a term or an operation,
 /// which emits the instructions in postorder.
 #[derive(Default)]
-pub(super) struct StackProgramBuilder {
+pub(crate) struct StackProgramBuilder {
     /// The instructions emitted so far.
-    pub(super) operations: Vec<OpCode>,
+    pub(crate) operations: Vec<OpCode>,
     /// The constants collected so far.
-    pub(super) constants: Vec<DataValue>,
+    pub(crate) constants: Vec<DataValue>,
     /// The columns that feed the program, in input order.
-    pub(super) inputs: Vec<VariableId>,
+    pub(crate) inputs: Vec<VariableId>,
     /// Whether the constants or the inputs outgrew what an instruction addresses.
     ///
     /// [finish](Self::finish) then returns an error for the expression.
@@ -299,15 +482,15 @@ impl StackProgramBuilder {
     }
 
     /// Emits the instructions of one term.
-    pub(super) fn term(
+    pub(crate) fn term(
         &mut self,
-        translator: &Translator<'_>,
+        resolver: &dyn TermResolver,
         scope: VariableScope<'_>,
         term: &Term,
     ) -> Result<(), Diagnostic> {
         match &term.kind {
-            TermKind::Variable(variable) => self.variable(translator, scope, variable, term.span),
-            TermKind::Operation(operation) => self.operation(translator, scope, operation),
+            TermKind::Variable(variable) => self.variable(resolver, scope, variable, term.span),
+            TermKind::Operation(operation) => self.operation(resolver, scope, operation),
             TermKind::Aggregate(aggregate) => match scope {
                 // The result of the expression's single aggregate is read as the
                 // placeholder input `AGGREGATE_RESULT`.
@@ -318,10 +501,10 @@ impl StackProgramBuilder {
                 _ => Err(TranslationError::AggregateOutsideHead.at(aggregate.span)),
             },
             TermKind::Tuple(_) | TermKind::Map { .. } | TermKind::Function { .. } => {
-                self.structured(translator, scope, term)
+                self.structured(resolver, scope, term)
             }
             _ => {
-                self.push(translator.evaluate(term)?);
+                self.push(evaluate(resolver, term)?);
                 Ok(())
             }
         }
@@ -333,14 +516,14 @@ impl StackProgramBuilder {
     /// and a guard variable as the value that it is bound to.
     fn variable(
         &mut self,
-        translator: &Translator<'_>,
+        resolver: &dyn TermResolver,
         scope: VariableScope<'_>,
         variable: &Variable,
         span: Option<Span>,
     ) -> Result<(), Diagnostic> {
         match variable.kind {
             VariableKind::Global => {
-                self.push(translator.global(&variable.name, span)?);
+                self.push(resolver.parameter(&variable.name, span)?);
                 Ok(())
             }
             VariableKind::Universal => match scope {
@@ -376,10 +559,10 @@ impl StackProgramBuilder {
                 VariableScope::Ground => Err(TranslationError::NotGround.at(span)),
             },
             VariableKind::Anonymous => Err(TranslationError::AnonymousAsValue.at(span)),
-            VariableKind::Existential => Err(unsupported(
-                "an existential variable in an expression",
-                span,
-            )),
+            VariableKind::Existential => Err(TranslationError::Unsupported {
+                what: String::from("an existential variable in an expression"),
+            }
+            .at(span)),
         }
     }
 
@@ -390,14 +573,14 @@ impl StackProgramBuilder {
     /// is built per row.
     fn structured(
         &mut self,
-        translator: &Translator<'_>,
+        resolver: &dyn TermResolver,
         scope: VariableScope<'_>,
         term: &Term,
     ) -> Result<(), Diagnostic> {
         if !is_volatile(term)
-            && let Ok(value) = translator.evaluate(term)
+            && let Ok(value) = evaluate(resolver, term)
         {
-            translator.check_value_types(value.as_ref(), term.span)?;
+            check_value_types(resolver.label_types(), value.as_ref(), term.span)?;
             self.push(value);
             return Ok(());
         }
@@ -405,7 +588,7 @@ impl StackProgramBuilder {
         match &term.kind {
             TermKind::Tuple(elements) => {
                 for element in elements {
-                    self.term(translator, scope, element)?;
+                    self.term(resolver, scope, element)?;
                 }
 
                 self.structure(OpCode::Tuple, elements.len(), term.span)
@@ -421,31 +604,31 @@ impl StackProgramBuilder {
 
                 // A function term is a labeled tuple, and its label is
                 // pushed before its elements.
-                let label = translator.resolve(name, term.span)?;
-                translator.check_tuple_construction(&label, arguments, term.span)?;
+                let label = resolver.resolve(name, term.span)?;
+                check_tuple_construction(resolver, &label, arguments, term.span)?;
                 self.push(DataValue::iri(label));
                 for argument in arguments {
-                    self.term(translator, scope, argument)?;
+                    self.term(resolver, scope, argument)?;
                 }
 
                 self.structure(OpCode::LabeledTuple, arguments.len(), term.span)
             }
             TermKind::Map { label, pairs } => {
                 // The keys that are already known are checked now, as for a ground map.
-                if let Some(problem) = translator.repeated_key(pairs, term.span) {
+                if let Some(problem) = repeated_key(resolver, pairs, term.span) {
                     return Err(problem);
                 }
 
                 // A labeled map's label is pushed before its entries.
                 if let Some(name) = label {
-                    let label = translator.resolve(name, term.span)?;
-                    translator.check_map_construction(&label, pairs, term.span)?;
+                    let label = resolver.resolve(name, term.span)?;
+                    check_map_construction(resolver, &label, pairs, term.span)?;
                     self.push(DataValue::iri(label));
                 }
 
                 for (key, value) in pairs {
-                    self.term(translator, scope, key)?;
-                    self.term(translator, scope, value)?;
+                    self.term(resolver, scope, key)?;
+                    self.term(resolver, scope, value)?;
                 }
 
                 let code: fn(u16) -> OpCode = match label {
@@ -462,9 +645,9 @@ impl StackProgramBuilder {
     /// those of its arguments, then the operator's, as [builtin_form] gives them.
     ///
     /// Fails for a wrong number of arguments.
-    pub(super) fn operation(
+    pub(crate) fn operation(
         &mut self,
-        translator: &Translator<'_>,
+        resolver: &dyn TermResolver,
         scope: VariableScope<'_>,
         operation: &Operation,
     ) -> Result<(), Diagnostic> {
@@ -482,7 +665,7 @@ impl StackProgramBuilder {
                     ));
                 }
 
-                self.arguments(translator, scope, arguments)?;
+                self.arguments(resolver, scope, arguments)?;
                 self.operations.extend_from_slice(code);
             }
             Optional(count, without, with) => {
@@ -498,7 +681,7 @@ impl StackProgramBuilder {
                         ));
                     }
                 };
-                self.arguments(translator, scope, arguments)?;
+                self.arguments(resolver, scope, arguments)?;
                 self.operations.push(code);
             }
             Folded(code, single) => {
@@ -506,13 +689,13 @@ impl StackProgramBuilder {
                     return Err(argument_count(operator, "at least 1 argument", 0, span));
                 };
 
-                self.term(translator, scope, first)?;
+                self.term(resolver, scope, first)?;
                 if rest.is_empty() {
                     self.operations.extend_from_slice(single);
                 }
 
                 for argument in rest {
-                    self.term(translator, scope, argument)?;
+                    self.term(resolver, scope, argument)?;
                     self.operations.push(code);
                 }
             }
@@ -528,7 +711,7 @@ impl StackProgramBuilder {
                     ));
                 }
 
-                self.arguments(translator, scope, arguments)?;
+                self.arguments(resolver, scope, arguments)?;
                 self.operations.push(make(count));
             }
         }
@@ -539,12 +722,12 @@ impl StackProgramBuilder {
     /// Emits the instructions of the arguments, in order.
     fn arguments(
         &mut self,
-        translator: &Translator<'_>,
+        resolver: &dyn TermResolver,
         scope: VariableScope<'_>,
         arguments: &[Term],
     ) -> Result<(), Diagnostic> {
         for argument in arguments {
-            self.term(translator, scope, argument)?;
+            self.term(resolver, scope, argument)?;
         }
 
         Ok(())
@@ -553,7 +736,7 @@ impl StackProgramBuilder {
     /// Finishes the program of the expression at `span`.
     ///
     /// Fails if the expression has more constants or inputs than an instruction can address.
-    pub(super) fn finish(self, span: Option<Span>) -> Result<StackProgram, Diagnostic> {
+    pub(crate) fn finish(self, span: Option<Span>) -> Result<StackProgram, Diagnostic> {
         if self.overflow {
             return Err(TranslationError::ExpressionTooLarge {
                 limit: StackProgram::OPERAND_LIMIT,

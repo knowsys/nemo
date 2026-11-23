@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::pipeline::StatementId;
+use crate::pipeline::{StatementId, recovery::StageApplication};
 
 /// The id of one revision of a pipeline's program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +38,9 @@ pub(crate) struct ProgramRevision {
     pub(crate) parent: Option<RevisionId>,
     /// The stage that produced it, or `None` for a loaded or merged revision.
     pub(crate) stage: Option<&'static str>,
+    /// The application of a stage that wrote it, with the stage's record,
+    /// or `None` for a revision that no stage of a stage list wrote.
+    pub(crate) application: Option<StageApplication>,
     /// The live statements, in program order.
     pub(crate) statements: Vec<StatementId>,
 }

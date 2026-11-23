@@ -1,13 +1,11 @@
-//! Tests of the pipeline: loading, commits and their provenance, stage lists,
-//! frozen statements, fresh names, and the reports.
+//! Tests of the pipeline: loading, commits, stage lists, fresh names, and the reports.
 
 use nemo_physical::diagnostics::Code;
 
 use super::*;
 
 use crate::model::{
-    Atom, Fact, FileId, Identifier, Literal, ModuleName, Rule, Substitution, Term, UseDirective,
-    Variable,
+    Atom, Fact, FileId, Identifier, Literal, ModuleName, Rule, Span, Term, UseDirective, Variable,
 };
 
 /// Returns the fact `predicate(value) .`.
@@ -76,7 +74,7 @@ fn rewinding_removes_what_was_added_since_the_mark() {
     let mark = pipeline.mark();
 
     let mut commit = pipeline.commit(revision, "rewrite");
-    commit.split(ids[1], vec![rule("reach", "link")]);
+    commit.replace(ids[1], rule("reach", "link"));
     commit.finish();
     pipeline.load(Program::new(vec![fact("other", 1)]));
     assert_ne!(pipeline.mark(), mark);
@@ -99,7 +97,7 @@ fn forgetting_keeps_the_ids_of_what_was_added_since_the_mark() {
     let later = pipeline.load(Program::new(vec![fact("other", 1), rule("reach", "other")]));
     let ids = pipeline.revision_statements(later).to_vec();
     let mut commit = pipeline.commit(later, "rewrite");
-    let new = commit.split(ids[1], vec![rule("reach", "link")])[0];
+    let new = commit.replace(ids[1], rule("reach", "link"));
     let after = commit.finish();
 
     pipeline.forget_before(mark);
@@ -112,7 +110,10 @@ fn forgetting_keeps_the_ids_of_what_was_added_since_the_mark() {
         pipeline.program(after).to_string(),
         "other(1) .\nreach(?x) :- link(?x) ."
     );
-    assert_eq!(pipeline.origins(new), vec![ids[1]]);
+    assert_eq!(
+        pipeline.statement(new).to_string(),
+        "reach(?x) :- link(?x) ."
+    );
     assert!(pipeline.ran(after, "rewrite"));
 
     // What is added next gets new ids, and a rewind still removes it.
@@ -138,22 +139,18 @@ fn keeping_is_the_default() {
     assert!(pipeline.ran(after, "noop"));
 }
 
-/// A replacement takes the place of the statement it replaces,
-/// which becomes its origin and stays in the arena.
+/// A replacement takes the place of the statement it replaces, which stays in the arena.
 #[test]
-fn replacing_preserves_position_and_records_provenance() {
+fn replacing_preserves_position() {
     let (mut pipeline, revision) = loaded();
     let ids = pipeline.revision_statements(revision).to_vec();
 
     let mut commit = pipeline.commit(revision, "rewrite");
-    let new = commit.split(ids[1], vec![rule("reach", "link")])[0];
+    let new = commit.replace(ids[1], rule("reach", "link"));
     let after = commit.finish();
 
     let live = pipeline.revision_statements(after).to_vec();
-    assert_eq!(live.len(), 3);
-    assert_eq!(live[1], new);
-    assert_eq!(live[0], ids[0]);
-    assert_eq!(pipeline.origins(new), vec![ids[1]]);
+    assert_eq!(live, vec![ids[0], new, ids[2]]);
 
     // The old version stays in the arena.
     assert_eq!(
@@ -162,9 +159,10 @@ fn replacing_preserves_position_and_records_provenance() {
     );
 }
 
-/// A new statement without a span gets the span of its source.
+/// A new statement without a span gets the span of the statement whose place it takes,
+/// and keeps a span of its own.
 #[test]
-fn a_new_statement_takes_the_span_of_its_source() {
+fn a_new_statement_takes_the_span_of_its_place() {
     let mut pipeline = Pipeline::new();
     let file = pipeline.add_source("program.rls", "");
     let span = Span {
@@ -178,74 +176,39 @@ fn a_new_statement_takes_the_span_of_its_source() {
     let ids = pipeline.revision_statements(revision).to_vec();
 
     let mut commit = pipeline.commit(revision, "normalize");
-    let new = commit.split(ids[0], vec![rule("reach", "link")])[0];
+    let new = commit.replace(ids[0], rule("reach", "link"));
+    let own = Span {
+        file,
+        start: 0,
+        end: 5,
+    };
+    let mut spanned = rule("step", "edge");
+    spanned.set_span(Some(own));
+    let added = commit.add(spanned, new);
     commit.finish();
 
     assert_eq!(pipeline.statement(new).span(), Some(span));
-    assert_eq!(pipeline.source_span(new), Some(span));
+    assert_eq!(pipeline.statement(added).span(), Some(own));
 }
 
-/// The statements of a split take the place of the split statement, and each has it as origin.
+/// An added statement stands before the statement whose place it takes,
+/// and at the end if that statement is not live.
 #[test]
-fn splitting_shares_one_edge() {
+fn adding_places_a_statement_before_its_place() {
     let (mut pipeline, revision) = loaded();
     let ids = pipeline.revision_statements(revision).to_vec();
 
     let mut commit = pipeline.commit(revision, "normalize");
-    let parts = commit.split(ids[1], vec![rule("reach", "step"), rule("step", "edge")]);
+    let step = commit.add(rule("step", "edge"), ids[1]);
+    commit.remove(ids[2]);
+    let last = commit.add(fact("edge", 3), ids[2]);
     let after = commit.finish();
 
     let live = pipeline.revision_statements(after).to_vec();
-    assert_eq!(live, vec![ids[0], parts[0], parts[1], ids[2]]);
-    for part in parts {
-        assert_eq!(pipeline.origins(part), vec![ids[1]]);
-    }
-}
+    assert_eq!(live, vec![ids[0], step, ids[1], last]);
 
-/// A statement derived from two sources is appended, and has both of them as origins.
-#[test]
-fn deriving_merges_without_losing_roots() {
-    let (mut pipeline, revision) = loaded();
-    let ids = pipeline.revision_statements(revision).to_vec();
-
-    let mut commit = pipeline.commit(revision, "merge");
-    let merged = commit.derive(&[ids[0], ids[2]], fact("edge", 3));
-    let after = commit.finish();
-
-    assert_eq!(
-        pipeline.revision_statements(after).to_vec(),
-        vec![ids[0], ids[1], ids[2], merged]
-    );
-    assert_eq!(pipeline.origins(merged), vec![ids[0], ids[2]]);
-}
-
-/// Removing a fact panics, since facts change only through declared rewrites.
-#[test]
-#[should_panic(expected = "without declaring it")]
-fn removing_a_fact_panics() {
-    let (mut pipeline, revision) = loaded();
-    let ids = pipeline.revision_statements(revision).to_vec();
-    let mut commit = pipeline.commit(revision, "drop");
-    commit.remove(ids[0]);
-}
-
-/// Origins are found across several commits, and a loaded statement is its own origin.
-#[test]
-fn origins_walk_transformation_chains() {
-    let (mut pipeline, revision) = loaded();
-    let ids = pipeline.revision_statements(revision).to_vec();
-
-    let mut commit = pipeline.commit(revision, "first");
-    let middle = commit.split(ids[1], vec![rule("reach", "step")])[0];
-    let second = commit.finish();
-    let mut commit = pipeline.commit(second, "second");
-    let last = commit.split(middle, vec![rule("reach", "hop")])[0];
-    commit.finish();
-
-    assert_eq!(pipeline.origins(last), vec![ids[1]]);
-
-    // A loaded statement is its own origin.
-    assert_eq!(pipeline.origins(ids[0]), vec![ids[0]]);
+    // The removed version stays in the arena.
+    assert_eq!(pipeline.statement(ids[2]).to_string(), "edge(2) .");
 }
 
 /// A stage that replaces every rule by `reach(?x) :- name(?x) .`, where `name` is the stage's
@@ -253,18 +216,22 @@ fn origins_walk_transformation_chains() {
 struct RenameBodies(&'static str);
 
 impl Transformation for RenameBodies {
+    type TransformationRecord = ();
+
     fn name(&self) -> &'static str {
         self.0
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+    fn apply(&self, commit: &mut Commit<'_>) {
         for id in commit.ids() {
             if matches!(commit.statement(id), Statement::Rule(_)) {
-                commit.split(id, vec![rule("reach", self.0)]);
+                commit.replace(id, rule("reach", self.0));
             }
         }
+    }
 
-        Ok(())
+    fn recover_proof(&self, _: &(), _: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        unreachable!("the pipeline's tests trace nothing")
     }
 }
 
@@ -276,16 +243,16 @@ fn applying_skips_stages_already_run() {
     stages.push(RenameBodies("alpha"));
     stages.push(RenameBodies("beta"));
 
-    let first = pipeline.apply(&stages, revision).expect("stages run");
+    let first = pipeline.apply(&stages, revision);
     assert!(pipeline.ran(first, "alpha") && pipeline.ran(first, "beta"));
 
     // Applying the same list again changes nothing.
-    let second = pipeline.apply(&stages, first).expect("stages run");
+    let second = pipeline.apply(&stages, first);
     assert_eq!(second, first);
 
     // A longer list applies only the new stage.
     stages.push(RenameBodies("gamma"));
-    let third = pipeline.apply(&stages, first).expect("stages run");
+    let third = pipeline.apply(&stages, first);
     assert_ne!(third, first);
     assert_eq!(
         pipeline.program(third).to_string(),
@@ -327,6 +294,8 @@ struct RequiringStage {
 }
 
 impl Transformation for RequiringStage {
+    type TransformationRecord = ();
+
     fn name(&self) -> &'static str {
         self.name
     }
@@ -335,9 +304,12 @@ impl Transformation for RequiringStage {
         self.requires
     }
 
-    fn apply(&self, commit: &mut Commit<'_>) -> Result<(), Diagnostic> {
+    fn apply(&self, commit: &mut Commit<'_>) {
         (self.rewrite)(commit);
-        Ok(())
+    }
+
+    fn recover_proof(&self, _: &(), _: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        unreachable!("the pipeline's tests trace nothing")
     }
 }
 
@@ -368,7 +340,7 @@ fn a_stage_after_what_it_requires_runs() {
     let mut stages = Stages::new();
     stages.push(idle("early", &[]));
     stages.push(idle("late", &["early"]));
-    let after = pipeline.apply(&stages, revision).expect("the stages run");
+    let after = pipeline.apply(&stages, revision);
     assert!(pipeline.ran(after, "late"));
 }
 
@@ -382,7 +354,8 @@ fn writing_a_qualified_name_panics() {
         name: "writer",
         requires: &[],
         rewrite: |commit| {
-            commit.derive(&[], qualified_rule());
+            let place = commit.ids()[0];
+            commit.add(qualified_rule(), place);
         },
     });
     let _ = pipeline.apply(&stages, revision);
@@ -472,56 +445,42 @@ fn a_sweep_drops_the_transient_sources_that_nothing_points_into() {
     assert!(next.index() > unused.index());
 }
 
-/// A stage over a merged extension sees every statement, but rewrites only the extension's.
+/// A fresh name is its stem and a hash of what the predicate stands for,
+/// so it is the same in every program, whatever else a stage names.
 #[test]
-fn stages_over_an_extension_keep_the_loaded_statements() {
-    let (mut pipeline, revision) = loaded();
-    let addition = pipeline.load(Program::new(vec![rule("next", "edge")]));
-    let merged = pipeline.merge(revision, addition);
-    let mut stages = Stages::new();
-    stages.push(RequiringStage {
-        name: "rewrite-rules",
-        requires: &[],
-        rewrite: |commit| {
-            assert_eq!(commit.all_ids().len(), 4);
-            for id in commit.ids() {
-                if matches!(commit.statement(id), Statement::Rule(_)) {
-                    commit.split(id, vec![rule("next", "link")]);
-                }
-            }
-        },
-    });
-    let after = pipeline
-        .extend(&stages, merged, 3, &[])
-        .expect("the stage runs");
-    assert_eq!(
-        pipeline.program(after).to_string(),
-        "edge(1) .
-reach(?x) :- edge(?x) .
-edge(2) .
-next(?x) :- link(?x) ."
-    );
-}
+fn fresh_names_follow_what_the_predicate_stands_for() {
+    let mut pipeline = Pipeline::new();
+    let revision = pipeline.load(Program::new(vec![rule("reach", "edge")]));
+    let mut commit = pipeline.commit(revision, "fold");
+    assert_eq!(commit.fresh("part", "b"), Identifier::bare("part_29622ee9"));
+    assert_eq!(commit.fresh("part", "a"), Identifier::bare("part_296230c0"));
 
-/// Rewriting a frozen statement panics.
-#[test]
-#[should_panic(expected = "rewrote a frozen statement")]
-fn rewriting_a_frozen_statement_panics() {
-    let (mut pipeline, revision) = loaded();
-    let ids = pipeline.revision_statements(revision).to_vec();
-    let mut commit = Commit::new(&mut pipeline, revision, "late", 3);
-    commit.remove(ids[1]);
+    let revision = pipeline.load(Program::new(vec![rule("reach", "edge")]));
+    let mut commit = pipeline.commit(revision, "fold");
+    assert_eq!(commit.fresh("part", "a"), Identifier::bare("part_296230c0"));
 }
 
 /// Fresh names skip the names in use, and a name once returned counts as used.
 #[test]
 fn fresh_names_avoid_every_name_in_use() {
     let mut pipeline = Pipeline::new();
-    let revision = pipeline.load(Program::new(vec![fact("part1", 1), rule("reach", "part2")]));
+    let revision = pipeline.load(Program::new(vec![
+        fact("part_296230c0", 1),
+        rule("reach", "part_296230c0_2"),
+    ]));
     let mut commit = pipeline.commit(revision, "fold");
-    assert_eq!(commit.fresh("part"), Identifier::bare("part3"));
-    assert_eq!(commit.fresh("part"), Identifier::bare("part4"));
-    assert_eq!(commit.fresh("other"), Identifier::bare("other1"));
+    assert_eq!(
+        commit.fresh("part", "a"),
+        Identifier::bare("part_296230c0_3")
+    );
+    assert_eq!(
+        commit.fresh("part", "a"),
+        Identifier::bare("part_296230c0_4")
+    );
+    assert_eq!(
+        commit.fresh("other", "a"),
+        Identifier::bare("other_296230c0")
+    );
 }
 
 /// A reported diagnostic is kept among the pipeline's reports.
@@ -530,63 +489,6 @@ fn reports_accumulate_in_one_sink() {
     let (mut pipeline, _) = loaded();
     pipeline.report(Diagnostic::warning(Code::new(999), "something noteworthy"));
     assert_eq!(pipeline.reports().len(), 1);
-}
-
-/// A diagnostic labeled inside a substituted occurrence gets a label at the definition of the
-/// substituted value, and a diagnostic labeled elsewhere does not.
-#[test]
-fn substitutions_add_definition_labels_to_diagnostics() {
-    let mut pipeline = Pipeline::new();
-    let file = pipeline.add_source("program.rls", "");
-    let occurrence = Span {
-        file,
-        start: 20,
-        end: 22,
-    };
-    let definition = Span {
-        file,
-        start: 0,
-        end: 10,
-    };
-    let mut written = rule("reach", "edge");
-    if let Statement::Rule(written) = &mut written
-        && let Literal::Positive(atom) = &mut written.body[0]
-    {
-        atom.terms[0].span = Some(occurrence);
-    }
-
-    let revision = pipeline.load(Program::new(vec![written]));
-    let ids = pipeline.revision_statements(revision).to_vec();
-
-    let mut commit = pipeline.commit(revision, "substitute");
-    let mut value = Term::integer(5);
-    value.span = Some(definition);
-    let substitution: Substitution = [(Variable::universal("x"), value)].into_iter().collect();
-    let new = commit.substitute(ids[0], &substitution);
-    commit.finish();
-
-    let inside = Diagnostic::error(Code::new(999), "bad value").with_label(
-        Span {
-            file,
-            start: 20,
-            end: 21,
-        },
-        "here",
-    );
-    let refined = pipeline.refine(inside, new);
-    assert_eq!(refined.labels().len(), 2);
-    assert_eq!(refined.labels()[1].span, definition);
-
-    let outside = Diagnostic::error(Code::new(999), "bad value").with_label(
-        Span {
-            file,
-            start: 40,
-            end: 41,
-        },
-        "here",
-    );
-    let refined = pipeline.refine(outside, new);
-    assert_eq!(refined.labels().len(), 1);
 }
 
 /// The line and column of every position, including those past the end of the text,

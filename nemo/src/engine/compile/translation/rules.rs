@@ -1,24 +1,24 @@
-//! Rules: compiling a rule into its normalized form for execution.
+//! Rules: compiling a rule's normal form for execution.
 
 use std::collections::HashMap;
 
 use nemo_physical::{diagnostics::Diagnostic, function::StackProgram};
 
 use crate::{
+    analysis::{NormalizedRule, terms::collect_aggregates},
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{
-            CompiledAggregate, CompiledRule, ExistentialHead, ExistentialTerm, FilterOrigin,
-            HeadAtom, NegatedAtom,
+            CompiledAggregate, CompiledRule, ExistentialHead, ExistentialTerm, HeadAtom,
+            NegatedAtom,
         },
         compile::translation::{
-            Translator,
-            compiler::RuleCompiler,
-            terms::{collect_aggregates, destructure, is_structured},
+            Validator,
+            compiler::{RuleCompilation, RuleCompiler},
             unsupported,
         },
     },
-    model::{Atom, Literal, Operation, Rule, Span, TermKind, VariableKind, Walk},
+    model::{Atom, Rule, Span, TermKind, VariableKind, Walk},
 };
 
 /// A rule's compiled head: its ordinary atoms,
@@ -55,47 +55,59 @@ fn creates_values(atom: &Atom) -> bool {
     })
 }
 
-impl<'a> Translator<'a> {
-    /// Compiles one rule into its normalized form for execution,
+impl<'a> Validator<'a> {
+    /// Compiles one rule for execution, from its normal form,
     /// and returns it with the written names of its rule columns.
     pub(super) fn rule(
         &mut self,
         rule: &Rule,
     ) -> Result<(CompiledRule, Vec<Option<String>>), Diagnostic> {
-        let normalized = self.positional_rule(rule)?;
-        let rule = normalized.as_ref().unwrap_or(rule);
-        let mut compiler = RuleCompiler::new(self);
-        let negated = compiler.body(rule)?;
-        let head = compiler.head(rule)?;
-        let nondeterministic = nondeterministic(&compiler, &negated, head.aggregate.as_ref());
-        let names = compiler.source_names(compiler.variables + compiler.computed.len());
-
-        let compiled = CompiledRule {
-            variables: compiler.variables,
-            // Replaced once every rule is compiled.
-            // Until then, the variables are in order of first occurrence.
-            order: (0..compiler.variables).collect(),
-            body: compiler.body,
-            filters: compiler.filters,
-            bindings: compiler.bindings,
-            computed: compiler.computed,
-            negated,
-            heads: head.atoms,
-            aggregate: head.aggregate,
-            existential: head.existential,
-            never_fires: compiler.never_fires,
-            nondeterministic,
-            fetch: None,
-        };
-
-        Ok((compiled, names))
+        let normalized = self.normalize(rule)?;
+        compile_rule(&normalized, self)
     }
+}
+
+/// Compiles a normalized rule into the tables and with the column layouts that `context`
+/// gives, and returns it with the written names of its rule columns.
+///
+/// Fails for a predicate used with another number of columns than before,
+/// for a variable that the body does not bind where a value is needed,
+/// and for a head, an aggregate or a negated atom that a rule cannot have.
+pub(crate) fn compile_rule(
+    rule: &NormalizedRule,
+    context: &mut dyn RuleCompilation,
+) -> Result<(CompiledRule, Vec<Option<String>>), Diagnostic> {
+    let mut compiler = RuleCompiler::new(context);
+    let negated = compiler.body(rule)?;
+    let head = compiler.head(rule.head())?;
+    let nondeterministic = nondeterministic(&compiler, &negated, head.aggregate.as_ref());
+    let names = compiler.source_names(compiler.variables + compiler.computed.len());
+
+    let compiled = CompiledRule {
+        variables: compiler.variables,
+        // Replaced once every rule is compiled.
+        // Until then, the variables are in order of first occurrence.
+        order: (0..compiler.variables).collect(),
+        body: compiler.body,
+        filters: compiler.filters,
+        bindings: compiler.bindings,
+        computed: compiler.computed,
+        negated,
+        heads: head.atoms,
+        aggregate: head.aggregate,
+        existential: head.existential,
+        never_fires: compiler.never_fires,
+        nondeterministic,
+        fetch: None,
+    };
+
+    Ok((compiled, names))
 }
 
 /// Returns whether any program the rule evaluates calls a nondeterministic function
 /// (such as `RAND()`).
 fn nondeterministic(
-    compiler: &RuleCompiler<'_, '_>,
+    compiler: &RuleCompiler<'_>,
     negated: &[NegatedAtom],
     aggregate: Option<&CompiledAggregate>,
 ) -> bool {
@@ -115,83 +127,34 @@ fn nondeterministic(
         .any(StackProgram::is_nondeterministic)
 }
 
-impl RuleCompiler<'_, '_> {
-    /// Compiles a rule's body, and returns its negated atoms.
+impl RuleCompiler<'_> {
+    /// Compiles a normalized rule's body, and returns its negated atoms.
     ///
-    /// The positive atoms come first,
-    /// so that operations and negated atoms see every variable that the positive atoms bind,
-    /// wherever they are written.
-    /// The conditions come next, then the negated atoms,
-    /// whose columns are split into those shared with the body and their own.
-    fn body(&mut self, rule: &Rule) -> Result<Vec<NegatedAtom>, Diagnostic> {
-        let mut operations = Vec::new();
-        let mut written = Vec::new();
-        for literal in &rule.body {
-            match literal {
-                Literal::Positive(atom) => self.body_atom(atom)?,
-                Literal::Negative(atom) => written.push(atom),
-                Literal::Operation(operation) => operations.push(operation),
-            }
+    /// The positive atoms come first, then the conditions,
+    /// so that the conditions and the negated atoms see every variable that the positive atoms
+    /// bind, wherever they are written.
+    /// The negated atoms come last,
+    /// and their columns are split into those shared with the body and their own.
+    fn body(&mut self, rule: &NormalizedRule) -> Result<Vec<NegatedAtom>, Diagnostic> {
+        for atom in &rule.body().atoms {
+            self.body_atom(atom)?;
         }
 
         if self.body.is_empty() {
             self.unit_atom()?;
         }
 
-        self.conditions(operations)?;
+        for condition in &rule.body().conditions {
+            self.condition(condition)?;
+        }
 
         let mut negated = Vec::new();
         let mut foreign: HashMap<String, Option<Span>> = HashMap::new();
-        for atom in written {
+        for atom in rule.negated() {
             negated.push(self.negated_atom(atom, &mut foreign)?);
         }
 
         Ok(negated)
-    }
-
-    /// Resolves the body's conditions together with the equalities that the atoms deferred.
-    ///
-    /// - A deferred equality whose expression reads only variables that the atoms bind
-    ///   becomes a binding.
-    /// - A structured expression with unbound variables is a pattern.
-    ///   It is destructured into a guard on its shape and one equality per position.
-    ///   The guard comes before the equalities, so that among the filters of one layer,
-    ///   it rejects a row of another shape before an accessor could fail on it.
-    /// - The other equalities join the operation fixpoint,
-    ///   since assignments may still bind their inputs.
-    ///
-    /// Every operation is passed on with the part of the rule's text that it comes from:
-    /// a written condition, an expression argument, or a pattern.
-    fn conditions(&mut self, operations: Vec<&Operation>) -> Result<(), Diagnostic> {
-        let deferred = std::mem::take(&mut self.deferred);
-        let mut synthesized = Vec::new();
-        let mut patterns = Vec::new();
-        let mut plain = Vec::new();
-        for operation in &deferred {
-            if self.binding(operation)? {
-                continue;
-            }
-
-            let pattern = &operation.arguments[1];
-            if is_structured(pattern) {
-                destructure(&operation.arguments[0], pattern, &mut synthesized)?;
-                patterns.resize(synthesized.len(), FilterOrigin::Pattern(pattern.span));
-            } else {
-                plain.push(operation);
-            }
-        }
-
-        let mut pending: Vec<_> = operations
-            .into_iter()
-            .map(|operation| (operation, FilterOrigin::Condition(operation.span)))
-            .collect();
-        pending.extend(
-            plain
-                .into_iter()
-                .map(|operation| (operation, FilterOrigin::Expression(operation.span))),
-        );
-        pending.extend(synthesized.iter().zip(patterns));
-        self.operations(pending)
     }
 
     /// Compiles a rule's head.
@@ -201,18 +164,18 @@ impl RuleCompiler<'_, '_> {
     /// The atoms without existential variables are also ordinary head atoms,
     /// which receive a row for every new body match.
     /// In any other rule, at most one atom may have aggregates.
-    fn head(&mut self, rule: &Rule) -> Result<CompiledHead, Diagnostic> {
+    fn head(&mut self, atoms: &[Atom]) -> Result<CompiledHead, Diagnostic> {
         let mut head = CompiledHead {
             atoms: Vec::new(),
             aggregate: None,
             existential: None,
         };
-        if rule.head.iter().any(creates_values) {
+        if atoms.iter().any(creates_values) {
             let mut frontier = Vec::new();
             let mut existentials: HashMap<String, usize> = HashMap::new();
             let mut check = Vec::new();
             let mut inserts = Vec::new();
-            for atom in &rule.head {
+            for atom in atoms {
                 if aggregates(atom) {
                     return Err(unsupported(
                         "an aggregate in an existential rule",
@@ -241,7 +204,7 @@ impl RuleCompiler<'_, '_> {
                 inserts,
             });
         } else {
-            for atom in &rule.head {
+            for atom in atoms {
                 if !aggregates(atom) {
                     head.atoms.push(self.head_atom(atom)?);
                 } else if head.aggregate.is_some() {

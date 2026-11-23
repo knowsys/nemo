@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use nemo_physical::value::Type;
 
 use crate::{
+    analysis::NameScope,
     engine::{compile::compiled::CompiledProgram, stores::Registered},
     model::{Identifier, Span},
-    pipeline::NameScope,
 };
 
 use super::RuleTypes;

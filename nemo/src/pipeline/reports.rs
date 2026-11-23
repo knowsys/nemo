@@ -11,7 +11,7 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     model::Span,
-    pipeline::{Pipeline, RewriteDeclaration, StatementId},
+    pipeline::{Pipeline, StatementId},
 };
 
 /// A position in a pipeline's reports, after the reports made when it was taken.
@@ -79,8 +79,7 @@ impl Pipeline {
     /// and drops the repeats among the results.
     ///
     /// Several statements of the compiled program can come from one statement
-    /// of the written program, so a check over the statements can report
-    /// one problem once per copy.
+    /// of the written program, so a translation can report one problem once per copy.
     pub(crate) fn present_reports(
         &mut self,
         mark: ReportMark,
@@ -111,7 +110,7 @@ impl Pipeline {
     ///
     /// Returns no spans for a statement of the main program.
     fn instance_labels(&self, statement: StatementId) -> Vec<(Span, String)> {
-        let Some(span) = self.source_span(statement) else {
+        let Some(span) = self.statement(statement).span() else {
             return Vec::new();
         };
 
@@ -129,38 +128,5 @@ impl Pipeline {
     /// Returns the reports collected so far.
     pub fn reports(&self) -> &[Diagnostic] {
         &self.reports
-    }
-
-    /// Adds labels to a diagnostic about a statement version,
-    /// from the substitutions recorded along its provenance.
-    ///
-    /// For every substituted occurrence that encloses one of the diagnostic's labels,
-    /// it adds a label at the definition of the substituted value,
-    /// which says that the variable is defined there.
-    pub fn refine(&self, mut diagnostic: Diagnostic, statement: StatementId) -> Diagnostic {
-        let labels: Vec<Span> = diagnostic.labels().iter().map(|label| label.span).collect();
-
-        for id in self.ancestry(statement) {
-            let Some((RewriteDeclaration::Replaces { substituted, .. }, _)) = self.declaration(id)
-            else {
-                continue;
-            };
-
-            for record in substituted {
-                let relevant = record.occurrence.is_some_and(|occurrence| {
-                    labels.iter().any(|label| {
-                        label.file == occurrence.file
-                            && occurrence.start <= label.start
-                            && label.end <= occurrence.end
-                    })
-                });
-                if relevant && let Some(definition) = record.definition {
-                    diagnostic = diagnostic
-                        .with_label(definition, format!("`{}` is defined here", record.variable));
-                }
-            }
-        }
-
-        diagnostic
     }
 }

@@ -1,24 +1,23 @@
-//! Tracing every stored row of some predicates in batches,
-//! which add up to one response, handed out as one part per batch.
+//! Tracing every stored row of some predicates into one response, handed out in parts.
+
+use std::collections::HashMap;
 
 use nemo_physical::{diagnostics::Diagnostic, management::TableId, value::DataValue};
 
 use crate::{
     engine::{
         Engine,
-        trace::proof::{Batch, BatchedTrace},
+        trace::proof::{FoundProofs, Responder, response::constants},
     },
     model::Fact,
     trace::{TracePart, TracedFact},
 };
 
-/// The number of rows traced per batch.
+/// The number of rows that are read and searched together, and of nodes in one part.
 ///
-/// The search writes to the store, such as arrangements and computed values,
-/// while the lifting reads it, so each batch is searched first and lifted afterwards.
-/// A batch's nodes are converted to the response types together,
-/// so a batch also bounds the memory that the response uses,
-/// apart from the proofs, which are kept until the trace ends.
+/// A part's nodes are converted to the response types together,
+/// so the size of a part bounds the memory that the response uses,
+/// apart from the proof, which is kept until the trace ends.
 const BATCH: usize = 1 << 10;
 
 impl Engine {
@@ -26,11 +25,11 @@ impl Engine {
     /// as [trace](Self::trace) does.
     ///
     /// Returns the traced facts, each with its node.
-    /// The response is passed to `sink` in [parts](crate::trace::TracePart) as it grows,
-    /// one batch of rows at a time.
+    /// Every row and fact is proven first, and the proofs form one proof,
+    /// which is kept in memory until the trace ends.
+    /// The response is then passed to `sink` in [parts](crate::trace::TracePart).
     /// Each fact is proven once and becomes one node,
     /// which is listed after the nodes of its premises.
-    /// Every proof is kept in memory until the trace ends.
     ///
     /// # Errors
     ///
@@ -73,7 +72,7 @@ impl Engine {
     ) -> Result<Vec<TracedFact>, Diagnostic> {
         self.traceable()?;
         let named = self.ground_facts(facts)?;
-        let mut trace = BatchedTrace::default();
+        let mut found = FoundProofs::default();
         for predicate in predicates {
             let table = self.whole_predicate(predicate)?.table;
             let mut cursor = self.cursor(predicate)?;
@@ -85,16 +84,21 @@ impl Engine {
                     break;
                 }
 
-                let part = trace.batch(self, &rows)?.part;
-                sink(part)?;
+                found.search(self, &rows)?;
             }
         }
 
-        let Batch {
-            part,
-            facts: traced,
-        } = trace.batch(self, &named)?;
-        sink(part)?;
-        Ok(traced)
+        let rows = found.requested.len();
+        found.search(self, &named)?;
+        let written = found.written(self);
+        let canonical_constants = self.render_constants(constants(&written.proof));
+
+        let responder = Responder::new(self, canonical_constants);
+        let mut listed = HashMap::new();
+        for nodes in written.proof.nodes().chunks(BATCH) {
+            sink(responder.part(nodes, &mut listed))?;
+        }
+
+        Ok(responder.traced(&named, &written.requested[rows..]))
     }
 }

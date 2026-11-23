@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use nemo_io::{
     remote::Request,
+    selection::RowSelection,
     sparql::{
         DEFAULT_QUERY, QueryError, QueryShape, SparqlQuery, SparqlReader,
         spargebra::algebra::Expression,
@@ -29,9 +30,10 @@ use crate::{
     engine::compile::{
         layout::ColumnLayout,
         translation::{
-            FetchRule, Translator,
-            imports::{ImportFailure, PendingImport},
+            InputReader, Validator,
+            imports::{ImportReading, PendingImport},
             options::{iri_or_string, on_error, option_name, term_columns},
+            validator::FetchRule,
         },
     },
     model::{OnError, Operation, Span},
@@ -62,6 +64,21 @@ pub(super) struct SparqlImportSpec {
     pub(super) page_size: usize,
     /// What happens when a request fails.
     pub(super) on_error: OnError,
+}
+
+/// What reading a SPARQL import that fetches before the load takes.
+pub(crate) struct SparqlReading {
+    /// The import's resolved options.
+    spec: SparqlImportSpec,
+    /// The selection of the solutions' columns and rows.
+    selection: RowSelection,
+}
+
+impl SparqlReading {
+    /// Returns the import's resolved options.
+    pub(super) fn spec(&self) -> &SparqlImportSpec {
+        &self.spec
+    }
 }
 
 /// The evaluated options of a SPARQL directive.
@@ -113,84 +130,31 @@ impl SparqlImportSpec {
     }
 }
 
-impl<'a> Translator<'a> {
-    /// Executes one SPARQL import (see [execute_imports](Self::execute_imports)).
+/// What the program fixes of a SPARQL import, before anything is fetched.
+pub(crate) struct SparqlShape {
+    /// The endpoint.
+    pub(crate) endpoint: String,
+    /// The validated query.
+    pub(crate) query: SparqlQuery,
+    /// The query as written, with the base it is read against.
+    pub(crate) written_query: String,
+    /// The HTTP headers that the requests send.
+    pub(crate) headers: Vec<(String, String)>,
+    /// The number of bindings that one request sends.
+    pub(crate) page_size: usize,
+    /// What a failed request does.
+    pub(crate) on_error: OnError,
+    /// Per column of the projection, whether the directive's `format` keeps it.
+    pub(crate) kept: Vec<bool>,
+}
+
+impl Validator<'_> {
+    /// Returns what the program fixes of a SPARQL import: its endpoint, its validated query,
+    /// its options, and the columns that it keeps.
     ///
-    /// The query's solutions, fetched at load time, become the predicate's rows.
-    /// A bound import is compiled into its fetch rule instead, and reads nothing at load.
-    pub(super) fn sparql_import(
-        &mut self,
-        import: &PendingImport,
-        fetched: Option<Arc<[u8]>>,
-    ) -> Result<(), ImportFailure> {
-        let spec = self.sparql_import_spec(import)?;
-        if !spec.query.keeps_names() {
-            for variable in spec.query.never_bound_variables() {
-                self.warn(
-                    TranslationError::NeverBoundVariable {
-                        variable: variable.to_owned(),
-                    }
-                    .at(import.span)
-                    .with_resource(spec.endpoint.clone())
-                    .with_predicate(import.predicate.clone()),
-                );
-            }
-        }
-
-        let source_width = spec.layout.source_width();
-
-        // Building the selection checks that the columns named after the predicate
-        // match the query's projection, for a bound import too.
-        let selection = self.import_selection(import, &spec.layout)?;
-        let table =
-            self.register_import(import, vec![Type::ANY; spec.layout.kept()], &spec.layout)?;
-
-        // A bound import fetches during reasoning, like a rule,
-        // so nothing is read at load, whatever the translation's purpose.
-        if !import.bindings.is_empty() {
-            let (rule, names) = self.bound_sparql_import(import, &spec, table, selection)?;
-            self.fetch_rules.push(FetchRule {
-                index: import.rule_index,
-                rule,
-                names,
-            });
-            return Ok(());
-        }
-        if self.options_only(import) {
-            return Ok(());
-        }
-
-        // The solutions came from the fetch, or were registered under the
-        // import's resource name. Otherwise the prefetch returned an error.
-        let bytes = fetched
-            .or_else(|| self.setup.resources.get(&spec.resource()).cloned())
-            .expect("the prefetch fetched or diagnosed every SPARQL import");
-        let loaded = SparqlReader::new(source_width, selection)
-            .with_endpoint_blank_nodes()
-            .read(
-                &spec.endpoint,
-                &bytes,
-                self.stores.dictionary,
-                self.setup.context,
-            )
-            .map_err(ImportFailure::Reading)?;
-        self.absorb(
-            table,
-            spec.layout.delivered(),
-            loaded,
-            &spec.endpoint,
-            false,
-        );
-        Ok(())
-    }
-
-    /// Returns the resolved options of a SPARQL import: its endpoint,
-    /// its validated query with the import's condition, its column layout,
-    /// and the HTTP headers.
-    pub(super) fn sparql_import_spec(
-        &self,
-        import: &PendingImport,
-    ) -> Result<SparqlImportSpec, Diagnostic> {
+    /// Fails for a missing or non-HTTP endpoint, a query that does not parse,
+    /// and a query without a projection, whose solutions have no columns to import.
+    fn sparql_shape(&self, import: &PendingImport) -> Result<SparqlShape, Diagnostic> {
         let options = self.sparql_options(import)?;
         let Some(endpoint) = options.endpoint else {
             return Err(TranslationError::OptionMissing {
@@ -239,24 +203,19 @@ impl<'a> Translator<'a> {
             query.width(),
             options.formats_span.or(import.span),
         )?;
-        let layout = self.state.plan.layout(&import.predicate, kept);
         let written_query = match options.base.as_deref().or(self.state.scope.base()) {
             Some(base) => format!("BASE <{base}>\n{text}"),
             None => text,
         };
-        let condition = self
-            .import_condition(import, &layout)?
-            .map(|(condition, _)| condition);
-        let query = self.pushed_query(condition.as_ref(), query, &layout);
 
-        Ok(SparqlImportSpec {
+        Ok(SparqlShape {
             endpoint,
             query,
             written_query,
             headers: options.headers,
-            layout,
             page_size: options.page_size,
             on_error: options.on_error,
+            kept,
         })
     }
 
@@ -343,6 +302,91 @@ impl<'a> Translator<'a> {
         Ok(options)
     }
 
+    /// Returns the warnings about the variables of a SPARQL import's query
+    /// that no solution can bind.
+    fn never_bound_warnings(&self, import: &PendingImport, shape: &SparqlShape) -> Vec<Diagnostic> {
+        if shape.query.keeps_names() {
+            return Vec::new();
+        }
+
+        shape
+            .query
+            .never_bound_variables()
+            .into_iter()
+            .map(|variable| {
+                TranslationError::NeverBoundVariable {
+                    variable: variable.to_owned(),
+                }
+                .at(import.span)
+                .with_resource(shape.endpoint.clone())
+                .with_predicate(import.predicate.clone())
+            })
+            .collect()
+    }
+
+    /// Resolves one SPARQL import: its endpoint, its query with the import's condition,
+    /// the selection of its solutions, and its table.
+    ///
+    /// A bound import is compiled into its fetch rule, and reads nothing when the program is
+    /// loaded.
+    pub(super) fn resolve_sparql(
+        &mut self,
+        import: &PendingImport,
+    ) -> Result<ImportReading, Diagnostic> {
+        let shape = self.sparql_shape(import)?;
+        for warning in self.never_bound_warnings(import, &shape) {
+            self.warn(warning);
+        }
+        let spec = self.sparql_import_spec(import, shape)?;
+
+        // Building the selection checks that the columns named after the predicate
+        // match the query's projection, for a bound import too.
+        let selection = self.import_selection(import, &spec.layout)?;
+        let table =
+            self.register_import(import, vec![Type::ANY; spec.layout.kept()], &spec.layout)?;
+
+        // A bound import fetches during reasoning, like a rule.
+        if !import.bindings.is_empty() {
+            let (rule, names) = self.bound_sparql_import(import, &spec, table, selection)?;
+            self.fetch_rules.push(FetchRule {
+                index: import.rule_index,
+                rule,
+                names,
+            });
+            return Ok(ImportReading::Nothing);
+        }
+
+        Ok(ImportReading::Sparql(Box::new(SparqlReading {
+            spec,
+            selection,
+        })))
+    }
+
+    /// Returns the resolved options of a SPARQL import from its shape: its endpoint,
+    /// its validated query with the import's condition, its column layout,
+    /// and the HTTP headers.
+    pub(super) fn sparql_import_spec(
+        &self,
+        import: &PendingImport,
+        shape: SparqlShape,
+    ) -> Result<SparqlImportSpec, Diagnostic> {
+        let layout = self.state.plan.layout(&import.predicate, shape.kept);
+        let condition = self
+            .import_condition(import, &layout)?
+            .map(|(condition, _)| condition);
+        let query = self.pushed_query(condition.as_ref(), shape.query, &layout);
+
+        Ok(SparqlImportSpec {
+            endpoint: shape.endpoint,
+            query,
+            written_query: shape.written_query,
+            headers: shape.headers,
+            layout,
+            page_size: shape.page_size,
+            on_error: shape.on_error,
+        })
+    }
+
     /// Returns the query with the parts of an import's condition that have a SPARQL form
     /// added.
     ///
@@ -393,5 +437,46 @@ impl<'a> Translator<'a> {
             Some(expression) => query.with_filter(expression),
             None => query,
         }
+    }
+}
+
+impl InputReader<'_> {
+    /// Reads one resolved SPARQL import: the query's solutions, fetched before the load,
+    /// become its predicate's rows.
+    pub(super) fn read_sparql(
+        &mut self,
+        import: &PendingImport,
+        reading: SparqlReading,
+        fetched: Option<Arc<[u8]>>,
+    ) -> Result<(), Diagnostic> {
+        let SparqlReading { spec, selection } = reading;
+
+        // The solutions came from the fetch, or were registered under the
+        // import's resource name. Otherwise the prefetch returned an error.
+        let bytes = fetched
+            .or_else(|| {
+                self.validator
+                    .setup
+                    .resources
+                    .get(&spec.resource())
+                    .cloned()
+            })
+            .expect("the prefetch fetched or diagnosed every SPARQL import");
+        let loaded = SparqlReader::new(spec.layout.source_width(), selection)
+            .with_endpoint_blank_nodes()
+            .read(
+                &spec.endpoint,
+                &bytes,
+                self.validator.stores.dictionary,
+                self.validator.setup.context,
+            )?;
+        self.absorb(
+            self.validator.import_table(import),
+            spec.layout.delivered(),
+            loaded,
+            &spec.endpoint,
+            false,
+        );
+        Ok(())
     }
 }

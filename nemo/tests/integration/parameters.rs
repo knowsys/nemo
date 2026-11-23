@@ -1,9 +1,14 @@
 //! The values that [set_parameter](Engine::set_parameter) gives the parameters of a program.
 
-use nemo::{codes, engine::Engine, model::Term};
+use nemo::{
+    codes,
+    engine::Engine,
+    model::{Fact, Term},
+    trace::query::{QueryChildren, TableEntriesForTreeNodesQuery},
+};
 use nemo_physical::value::DataValue;
 
-use crate::common::{count, parse};
+use crate::common::{Responder, count, parse};
 
 /// A program whose rule keeps the numbers below `$limit`, which is declared without a value.
 const BELOW_LIMIT: &str = "@parameter $limit: int .
@@ -172,4 +177,134 @@ fn a_set_value_may_read_another_parameter() {
         .expect("`$limit` is twice `$base`");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "small"), 3);
+}
+
+/// A parameter's value is evaluated in the context of its load,
+/// so `NOW()` in a parameter and in a fact of the same program is the same instant.
+///
+/// The instant has millisecond resolution, so another context would show only when a
+/// millisecond ends between the evaluations.
+#[test]
+fn a_parameter_is_evaluated_in_the_context_of_its_load() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse(
+            "@parameter $started = NOW() .
+             parameter($started) .
+             fact(NOW()) .
+             same(?t) :- parameter(?t), fact(?t) .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(count(&mut engine, "same"), 1);
+}
+
+/// The engine's parameter stage puts each parameter's value in its place and removes the
+/// declarations, so that no registered stage and no translation sees a parameter.
+#[test]
+fn the_parameter_stage_puts_values_in_place_of_parameters() {
+    let mut engine = Engine::new();
+    engine.set_parameter("limit", 3);
+    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+
+    let revisions = engine.revisions();
+    let substituted = revisions
+        .iter()
+        .find(|revision| revision.stage == "parameters")
+        .unwrap_or_else(|| panic!("the parameter stage rewrote the program: {revisions:?}"));
+    assert!(substituted.text.contains("?x < 3"), "{}", substituted.text);
+    assert!(!substituted.text.contains('$'), "{}", substituted.text);
+}
+
+/// A trace names the rule as written, with its parameter,
+/// although the compiled rule reads the parameter's value.
+#[test]
+fn a_trace_names_the_rule_with_its_parameter() {
+    let mut engine = Engine::new();
+    engine.set_parameter("limit", 3);
+    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let fact = Fact::parse("small(1) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    let texts: Vec<&str> = response
+        .rules
+        .iter()
+        .map(|rule| rule.text.as_str())
+        .collect();
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("$limit"), "{texts:?}");
+}
+
+/// An extension keeps the values that the load gave the loaded program's parameters,
+/// so a value such as `NOW()` is not evaluated again, and what was derived from it stays.
+#[test]
+fn an_extension_keeps_the_values_of_the_loaded_parameters() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse("@parameter $started = NOW() . started($started) ."))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let before = engine
+        .rows("started")
+        .expect("the program stores `started`");
+
+    // Long enough for `NOW()` to change, whose instant has millisecond resolution.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine
+        .extend(parse("seen(?t) :- started(?t) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(engine.rows("started").expect("still stored"), before);
+    assert_eq!(engine.rows("seen").expect("derived"), before);
+}
+
+/// A node query derives with the values that the load gave the parameters.
+#[test]
+fn a_node_query_reads_a_rule_with_a_parameter() {
+    let mut engine = Engine::new();
+    engine.set_parameter("limit", 3);
+    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "small".into(),
+            table_entries: None,
+            // The rule, the fifth written statement.
+            child_information: Some(QueryChildren {
+                rule: 4,
+                head_index: 0,
+                children: Vec::new(),
+            }),
+        })
+        .expect("the query answers");
+    let root = response
+        .iter()
+        .find(|node| node.address_in_tree.is_empty())
+        .expect("the response has the root");
+    assert_eq!(root.table_entries.entries.len(), 2, "{response:?}");
+}
+
+/// The registered stages see the values of the parameters, never the parameters:
+/// the SPARQL rewrite puts a parameter's value into the query that it makes.
+#[test]
+fn the_registered_stages_see_the_values_of_the_parameters() {
+    let mut engine = Engine::new();
+    let program = parse(
+        r#"@parameter $kind = <urn:q1> .
+@import t from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+event(?e) :- t(?e, <urn:p31>, $kind) .
+@output event ."#,
+    );
+    Responder::endpoint(|_| String::from("?e\n"))
+        .serve(&mut engine, |engine| engine.load(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    let revisions = engine.revisions();
+    let compiled = &revisions.last().expect("the program is loaded").text;
+    assert!(
+        compiled.contains("<urn:p31> <urn:q1>"),
+        "the query has the value: {compiled}"
+    );
 }

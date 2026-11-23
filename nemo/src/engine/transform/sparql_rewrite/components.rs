@@ -45,8 +45,6 @@ pub(super) struct RemoteAtom {
 /// and so binds the import.
 #[derive(Debug, Clone)]
 pub(super) struct ComputedArgument {
-    /// The argument's position in the atom.
-    pub(super) position: usize,
     /// The fresh variable that stands for the argument.
     pub(super) variable: String,
     /// The written term.
@@ -300,7 +298,7 @@ impl RewriteContext {
             let mut variables = Vec::new();
             let mut computed = Vec::new();
             let mut plain = true;
-            for (index, term) in atom.terms.iter().enumerate() {
+            for term in &atom.terms {
                 let binding = match &term.kind {
                     TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
                         if variables.contains(&variable.name) {
@@ -319,7 +317,6 @@ impl RewriteContext {
                         let variable = private_name(rule_variables, "computed", &mut fresh);
                         variables.push(variable.clone());
                         computed.push(ComputedArgument {
-                            position: index,
                             variable: variable.clone(),
                             term: term.clone(),
                         });

@@ -28,7 +28,7 @@ use nemo_io::sparql::{
 use nemo_physical::value::DataValue;
 
 use crate::{
-    engine::compile::{optimize::column_position, translation::Translator},
+    engine::compile::{optimize::column_position, translation::Validator},
     model::{Operation, Operator, Term, TermKind, VariableKind},
 };
 
@@ -59,7 +59,7 @@ impl Polarity {
     }
 }
 
-impl Translator<'_> {
+impl Validator<'_> {
     /// Returns a condition that requires a delivered column to be identical to a constant
     /// as a `VALUES` block over the column's projected variable,
     /// or `None` for any other condition.
