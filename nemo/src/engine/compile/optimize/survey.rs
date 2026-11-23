@@ -31,8 +31,6 @@ pub(crate) struct ImportSurvey {
     /// and every predicate that the written program derives,
     /// even if a pipeline stage replaced its rules with an import.
     pub(crate) sealed: HashSet<String>,
-    /// The predicates that some rule negates.
-    pub(crate) negated: HashSet<String>,
     /// Per predicate of an import with a `where` clause, whether the clause reads each kept
     /// column.
     ///
@@ -57,7 +55,6 @@ impl ImportSurvey {
             rules: Vec::new(),
             imported: HashSet::new(),
             sealed: HashSet::new(),
-            negated: HashSet::new(),
             bound: HashMap::new(),
             conditioned: HashSet::new(),
         };
@@ -109,8 +106,7 @@ impl ImportSurvey {
 
     /// Adds a rule, with named arguments made positional.
     ///
-    /// Its head predicates are added to [sealed](Self::sealed),
-    /// and its negated predicates to [negated](Self::negated).
+    /// Its head predicates are added to [sealed](Self::sealed).
     fn take_rule(&mut self, validator: &Validator<'_>, rule: &Rule) -> Result<(), Diagnostic> {
         let rule = validator
             .positional_rule(rule)?
@@ -118,13 +114,6 @@ impl ImportSurvey {
         for atom in &rule.head {
             self.sealed
                 .insert(validator.resolve(&atom.predicate, atom.span)?);
-        }
-
-        for literal in &rule.body {
-            if let Literal::Negative(atom) = literal {
-                self.negated
-                    .insert(validator.resolve(&atom.predicate, atom.span)?);
-            }
         }
 
         self.rules.push(rule);

@@ -11,12 +11,12 @@ use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::common::{TempDirectory, arities, check, count, load_resources, parse, reported_count};
 
-/// An extension that reads rows the import left out is refused,
-/// since the stored table cannot supply them.
+/// An extension that reads rows the import left out reads the import again:
+/// the stages run over the extended program, and its import then selects these rows too.
 ///
-/// With imports retained, the same extension succeeds.
+/// With imports retained, the import is not read again.
 #[test]
-fn an_extension_relaxing_a_pushed_filter_is_an_error() {
+fn an_extension_relaxing_a_pushed_filter_reads_the_import_again() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     let path = directory.join("nemo_engine_filter_extend.csv");
@@ -32,10 +32,13 @@ q(?a) :- p(?a, 5) .
     engine.set_import_directory(directory);
     engine.load(parse(source)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    let refusal = engine
+    assert_eq!(count(&mut engine, "q"), 1);
+    engine
         .extend(parse(extension))
-        .expect_err("the rows for 7 were never stored");
-    assert_eq!(refusal.code(), codes::PRUNING_INSTABILITY, "{refusal:?}");
+        .expect("the import is read again");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(count(&mut engine, "q"), 1);
+    assert_eq!(count(&mut engine, "r"), 1);
 
     let mut engine = Engine::new();
     engine.retain_imports();

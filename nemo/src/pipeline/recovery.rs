@@ -75,6 +75,11 @@ impl StageApplication {
         !self.created.is_empty()
     }
 
+    /// Returns the name of the stage that was applied.
+    pub(crate) fn stage_name(&self) -> &'static str {
+        self.stage.name()
+    }
+
     /// Returns whether the program that the application wrote derives every fact of a
     /// predicate, given by its resolved name, that the program it read derives.
     pub(crate) fn keeps_whole(&self, predicate: &str) -> bool {

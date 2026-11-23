@@ -5,8 +5,8 @@
 //! There are two kinds of passes:
 //! - *Import passes* run over the resolved statements before any rule is compiled or any
 //!   import is executed.
-//!   They compute the [ImportPlan]: what the load of each imported predicate may leave out
-//!   because no rule can observe it.
+//!   They compute the [ImportPlan]: the columns that the load of each imported predicate may
+//!   leave out because no rule can observe them.
 //! - *Program passes* run over the compiled rules after their join orders are chosen and
 //!   before stratification.
 //!
@@ -20,12 +20,10 @@
 //! for tables that must be stored as their files contain them.
 //! The program passes always run.
 
-mod filter_pushdown;
 mod fold;
 mod projection;
 mod survey;
 
-pub(crate) use filter_pushdown::{column_position, column_variable, conjoin};
 pub(crate) use survey::ImportSurvey;
 
 use std::fmt;
@@ -81,14 +79,11 @@ pub(crate) struct OptimizationPasses {
 impl Default for OptimizationPasses {
     /// Returns the standard passes.
     ///
-    /// The import passes are projection pushdown and then filter pushdown,
+    /// The import pass is projection pushdown,
     /// and the program pass is constant folding.
     fn default() -> Self {
         Self {
-            imports: vec![
-                Box::new(projection::ProjectionPushdown),
-                Box::new(filter_pushdown::FilterPushdown),
-            ],
+            imports: vec![Box::new(projection::ProjectionPushdown)],
             program: vec![Box::new(fold::ConstantFold)],
         }
     }

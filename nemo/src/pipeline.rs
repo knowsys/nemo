@@ -266,6 +266,19 @@ impl Pipeline {
         chain
     }
 
+    /// Returns the written revision that a revision was made from:
+    /// the revision itself or its nearest ancestor that no stage produced.
+    pub(crate) fn written_revision(&self, revision: RevisionId) -> RevisionId {
+        let mut current = revision;
+        loop {
+            let entry = self.arena.revision(current);
+            match entry.parent {
+                Some(parent) if entry.stage.is_some() => current = parent,
+                _ => return current,
+            }
+        }
+    }
+
     /// Returns the stage that produced a revision, or `None` for a loaded or merged revision.
     pub fn stage(&self, revision: RevisionId) -> Option<&'static str> {
         self.arena.revision(revision).stage

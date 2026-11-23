@@ -24,12 +24,15 @@ use crate::{
         compile::compiled::{CompiledProgram, CompiledRule, RuleSource, VariableId},
         compile::import_plan::Instability,
         compile::layout::ColumnLayout,
-        compile::optimize::{ImportSurvey, OptimizationPasses, column_position},
+        compile::optimize::{ImportSurvey, OptimizationPasses},
         compile::order,
         compile::strata,
         compile::translation::{
-            TranslationState, ValidatedProgram, Validation, compiler::RuleCompilation,
-            imports::PendingImport, parameters::ParametersWithoutValue, unvalued::rewrite_unvalued,
+            TranslationState, ValidatedProgram, Validation,
+            compiler::RuleCompilation,
+            imports::{PendingImport, column_position},
+            parameters::ParametersWithoutValue,
+            unvalued::rewrite_unvalued,
         },
         compile::types,
         imported_rows::RowBlock,
@@ -759,7 +762,7 @@ impl<'a> Validator<'a> {
     /// and returns the columns that the program reads, in input order, with the program.
     ///
     /// The condition refers to each delivered column by its
-    /// [column variable](crate::engine::compile::optimize::column_variable),
+    /// [column variable](crate::engine::compile::translation::imports::column_variable),
     /// and the column's position is the variable's id.
     pub(crate) fn condition(
         &self,

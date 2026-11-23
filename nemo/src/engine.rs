@@ -89,6 +89,7 @@ use crate::{
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
         settings::Settings,
         stores::Stores,
+        transform::filter_pushdown::FilterPushdown,
     },
     model::{Directive, Fact, FileId, Identifier, Program, Statement, Term},
     pipeline::{Pipeline, RegisteredSource, ReportMark, RevisionText, Stages, StatementId},
@@ -394,6 +395,7 @@ impl Engine {
     /// It takes effect for programs loaded afterwards.
     pub fn retain_imports(&mut self) {
         self.settings.passes.imports.clear();
+        self.settings.stages.0.remove(FilterPushdown::NAME);
     }
 
     /// Returns the pipeline stages that run over every loaded program,

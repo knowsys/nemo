@@ -5,8 +5,8 @@ use nemo_physical::diagnostics::Code;
 use super::*;
 
 use crate::model::{
-    Atom, Attribute, Directive, Fact, FileId, Identifier, Literal, ModuleName, OutputDirective,
-    Rule, Span, Term, UseDirective, Variable,
+    Atom, Attribute, Directive, Fact, FileId, Identifier, ImportDirective, Literal, ModuleName,
+    OutputDirective, Rule, Span, Term, UseDirective, Variable,
 };
 
 /// Returns the fact `predicate(value) .`.
@@ -569,4 +569,22 @@ fn a_commit_says_which_predicates_are_protected() {
         !commit.is_protected("step"),
         "another predicate is declared"
     );
+}
+
+/// The protected predicates are those of the written program.
+/// A predicate whose rule an earlier stage replaced by an import is still protected,
+/// though no rule of the later stage's input derives it.
+#[test]
+fn a_later_stage_is_told_what_the_written_program_protects() {
+    let (mut pipeline, written) = loaded();
+    let reach = pipeline.revision_statements(written)[1];
+
+    let mut first = pipeline.commit(written, "precompute");
+    let import = ImportDirective::new("reach", "csv", Vec::new());
+    first.replace(reach, Statement::Directive(Directive::Import(import)));
+    let precomputed = first.finish();
+
+    let second = pipeline.commit(precomputed, "prune");
+    assert!(second.is_protected("reach"));
+    assert!(!second.is_protected("edge"));
 }

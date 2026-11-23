@@ -79,14 +79,14 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
 #[test]
 fn the_engines_own_stages_take_neighbours() {
     let mut engine = Engine::new();
-    assert_eq!(engine.stages_mut().names(), ["sparql"]);
+    assert_eq!(engine.stages_mut().names(), ["sparql", "filter"]);
     engine.stages_mut().insert_before(
         "sparql",
         Observe {
             seen: Arc::new(Mutex::new(Vec::new())),
         },
     );
-    assert_eq!(engine.stages_mut().names(), ["observe", "sparql"]);
+    assert_eq!(engine.stages_mut().names(), ["observe", "sparql", "filter"]);
 }
 
 /// Dropping the facts of a predicate is an edit before the load: what

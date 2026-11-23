@@ -360,13 +360,13 @@ diagnostic_kinds! {
                explain "A predicate declared with `@input` is not bound by a `@use`, since \
                         the file runs on its own. It holds only the facts the file gives it \
                         and what its rules derive.";
-        PruningInstability { name: String, change: String }
+        PruningInstability { name: String }
             => PRUNING_INSTABILITY = 316, error,
-               "`{name}` was stored without the columns and rows no rule read, but {change}",
-               explain "By default, an import is stored without the columns and rows that \
-                        no rule reads. A later program reads more of this import, or selects \
-                        its rows by another condition, and the stored table cannot supply \
-                        what it needs.",
+               "`{name}` was stored without the columns no rule read, but the program now \
+                reads some of those columns",
+               explain "By default, an import is stored without the columns that no rule \
+                        reads. A later program reads more columns of this import, and the \
+                        stored table cannot supply them.",
                hint "call `retain_imports()` before loading to store imports whole, or \
                      reload the program";
         FeatureUnavailable { what: String, feature: String }

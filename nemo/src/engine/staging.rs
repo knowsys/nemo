@@ -44,7 +44,9 @@ use crate::{
         link::is_instance_parameter,
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
-        transform::{parameters::SubstituteParameters, sparql_rewrite},
+        transform::{
+            filter_pushdown::FilterPushdown, parameters::SubstituteParameters, sparql_rewrite,
+        },
     },
     model::{Directive, Program, Statement},
     pipeline::{ReportMark, RevisionId, Stages},
@@ -70,6 +72,7 @@ impl Default for EngineStages {
     fn default() -> Self {
         let mut stages = Stages::new();
         stages.push(sparql_rewrite::SparqlRewrite);
+        stages.push(FilterPushdown);
         Self(stages)
     }
 }

@@ -51,8 +51,8 @@ use crate::{
     diagnostics::{AboutPredicate, AboutResource, TranslationError, TypeError},
     engine::{
         compile::compiled::CompiledProgram,
+        compile::import_plan::ImportPlan,
         compile::layout::ColumnLayout,
-        compile::optimize::{column_variable, conjoin},
         compile::translation::{InputReader, Validator, exports::export_arity_problems},
         compile::types,
         link::directory_of,
@@ -60,8 +60,8 @@ use crate::{
         stores::Registered,
     },
     model::{
-        Atom, Identifier, ImportDirective, Operation, Span, Substitution, Term, Variable,
-        VariableKind, Walk,
+        Atom, Identifier, ImportDirective, Operation, Operator, Span, Substitution, Term, TermKind,
+        Variable, VariableKind, Walk,
     },
     pipeline::{Pipeline, StatementId},
     telemetry::EngineEvent,
@@ -193,6 +193,39 @@ impl DroppedRows<'_> {
             pipeline.report(warning);
         }
     }
+}
+
+/// What the name of a [column variable](column_variable) begins with.
+///
+/// It contains a space, which no variable written in a program can,
+/// so a column variable collides with no variable of an import.
+const COLUMN_PREFIX: &str = "column ";
+
+/// Returns the variable that stands for a delivered column in an import's condition.
+pub(crate) fn column_variable(position: usize) -> Term {
+    Term::variable(Variable::universal(format!("{COLUMN_PREFIX}{position}")))
+}
+
+/// Returns the position of the delivered column that a [column variable](column_variable)
+/// stands for, or `None` for any other variable.
+pub(crate) fn column_position(variable: &Variable) -> Option<usize> {
+    variable.name.strip_prefix(COLUMN_PREFIX)?.parse().ok()
+}
+
+/// Returns the conjunction of the conditions, or `None` if there are none.
+fn conjoin(conditions: Vec<Operation>) -> Option<Operation> {
+    let mut conditions = conditions.into_iter();
+    let first = conditions.next()?;
+
+    Some(conditions.fold(first, |left, right| {
+        Operation::new(
+            Operator::And,
+            vec![
+                Term::new(TermKind::Operation(left)),
+                Term::new(TermKind::Operation(right)),
+            ],
+        )
+    }))
 }
 
 /// Returns the name under which a source of registered or fetched bytes is reported:
@@ -588,17 +621,14 @@ impl<'a> Validator<'a> {
     /// Returns the condition that an import's rows must satisfy, over its delivered columns,
     /// or `None` if there is none.
     ///
-    /// It is the conjunction of the conditions of the import's `where` clause
-    /// and the condition that the import plan has for its predicate.
+    /// It is the conjunction of the conditions of the import's `where` clause.
     /// It is returned both as written and compiled to a row filter.
     pub(super) fn import_condition(
         &self,
         import: &PendingImport,
         layout: &ColumnLayout,
     ) -> Result<Option<(Operation, RowCondition)>, Diagnostic> {
-        let own = self.own_condition(import, layout)?;
-        let pushed = self.state.plan.condition(&import.predicate).cloned();
-        let Some(condition) = conjoin(own.into_iter().chain(pushed).collect()) else {
+        let Some(condition) = self.own_condition(import, layout)? else {
             return Ok(None);
         };
 
@@ -613,7 +643,7 @@ impl<'a> Validator<'a> {
         import: &PendingImport,
         layout: &ColumnLayout,
     ) -> Result<RowSelection, Diagnostic> {
-        let mut selection = self.state.plan.selection(&import.predicate, layout);
+        let mut selection = ImportPlan::selection(layout);
         selection.condition = self
             .import_condition(import, layout)?
             .map(|(_, filter)| filter);

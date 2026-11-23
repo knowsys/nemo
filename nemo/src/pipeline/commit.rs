@@ -168,7 +168,7 @@ pub struct Commit<'a> {
     created: Vec<StatementId>,
     /// The name scope of the base revision, built on first use.
     scope: OnceCell<NameScope>,
-    /// The resolved names of the protected predicates of the base revision
+    /// The resolved names of the protected predicates of the written program
     /// (see [is_protected](Self::is_protected)), found on first use.
     protected: OnceCell<HashSet<String>>,
     /// The resolved names that [fresh](Self::fresh) must not return:
@@ -218,14 +218,17 @@ impl<'a> Commit<'a> {
     /// Returns whether a predicate, given by its resolved name, is protected:
     /// the stage must keep every fact that its input derives for the predicate.
     ///
-    /// The protected predicates are those that the input declares `@output` or exports.
-    /// If it declares none, they are the predicates that its rules derive.
+    /// The protected predicates are those that the written program declares `@output` or
+    /// exports. If it declares none, they are the predicates that its rules derive.
+    /// The written program is the one that the first stage read,
+    /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
         let protected = self.protected.get_or_init(|| {
             let scope = self.scope();
+            let written = self.pipeline.written_revision(self.base);
             let statements = || {
                 self.pipeline
-                    .statements(self.base)
+                    .statements(written)
                     .map(|(_, statement)| statement)
             };
             let declared = scope.declared_outputs(statements());

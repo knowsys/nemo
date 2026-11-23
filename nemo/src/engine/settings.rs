@@ -26,6 +26,8 @@ pub(in crate::engine) struct Settings {
     pub(in crate::engine) passes: OptimizationPasses,
     /// The pipeline stages that run over every loaded program
     /// (see [stages_mut](crate::engine::Engine::stages_mut)).
+    ///
+    /// [retain_imports](crate::engine::Engine::retain_imports) removes the filter pushdown.
     pub(in crate::engine) stages: EngineStages,
     /// The in-memory resources registered through
     /// [add_resource](crate::engine::Engine::add_resource), by name.

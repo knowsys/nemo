@@ -17,7 +17,8 @@ use nemo_physical::{
 use crate::{
     diagnostics::EngineError,
     engine::{
-        Engine, evaluate::extensional::ExtensionalOrigin, loaded::LoadedProgram, stores::Registered,
+        Engine, evaluate::extensional::ExtensionalOrigin, loaded::LoadedProgram,
+        stores::Registered, transform::filter_pushdown::FilterPushdown,
     },
 };
 
@@ -349,6 +350,20 @@ impl Engine {
             .map(|registered| registered.table)
     }
 
+    /// Returns whether the filter pushdown stage made the imports of a predicate leave rows
+    /// out.
+    fn filtered_by_stage(&self, predicate: &str) -> bool {
+        self.loaded.as_ref().is_some_and(|loaded| {
+            self.pipeline
+                .applications(loaded.revision)
+                .iter()
+                .any(|application| {
+                    application.stage_name() == FilterPushdown::NAME
+                        && !application.keeps_whole(predicate)
+                })
+        })
+    }
+
     /// Returns how much of a predicate's facts the engine stores.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
         let Some(&Registered {
@@ -363,7 +378,7 @@ impl Engine {
         let pruned: Vec<usize> = (0..layout.kept())
             .filter(|&column| layout.is_pruned(column))
             .collect();
-        let filtered = self.translation.plan.filter(predicate).is_some();
+        let filtered = self.filtered_by_stage(predicate);
         if pruned.is_empty() && !filtered {
             StoredExtent::Whole(table)
         } else {

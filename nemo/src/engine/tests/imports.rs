@@ -1,4 +1,4 @@
-//! What the import passes leave of an import's table: pruned columns and pushed filters.
+//! What the engine leaves of an import's table: pruned columns and pushed filters.
 
 use super::*;
 

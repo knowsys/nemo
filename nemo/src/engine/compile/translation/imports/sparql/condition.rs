@@ -28,7 +28,7 @@ use nemo_io::sparql::{
 use nemo_physical::value::DataValue;
 
 use crate::{
-    engine::compile::{optimize::column_position, translation::Validator},
+    engine::compile::translation::{Validator, imports::column_position},
     model::{Operation, Operator, Term, TermKind, VariableKind},
 };
 

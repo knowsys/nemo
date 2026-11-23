@@ -218,6 +218,11 @@ impl Stages {
         self.entries.insert(position + 1, Arc::new(stage));
     }
 
+    /// Removes the stage with the given name, if the list has one.
+    pub fn remove(&mut self, name: &str) {
+        self.entries.retain(|stage| stage.name() != name);
+    }
+
     /// Returns the stages with `stage` before them.
     pub(crate) fn preceded_by(&self, stage: impl Transformation + 'static) -> Stages {
         let mut entries: Vec<Arc<dyn ErasedTransformation>> = vec![Arc::new(stage)];
