@@ -70,11 +70,7 @@ pub(crate) fn positional(
 /// option, of which `skip` leaves a column out.
 /// An import with neither has `unnamed` columns, and keeps them all.
 pub(crate) fn kept_source_columns(import: &ImportDirective, unnamed: usize) -> Option<Vec<bool>> {
-    let format = import.options.iter().find_map(|(key, value)| {
-        matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "format")
-            .then_some(value)
-    });
-    let Some(format) = format else {
+    let Some(format) = import.option("format") else {
         let width = match import.variables.len() {
             0 => unnamed,
             named => named,

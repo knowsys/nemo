@@ -222,4 +222,10 @@ impl Engine {
                     .flat_map(|existential| existential.inserts.iter().map(|insert| insert.table)),
             )
     }
+
+    /// Returns the tables that a rule reads: those of its positive and its negated body atoms.
+    pub(crate) fn read_tables(rule: &compiled::CompiledRule) -> impl Iterator<Item = TableId> + '_ {
+        let positive = rule.body.iter().map(|atom| atom.table);
+        positive.chain(rule.negated.iter().map(|atom| atom.table))
+    }
 }

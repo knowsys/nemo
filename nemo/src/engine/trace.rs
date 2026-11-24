@@ -45,31 +45,12 @@ impl Engine {
             }
         }
 
-        let state = std::mem::take(&mut self.translation);
-
-        // The facts are evaluated in the context of the latest run, as its own facts were.
-        let context = self.run.contexts.latest();
-        let (stores, setup, _) =
-            self.translation_parts(translation::ValidationPurpose::Validate, context);
-        let mut validator = translation::Validator::new(stores, setup, state, Vec::new());
-        let mut resolved = Vec::with_capacity(facts.len());
-        let mut problem = None;
-        for fact in facts {
-            match validator.trace_fact(fact) {
-                Ok(entry) => resolved.push(entry),
-                Err(refusal) => {
-                    problem = Some(refusal);
-                    break;
-                }
-            }
-        }
-
-        let (state, _) = validator.finish();
-        self.translation = state;
-        match problem {
-            Some(problem) => Err(problem),
-            None => Ok(resolved),
-        }
+        self.lend_validator(|validator| {
+            facts
+                .iter()
+                .map(|fact| validator.trace_fact(fact))
+                .collect()
+        })
     }
 
     /// Evaluates the terms of a node query's selection of facts of a predicate, given by its
@@ -98,16 +79,7 @@ impl Engine {
             return Err(TraceError::UnknownBlankNode { label }.diagnostic());
         }
 
-        let state = std::mem::take(&mut self.translation);
-        let context = self.run.contexts.latest();
-        let (stores, setup, _) =
-            self.translation_parts(translation::ValidationPurpose::Validate, context);
-        let validator = translation::Validator::new(stores, setup, state, Vec::new());
-        let values: Result<Vec<DataValue>, Diagnostic> =
-            terms.iter().map(|term| validator.evaluate(term)).collect();
-        let (state, _) = validator.finish();
-        self.translation = state;
-        values
+        self.lend_validator(|validator| terms.iter().map(|term| validator.evaluate(term)).collect())
     }
 
     /// Returns written ground terms in canonical term syntax,
@@ -119,20 +91,15 @@ impl Engine {
             return HashMap::new();
         }
 
-        let state = std::mem::take(&mut self.translation);
-        let context = self.run.contexts.latest();
-        let (stores, setup, _) =
-            self.translation_parts(translation::ValidationPurpose::Validate, context);
-        let validator = translation::Validator::new(stores, setup, state, Vec::new());
-        let values: Vec<_> = constants
-            .into_iter()
-            .filter_map(|constant| {
-                let value = validator.evaluate(&constant).ok()?;
-                Some((constant, value))
-            })
-            .collect();
-        let (state, _) = validator.finish();
-        self.translation = state;
+        let values: Vec<_> = self.lend_validator(|validator| {
+            constants
+                .into_iter()
+                .filter_map(|constant| {
+                    let value = validator.evaluate(&constant).ok()?;
+                    Some((constant, value))
+                })
+                .collect()
+        });
 
         values
             .into_iter()
@@ -157,5 +124,22 @@ impl Engine {
         }
 
         Ok(())
+    }
+
+    /// Lends a validator over the engine's translation state to `lent`, and returns what
+    /// `lent` returns, with the state put back.
+    ///
+    /// The validator evaluates in the context of the latest run, as the run's own facts were
+    /// evaluated, and reports problems as the validation of a written program does.
+    fn lend_validator<T>(&mut self, lent: impl FnOnce(&mut translation::Validator<'_>) -> T) -> T {
+        let state = std::mem::take(&mut self.translation);
+        let context = self.run.contexts.latest();
+        let (stores, setup, _) =
+            self.translation_parts(translation::ValidationPurpose::Validate, context);
+        let mut validator = translation::Validator::new(stores, setup, state, Vec::new());
+        let result = lent(&mut validator);
+        let (state, _) = validator.finish();
+        self.translation = state;
+        result
     }
 }

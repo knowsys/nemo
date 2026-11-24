@@ -70,6 +70,22 @@ pub(crate) fn is_volatile(part: &impl Walk) -> bool {
     })
 }
 
+/// Returns the one value that a ground term stands for,
+/// or `None` if the term calls a nondeterministic function,
+/// so that it stands for a value of its own in each row.
+///
+/// Fails as [evaluate] does.
+pub(crate) fn constant_value(
+    resolver: &dyn TermResolver,
+    term: &Term,
+) -> Result<Option<DataValue>, Diagnostic> {
+    if is_volatile(term) {
+        return Ok(None);
+    }
+
+    evaluate(resolver, term).map(Some)
+}
+
 /// Evaluates a ground term into a value.
 ///
 /// Fails for a term that is not ground, for a constant that is not valid,
@@ -179,8 +195,8 @@ fn repeated_key(
 ) -> Option<Diagnostic> {
     let known: Vec<(&Term, DataValue)> = pairs
         .iter()
-        .filter(|(key, _)| key.is_ground() && !is_volatile(key))
-        .filter_map(|(key, _)| Some((key, evaluate(resolver, key).ok()?)))
+        .filter(|(key, _)| key.is_ground())
+        .filter_map(|(key, _)| Some((key, constant_value(resolver, key).ok()??)))
         .collect();
     let position = first_repeat(known.iter().map(|(_, value)| value))?;
     Some(duplicate_key(known[position].0, span))
@@ -577,9 +593,7 @@ impl StackProgramBuilder {
         scope: VariableScope<'_>,
         term: &Term,
     ) -> Result<(), Diagnostic> {
-        if !is_volatile(term)
-            && let Ok(value) = evaluate(resolver, term)
-        {
+        if let Ok(Some(value)) = constant_value(resolver, term) {
             check_value_types(resolver.label_types(), value.as_ref(), term.span)?;
             self.push(value);
             return Ok(());

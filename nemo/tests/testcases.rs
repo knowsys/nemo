@@ -10,6 +10,9 @@
 //! Nulls compare up to one renaming across the whole case.
 //! A case with a sibling directory of its own name also compares the files its exports write
 //! against the files there, line by line in any order.
+//! The node queries of the explanation view then ask about every derived predicate,
+//! and about each rule that derives it: a query may refuse, but must neither panic nor fail
+//! with an internal error.
 //!
 //! With `NEMO_BLESS` set, the results are written as the expectations instead of compared.
 //! `NEMO_TESTCASES` points the harness at another corpus directory.
@@ -25,9 +28,10 @@ use libtest_mimic::{Arguments, Failed, Trial};
 use nemo::{
     engine::Engine,
     model::{Directive, Identifier, Program, Statement},
+    trace::query::{QueryChildren, TableEntriesForTreeNodesQuery, TreeForTableQuery},
 };
 use nemo_physical::{
-    diagnostics::{Diagnostic, Severity},
+    diagnostics::{Code, Diagnostic, Severity},
     value::{DataValue, MapValue, TupleValue, ValueRef},
 };
 
@@ -112,7 +116,64 @@ fn run(program: &Path, bless: bool) -> Result<(), String> {
         compare(&actual, &expected)?;
     }
 
-    check_exports(&mut engine, program)
+    check_exports(&mut engine, program)?;
+    check_node_queries(&mut engine)
+}
+
+/// Asks the node queries about every derived predicate of a case:
+/// the tree of its facts, and the expansion of its facts by each rule that derives them.
+///
+/// A query may refuse what it does not explain,
+/// but an internal error fails the case, as a panic does.
+fn check_node_queries(engine: &mut Engine) -> Result<(), String> {
+    let derived: Vec<String> = engine
+        .predicates()
+        .into_iter()
+        .filter(|info| info.role.is_derived())
+        .map(|info| info.name)
+        .collect();
+    for predicate in derived {
+        let tree = engine.tree_for_table(TreeForTableQuery {
+            predicate: predicate.clone(),
+            table_entries: None,
+        });
+        let rules = match tree {
+            Ok(tree) => tree.possible_rules_below,
+            Err(problem) => {
+                refused(problem, &format!("the tree of `{predicate}`"))?;
+                continue;
+            }
+        };
+
+        for rule in rules {
+            let expansion = engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: predicate.clone(),
+                table_entries: None,
+                child_information: Some(QueryChildren {
+                    rule: rule.id,
+                    head_index: rule.relevant_head_predicate_index,
+                    children: Vec::new(),
+                }),
+            });
+            if let Err(problem) = expansion {
+                refused(
+                    problem,
+                    &format!("the expansion of `{predicate}` by rule {}", rule.id),
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Fails for an internal error of a node query, which names what was asked.
+fn refused(problem: Diagnostic, query: &str) -> Result<(), String> {
+    if problem.code() == Code::INTERNAL {
+        return Err(format!("{query}: {}", describe(problem)));
+    }
+
+    Ok(())
 }
 
 /// Loads and reasons over a case program, returning the engine and

@@ -103,7 +103,8 @@ impl Diagnostic {
     ///
     /// It is the error for a caught panic,
     /// and it has a note that asks the user to report the bug.
-    /// Library code panics instead of returning it.
+    /// Library code panics instead of returning it,
+    /// unless the operation that found the bug undoes everything that it did.
     pub fn internal(message: impl Into<String>) -> Self {
         Self::error(Code::INTERNAL, message).with_note(INTERNAL_NOTE)
     }

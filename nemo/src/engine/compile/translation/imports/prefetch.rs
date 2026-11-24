@@ -19,7 +19,7 @@ use crate::{
         },
         remote::{Failure, FetchedResource, ResourceRequest},
     },
-    model::{Identifier, OnError, TermKind},
+    model::{OnError, find_option},
 };
 
 impl<'a> Validator<'a> {
@@ -63,11 +63,8 @@ impl<'a> Validator<'a> {
         let mut request = Request::get(&resource);
         request.accept = import.format.media_type();
         let bindings = self.guard_bindings(&import.guards)?;
-        for (key, value) in &import.options {
-            if matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "http_headers")
-            {
-                request.headers = self.header_option(value, &bindings)?;
-            }
+        if let Some(headers) = find_option(&import.options, "http_headers") {
+            request.headers = self.header_option(headers, &bindings)?;
         }
 
         Ok(Some(ResourceRequest {
@@ -98,32 +95,23 @@ impl<'a> Validator<'a> {
     /// or `None` if it names none, or names it by a value that is neither a string nor an IRI.
     fn resource_name(&self, import: &PendingImport) -> Result<Option<String>, Diagnostic> {
         let bindings = self.guard_bindings(&import.guards)?;
-        for (key, value) in &import.options {
-            if !matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "resource")
-            {
-                continue;
-            }
+        let Some(resource) = find_option(&import.options, "resource") else {
+            return Ok(None);
+        };
 
-            let evaluated = self.option_value(value, &bindings)?;
-            return Ok(match evaluated.as_ref() {
-                ValueRef::String(path) => Some(path.to_owned()),
-                ValueRef::Iri(iri) => Some(iri.to_string()),
-                _ => None,
-            });
-        }
-
-        Ok(None)
+        let evaluated = self.option_value(resource, &bindings)?;
+        Ok(match evaluated.as_ref() {
+            ValueRef::String(path) => Some(path.to_owned()),
+            ValueRef::Iri(iri) => Some(iri.to_string()),
+            _ => None,
+        })
     }
 }
 
 /// Returns what a failed fetch of an import does, as its `on_error` option sets it,
 /// which is [OnError::Fail] by default.
 fn import_on_error(import: &PendingImport) -> Result<OnError, Diagnostic> {
-    import
-        .options
-        .iter()
-        .find(|(key, _)| matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "on_error"))
-        .map_or(Ok(OnError::Fail), |(_, value)| on_error(value))
+    find_option(&import.options, "on_error").map_or(Ok(OnError::Fail), on_error)
 }
 
 /// Returns the bytes of standard input, read to its end.

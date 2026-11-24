@@ -21,6 +21,7 @@ mod imported_rows;
 mod imports;
 mod methods;
 mod rules;
+mod tracing;
 mod types;
 
 /// Returns the rows of a predicate as displayed values, sorted.

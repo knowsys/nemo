@@ -5,7 +5,9 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::model::{Atom, Identifier, Operation, Span, Term, TermKind, fmt_list, span_ignoring_eq};
+use crate::model::{
+    Atom, Identifier, Operation, Span, Term, TermKind, find_option, fmt_list, span_ignoring_eq,
+};
 
 /// Writes a format specification `format { key = value, … }`,
 /// followed by the guards `, ?x = value`.
@@ -104,6 +106,12 @@ impl ImportDirective {
     /// Returns whether the directive restricts its rows by binding atoms.
     pub fn is_bound(&self) -> bool {
         !self.bindings.is_empty()
+    }
+
+    /// Returns the value of the option of the given name, or `None` if the directive does not
+    /// give it.
+    pub(crate) fn option(&self, name: &str) -> Option<&Term> {
+        find_option(&self.options, name)
     }
 }
 

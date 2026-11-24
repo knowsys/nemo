@@ -21,7 +21,7 @@ use crate::{
     analysis::{StackProgramBuilder, VariableScope},
     diagnostics::TranslationError,
     engine::compile::translation::Validator,
-    model::{Identifier, OnError, Span, Term, TermKind},
+    model::{Identifier, OnError, Span, Term, TermKind, option_key},
 };
 
 /// Returns the value of a `limit` option as a row count.
@@ -44,12 +44,11 @@ fn row_limit(value: ValueRef<'_>, span: Option<Span>) -> Result<u64, Diagnostic>
 ///
 /// `format` names the directive's format, for the error.
 pub(super) fn option_name<'k>(key: &'k Term, format: &str) -> Result<&'k str, Diagnostic> {
-    match &key.kind {
-        TermKind::Constant(Identifier::Bare(name)) => Ok(name.as_str()),
-        _ => Err(TranslationError::unknown_option(&key.to_string(), format)
+    option_key(key).ok_or_else(|| {
+        TranslationError::unknown_option(&key.to_string(), format)
             .at(key.span)
-            .with_hint("write the option name bare, as `resource = …`")),
-    }
+            .with_hint("write the option name bare, as `resource = …`")
+    })
 }
 
 /// Fails for an option that a directive gives twice, at its second occurrence.

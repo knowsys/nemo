@@ -15,7 +15,7 @@ use nemo_physical::{
 use crate::{
     analysis::{
         AGGREGATE_RESULT, Condition, FilterOrigin, StackProgramBuilder, TermResolver,
-        VariableScope, evaluate, hidden::is_hidden, is_volatile, terms::collect_aggregates,
+        VariableScope, constant_value, evaluate, hidden::is_hidden, terms::collect_aggregates,
     },
     diagnostics::TranslationError,
     engine::{
@@ -397,14 +397,15 @@ impl RuleCompiler<'_> {
             TermKind::Variable(variable) if variable.kind != VariableKind::Global => Err(
                 unsupported("an existential variable in a negated atom", term.span),
             ),
-            _ if is_volatile(term) => Err(unsupported_nondeterministic(
-                "a nondeterministic function in a negated atom",
-                term.span,
-            )),
             _ => {
                 // A ground term, or a parameter, becomes a private column constrained to its
                 // value.
-                let value = evaluate(self.context.resolver(), term)?;
+                let Some(value) = constant_value(self.context.resolver(), term)? else {
+                    return Err(unsupported_nondeterministic(
+                        "a nondeterministic function in a negated atom",
+                        term.span,
+                    ));
+                };
                 negated.filters.push(RuleFilter {
                     inputs: vec![position],
                     program: StackProgram::new(
@@ -460,15 +461,14 @@ impl RuleCompiler<'_> {
                 TermKind::Variable(variable) if variable.kind == VariableKind::Anonymous => {
                     return Err(TranslationError::AnonymousAsValue.at(term.span));
                 }
-                _ if is_volatile(term) => {
-                    return Err(unsupported_nondeterministic(
-                        "a nondeterministic function in the head of a rule with existential \
-                         variables",
-                        term.span,
-                    ));
-                }
                 _ => {
-                    let value = evaluate(self.context.resolver(), term)?;
+                    let Some(value) = constant_value(self.context.resolver(), term)? else {
+                        return Err(unsupported_nondeterministic(
+                            "a nondeterministic function in the head of a rule with \
+                             existential variables",
+                            term.span,
+                        ));
+                    };
 
                     // A constant that cannot be stored is an error at its position,
                     // rather than at the first row that the head creates.
@@ -755,11 +755,16 @@ impl RuleCompiler<'_> {
                     // which is evaluated per row.
                     let (inputs, program) =
                         self.compile_term(term, VariableScope::Rule(&self.names))?;
-                    if inputs.is_empty() && !program.is_nondeterministic() {
-                        let value = evaluate(self.context.resolver(), term)?;
-                        self.computed_column(Vec::new(), vec![OpCode::Constant(0)], vec![value])
+                    let constant = if inputs.is_empty() {
+                        constant_value(self.context.resolver(), term)?
                     } else {
-                        self.computed_program(inputs, program)
+                        None
+                    };
+                    match constant {
+                        Some(value) => {
+                            self.computed_column(Vec::new(), vec![OpCode::Constant(0)], vec![value])
+                        }
+                        None => self.computed_program(inputs, program),
                     }
                 }
                 _ => {

@@ -112,10 +112,26 @@ pub(crate) enum ValidationPurpose<'a> {
         /// The names of the stages that changed the program.
         stages: &'a [&'static str],
     },
+    /// The validation of the program that the pipeline stages made from a program that the
+    /// engine wrote to answer a node query, whose data is then stored for the query's run.
+    ///
+    /// It goes as for [Load](Self::Load), except that an error is returned as an internal
+    /// error: the query program had no validation of its own, and the query leaves the engine
+    /// as it was whatever happens, so its writer's bug need not end the process.
+    Query {
+        /// The names of the stages that changed the program.
+        stages: &'a [&'static str],
+    },
     /// A check.
     ///
     /// Every problem is reported, and the validation goes on.
     Check,
+}
+
+/// Returns the names of pipeline stages for a message, as in `` `sparql`, `filter` ``.
+fn stage_names(stages: &[&str]) -> String {
+    let names: Vec<String> = stages.iter().map(|stage| format!("`{stage}`")).collect();
+    names.join(", ")
 }
 
 /// The name of the label scope in which a program's blank nodes are nulls.
@@ -247,16 +263,20 @@ impl<'a> Validator<'a> {
         self.setup.purpose == ValidationPurpose::Check
     }
 
-    /// Returns whether the validation is that of a program that is loaded,
-    /// whose written program passed its own validation.
-    fn is_load(&self) -> bool {
-        matches!(self.setup.purpose, ValidationPurpose::Load { .. })
+    /// Returns whether the validation is that of a program that the pipeline stages made,
+    /// whose data is then stored.
+    fn is_staged(&self) -> bool {
+        matches!(
+            self.setup.purpose,
+            ValidationPurpose::Load { .. } | ValidationPurpose::Query { .. }
+        )
     }
 
     /// Handles a problem with the program's statements according to the purpose.
     ///
     /// A check reports the problem and continues,
-    /// and the validation of a written program returns it as the error.
+    /// the validation of a written program returns it as the error,
+    /// and that of a query program returns it as an internal error.
     ///
     /// # Panics
     ///
@@ -268,15 +288,19 @@ impl<'a> Validator<'a> {
                 Ok(())
             }
             ValidationPurpose::Validate => Err(problem),
+            ValidationPurpose::Query { stages } => Err(Diagnostic::internal(format!(
+                "translation refuses the program of a node query, as the pipeline stages [{}] \
+                 wrote it: {problem}",
+                stage_names(stages)
+            ))),
             ValidationPurpose::Load { stages: [] } => {
                 panic!("translation refuses a program that passed as it was written: {problem}")
             }
             ValidationPurpose::Load { stages } => {
-                let names: Vec<String> = stages.iter().map(|stage| format!("`{stage}`")).collect();
                 panic!(
                     "the pipeline stages {} wrote a program that translation refuses, \
                      though its written program passed: {problem}",
-                    names.join(", ")
+                    stage_names(stages)
                 )
             }
         }
@@ -295,10 +319,11 @@ impl<'a> Validator<'a> {
     }
 
     /// Reports a warning about the program's statements,
-    /// except in the validation of a program that is loaded,
-    /// since the warnings about its written program were already reported.
+    /// except in the validation of a program that the pipeline stages made,
+    /// since the warnings about its written program were already reported,
+    /// or are no concern of the user for a query program.
     pub(super) fn warn(&mut self, warning: Diagnostic) {
-        if !matches!(self.setup.purpose, ValidationPurpose::Load { .. }) {
+        if !self.is_staged() {
             self.stores.pipeline.report(warning);
         }
     }
@@ -560,7 +585,7 @@ impl<'a> Validator<'a> {
                 // A statement that calls a nondeterministic function is evaluated anew by
                 // every validation. So this validation may find a problem in a value that the
                 // written program's validation did not compute, which is no bug of a stage.
-                if self.is_load() && is_volatile(statement) {
+                if self.is_staged() && is_volatile(statement) {
                     return Err(problem);
                 }
 

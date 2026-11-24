@@ -6,8 +6,8 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{
-        Atom, ExportDirective, Identifier, ImportDirective, Literal, Operation, Term, TermKind,
-        VariableKind,
+        Atom, ExportDirective, Identifier, ImportDirective, Literal, Operation, Term, VariableKind,
+        option_key,
     },
     parser::{cursor::Parser, lexer::TokenKind},
 };
@@ -102,10 +102,7 @@ impl Parser<'_> {
 
                         // Only the names of column formats carry the marker `?`,
                         // as in `format = (int?, string)`.
-                        parser.markers = matches!(
-                            &key.kind,
-                            TermKind::Constant(Identifier::Bare(name)) if name == "format"
-                        );
+                        parser.markers = option_key(&key) == Some("format");
                         let value = parser.plain_term();
                         parser.markers = false;
 

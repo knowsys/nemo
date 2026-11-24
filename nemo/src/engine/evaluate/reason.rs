@@ -11,7 +11,10 @@
 //! A run is suspended if a fetch rule needs data from the network,
 //! and continues at the rule application where it was suspended.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
@@ -33,7 +36,6 @@ use crate::{
         },
         loaded::LoadedProgram,
         remote::{PendingRequest, Progress, Response, Suspension},
-        stores::Registered,
     },
     model::Span,
     telemetry::EngineEvent,
@@ -402,7 +404,8 @@ impl Engine {
     /// Evaluates the strata in order, each to its fixpoint.
     ///
     /// A stratum is evaluated in iterations over its active rules until one derives nothing,
-    /// and the store is consolidated between iterations.
+    /// and the tables of its rules are consolidated before its first iteration and between
+    /// iterations.
     /// A continued run begins at the application where it was suspended.
     /// Returns how the run ended.
     fn iterate_strata(
@@ -435,6 +438,10 @@ impl Engine {
                 }
                 None => {
                     let active = Self::activate(program, stratum);
+
+                    // The stratum's tables may hold blocks that earlier strata left apart,
+                    // which the walls of its first iteration let merge before it reads them.
+                    self.consolidate(program, &active, self.run.step);
                     self.settings
                         .telemetry
                         .record(&EngineEvent::StratumStarted {
@@ -483,7 +490,7 @@ impl Engine {
                     break;
                 }
 
-                self.consolidate(program, iteration_start);
+                self.consolidate(program, &active, iteration_start);
             }
 
             self.consolidate_finished(program, &finished[stratum_index]);
@@ -504,8 +511,7 @@ impl Engine {
                     last_writer.insert(table, stratum);
                 }
 
-                let read = rule.body.iter().map(|atom| atom.table);
-                for table in read.chain(rule.negated.iter().map(|atom| atom.table)) {
+                for table in Self::read_tables(rule) {
                     last_reader.insert(table, stratum);
                 }
             }
@@ -737,8 +743,15 @@ impl Engine {
             });
     }
 
-    /// Consolidates the tables after an iteration,
-    /// merging the revision blocks that the two-level policy proposes.
+    /// Consolidates the tables that the `active` rules of a stratum write or read,
+    /// merging the revision blocks that the two-level policy proposes,
+    /// after an iteration that starts at `iteration_start`,
+    /// or before the stratum's first iteration, which starts there.
+    ///
+    /// The tables that the rules write gain blocks in each iteration.
+    /// The blocks that earlier strata left in the tables that the rules read may merge further
+    /// under the walls of this stratum, so that its iterations read fewer blocks.
+    /// Any other table stays as it is until a stratum reads or writes it.
     ///
     /// A [wall](nemo_physical::management::MergePolicy) is a revision that no merge crosses.
     /// Delta windows start at block boundaries,
@@ -752,15 +765,16 @@ impl Engine {
     /// since it keeps few blocks between walls,
     /// and a join reads every block of its inputs, each through a cursor of its own.
     /// The price is merges that rewrite more rows than doubling merges do.
-    fn consolidate(&mut self, program: &CompiledProgram, iteration_start: u64) {
+    fn consolidate(&mut self, program: &CompiledProgram, active: &[usize], iteration_start: u64) {
         let begun = Stopwatch::start();
         let mut walls = self.exact_walls(program);
         walls.push(Revision(iteration_start));
-        let tables: Vec<TableId> = self
-            .stores
-            .predicates
-            .values()
-            .map(|&Registered { table, .. }| table)
+        let tables: HashSet<TableId> = active
+            .iter()
+            .flat_map(|&index| {
+                let rule = &program.rules[index];
+                Self::head_tables(rule).chain(Self::read_tables(rule))
+            })
             .filter(|table| !self.run.read_only.contains(table))
             .collect();
         for table in tables {

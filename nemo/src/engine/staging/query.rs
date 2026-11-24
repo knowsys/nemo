@@ -226,7 +226,10 @@ impl Engine {
         marks: LoadMarks,
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
         let revision = staged.revision;
-        let staged_program = self.staged_program(&staged);
+        let staged_program = StagedProgram {
+            query: true,
+            ..self.staged_program(&staged)
+        };
         let translated =
             self.translate_query_program(staged, parameters, &staged_program, marks)?;
 

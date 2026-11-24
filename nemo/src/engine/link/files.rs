@@ -17,7 +17,9 @@ use crate::{
         Linker,
         location::{Location, root_of},
     },
-    model::{Directive, FileId, Identifier, Program, Statement, TermKind, UseDirective},
+    model::{
+        Directive, FileId, Identifier, Program, Statement, TermKind, UseDirective, option_key,
+    },
 };
 
 /// Resolves the relative resource of a module's `@import` against the directory
@@ -37,10 +39,7 @@ pub(super) fn anchor_import_resources(statement: &mut Statement, directory: &Pat
     };
 
     for (key, value) in &mut import.options {
-        let TermKind::Constant(Identifier::Bare(name)) = &key.kind else {
-            continue;
-        };
-        if name != "resource" {
+        if option_key(key) != Some("resource") {
             continue;
         }
 

@@ -53,7 +53,7 @@ pub use self::{
 };
 
 pub(crate) use self::{
-    directive::OnError,
+    directive::{OnError, find_option, option_key},
     identifier::{IdentifierRenaming, IdentifierRole},
 };
 

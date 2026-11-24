@@ -77,6 +77,9 @@ pub(super) struct StagedProgram {
     pub(super) written: WrittenProgram,
     /// The pipeline stages that changed the written program, in order.
     pub(super) stages: Vec<&'static str>,
+    /// Whether the engine wrote the program to answer a node query,
+    /// so that no validation of its own preceded the stages.
+    pub(super) query: bool,
 }
 
 /// What a translation that is done leaves to store.
@@ -121,6 +124,7 @@ impl Engine {
             statements,
             written: WrittenProgram::new(&self.pipeline, staged.written, staged.revision),
             stages: self.rewriting_stages(staged),
+            query: false,
         }
     }
 
@@ -209,8 +213,14 @@ impl Engine {
         preloaded: Vec<bool>,
     ) -> Result<Translated, Diagnostic> {
         let context = self.loading_context();
-        let purpose = ValidationPurpose::Load {
-            stages: &program.stages,
+        let purpose = if program.query {
+            ValidationPurpose::Query {
+                stages: &program.stages,
+            }
+        } else {
+            ValidationPurpose::Load {
+                stages: &program.stages,
+            }
         };
 
         // The part of the state that statements determine is rebuilt from the full

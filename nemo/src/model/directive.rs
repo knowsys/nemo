@@ -24,7 +24,24 @@ pub(crate) use self::import::OnError;
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::model::{Identifier, Span, Term, Variable, fmt_list, span_ignoring_eq};
+use crate::model::{Identifier, Span, Term, TermKind, Variable, fmt_list, span_ignoring_eq};
+
+/// Returns the name that the key of a directive's option gives,
+/// or `None` if the key is not a bare name, which an option's name must be.
+pub(crate) fn option_key(key: &Term) -> Option<&str> {
+    match &key.kind {
+        TermKind::Constant(Identifier::Bare(name)) => Some(name),
+        _ => None,
+    }
+}
+
+/// Returns the value of the option of the given name among a directive's options,
+/// or `None` if the directive does not give it.
+pub(crate) fn find_option<'a>(options: &'a [(Term, Term)], name: &str) -> Option<&'a Term> {
+    options
+        .iter()
+        .find_map(|(key, value)| (option_key(key) == Some(name)).then_some(value))
+}
 
 /// A directive, which is a statement that starts with `@`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

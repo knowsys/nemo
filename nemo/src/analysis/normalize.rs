@@ -34,9 +34,8 @@ use nemo_physical::{
 
 use crate::{
     analysis::{
-        PredicateDeclaration, TermResolver, evaluate,
+        PredicateDeclaration, TermResolver, constant_value,
         hidden::Hidden,
-        is_volatile,
         terms::{destructure, is_pattern, is_structured, mentions},
     },
     diagnostics::TranslationError,
@@ -374,31 +373,33 @@ impl BodyNormalizer<'_> {
                 what: String::from("an existential variable in a rule body"),
             }
             .at(term.span)),
-            _ if mentions(term, VariableKind::Universal)
-                || is_pattern(term)
-                || is_volatile(term) =>
-            {
-                // An expression argument, a pattern whose only variables are anonymous,
-                // or a ground term that calls a nondeterministic function, which is called
-                // once per row.
-                // The column gets a hidden variable, and a deferred equality with the term
-                // constrains it. An expression is compared once the binding fixpoint has
-                // bound its inputs, and a pattern is destructured.
-                let name = Hidden::Expression(self.deferred.len()).name();
-                self.bound.insert(name.clone());
-                self.deferred.push(Operation {
-                    operator: Operator::Equal,
-                    arguments: vec![variable_term(&name, term.span), term.clone()],
-                    span: term.span,
-                });
-                Ok(variable_term(&name, term.span))
+            // An expression argument, or a pattern whose only variables are anonymous.
+            _ if mentions(term, VariableKind::Universal) || is_pattern(term) => {
+                Ok(self.deferred(term))
             }
-            _ => {
-                // A ground term gets a column variable constrained to its value.
-                let value = evaluate(self.resolver, term)?;
-                Ok(self.constant(term, value))
-            }
+
+            // A ground term gets a column variable constrained to its value,
+            // unless it calls a nondeterministic function, which is called once per row.
+            _ => match constant_value(self.resolver, term)? {
+                Some(value) => Ok(self.constant(term, value)),
+                None => Ok(self.deferred(term)),
+            },
         }
+    }
+
+    /// Returns a hidden column variable that a deferred equality with a term constrains.
+    ///
+    /// An expression is compared once the binding fixpoint has bound its inputs,
+    /// and a pattern is destructured.
+    fn deferred(&mut self, term: &Term) -> Term {
+        let name = Hidden::Expression(self.deferred.len()).name();
+        self.bound.insert(name.clone());
+        self.deferred.push(Operation {
+            operator: Operator::Equal,
+            arguments: vec![variable_term(&name, term.span), term.clone()],
+            span: term.span,
+        });
+        variable_term(&name, term.span)
     }
 
     /// Returns a column variable constrained to the value of a constant or a parameter.

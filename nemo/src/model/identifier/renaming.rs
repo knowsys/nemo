@@ -14,13 +14,18 @@
 //! A caller that only reads the names does so through the same walk
 //! ([visit_identifiers](Statement::visit_identifiers)),
 //! so that one walk decides where the names of a statement are.
+//!
+//! The walk destructures every statement and part that it visits,
+//! so that a new field is a compile error until the walk decides about it.
 
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::model::{
-    Aggregate, Atom, Attribute, Directive, ExportDirective, Identifier, ImportDirective, Literal,
-    Operation, ParameterDirective, Rule, Span, Statement, Term, TermKind, TypeExpression,
-    TypeLabel, VariableKind,
+    Aggregate, Atom, Attribute, BaseDirective, ColumnDeclaration, DeclareDirective,
+    DefineDirective, Directive, ExportDirective, ExternDirective, Fact, Identifier,
+    ImportDirective, InputDirective, Literal, Operation, OutputDirective, ParameterDirective,
+    PrefixDirective, Rule, Span, Statement, Term, TermKind, TypeDirective, TypeExpression,
+    TypeLabel, UseDirective, VariableKind, option_key,
 };
 
 /// The role of a name in a statement, which says what the name means.
@@ -139,14 +144,15 @@ fn statement(
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
     match statement {
-        Statement::Fact(fact) => {
-            set(
-                &mut fact.predicate,
-                rename,
-                IdentifierRole::Predicate,
-                fact.span,
-            )?;
-            for argument in &mut fact.terms {
+        // The labels of named arguments are column names, which are not renamed.
+        Statement::Fact(Fact {
+            predicate,
+            terms,
+            labels: _,
+            span,
+        }) => {
+            set(predicate, rename, IdentifierRole::Predicate, *span)?;
+            for argument in terms {
                 term(argument, rename)?;
             }
 
@@ -173,15 +179,21 @@ fn set(
 
 /// Renames the names of a rule.
 fn rule(rule: &mut Rule, rename: &mut impl IdentifierRenaming) -> Result<(), Diagnostic> {
-    for attribute in &mut rule.attributes {
+    let Rule {
+        attributes,
+        head,
+        body,
+        span: _,
+    } = rule;
+    for attribute in attributes {
         self::attribute(attribute, rename)?;
     }
 
-    for head in &mut rule.head {
+    for head in head {
         atom(head, rename)?;
     }
 
-    for literal in &mut rule.body {
+    for literal in body {
         match literal {
             Literal::Positive(body) | Literal::Negative(body) => atom(body, rename)?,
             Literal::Operation(constraint) => operation(constraint, rename)?,
@@ -200,13 +212,13 @@ fn attribute(
     attribute: &mut Attribute,
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
-    set(
-        &mut attribute.name,
-        rename,
-        IdentifierRole::Reserved,
-        attribute.span,
-    )?;
-    for argument in &mut attribute.arguments {
+    let Attribute {
+        name,
+        arguments,
+        span,
+    } = attribute;
+    set(name, rename, IdentifierRole::Reserved, *span)?;
+    for argument in arguments {
         term(argument, rename)?;
     }
 
@@ -214,14 +226,17 @@ fn attribute(
 }
 
 /// Renames the names of an atom: its predicate, then the names inside its arguments.
+///
+/// The labels of named arguments are column names, which are not renamed.
 fn atom(atom: &mut Atom, rename: &mut impl IdentifierRenaming) -> Result<(), Diagnostic> {
-    set(
-        &mut atom.predicate,
-        rename,
-        IdentifierRole::Predicate,
-        atom.span,
-    )?;
-    for argument in &mut atom.terms {
+    let Atom {
+        predicate,
+        terms,
+        labels: _,
+        span,
+    } = atom;
+    set(predicate, rename, IdentifierRole::Predicate, *span)?;
+    for argument in terms {
         term(argument, rename)?;
     }
 
@@ -242,7 +257,9 @@ fn term(term: &mut Term, rename: &mut impl IdentifierRenaming) -> Result<(), Dia
         // and distinguishing the two needs the defines, which this walk does not know.
         // The labels of named arguments are column names, which are not renamed.
         TermKind::Function {
-            name, arguments, ..
+            name,
+            arguments,
+            labels: _,
         } => {
             set(name, rename, IdentifierRole::Value, span)?;
             for argument in arguments {
@@ -292,7 +309,12 @@ fn operation(
     operation: &mut Operation,
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
-    for argument in &mut operation.arguments {
+    let Operation {
+        operator: _,
+        arguments,
+        span: _,
+    } = operation;
+    for argument in arguments {
         term(argument, rename)?;
     }
 
@@ -305,14 +327,22 @@ fn aggregate(
     aggregate: &mut Aggregate,
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
-    if let Some(input) = &mut aggregate.input {
+    let Aggregate {
+        kind: _,
+        input,
+        value,
+        scope,
+        legacy_list: _,
+        span: _,
+    } = aggregate;
+    if let Some(input) = input {
         term(input, rename)?;
     }
-    if let Some(value) = &mut aggregate.value {
+    if let Some(value) = value {
         term(value, rename)?;
     }
 
-    for variable in &mut aggregate.scope {
+    for variable in scope {
         if variable.kind == VariableKind::Global
             && let Some(renamed) = rename.global(&variable.name)
         {
@@ -335,7 +365,6 @@ fn directive(
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
     match directive {
-        // Every field is named, so that a new field is a compile error until it is renamed.
         Directive::Import(ImportDirective {
             predicate,
             variables: _,
@@ -384,59 +413,59 @@ fn directive(
                 term(value, rename)?;
             }
         }
-        Directive::Output(output) => {
-            for predicate in &mut output.predicates {
-                set(predicate, rename, IdentifierRole::Predicate, output.span)?;
+        Directive::Output(OutputDirective { predicates, span }) => {
+            for predicate in predicates {
+                set(predicate, rename, IdentifierRole::Predicate, *span)?;
             }
         }
-        Directive::Declare(declare) => {
-            set(
-                &mut declare.predicate,
-                rename,
-                IdentifierRole::Predicate,
-                declare.span,
-            )?;
-            for column in &mut declare.columns {
-                datatype(&mut column.datatype, rename)?;
+        Directive::Declare(DeclareDirective {
+            predicate,
+            columns,
+            span,
+        }) => {
+            set(predicate, rename, IdentifierRole::Predicate, *span)?;
+            for column in columns {
+                self::column(column, rename)?;
             }
         }
-        Directive::Type(declaration) => {
-            // The label of the declared type and every name inside it are values,
-            // which `datatype` renames.
-            datatype(&mut declaration.definition, rename)?;
-        }
-        Directive::Input(input) => {
-            set(
-                &mut input.predicate,
-                rename,
-                IdentifierRole::Predicate,
-                input.span,
-            )?;
-            for column in input.columns.iter_mut().flatten() {
-                datatype(&mut column.datatype, rename)?;
+        // The label of the declared type and every name inside it are values,
+        // which `datatype` renames.
+        Directive::Type(TypeDirective {
+            definition,
+            span: _,
+        }) => datatype(definition, rename)?,
+        Directive::Input(InputDirective {
+            predicate,
+            columns,
+            span,
+        }) => {
+            set(predicate, rename, IdentifierRole::Predicate, *span)?;
+            for column in columns.iter_mut().flatten() {
+                self::column(column, rename)?;
             }
         }
-        Directive::Define(define) => {
-            set(
-                &mut define.name,
-                rename,
-                IdentifierRole::Predicate,
-                define.span,
-            )?;
-            term(&mut define.body, rename)?;
+        // The parameters are universal variables of the body, which are not renamed.
+        Directive::Define(DefineDirective {
+            name,
+            parameters: _,
+            body,
+            span,
+        }) => {
+            set(name, rename, IdentifierRole::Predicate, *span)?;
+            term(body, rename)?;
         }
-        Directive::Extern(external) => {
-            set(
-                &mut external.name,
-                rename,
-                IdentifierRole::Predicate,
-                external.span,
-            )?;
-            for parameter in &mut external.parameters {
+        Directive::Extern(ExternDirective {
+            name,
+            parameters,
+            result,
+            span,
+        }) => {
+            set(name, rename, IdentifierRole::Predicate, *span)?;
+            for parameter in parameters {
                 datatype(parameter, rename)?;
             }
 
-            datatype(&mut external.result, rename)?;
+            datatype(result, rename)?;
         }
         Directive::Parameter(ParameterDirective {
             variable,
@@ -455,12 +484,39 @@ fn directive(
             }
         }
 
-        // `@base`, `@prefix` and `@use` name IRIs, prefixes and modules,
-        // not program names.
-        Directive::Base(_) | Directive::Prefix(_) | Directive::Use(_) => {}
+        // `@base` and `@prefix` name IRIs and prefixes, not program names.
+        Directive::Base(BaseDirective { iri: _, span: _ })
+        | Directive::Prefix(PrefixDirective {
+            prefix: _,
+            iri: _,
+            span: _,
+        }) => {}
+
+        // A `@use` names a module and an alias, which are not program names.
+        // Its bindings and values are not renamed here, since a binding may name an instance
+        // that an earlier `@use` makes, which only the linking of the instances knows.
+        Directive::Use(UseDirective {
+            module: _,
+            bindings: _,
+            values: _,
+            alias: _,
+            span: _,
+        }) => {}
     }
 
     Ok(())
+}
+
+/// Renames the names inside the type of a declared column.
+///
+/// The column's name is matched by its spelling, as the label of a named argument is,
+/// and is not renamed.
+fn column(
+    column: &mut ColumnDeclaration,
+    rename: &mut impl IdentifierRenaming,
+) -> Result<(), Diagnostic> {
+    let ColumnDeclaration { name: _, datatype } = column;
+    self::datatype(datatype, rename)
 }
 
 /// Renames the names inside the value of a directive's option.
@@ -473,11 +529,11 @@ fn option(
     value: &mut Term,
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
-    let TermKind::Constant(Identifier::Bare(name)) = &key.kind else {
+    let Some(name) = option_key(key) else {
         return term(value, rename);
     };
 
-    match (name.as_str(), &mut value.kind) {
+    match (name, &mut value.kind) {
         ("format" | "on_error", TermKind::Constant(keyword)) => {
             set(keyword, rename, IdentifierRole::Reserved, value.span)
         }

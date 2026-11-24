@@ -32,12 +32,13 @@ pub(super) struct CandidateImport {
 impl CandidateImport {
     /// Returns the import's `endpoint` option.
     pub(super) fn endpoint(&self) -> Option<&Term> {
-        option(&self.directive, "endpoint")
+        self.directive.option("endpoint")
     }
 
     /// Returns what a failed fetch of the import does.
     pub(super) fn on_error(&self) -> OnError {
-        option(&self.directive, "on_error")
+        self.directive
+            .option("on_error")
             .and_then(OnError::from_term)
             .unwrap_or_default()
     }
@@ -295,18 +296,10 @@ impl<'a> RewriteContextBuilder<'a> {
     }
 }
 
-/// Returns a directive option's value by name.
-fn option<'a>(directive: &'a ImportDirective, name: &str) -> Option<&'a Term> {
-    directive.options.iter().find_map(|(key, value)| {
-        matches!(&key.kind, TermKind::Constant(Identifier::Bare(key)) if key == name)
-            .then_some(value)
-    })
-}
-
 /// Returns the validated query of a plain import,
 /// if its `query` option is a string or absent, and the query parses in the scope.
 fn query_of(directive: &ImportDirective, scope: &NameScope) -> Option<SparqlQuery> {
-    let text = match option(directive, "query") {
+    let text = match directive.option("query") {
         None => DEFAULT_QUERY.to_owned(),
         Some(Term {
             kind: TermKind::String(text),
@@ -314,7 +307,7 @@ fn query_of(directive: &ImportDirective, scope: &NameScope) -> Option<SparqlQuer
         }) => text.clone(),
         Some(_) => return None,
     };
-    let base = match option(directive, "base") {
+    let base = match directive.option("base") {
         None => scope.base().map(str::to_owned),
         Some(Term {
             kind: TermKind::Constant(name),
