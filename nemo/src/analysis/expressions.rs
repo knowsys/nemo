@@ -61,11 +61,11 @@ pub(crate) trait TermResolver {
     fn context(&self) -> EvaluationContext;
 }
 
-/// Returns whether a term calls a
+/// Returns whether a term, or another part of a program, calls a
 /// [nondeterministic](crate::model::Operator::is_nondeterministic) function anywhere inside,
 /// so that two evaluations of it may disagree.
-fn is_volatile(term: &Term) -> bool {
-    term.any_term(|term| {
+pub(crate) fn is_volatile(part: &impl Walk) -> bool {
+    part.any_term(|term| {
         matches!(&term.kind, TermKind::Operation(operation) if operation.operator.is_nondeterministic())
     })
 }

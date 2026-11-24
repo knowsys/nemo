@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::function::StackProgram;
 
 use crate::{
+    analysis::{is_volatile, kept_source_columns},
     model::{
         Atom, Directive, Identifier, ImportDirective, Literal, Operation, Operator, Rule,
         Statement, Substitution, Term, TermKind, Variable, VariableKind, Walk,
@@ -262,7 +263,7 @@ impl Readers {
 ///
 /// It contains a space, which no variable written in a program can,
 /// so a placeholder collides with no variable of a rule.
-const PLACEHOLDER_PREFIX: &str = "column ";
+const PLACEHOLDER_PREFIX: &str = "reader column ";
 
 /// Returns the variable that stands for a reader's column in its constraints,
 /// until an import's own name for the column replaces it.
@@ -315,7 +316,7 @@ fn narrowed(
     arity: usize,
     condition: &Operation,
 ) -> Option<ImportDirective> {
-    let kept = kept_columns(import, arity)?;
+    let kept = kept_source_columns(import, arity)?;
     if kept.iter().filter(|&&kept| kept).count() != arity {
         return None;
     }
@@ -362,42 +363,6 @@ fn narrowed(
     Some(narrowed)
 }
 
-/// Returns, per column of an import's source, whether the import keeps the column,
-/// or `None` if that cannot be read off the directive.
-///
-/// The import's variables name the columns of its source, and so do the names of its `format`
-/// option, of which `skip` leaves a column out.
-/// An import with neither keeps the `arity` columns that its readers use.
-fn kept_columns(import: &ImportDirective, arity: usize) -> Option<Vec<bool>> {
-    let format = import.options.iter().find_map(|(key, value)| {
-        matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "format")
-            .then_some(value)
-    });
-    let Some(format) = format else {
-        let width = match import.variables.len() {
-            0 => arity,
-            named => named,
-        };
-        return Some(vec![true; width]);
-    };
-
-    let names: Vec<&Term> = match &format.kind {
-        TermKind::Tuple(terms) => terms.iter().collect(),
-        _ => vec![format],
-    };
-    if !import.variables.is_empty() && import.variables.len() != names.len() {
-        return None;
-    }
-
-    names
-        .into_iter()
-        .map(|name| match &name.kind {
-            TermKind::Constant(Identifier::Bare(name)) => Some(name != "skip"),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The comparison operators that a reader's constraint may use.
 const COMPARISONS: [Operator; 8] = [
     Operator::Equal,
@@ -426,12 +391,7 @@ fn simple_comparisons(rule: &Rule) -> HashMap<String, Vec<&Operation>> {
 
         // The rule evaluates a nondeterministic call once per row,
         // and a copy in the import would evaluate it a second time.
-        let draws = operation.arguments.iter().any(|argument| {
-            argument.any_term(|term| {
-                matches!(&term.kind, TermKind::Operation(call) if call.operator.is_nondeterministic())
-            })
-        });
-        if draws {
+        if operation.arguments.iter().any(is_volatile) {
             continue;
         }
 

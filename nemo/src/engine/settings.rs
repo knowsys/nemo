@@ -7,10 +7,7 @@ use std::{
 };
 
 use crate::{
-    engine::{
-        cancel::CancelToken, compile::optimize::OptimizationPasses, link::ModuleSources,
-        remote::ClientSlot, staging::EngineStages,
-    },
+    engine::{cancel::CancelToken, link::ModuleSources, remote::ClientSlot, staging::EngineStages},
     model::Term,
     telemetry::SinkSlot,
 };
@@ -20,10 +17,11 @@ use crate::{
 /// A loading method or a run reads them, and neither changes them.
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Settings {
-    /// The optimization passes that compilation runs.
+    /// Whether imports are stored with every column,
+    /// which [retain_imports](crate::engine::Engine::retain_imports) sets.
     ///
-    /// [retain_imports](crate::engine::Engine::retain_imports) removes the import passes.
-    pub(in crate::engine) passes: OptimizationPasses,
+    /// Otherwise projection pushdown prunes the columns that no rule reads.
+    pub(in crate::engine) retain_imports: bool,
     /// The pipeline stages that run over every loaded program
     /// (see [stages_mut](crate::engine::Engine::stages_mut)).
     ///

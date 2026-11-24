@@ -33,8 +33,6 @@ pub trait Transformation: Send + Sync {
 
     /// Rewrites the program through the commit, and returns the record of what it did.
     ///
-    /// The program passed its validation, and the program that the stage writes must pass it
-    /// too: a stage reports no problem and does not fail.
     /// A stage that cannot rewrite a program leaves it as it is.
     fn apply(&self, commit: &mut Commit<'_>) -> Self::TransformationRecord;
 

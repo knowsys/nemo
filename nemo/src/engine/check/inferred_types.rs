@@ -34,7 +34,7 @@ impl InferredTypes {
     ///
     /// `scope` is the written program's name scope,
     /// and `tables` the predicates that the check registered.
-    /// A check runs no import pass, so every column of an import is stored and typed.
+    /// A check prunes no import, so every column of an import is stored and typed.
     pub(crate) fn of_check<'a>(
         scope: NameScope,
         written: impl Iterator<Item = &'a str>,

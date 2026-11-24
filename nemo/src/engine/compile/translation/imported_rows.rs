@@ -41,7 +41,7 @@ impl InputReader<'_> {
     /// [registered](Validator::register_imported_rows),
     /// and returns the predicate's table with the rows encoded for it.
     ///
-    /// The predicate is an `@input`, which the import passes store with every column.
+    /// The predicate is an `@input`, which is stored with every column.
     pub(crate) fn encode_imported_rows(
         &mut self,
         block: &RowBlock,

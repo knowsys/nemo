@@ -21,7 +21,7 @@ impl<'a> Validator<'a> {
     /// Translates a fact into an encoded row of its table,
     /// checking every value against the declaration of its column.
     ///
-    /// The import passes store the predicate of a fact with every column.
+    /// The predicate of a fact is stored with every column.
     pub(crate) fn fact(&mut self, fact: &Fact) -> Result<(), Diagnostic> {
         let positional = self.positional_fact(fact)?;
         let fact = positional.as_ref().unwrap_or(fact);

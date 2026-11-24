@@ -765,8 +765,8 @@ impl RuleCompiler<'_> {
     /// Compiles a body operation into a filter over bound variables.
     ///
     /// A ground condition is compiled like any other,
-    /// and the constant folding of the [program passes](crate::engine::compile::optimize)
-    /// evaluates it once.
+    /// and [constant folding](crate::engine::compile::optimize::fold_constants) evaluates it
+    /// once.
     fn filter(&mut self, operation: &Operation, origin: FilterOrigin) -> Result<(), Diagnostic> {
         let mut builder = StackProgramBuilder::default();
         builder.operation(

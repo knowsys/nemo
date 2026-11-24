@@ -76,7 +76,7 @@ pub(in crate::engine) struct FactCounts {
     pub(in crate::engine) derived: usize,
 }
 
-/// How much of a predicate's facts the engine stores.
+/// How much the engine stores of the facts that the written program gives a predicate.
 enum StoredExtent {
     /// Every fact is stored, in this table.
     Whole(TableId),
@@ -87,6 +87,9 @@ enum StoredExtent {
         /// Whether the rows that no rule can use were left out.
         filtered: bool,
     },
+    /// This table holds, with every column, the facts that the program derives as a pipeline
+    /// stage rewrote it, and the stage does not keep the predicate whole.
+    Narrowed(TableId),
     /// There is no table, since the rules query the predicate's import at its endpoint.
     Absent,
 }
@@ -212,7 +215,11 @@ impl Engine {
     }
 
     /// Returns the table and the number of columns of a predicate of the program that the
-    /// engine stores whole.
+    /// engine stores whole: with every column,
+    /// and with every fact that the written program gives it.
+    ///
+    /// The methods that read a predicate's facts read only such a predicate,
+    /// since the stored facts of any other are a part of what the program derives.
     ///
     /// # Errors
     ///
@@ -236,76 +243,45 @@ impl Engine {
         }
     }
 
-    /// Returns the table and the number of columns of a predicate of the program if the
-    /// engine stores every fact that the written program derives for it.
+    /// Returns the table and the number of columns of a predicate of the program whose
+    /// stored facts have entry ids, which are their positions in the table.
     ///
-    /// The predicate must be [stored whole](Self::whole_predicate),
-    /// and the pipeline stages must keep it whole:
-    /// it is protected, or every stage that rewrote the program says that its rewrite derives
-    /// all of the predicate's facts.
-    /// The methods that read a predicate's facts read only such a predicate,
-    /// since the stored facts of any other are a part of what the program derives.
+    /// These are the predicates that the engine stores whole.
+    /// A predicate that a pipeline stage other than the filter pushdown narrowed has them
+    /// too, for the facts that the engine stores.
+    pub(crate) fn entry_id_table(&self, predicate: &str) -> Option<Registered> {
+        self.loaded.as_ref()?;
+        let arity = self.arity_of(predicate)?;
+        match self.stored_extent(predicate) {
+            StoredExtent::Whole(table) | StoredExtent::Narrowed(table) => {
+                Some(Registered { table, arity })
+            }
+            StoredExtent::Partial { .. } | StoredExtent::Absent => None,
+        }
+    }
+
+    /// Returns the names of the pipeline stages that rewrote the loaded program and do not
+    /// keep a predicate whole.
     ///
-    /// # Errors
-    ///
-    /// Fails as [whole_predicate](Self::whole_predicate) does,
-    /// and for a predicate that a stage does not keep whole.
-    pub(crate) fn complete_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
-        let registered = self.whole_predicate(predicate)?;
-        let Some(LoadedProgram {
-            written, revision, ..
-        }) = &self.loaded
-        else {
-            return Err(EngineError::NoProgram.diagnostic());
+    /// No stage narrows a protected predicate.
+    fn narrowing_stages(&self, predicate: &str) -> Vec<&'static str> {
+        let Some(loaded) = &self.loaded else {
+            return Vec::new();
         };
-
-        let kept = written.is_protected(predicate)
-            || self
-                .pipeline
-                .applications(*revision)
-                .iter()
-                .all(|application| application.keeps_whole(predicate));
-        if kept {
-            return Ok(registered);
+        if loaded.written.is_protected(predicate) {
+            return Vec::new();
         }
 
-        Err(EngineError::NotStoredWhole {
-            predicate: predicate.to_owned(),
-            missing: String::from(
-                "the program is evaluated in a rewritten form, which derives only a part of \
-                 its facts",
-            ),
-        }
-        .diagnostic()
-        .with_hint("declare it `@output`"))
+        self.pipeline
+            .applications(loaded.revision)
+            .iter()
+            .filter(|application| !application.keeps_whole(predicate))
+            .map(|application| application.stage_name())
+            .collect()
     }
 
-    /// Returns the table of a predicate of the written program if the engine stores every
-    /// fact that the written program derives for it
-    /// (see [complete_predicate](Self::complete_predicate)), and `None` otherwise.
-    ///
-    /// A node query reads such a predicate from the store, and derives any other again.
-    pub(crate) fn kept_whole(&self, predicate: &str) -> Option<TableId> {
-        self.complete_predicate(predicate)
-            .ok()
-            .map(|registered| registered.table)
-    }
-
-    /// Returns whether the filter pushdown stage made the imports of a predicate leave rows
-    /// out.
-    fn filtered_by_stage(&self, predicate: &str) -> bool {
-        self.loaded.as_ref().is_some_and(|loaded| {
-            self.pipeline
-                .applications(loaded.revision)
-                .iter()
-                .any(|application| {
-                    application.stage_name() == FilterPushdown::NAME
-                        && !application.keeps_whole(predicate)
-                })
-        })
-    }
-
-    /// Returns how much of a predicate's facts the engine stores.
+    /// Returns how much the engine stores of the facts that the written program gives a
+    /// predicate.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
         let Some(&Registered {
             table,
@@ -319,11 +295,14 @@ impl Engine {
         let pruned: Vec<usize> = (0..layout.kept())
             .filter(|&column| layout.is_pruned(column))
             .collect();
-        let filtered = self.filtered_by_stage(predicate);
-        if pruned.is_empty() && !filtered {
+        let narrowing = self.narrowing_stages(predicate);
+        let filtered = narrowing.contains(&FilterPushdown::NAME);
+        if !pruned.is_empty() || filtered {
+            StoredExtent::Partial { pruned, filtered }
+        } else if narrowing.is_empty() {
             StoredExtent::Whole(table)
         } else {
-            StoredExtent::Partial { pruned, filtered }
+            StoredExtent::Narrowed(table)
         }
     }
 }
@@ -361,6 +340,13 @@ fn not_stored_whole(predicate: &str, extent: StoredExtent) -> Diagnostic {
                 "declare it `@output`, or call `retain_imports()` before loading",
             )
         }
+        StoredExtent::Narrowed(_) => (
+            String::from(
+                "the program is evaluated in a rewritten form, which derives only a part of \
+                 its facts",
+            ),
+            "declare it `@output`",
+        ),
         StoredExtent::Absent => (
             String::from("it is not stored, since the rules reading it query it at its endpoint"),
             "declare it `@output`",

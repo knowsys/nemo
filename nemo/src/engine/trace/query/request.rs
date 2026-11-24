@@ -385,7 +385,7 @@ fn select(
                 rows.extend(row);
             }
             EntryQuery::Entry(id) => {
-                let Ok(registered) = engine.whole_predicate(predicate) else {
+                let Some(registered) = engine.entry_id_table(predicate) else {
                     return Err(TraceError::UnstoredEntries {
                         predicate: predicate.to_owned(),
                     }

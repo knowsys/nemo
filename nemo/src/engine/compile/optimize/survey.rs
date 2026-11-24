@@ -1,4 +1,4 @@
-//! The survey of a program for the import passes:
+//! The survey of a program for projection pushdown:
 //! its rules with positional arguments, and the predicates that must be stored whole.
 
 use std::collections::{HashMap, HashSet};
@@ -6,15 +6,16 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
+    analysis::kept_source_columns,
     engine::compile::translation::Validator,
     model::{
-        Atom, Directive, Identifier, ImportDirective, Literal, Rule, Statement, Term, TermKind,
-        Variable, VariableKind, Walk,
+        Atom, Directive, ImportDirective, Literal, Rule, Statement, Term, TermKind, Variable,
+        VariableKind, Walk,
     },
     pipeline::StatementId,
 };
 
-/// What the import passes need to know about the statements of one translation.
+/// What projection pushdown needs to know about the statements of one translation.
 pub(crate) struct ImportSurvey {
     /// The rules, with named arguments replaced by positional ones.
     ///
@@ -189,7 +190,7 @@ impl ImportSurvey {
         Ok(())
     }
 
-    /// Returns whether the import passes may leave out parts of a predicate's load,
+    /// Returns whether projection pushdown may leave out parts of a predicate's load,
     /// which is the case if it is imported and only rule bodies read it.
     pub(crate) fn optimizable(&self, name: &str) -> bool {
         self.imported.contains(name) && !self.sealed.contains(name)
@@ -287,32 +288,13 @@ impl ImportSurvey {
 
 /// Returns, per kept column, whether the conditions of an import's `where` clause read it.
 ///
-/// The import's variables name its source columns,
-/// and a source column with the `skip` format is not kept.
-/// The function returns `None` if the `format` option is not a list of format names,
-/// since the kept columns are then unknown.
+/// The import's variables name its source columns.
+/// The function returns `None` if the kept columns cannot be read off the directive,
+/// or if its `format` option names another number of columns than its variables.
 fn tested_columns(import: &ImportDirective) -> Option<Vec<bool>> {
-    let mut kept = vec![true; import.variables.len()];
-    for (key, value) in &import.options {
-        if !matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "format") {
-            continue;
-        }
-
-        let names: Vec<&Term> = match &value.kind {
-            TermKind::Tuple(terms) => terms.iter().collect(),
-            _ => vec![value],
-        };
-        if names.len() != kept.len() {
-            return None;
-        }
-
-        for (keep, name) in kept.iter_mut().zip(names) {
-            let TermKind::Constant(Identifier::Bare(name)) = &name.kind else {
-                return None;
-            };
-
-            *keep = name != "skip";
-        }
+    let kept = kept_source_columns(import, 0)?;
+    if kept.len() != import.variables.len() {
+        return None;
     }
 
     let read: HashSet<&str> = import

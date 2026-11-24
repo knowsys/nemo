@@ -164,8 +164,6 @@ pub struct Commit<'a> {
     stage: &'static str,
     /// The working list of live statements.
     statements: Vec<StatementId>,
-    /// The statement versions that this commit created.
-    created: Vec<StatementId>,
     /// The name scope of the base revision, built on first use.
     scope: OnceCell<NameScope>,
     /// The resolved names of the protected predicates of the written program
@@ -191,7 +189,6 @@ impl<'a> Commit<'a> {
             base,
             stage,
             statements,
-            created: Vec::new(),
             scope: OnceCell::new(),
             protected: OnceCell::new(),
             written_derived: OnceCell::new(),
@@ -375,7 +372,6 @@ impl<'a> Commit<'a> {
 
         let id = self.pipeline.intern(statement);
         self.statements.insert(position, id);
-        self.created.push(id);
         id
     }
 

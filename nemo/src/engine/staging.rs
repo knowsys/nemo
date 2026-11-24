@@ -249,7 +249,6 @@ impl Engine {
                     written: program.written,
                     revision: program.revision,
                     compiled: Arc::new(compiled),
-                    parameters: std::mem::take(&mut load.parameters),
                 });
 
                 // The statements of a replaced program go with it, and so do the reports
@@ -440,7 +439,7 @@ impl Engine {
         }
 
         if extension {
-            let loaded = self.held().parameters.keys();
+            let loaded = self.translation.globals.keys();
             declared.extend(loaded.filter(|name| !is_instance_parameter(name)).cloned());
         }
 

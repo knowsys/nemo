@@ -17,10 +17,10 @@
 //! intersected with its selection if it has one.
 //!
 //! The program reads a predicate of the written program from the store
-//! if the engine keeps it whole ([kept_whole](Engine::kept_whole)).
+//! if the engine stores it whole ([whole_predicate](Engine::whole_predicate)).
 //! It derives any other predicate again, under a new name,
 //! from copies of the written statements that give the predicate facts,
-//! and copies in turn the predicates that these read and the engine does not keep whole.
+//! and copies in turn the predicates that these read and the engine does not store whole.
 //! The program has the written program's directives that give names, values and functions
 //! their meaning.
 
@@ -158,14 +158,14 @@ impl<'a> ProgramWriter<'a> {
     /// Returns the name under which the program reads a predicate of the written program,
     /// given by its resolved name.
     ///
-    /// It is the predicate itself if the engine keeps it whole,
+    /// It is the predicate itself if the engine stores it whole,
     /// and the name of a copy that derives it again otherwise.
     pub(super) fn source(&mut self, predicate: &str) -> Identifier {
         if let Some(source) = self.sources.get(predicate) {
             return Identifier::Iri(source.clone());
         }
 
-        let source = if self.engine.kept_whole(predicate).is_some() {
+        let source = if self.engine.whole_predicate(predicate).is_ok() {
             self.stored.push(predicate.to_owned());
             predicate.to_owned()
         } else {

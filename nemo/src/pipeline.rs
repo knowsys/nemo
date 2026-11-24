@@ -160,7 +160,8 @@ impl Pipeline {
     }
 
     /// Starts a commit that rewrites the revision `base` under the stage name `stage`.
-    pub fn commit(&mut self, base: RevisionId, stage: &'static str) -> Commit<'_> {
+    #[cfg(test)]
+    pub(crate) fn commit(&mut self, base: RevisionId, stage: &'static str) -> Commit<'_> {
         Commit::new(self, base, stage)
     }
 

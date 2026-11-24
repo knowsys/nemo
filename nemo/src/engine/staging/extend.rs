@@ -39,13 +39,14 @@ use crate::{
         },
     },
     model::{Directive, Program, Statement},
-    pipeline::RevisionId,
+    pipeline::{Pipeline, RevisionId, StatementId},
 };
 
-/// The statements that a loaded program and the program that replaces it have in common,
-/// compared by their rendering.
+/// The statements that a loaded program and the program that replaces it have in common.
 ///
-/// Two statements that render the same are the same, apart from their spans.
+/// A statement version that both programs have is common to them.
+/// The other statements are compared by their rendering:
+/// two statements that render the same are the same, apart from their spans.
 /// A statement that one program has more often than the other counts as missing from the other
 /// as often.
 struct CommonStatements {
@@ -56,27 +57,45 @@ struct CommonStatements {
 }
 
 impl CommonStatements {
-    /// Compares the statements of the loaded program with those of the new one.
-    fn between(loaded: &[Statement], new: &[Statement]) -> Self {
+    /// Compares the statements of the loaded program's revision with those of the new one's.
+    ///
+    /// Only the statements whose version the other revision lacks are rendered,
+    /// which are few if the stages kept most statements of an extended program as they were.
+    fn between(pipeline: &Pipeline, loaded: RevisionId, new: RevisionId) -> Self {
+        let versions = |revision| -> HashSet<StatementId> {
+            pipeline
+                .revision_statements(revision)
+                .iter()
+                .copied()
+                .collect()
+        };
+        let (loaded_versions, new_versions) = (versions(loaded), versions(new));
+        let only_loaded: Vec<&Statement> = pipeline
+            .statements(loaded)
+            .filter(|(id, _)| !new_versions.contains(id))
+            .map(|(_, statement)| statement)
+            .collect();
+
         let mut unmatched: HashMap<String, usize> = HashMap::new();
-        for statement in loaded {
+        for statement in &only_loaded {
             *unmatched.entry(statement.to_string()).or_default() += 1;
         }
 
-        let kept = new
-            .iter()
-            .map(
-                |statement| match unmatched.get_mut(&statement.to_string()) {
-                    Some(count) if *count > 0 => {
-                        *count -= 1;
-                        true
+        let kept = pipeline
+            .statements(new)
+            .map(|(id, statement)| {
+                loaded_versions.contains(&id)
+                    || match unmatched.get_mut(&statement.to_string()) {
+                        Some(count) if *count > 0 => {
+                            *count -= 1;
+                            true
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                },
-            )
+            })
             .collect();
         let mut dropped = Vec::new();
-        for statement in loaded.iter().rev() {
+        for statement in only_loaded.into_iter().rev() {
             if let Some(count) = unmatched.get_mut(&statement.to_string())
                 && *count > 0
             {
@@ -157,8 +176,8 @@ impl Engine {
                 }
                 Directive::Parameter(parameter)
                     if self
-                        .held()
-                        .parameters
+                        .translation
+                        .globals
                         .contains_key(&parameter.variable.name) =>
                 {
                     Some((
@@ -193,8 +212,7 @@ impl Engine {
     ) -> Result<Loaded, Diagnostic> {
         let held = self.held();
         let loaded_program = std::sync::Arc::clone(&held.compiled);
-        let common =
-            CommonStatements::between(&self.statements_of(held.revision), &program.statements);
+        let common = CommonStatements::between(&self.pipeline, held.revision, program.revision);
 
         // A predicate that lost a fact or an import is rebuilt, and so not read from the store.
         let mut rebuilt: Vec<String> = common

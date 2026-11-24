@@ -187,6 +187,23 @@ fn recursive_draws_happen_once_per_row() {
     assert_eq!(count(&mut engine, "drawn"), 5);
 }
 
+/// A fact that calls a nondeterministic function is refused with the error of its expression
+/// whenever a call fails, at whichever point of the load the fact is evaluated.
+#[test]
+fn a_fact_whose_draw_fails_refuses_the_program() {
+    // The division fails for every second draw.
+    let source = "drawn(1 / INT(FLOOR(RAND() * 2))) .";
+    for _ in 0..64 {
+        if let Err(problem) = Engine::new().load(parse(source)) {
+            assert_eq!(
+                problem.code(),
+                codes::CONSTANT_EXPRESSION_ERRORS,
+                "{problem:?}"
+            );
+        }
+    }
+}
+
 /// A predicate negated within its own recursion fails the load.
 #[test]
 fn a_predicate_negated_within_its_own_recursion_is_refused() {

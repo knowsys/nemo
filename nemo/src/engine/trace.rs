@@ -41,7 +41,7 @@ impl Engine {
     ) -> Result<Vec<(TableId, Vec<DataValue>)>, Diagnostic> {
         for fact in facts {
             if let Some(name) = self.translation.resolve(&fact.predicate) {
-                self.complete_predicate(&name)?;
+                self.whole_predicate(&name)?;
             }
         }
 
@@ -85,7 +85,7 @@ impl Engine {
         predicate: &str,
         terms: Vec<Term>,
     ) -> Result<Vec<DataValue>, Diagnostic> {
-        if self.kept_whole(predicate).is_some() {
+        if self.whole_predicate(predicate).is_ok() {
             let fact = Fact::new(Identifier::Iri(predicate.to_owned()), terms);
             let mut grounded = self.ground_facts(&[fact])?;
             let (_, values) = grounded.pop().expect("one fact grounds to one row");

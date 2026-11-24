@@ -6,7 +6,7 @@
 //! The engine answers it with a program of its own (see [program]),
 //! which it runs on its stores in place of the loaded program and undoes afterwards
 //! ([run_query_program](Engine::run_query_program)).
-//! The query program reads the predicates that the engine keeps whole from the store,
+//! The query program reads the predicates that the engine stores whole from the store,
 //! and derives every other predicate again.
 //!
 //! A *shaped* request (`tableEntriesForTreeNodes`) gives the tree,
@@ -154,7 +154,7 @@ fn sliced(rows: Vec<Vec<StorageValue>>, page: Pagination) -> PredicateReading {
 fn arrange_for_entry_ids(engine: &mut Engine, tree: &QueryTree) {
     let now = Revision(engine.run.step.max(1));
     for node in &tree.nodes {
-        if let Ok(registered) = engine.whole_predicate(&node.predicate) {
+        if let Some(registered) = engine.entry_id_table(&node.predicate) {
             engine.stores.manager.ensure_order(
                 registered.table,
                 Revision(0)..now,

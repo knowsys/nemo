@@ -15,16 +15,16 @@ use nemo_physical::{
 use crate::{
     analysis::{
         self, NameScope, NormalizationContext, NormalizedRule, StackProgramBuilder, TermResolver,
-        VariableScope, hidden::Hidden, place_fact_arguments, place_rule_arguments,
+        VariableScope, hidden::Hidden, is_volatile, place_fact_arguments, place_rule_arguments,
         terms::collect_blank_nodes,
     },
     diagnostics::{EngineError, TraceError, TranslationError},
     engine::{
         ExportSpec,
         compile::compiled::{CompiledProgram, CompiledRule, RuleSource, VariableId},
-        compile::import_plan::Instability,
+        compile::import_plan::{ImportPlan, Instability},
         compile::layout::ColumnLayout,
-        compile::optimize::{ImportSurvey, OptimizationPasses},
+        compile::optimize::{ImportSurvey, fold_constants, prune_unread_columns},
         compile::order,
         compile::strata,
         compile::translation::{
@@ -65,10 +65,11 @@ pub(crate) struct ValidationSetup<'a> {
     /// An import of a resource with one of these names reads its bytes from here
     /// instead of the file system, and asks for no request.
     pub(crate) resources: &'a HashMap<String, Arc<[u8]>>,
-    /// The optimization passes.
+    /// Whether imports are stored with every column.
     ///
-    /// A check runs no import pass.
-    pub(crate) passes: &'a OptimizationPasses,
+    /// Otherwise projection pushdown prunes the columns that no rule reads,
+    /// except in a check, which plans no import.
+    pub(crate) retain_imports: bool,
     /// What the validation is for.
     pub(crate) purpose: ValidationPurpose<'a>,
     /// The written program that the statements were made from,
@@ -104,6 +105,8 @@ pub(crate) enum ValidationPurpose<'a> {
     /// that passed its [validation](Self::Validate), whose data is then stored.
     ///
     /// An error is a bug of the stages or of the validation, and panics.
+    /// The exception is an error in a statement that calls a nondeterministic function,
+    /// since this validation evaluates the statement anew: it is returned.
     /// A warning was already reported for the written program, and is dropped.
     Load {
         /// The names of the stages that changed the program.
@@ -242,6 +245,12 @@ impl<'a> Validator<'a> {
     /// Returns whether the validation is a check, which looks at a program on its own.
     pub(super) fn is_check(&self) -> bool {
         self.setup.purpose == ValidationPurpose::Check
+    }
+
+    /// Returns whether the validation is that of a program that is loaded,
+    /// whose written program passed its own validation.
+    fn is_load(&self) -> bool {
+        matches!(self.setup.purpose, ValidationPurpose::Load { .. })
     }
 
     /// Handles a problem with the program's statements according to the purpose.
@@ -466,7 +475,7 @@ impl<'a> Validator<'a> {
         Ok(())
     }
 
-    /// Runs the import passes, which decide what the loads leave out,
+    /// Runs projection pushdown, which decides what the loads leave out,
     /// and returns the stored imports that do not cover what the new plan reads.
     ///
     /// The new plan is checked against the plan that the stored tables were loaded under
@@ -484,7 +493,11 @@ impl<'a> Validator<'a> {
 
         let stored = std::mem::take(&mut self.state.plan);
         let survey = ImportSurvey::new(self, statements, ids)?;
-        self.state.plan = self.setup.passes.plan_imports(&survey, self)?;
+        self.state.plan = if self.setup.retain_imports {
+            ImportPlan::default()
+        } else {
+            prune_unread_columns(&survey, self)?
+        };
 
         let loaded = self.stores.predicates.keys();
         Ok(self.state.plan.check_stability(stored, loaded))
@@ -543,6 +556,14 @@ impl<'a> Validator<'a> {
             pipeline.quote_built_statement_in_reports(mark, ids[index]);
             if let Err(problem) = outcome {
                 let problem = self.about_statement(problem, ids[index]);
+
+                // A statement that calls a nondeterministic function is evaluated anew by
+                // every validation. So this validation may find a problem in a value that the
+                // written program's validation did not compute, which is no bug of a stage.
+                if self.is_load() && is_volatile(statement) {
+                    return Err(problem);
+                }
+
                 self.report_or_fail(problem)?;
             }
         }
@@ -552,18 +573,14 @@ impl<'a> Validator<'a> {
 
     /// Completes the compiled program after the imports were executed.
     ///
-    /// It chooses the join orders, runs the program passes and the type analysis,
+    /// It chooses the join orders, folds the constant conditions, runs the type analysis,
     /// puts the fetch rules at their reserved indices, and computes the strata.
     fn finish_program(
         &mut self,
         mut compiled: CompiledRules,
     ) -> Result<CompiledProgram, Diagnostic> {
         order::choose(&mut compiled.rules);
-        for report in self
-            .setup
-            .passes
-            .rewrite(&mut compiled.rules, &compiled.sources)
-        {
+        for report in fold_constants(&mut compiled.rules, &compiled.sources) {
             self.warn(report);
         }
 

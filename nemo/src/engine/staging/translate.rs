@@ -113,11 +113,7 @@ pub(super) struct Checkpoint {
 impl Engine {
     /// Returns a staged program as a loading method translates it.
     pub(super) fn staged_program(&self, staged: &Staged) -> StagedProgram {
-        let (ids, statements) = self
-            .pipeline
-            .statements(staged.revision)
-            .map(|(id, statement)| (id, statement.clone()))
-            .unzip();
+        let (ids, statements) = self.copied_statements(staged.revision);
 
         StagedProgram {
             revision: staged.revision,
@@ -126,6 +122,18 @@ impl Engine {
             written: WrittenProgram::new(&self.pipeline, staged.written, staged.revision),
             stages: self.rewriting_stages(staged),
         }
+    }
+
+    /// Returns the ids of a revision's statements and copies of the statements, in program
+    /// order.
+    ///
+    /// A validation reads the copies, since it reports to the pipeline that holds the
+    /// statements.
+    fn copied_statements(&self, revision: RevisionId) -> (Vec<StatementId>, Vec<Statement>) {
+        self.pipeline
+            .statements(revision)
+            .map(|(id, statement)| (id, statement.clone()))
+            .unzip()
     }
 
     /// Returns the registered predicates and the translation state as they are now.
@@ -208,8 +216,10 @@ impl Engine {
         // The part of the state that statements determine is rebuilt from the full
         // list of statements. The part that stored data determines is kept,
         // since the facts and imports that are not read again cannot rebuild it.
+        // The parameters have the values that the written program's validation gave them.
         let mut state = self.translation.clone();
         state.clear_statement_state();
+        state.globals = load.parameters.clone();
 
         let (stores, mut setup, reading) = self.translation_parts(purpose, context);
         setup.written = Some(&program.written);
@@ -267,15 +277,11 @@ impl Engine {
         written: RevisionId,
         kind: LoadKind,
     ) -> Result<HashMap<String, DataValue>, Diagnostic> {
-        let (ids, statements): (Vec<StatementId>, Vec<Statement>) = self
-            .pipeline
-            .statements(written)
-            .map(|(id, statement)| (id, statement.clone()))
-            .unzip();
+        let (ids, statements) = self.copied_statements(written);
 
         let mut state = TranslationState::default();
         if kind == LoadKind::Extend {
-            state.globals = self.held().parameters.clone();
+            state.globals = self.translation.globals.clone();
         }
         let previous = self.previous_types();
 
@@ -327,11 +333,7 @@ impl Engine {
         &mut self,
         written: RevisionId,
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
-        let (ids, statements): (Vec<StatementId>, Vec<Statement>) = self
-            .pipeline
-            .statements(written)
-            .map(|(id, statement)| (id, statement.clone()))
-            .unzip();
+        let (ids, statements) = self.copied_statements(written);
 
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, setup, _) =
@@ -419,7 +421,7 @@ impl Engine {
             },
             ValidationSetup {
                 resources: &self.settings.resources,
-                passes: &self.settings.passes,
+                retain_imports: self.settings.retain_imports,
                 purpose,
                 written: None,
                 previous_types: None,

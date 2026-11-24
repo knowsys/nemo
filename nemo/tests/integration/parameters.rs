@@ -261,6 +261,22 @@ fn an_extension_keeps_the_values_of_the_loaded_parameters() {
     assert_eq!(engine.rows("seen").expect("derived"), before);
 }
 
+/// A parameter has the one value that its load gave it,
+/// even if its declaration calls a function such as `STRUUID()`, whose calls disagree.
+/// So a fact that is given with the parameter later is the fact that the program stores.
+#[test]
+fn a_parameter_is_evaluated_once_by_its_load() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse("@parameter $run = STRUUID() . started($run) ."))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let fact = Fact::parse("started($run) .").expect("the fact parses");
+    let response = engine.trace(&[fact]).expect("tracing answers");
+    assert!(response.proof(0).is_some(), "{response:?}");
+}
+
 /// A node query derives with the values that the load gave the parameters.
 #[test]
 fn a_node_query_reads_a_rule_with_a_parameter() {

@@ -276,7 +276,7 @@ impl<'a> ResponseAssembly<'a> {
         predicate: &str,
         rows: &[Vec<StorageValue>],
     ) -> HashMap<Vec<StorageValue>, usize> {
-        let Ok(registered) = self.engine.whole_predicate(predicate) else {
+        let Some(registered) = self.engine.entry_id_table(predicate) else {
             return HashMap::new();
         };
         let table: TableId = registered.table;

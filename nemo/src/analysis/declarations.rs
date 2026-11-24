@@ -1,4 +1,5 @@
-//! The declared columns of a predicate, and the placement of named arguments at them.
+//! The declared columns of a predicate, the placement of named arguments at them,
+//! and the columns that an import keeps of its source.
 
 use std::collections::HashMap;
 
@@ -6,7 +7,7 @@ use nemo_physical::value::Type;
 
 use crate::{
     analysis::NameScope,
-    model::{Atom, Span, Term, Variable},
+    model::{Atom, Identifier, ImportDirective, Span, Term, TermKind, Variable},
 };
 
 /// A predicate's declared columns:
@@ -60,4 +61,40 @@ pub(crate) fn positional(
     }
 
     placed
+}
+
+/// Returns, per column of an import's source, whether the import keeps the column,
+/// or `None` if that cannot be read off the directive.
+///
+/// The import's variables name the columns of its source, and so do the names of its `format`
+/// option, of which `skip` leaves a column out.
+/// An import with neither has `unnamed` columns, and keeps them all.
+pub(crate) fn kept_source_columns(import: &ImportDirective, unnamed: usize) -> Option<Vec<bool>> {
+    let format = import.options.iter().find_map(|(key, value)| {
+        matches!(&key.kind, TermKind::Constant(Identifier::Bare(name)) if name == "format")
+            .then_some(value)
+    });
+    let Some(format) = format else {
+        let width = match import.variables.len() {
+            0 => unnamed,
+            named => named,
+        };
+        return Some(vec![true; width]);
+    };
+
+    let names: Vec<&Term> = match &format.kind {
+        TermKind::Tuple(terms) => terms.iter().collect(),
+        _ => vec![format],
+    };
+    if !import.variables.is_empty() && import.variables.len() != names.len() {
+        return None;
+    }
+
+    names
+        .into_iter()
+        .map(|name| match &name.kind {
+            TermKind::Constant(Identifier::Bare(name)) => Some(name != "skip"),
+            _ => None,
+        })
+        .collect()
 }

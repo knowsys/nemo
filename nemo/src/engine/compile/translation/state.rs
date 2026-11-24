@@ -19,10 +19,13 @@ use crate::{
 /// Later translations start from it, such as those of
 /// [extend](crate::engine::Engine::extend) and of rows added through
 /// [import_rows](crate::engine::Engine::import_rows).
-/// - The parts that statements determine (prefixes, base, parameters, declarations, `@type`
-///   definitions and their types, and inputs) are rebuilt from the full list of statements in
-///   every translation, and [clear_statement_state](Self::clear_statement_state) empties them
+/// - The parts that statements determine (prefixes, base, declarations, `@type` definitions
+///   and their types, and inputs) are rebuilt from the full list of statements in every
+///   translation, and [clear_statement_state](Self::clear_statement_state) empties them
 ///   beforehand.
+/// - The values of the parameters are those that the validation of the written program gave
+///   them. The program that is translated has these values in place of its parameters,
+///   so its translation is given them and does not evaluate a parameter again.
 /// - The other parts (`seeds`, `open`, `plan` and `scratch`) describe what the tables already
 ///   store. Preloaded facts and imports are not read again and cannot derive these parts
 ///   again, so they persist.
@@ -31,6 +34,9 @@ pub(crate) struct TranslationState {
     /// The name scope of the program: its base IRI and its prefixes.
     pub(crate) scope: NameScope,
     /// The values of the global parameters, by name.
+    ///
+    /// A term that is given to the engine after the load, such as a fact to trace,
+    /// reads a parameter with the value that the load gave it.
     pub(crate) globals: HashMap<String, DataValue>,
     /// The declared column types, by resolved predicate name.
     pub(crate) declarations: HashMap<String, PredicateDeclaration>,
@@ -61,7 +67,6 @@ impl TranslationState {
     /// The next translation of the full list of statements rebuilds the emptied parts.
     pub(crate) fn clear_statement_state(&mut self) {
         self.scope = NameScope::default();
-        self.globals.clear();
         self.declarations.clear();
         self.type_definitions.clear();
         self.label_types = LabelTypes::default();

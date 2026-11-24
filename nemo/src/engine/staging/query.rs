@@ -199,9 +199,7 @@ impl Engine {
         // The parameters of the query program's copies of written statements have the values
         // that the loaded program's load gave them.
         let written = self.pipeline.load(Program::new(statements));
-        let parameters = loaded
-            .map(|loaded| loaded.parameters.clone())
-            .unwrap_or_default();
+        let parameters = self.translation.globals.clone();
         let stages = self.stages_with(&parameters, written);
         let revision = self.pipeline.apply(&stages, written);
 
@@ -230,7 +228,7 @@ impl Engine {
         let revision = staged.revision;
         let staged_program = self.staged_program(&staged);
         let translated =
-            self.translate_query_program(staged, parameters.clone(), &staged_program, marks)?;
+            self.translate_query_program(staged, parameters, &staged_program, marks)?;
 
         // The program's own facts are stored at the revision of its input rows, before its run.
         self.store_input(translated.facts, Revision(start), ExtensionalOrigin::Load);
@@ -240,7 +238,6 @@ impl Engine {
             written: staged_program.written,
             revision,
             compiled: Arc::new(translated.compiled),
-            parameters,
         });
 
         let progress = self.start_reason();

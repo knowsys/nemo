@@ -32,8 +32,8 @@ impl Instability {
 
 /// For each imported predicate, the columns that its load prunes.
 ///
-/// The [import passes](crate::engine::compile::optimize::ImportPass) compute the plan from
-/// what the rules read.
+/// [Projection pushdown](crate::engine::compile::optimize::prune_unread_columns) computes the
+/// plan from what the rules read.
 /// The plan is kept as long as the stored tables,
 /// since a later translation must not read what a load left out
 /// (see [check_stability](Self::check_stability)).

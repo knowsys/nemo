@@ -6,7 +6,7 @@
 //! The pipeline stages rewrite the program into the compiled program,
 //! and results are mapped back onto the written statements.
 //! No user wrote a predicate that a stage made,
-//! so a diagnostic names the written literals that the predicate stands for instead.
+//! so a diagnostic names the written predicate that the stage's statement stands for instead.
 //! Whether a predicate is derived or extensional also follows the written program,
 //! however the stages rewrote its rules.
 
