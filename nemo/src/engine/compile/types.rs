@@ -88,6 +88,96 @@ pub(crate) struct AnalysisInputs<'a> {
     pub(crate) previous: Option<&'a HashMap<TableId, Vec<Type>>>,
 }
 
+impl AnalysisInputs<'_> {
+    /// Returns the types that each table's columns start from.
+    ///
+    /// An open predicate, which is an `@input` or an import whose column types are not known
+    /// before loading, can hold whatever its declaration allows, or anything without one.
+    /// Every other table starts from the column types of its facts and imports,
+    /// in which a labeled value with a `@type` counts as the label's type.
+    fn initial_types(&self) -> HashMap<TableId, Vec<Type>> {
+        self.predicates
+            .iter()
+            .map(|(name, &registered)| (registered.table, self.initial_columns(name, registered)))
+            .collect()
+    }
+
+    /// Returns the column types that the analysis starts one predicate's table from.
+    ///
+    /// An open predicate may hold anything that its declaration allows,
+    /// and any other predicate what its seeds say.
+    fn initial_columns(&self, name: &str, Registered { table, arity }: Registered) -> Vec<Type> {
+        if self.open.contains(name) {
+            // A declaration refers to the kept columns, and a pruned
+            // import stores only the delivered ones.
+            let declared = self.declared.predicates.get(name).map(|declaration| {
+                self.plan
+                    .layout_of(name, declaration.types.len())
+                    .deliver(declaration.types.clone())
+            });
+            return match declared {
+                Some(declared) if declared.len() == arity => declared,
+                _ => vec![Type::ANY; arity],
+            };
+        }
+
+        self.seeds.get(&table).map_or_else(
+            || vec![Type::EMPTY; arity],
+            |seeds| {
+                seeds
+                    .iter()
+                    .map(|seed| nominal(seed, self.declared.labels))
+                    .collect()
+            },
+        )
+    }
+
+    /// Returns the column types of a registered predicate, given by its resolved name,
+    /// that no rule reads or writes: the types that its input gives it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the predicate is not registered.
+    pub(crate) fn input_column_types(&self, name: &str) -> Vec<Type> {
+        self.initial_columns(name, self.predicates[name])
+    }
+
+    /// Returns the errors of declarations whose number of columns differs from their
+    /// predicate's, in source order, so that the first error reported is the first one written.
+    fn declared_arity_problems(&self) -> Vec<Diagnostic> {
+        let mut declared: Vec<(&String, &PredicateDeclaration)> =
+            self.declared.predicates.iter().collect();
+        declared.sort_by_key(|(name, declaration)| {
+            (
+                declaration.span.map(|span| (span.file.index(), span.start)),
+                *name,
+            )
+        });
+        let mut problems = Vec::new();
+        for (name, declaration) in declared {
+            // A registered predicate's arity counts its delivered columns,
+            // and a declaration its kept ones (see `ColumnLayout`).
+            let Some(&Registered { arity, .. }) = self.predicates.get(name) else {
+                continue;
+            };
+
+            let kept = self.plan.stored_layout(name, arity).kept();
+            if kept != declaration.types.len() {
+                problems.push(
+                    TypeError::DeclaredArity {
+                        name: name.clone(),
+                        declared: declaration.types.len().into(),
+                        arity: kept.into(),
+                    }
+                    .at(declaration.span),
+                );
+            }
+        }
+
+        problems
+    }
+}
+
 /// The name and the arity of each table, for messages and for looking up declarations.
 type TableNames<'a> = HashMap<TableId, (&'a str, usize)>;
 
@@ -135,9 +225,7 @@ pub(crate) fn analyze(
 ) -> Analysis {
     let AnalysisInputs {
         predicates,
-        seeds,
         ref declared,
-        open,
         plan,
         ..
     } = *inputs;
@@ -146,15 +234,15 @@ pub(crate) fn analyze(
         .map(|(name, &Registered { table, arity })| (table, (name.as_str(), arity)))
         .collect();
     let labels = declared.labels;
-    let mut types = initial_types(predicates, seeds, declared.predicates, open, plan, labels);
-    let mut problems: Vec<TypeFinding> =
-        declared_arity_problems(predicates, declared.predicates, plan)
-            .into_iter()
-            .map(|diagnostic| TypeFinding {
-                rule: None,
-                diagnostic,
-            })
-            .collect();
+    let mut types = inputs.initial_types();
+    let mut problems: Vec<TypeFinding> = inputs
+        .declared_arity_problems()
+        .into_iter()
+        .map(|diagnostic| TypeFinding {
+            rule: None,
+            diagnostic,
+        })
+        .collect();
     grow_to_fixpoint(rules, &mut types, labels);
 
     // The proofs about each rule.
@@ -207,118 +295,6 @@ pub(crate) fn analyze(
         rule_columns: rules_columns,
         findings: problems,
     }
-}
-
-/// Returns the types that each table's columns start from.
-///
-/// An open predicate, which is an `@input` or an import whose column types are not known
-/// before loading, can hold whatever its declaration allows, or anything without one.
-/// Every other table starts from the column types of its facts and imports,
-/// in which a labeled value with a `@type` counts as the label's type.
-fn initial_types(
-    predicates: &HashMap<String, Registered>,
-    seeds: &HashMap<TableId, Vec<Type>>,
-    declarations: &HashMap<String, PredicateDeclaration>,
-    open: &HashSet<String>,
-    plan: &ImportPlan,
-    labels: &LabelTypes,
-) -> HashMap<TableId, Vec<Type>> {
-    predicates
-        .iter()
-        .map(|(name, &registered)| {
-            let columns =
-                initial_columns(name, registered, seeds, declarations, open, plan, labels);
-            (registered.table, columns)
-        })
-        .collect()
-}
-
-/// Returns the column types that the analysis starts one predicate's table from.
-///
-/// An open predicate may hold anything that its declaration allows,
-/// and any other predicate what its seeds say.
-fn initial_columns(
-    name: &str,
-    Registered { table, arity }: Registered,
-    seeds: &HashMap<TableId, Vec<Type>>,
-    declarations: &HashMap<String, PredicateDeclaration>,
-    open: &HashSet<String>,
-    plan: &ImportPlan,
-    labels: &LabelTypes,
-) -> Vec<Type> {
-    if open.contains(name) {
-        // A declaration refers to the kept columns, and a pruned
-        // import stores only the delivered ones.
-        let declared = declarations.get(name).map(|declaration| {
-            plan.layout_of(name, declaration.types.len())
-                .deliver(declaration.types.clone())
-        });
-        return match declared {
-            Some(declared) if declared.len() == arity => declared,
-            _ => vec![Type::ANY; arity],
-        };
-    }
-
-    seeds.get(&table).map_or_else(
-        || vec![Type::EMPTY; arity],
-        |seeds| seeds.iter().map(|seed| nominal(seed, labels)).collect(),
-    )
-}
-
-/// Returns the column types of a registered predicate, given by its resolved name,
-/// that no rule reads or writes: the types that its input gives it.
-///
-/// # Panics
-///
-/// Panics if the predicate is not registered.
-pub(crate) fn input_column_types(name: &str, inputs: &AnalysisInputs<'_>) -> Vec<Type> {
-    initial_columns(
-        name,
-        inputs.predicates[name],
-        inputs.seeds,
-        inputs.declared.predicates,
-        inputs.open,
-        inputs.plan,
-        inputs.declared.labels,
-    )
-}
-
-/// Returns the errors of declarations whose number of columns differs from their predicate's,
-/// in source order, so that the first error reported is the first one written.
-fn declared_arity_problems(
-    predicates: &HashMap<String, Registered>,
-    declarations: &HashMap<String, PredicateDeclaration>,
-    plan: &ImportPlan,
-) -> Vec<Diagnostic> {
-    let mut declared: Vec<(&String, &PredicateDeclaration)> = declarations.iter().collect();
-    declared.sort_by_key(|(name, declaration)| {
-        (
-            declaration.span.map(|span| (span.file.index(), span.start)),
-            *name,
-        )
-    });
-    let mut problems = Vec::new();
-    for (name, declaration) in declared {
-        // A registered predicate's arity counts its delivered columns,
-        // and a declaration its kept ones (see `ColumnLayout`).
-        let Some(&Registered { arity, .. }) = predicates.get(name) else {
-            continue;
-        };
-
-        let kept = plan.stored_layout(name, arity).kept();
-        if kept != declaration.types.len() {
-            problems.push(
-                TypeError::DeclaredArity {
-                    name: name.clone(),
-                    declared: declaration.types.len().into(),
-                    arity: kept.into(),
-                }
-                .at(declaration.span),
-            );
-        }
-    }
-
-    problems
 }
 
 /// Grows the column types to the fixpoint:

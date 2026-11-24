@@ -167,8 +167,8 @@ impl Run<'_> {
         let timings = engine.timings();
         let milliseconds = |nanoseconds: u64| nanoseconds as f64 / 1e6;
         eprintln!();
-        for (phase, nanoseconds) in PhaseTable::of_run(&timings).rows() {
-            eprintln!("{phase:<12}{:>10.1} ms", milliseconds(*nanoseconds));
+        for phase in PhaseTable::of_run(&timings).rows() {
+            eprintln!("{:<12}{:>10.1} ms", phase.name, milliseconds(phase.value));
         }
         eprintln!();
         for (work, count) in [

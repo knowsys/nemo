@@ -59,13 +59,13 @@ impl VariantOrderStats {
     /// Returns the statistics under the keys of the snapshot, in order.
     pub(super) fn rows(&self) -> [NamedCount; 7] {
         [
-            ("variants", self.variants),
-            ("deltaLed", self.delta_led),
-            ("deltaEmpty", self.delta_empty),
-            ("deltaSmaller", self.delta_smaller),
-            ("deltaMuchSmaller", self.delta_much_smaller),
-            ("ledRows", self.led_rows),
-            ("deltaRows", self.delta_rows),
+            NamedCount::new("variants", self.variants),
+            NamedCount::new("deltaLed", self.delta_led),
+            NamedCount::new("deltaEmpty", self.delta_empty),
+            NamedCount::new("deltaSmaller", self.delta_smaller),
+            NamedCount::new("deltaMuchSmaller", self.delta_much_smaller),
+            NamedCount::new("ledRows", self.led_rows),
+            NamedCount::new("deltaRows", self.delta_rows),
         ]
     }
 }

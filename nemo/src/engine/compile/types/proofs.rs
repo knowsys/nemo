@@ -140,20 +140,20 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
 
         // An exact result decides the condition outright, which is how
         // a pattern's guard against a known shape is proven never to hold.
-        let outcome = match filter.program.infer(&inputs, context.labels) {
+        let failure = match filter.program.infer(&inputs, context.labels) {
             Inferred::Exact(exact) => match exact.as_ref().effective_boolean_value() {
                 Ok(true) => continue,
-                Ok(false) => Outcome::False,
-                Err(_) => Outcome::Fails,
+                Ok(false) => FilterFailure::False,
+                Err(_) => FilterFailure::Fails,
             },
             Inferred::Bound(result) => {
                 if result.domains().intersects(DomainSet::TRUTHY) {
                     continue;
                 }
                 if result.is_empty() {
-                    Outcome::Fails
+                    FilterFailure::Fails
                 } else {
-                    Outcome::Never(result)
+                    FilterFailure::Never(result)
                 }
             }
         };
@@ -161,7 +161,7 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
             dead_patterns.extend(&filter.inputs);
         }
 
-        proofs.push(filter_proof(rule, context, filter, &inputs, &outcome));
+        proofs.push(filter_proof(rule, context, filter, &inputs, &failure));
     }
 
     for (index, computed) in rule.computed.iter().enumerate() {
@@ -210,7 +210,7 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
 }
 
 /// How a filter that provably never holds fails every row.
-enum Outcome {
+enum FilterFailure {
     /// It is always false.
     False,
     /// It always fails to evaluate.
@@ -228,17 +228,17 @@ fn filter_proof(
     context: &ProofContext<'_>,
     filter: &RuleFilter,
     inputs: &[Type],
-    outcome: &Outcome,
+    failure: &FilterFailure,
 ) -> Proof {
-    let fails = |what: &str| match outcome {
-        Outcome::False => format!("{what} is always false"),
-        Outcome::Fails => format!("{what} always fails to evaluate"),
-        Outcome::Never(result) => format!(
+    let fails = |what: &str| match failure {
+        FilterFailure::False => format!("{what} is always false"),
+        FilterFailure::Fails => format!("{what} always fails to evaluate"),
+        FilterFailure::Never(result) => format!(
             "{what} always evaluates to {}, which is never true",
             TypeSyntax::of(result)
         ),
     };
-    let is_false = matches!(outcome, Outcome::False);
+    let is_false = matches!(failure, FilterFailure::False);
     let text = match filter.origin {
         // A shape test reads only the value it tests.
         FilterOrigin::Pattern(_) if is_false && inputs.len() == 1 => format!(

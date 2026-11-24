@@ -9,7 +9,10 @@ use nemo_physical::{
 
 use crate::{
     diagnostics::EngineError,
-    engine::{Engine, PredicateCursor, RowChunk, stores::Registered},
+    engine::{
+        Engine, PredicateCursor, RowChunk,
+        stores::{Registered, decode_stored},
+    },
 };
 
 impl Engine {
@@ -77,13 +80,10 @@ impl Engine {
             cursor.position,
             |row| {
                 decoded.clear();
-                decoded.extend(row.iter().map(|&value| {
-                    self.stores
-                        .dictionary
-                        .decode(value)
-                        .expect("stored values decode against their dictionary")
-                        .to_owned()
-                }));
+                decoded.extend(
+                    row.iter()
+                        .map(|&value| decode_stored(&self.stores.dictionary, value).to_owned()),
+                );
                 chunk.push(&decoded);
                 cursor.position += 1;
                 if chunk.len() < budget {

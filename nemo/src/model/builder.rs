@@ -118,60 +118,52 @@ impl Term {
     }
 
     /// Returns the term that denotes a borrowed data value, as [value](Self::value) does.
-    fn of_value(value: ValueRef<'_>) -> Option<Self> {
-        /// Returns a typed literal whose datatype is a full IRI.
-        fn literal(lexical: String, datatype: String) -> Term {
-            Term::new(TermKind::RdfLiteral {
-                lexical,
-                datatype: Identifier::Iri(datatype),
-            })
-        }
-        /// Returns the typed literal of a value of a native datatype,
-        /// with the given lexical form and the datatype of the value's domain.
-        fn typed(value: ValueRef<'_>, lexical: String) -> Term {
-            let datatype = value
-                .datatype_iri()
-                .expect("a value of a native datatype has one");
-            literal(lexical, datatype.to_owned())
-        }
-        /// Returns the terms of a structure's elements, or `None` if any of them contains a null.
-        fn elements<'a>(values: impl Iterator<Item = ValueRef<'a>>) -> Option<Vec<Term>> {
-            values.map(Term::of_value).collect()
-        }
-
-        Some(match value {
-            ValueRef::Iri(iri) => Self::iri(iri.to_string()),
-            ValueRef::String(text) => Self::string(text),
-            ValueRef::LanguageString(value) => Self::new(TermKind::LanguageString {
-                text: value.text().to_owned(),
-                language: value.language().to_owned(),
-            }),
-            ValueRef::Boolean(value) => Self::new(TermKind::Boolean(value)),
-            ValueRef::Number(number) => Self::new(TermKind::Number(number.to_owned())),
-            ValueRef::DateTime(lexical) => typed(value, lexical.to_string()),
-            ValueRef::Date(lexical) => typed(value, lexical.to_string()),
-            ValueRef::Time(lexical) => typed(value, lexical.to_string()),
-            ValueRef::Duration(lexical) => typed(value, lexical.to_string()),
-            ValueRef::Null(_) => return None,
-            ValueRef::Tuple(tuple) => match tuple.label() {
-                Some(label) => Self::new(TermKind::Function {
-                    name: Identifier::Iri(label.to_owned()),
-                    arguments: elements(tuple.elements())?,
-                    labels: None,
-                }),
-                None => Self::new(TermKind::Tuple(elements(tuple.elements())?)),
+    ///
+    /// A literal of a datatype without a term of its own is written with its lexical form and
+    /// its datatype.
+    pub(crate) fn of_value(value: ValueRef<'_>) -> Option<Self> {
+        let kind = match value {
+            ValueRef::Iri(iri) => TermKind::Constant(Identifier::Iri(iri.to_string())),
+            ValueRef::String(text) => TermKind::String(text.to_owned()),
+            ValueRef::LanguageString(string) => TermKind::LanguageString {
+                text: string.text().to_owned(),
+                language: string.language().to_owned(),
             },
-            ValueRef::Map(map) => Self::new(TermKind::Map {
+            ValueRef::Boolean(value) => TermKind::Boolean(value),
+            ValueRef::Number(number) => TermKind::Number(number.to_owned()),
+            ValueRef::Null(_) => return None,
+            ValueRef::Tuple(tuple) => {
+                let elements = tuple
+                    .elements()
+                    .map(Self::of_value)
+                    .collect::<Option<Vec<_>>>()?;
+                match tuple.label() {
+                    Some(label) => TermKind::Function {
+                        name: Identifier::Iri(label.to_owned()),
+                        arguments: elements,
+                        labels: None,
+                    },
+                    None => TermKind::Tuple(elements),
+                }
+            }
+            ValueRef::Map(map) => TermKind::Map {
                 label: map.label().map(|label| Identifier::Iri(label.to_owned())),
                 pairs: map
                     .pairs()
                     .map(|(key, value)| Some((Self::of_value(key)?, Self::of_value(value)?)))
-                    .collect::<Option<_>>()?,
-            }),
-            ValueRef::Other(value) => {
-                literal(value.lexical().to_owned(), value.datatype().to_owned())
-            }
-        })
+                    .collect::<Option<Vec<_>>>()?,
+            },
+            ValueRef::DateTime(_)
+            | ValueRef::Date(_)
+            | ValueRef::Time(_)
+            | ValueRef::Duration(_)
+            | ValueRef::Other(_) => TermKind::RdfLiteral {
+                lexical: value.lexical_form()?,
+                datatype: Identifier::Iri(value.datatype_iri()?.to_owned()),
+            },
+        };
+
+        Some(Self::new(kind))
     }
 }
 

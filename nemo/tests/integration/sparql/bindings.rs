@@ -244,6 +244,20 @@ fn checks_validate_bound_imports_without_fetching() {
         "{problems:?}"
     );
 
+    // A binding atom's constant is one value, which a nondeterministic function is not.
+    let mut engine = Engine::new();
+    let (program, _) = Program::parse(
+        r#"@import q(?a) from sparql { endpoint = <http://e/sparql>,
+            query = "SELECT ?a WHERE { ?a ?b ?c }" } where b(?a, INT(RAND() * 2)) ."#,
+    );
+    let problems = engine.check(program).into_diagnostics();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.code() == codes::BINDING_TERM_KIND),
+        "{problems:?}"
+    );
+
     // Column names count the projection.
     let mut engine = Engine::new();
     let (program, _) = Program::parse(

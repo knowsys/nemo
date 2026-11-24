@@ -13,7 +13,7 @@
 //! and completes once the responses have been passed in,
 //! through [resume](crate::engine::Engine::resume) or by the engine's client.
 
-use std::{cmp::Ordering, collections::HashSet, ops::Range};
+use std::{collections::HashSet, ops::Range};
 
 use nemo_io::{
     remote::Request,
@@ -21,9 +21,7 @@ use nemo_io::{
 };
 use nemo_physical::{
     diagnostics::Diagnostic,
-    dictionary::Dictionary,
-    function::EvaluationContext,
-    management::{ColumnOrder, Revision, TableId, TableManager},
+    management::{ColumnOrder, Revision, TableId},
     plan::{Marker, OperationPlan},
     storage::StorageValue,
     trie::{RowBuffer, Trie},
@@ -35,10 +33,12 @@ use crate::{
     engine::{
         compile::compiled::{BodyAtom, CompiledFetch, CompiledRule, FetchColumn},
         evaluate::{
-            application::{Applied, DeltaWindow},
+            PlanEnvironment,
+            application::{Applied, DeltaWindow, RangeRole},
             body::BodySpace,
         },
         remote::RequestSlots,
+        stores::decode_stored,
     },
     model::OnError,
 };
@@ -141,16 +141,13 @@ pub(super) enum FetchOutcome {
 /// respond to in full (see [split_too_large](PendingFetch::split_too_large)),
 /// is suspended again for the halves, and then reads every response.
 /// A failed request fails the application, or, under `on_error = warn`, is counted and skipped.
-/// The import's conditions are evaluated in `context`, the run's context.
+/// The import's conditions are evaluated in the run's context, which `environment` has.
 /// `index` is the rule's index, and `ids` the last request id given, which this advances.
-#[expect(clippy::too_many_arguments, reason = "the parts of one application")]
 pub(super) fn apply(
     rule: &CompiledRule,
     index: usize,
     window: DeltaWindow,
-    manager: &mut TableManager,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
     resumed: Option<PendingFetch>,
     ids: &mut u64,
 ) -> Result<FetchOutcome, Diagnostic> {
@@ -171,7 +168,7 @@ pub(super) fn apply(
             let ApplicationRequests {
                 requests,
                 blank_bindings,
-            } = requests(rule, fetch, window, manager, dictionary, context)?;
+            } = requests(rule, fetch, window, environment)?;
             if requests.is_empty() {
                 let fetched = Fetched {
                     blank_bindings,
@@ -206,7 +203,7 @@ pub(super) fn apply(
         return Ok(FetchOutcome::Suspended(pending));
     }
 
-    let (buffer, fetched) = solutions(fetch, arity, pending, dictionary, context)?;
+    let (buffer, fetched) = solutions(fetch, arity, pending, environment)?;
     let mut applied = Applied {
         errors: fetched.errors,
         ..Applied::default()
@@ -218,18 +215,12 @@ pub(super) fn apply(
     // Deduplicate against the head. The batch is stored in the scratch
     // table at this step, and what the application derived is the batch
     // minus the stored rows.
-    let fresh = subtract_stored(
-        fetch.scratch,
-        head.table,
-        step,
-        buffer,
-        manager,
-        dictionary,
-        context,
-    );
+    let fresh = subtract_stored(fetch.scratch, head.table, step, buffer, environment);
 
     // Drop the scratch rows, whether or not the subtraction failed.
-    manager.drop_rows(fetch.scratch, Revision(step)..Revision(step + 1));
+    environment
+        .manager
+        .drop_rows(fetch.scratch, Revision(step)..Revision(step + 1));
     let fresh = fresh?;
     if !fresh.is_empty() {
         applied.outputs.push((head.table, fresh));
@@ -306,9 +297,7 @@ fn requests(
     rule: &CompiledRule,
     fetch: &CompiledFetch,
     window: DeltaWindow,
-    manager: &mut TableManager,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
 ) -> Result<ApplicationRequests, Diagnostic> {
     let last = Revision(window.last);
     let now = Revision(window.now);
@@ -317,15 +306,11 @@ fn requests(
     let mut blank_bindings = 0;
     for pivot in 0..count {
         let ranges: Vec<Range<Revision>> = (0..count)
-            .map(|position| match position.cmp(&pivot) {
-                Ordering::Less => Revision(0)..last,
-                Ordering::Equal => last..now,
-                Ordering::Greater => Revision(0)..now,
-            })
+            .map(|position| RangeRole::in_variant(position, pivot).range(last, now))
             .collect();
         let mut empty = false;
         for (atom, range) in rule.body.iter().zip(&ranges) {
-            if manager.row_count(atom.table, range.clone()) == 0 {
+            if environment.manager.row_count(atom.table, range.clone()) == 0 {
                 empty = true;
                 break;
             }
@@ -338,7 +323,7 @@ fn requests(
         let FamilyBindings {
             rows,
             blank_bindings: blank,
-        } = binding_rows(rule, fetch, &ranges, pivot, manager, dictionary, context)?;
+        } = binding_rows(rule, fetch, &ranges, pivot, environment)?;
         blank_bindings += blank;
         if rows.iter().any(Vec::is_empty) {
             continue;
@@ -365,8 +350,7 @@ fn solutions(
     fetch: &CompiledFetch,
     arity: usize,
     pending: PendingFetch,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
 ) -> Result<(RowBuffer, Fetched), Diagnostic> {
     let written = fetch.query.width();
     let mut buffer = RowBuffer::new(arity);
@@ -384,7 +368,14 @@ fn solutions(
             .expect("a fetch reads the responses once every request has one");
         let loaded = response
             .map_err(|failure| failure.diagnostic(&fetch.endpoint))
-            .and_then(|bytes| reader.read(&fetch.endpoint, &bytes, dictionary, context));
+            .and_then(|bytes| {
+                reader.read(
+                    &fetch.endpoint,
+                    &bytes,
+                    environment.dictionary,
+                    environment.context,
+                )
+            });
         let loaded = match loaded {
             Ok(loaded) => loaded,
             Err(problem) if fetch.on_error == OnError::Warn => {
@@ -448,19 +439,19 @@ fn subtract_stored(
     head: TableId,
     step: u64,
     batch: RowBuffer,
-    manager: &mut TableManager,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
 ) -> Result<Trie, Diagnostic> {
     let arity = batch.arity();
-    manager.add_rows(scratch, Revision(step), ColumnOrder::identity(arity), batch);
+    environment
+        .manager
+        .add_rows(scratch, Revision(step), ColumnOrder::identity(arity), batch);
     let mut plan = OperationPlan::new();
     let markers: Vec<Marker> = (0..arity).map(|_| plan.marker()).collect();
     let batch = plan.load(scratch, Revision(step)..Revision(step + 1), markers.clone());
     let stored = plan.load(head, Revision(0)..Revision(step), markers.clone());
     let fresh = plan.subtract(batch, stored);
     let output = plan.output(fresh);
-    let mut results = plan.execute(manager, dictionary, context);
+    let mut results = environment.execute(&plan);
     Ok(std::mem::take(&mut results.outputs[output]))
 }
 
@@ -500,9 +491,7 @@ fn binding_rows(
     fetch: &CompiledFetch,
     ranges: &[Range<Revision>],
     pivot: usize,
-    manager: &mut TableManager,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
 ) -> Result<FamilyBindings, Diagnostic> {
     let mut plan = OperationPlan::new();
     let space = BodySpace::new(&mut plan, rule);
@@ -522,7 +511,7 @@ fn binding_rows(
         }
     }
 
-    let mut results = plan.execute(manager, dictionary, context);
+    let mut results = environment.execute(&plan);
 
     let mut per_atom = Vec::with_capacity(rule.body.len());
     let mut blank = 0;
@@ -552,14 +541,11 @@ fn binding_rows(
 
             let mut values = Vec::with_capacity(key.len());
             for value in key {
-                let decoded = dictionary
-                    .decode(value)
-                    .expect("stored values decode against their dictionary")
-                    .to_owned();
+                let decoded = decode_stored(environment.dictionary, value).to_owned();
                 if sparql::SparqlQuery::ground_term(&decoded).is_none() {
                     if index == pivot
                         && let ValueRef::Null(id) = decoded.as_ref()
-                        && sparql::SparqlReader::is_endpoint_blank_node(dictionary, id)
+                        && sparql::SparqlReader::is_endpoint_blank_node(environment.dictionary, id)
                     {
                         blank += 1;
                     }

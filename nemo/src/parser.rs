@@ -30,7 +30,10 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{Atom, Fact, FileId, ModuleName, Program, Rule, Statement, Term},
-    parser::cursor::{Parser, excerpt},
+    parser::{
+        cursor::{Parser, excerpt},
+        lexer::TokenKind,
+    },
 };
 
 impl Program {
@@ -182,6 +185,24 @@ impl Term {
     /// Returns the first problem with the input.
     pub fn parse(source: &str) -> Result<Self, Diagnostic> {
         Parser::component(source, |parser| parser.term())
+    }
+
+    /// Parses terms separated by commas, spanning the whole input,
+    /// as the arguments of an atom are written without labels, such as `a, "b", 3`.
+    ///
+    /// An input without a token has no terms.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first problem with the input.
+    pub(crate) fn parse_list(source: &str) -> Result<Vec<Self>, Diagnostic> {
+        Parser::component(source, |parser| {
+            if parser.at(&TokenKind::End) {
+                return Ok(Vec::new());
+            }
+
+            parser.separated(Parser::term)
+        })
     }
 }
 

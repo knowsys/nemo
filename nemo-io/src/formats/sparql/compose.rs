@@ -224,11 +224,6 @@ impl Composition {
         self.absent.push(pattern);
     }
 
-    /// Returns whether no pattern is joined yet.
-    pub fn joins_nothing(&self) -> bool {
-        self.joined.is_empty()
-    }
-
     /// Returns a `SELECT` of the given variables over the joined patterns,
     /// filtered by the patterns that must have no match,
     /// with the given dataset clause if there is one.

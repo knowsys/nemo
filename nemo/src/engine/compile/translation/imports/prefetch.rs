@@ -34,7 +34,7 @@ impl<'a> Validator<'a> {
         import: &PendingImport,
         reading: &ImportReading,
     ) -> Result<Option<ResourceRequest>, Diagnostic> {
-        if import.preloaded {
+        if import.reads_nothing {
             return Ok(None);
         }
 
@@ -151,7 +151,7 @@ impl InputReader<'_> {
             let ResolvedImport {
                 import, request, ..
             } = resolved;
-            if import.preloaded {
+            if import.reads_nothing {
                 continue;
             }
 
@@ -218,8 +218,7 @@ impl InputReader<'_> {
             .with_resource(request.resource.clone()),
         );
 
-        // Marked as preloaded, the import registers its table and reads nothing.
-        import.preloaded = true;
+        import.reads_nothing = true;
         Ok(Some(Arc::from([])))
     }
 }

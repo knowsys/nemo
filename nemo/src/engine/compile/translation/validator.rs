@@ -20,7 +20,6 @@ use crate::{
     },
     diagnostics::{EngineError, TraceError, TranslationError},
     engine::{
-        ExportSpec,
         compile::compiled::{CompiledProgram, CompiledRule, RuleSource, VariableId},
         compile::import_plan::{ImportPlan, Instability},
         compile::layout::ColumnLayout,
@@ -30,6 +29,7 @@ use crate::{
         compile::translation::{
             TranslationState, ValidatedProgram, Validation,
             compiler::RuleCompilation,
+            exports::ResolvedExport,
             imports::{PendingImport, column_position},
             parameters::ParametersWithoutValue,
             unvalued::rewrite_unvalued,
@@ -200,13 +200,9 @@ pub(crate) struct Validator<'a> {
     /// The import directives, which are executed once every arity is known.
     pub(super) imports: Vec<PendingImport>,
     /// The resolved export directives.
-    pub(super) exports: Vec<ExportSpec>,
-    /// The source positions of the export directives, matching [exports](Self::exports) by
-    /// index.
     ///
-    /// The checks that need every predicate's arity run after all statements are translated,
-    /// and report at these positions.
-    pub(super) export_spans: Vec<Option<Span>>,
+    /// The checks that need every predicate's arity run after all statements are translated.
+    pub(super) exports: Vec<ResolvedExport>,
     /// The label scope of the program's blank nodes, in which each label names one null.
     ///
     /// It is created before any term is evaluated, and kept across translations.
@@ -245,7 +241,6 @@ impl<'a> Validator<'a> {
             facts: HashMap::new(),
             imports: Vec::new(),
             exports: Vec::new(),
-            export_spans: Vec::new(),
             program_blanks,
             fetch_rules: Vec::new(),
             preloaded,
@@ -657,7 +652,11 @@ impl<'a> Validator<'a> {
             rules: compiled.rules,
             sources: compiled.sources,
             strata,
-            exports: std::mem::take(&mut self.exports),
+            exports: self
+                .exports
+                .iter()
+                .map(|export| export.spec.clone())
+                .collect(),
             column_types,
             rule_columns,
         })

@@ -72,8 +72,8 @@ impl Parser<'_> {
 
         Ok(match BaseType::from_name(name) {
             Some(base) => TypeExpression::Base(base),
-            // Any other name refers to a type declared with `@type`.
-            // Translation checks that the declaration exists.
+            // Any other name refers to a type declared with `@type`,
+            // which the parser cannot look up.
             None => TypeExpression::Named(Identifier::bare(name)),
         })
     }

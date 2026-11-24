@@ -12,8 +12,8 @@ use crate::{
     diagnostics::{ModuleError, TranslationError, TypeError},
     engine::{compile::translation::Validator, stores::Registered},
     model::{
-        BaseType, DeclareDirective, Identifier, InputDirective, Operator, Span, TypeDirective,
-        TypeExpression, TypeLabel,
+        BaseType, ColumnDeclaration, DeclareDirective, Identifier, InputDirective, Operator, Span,
+        TypeDirective, TypeExpression, TypeLabel,
     },
     values::TypeSyntax,
 };
@@ -259,33 +259,42 @@ impl Validator<'_> {
         declare: &DeclareDirective,
     ) -> Result<String, Diagnostic> {
         let name = self.resolve(&declare.predicate, declare.span)?;
-        let types = declare
-            .columns
-            .iter()
-            .map(|column| self.declared_type(&column.datatype, declare.span))
-            .collect::<Result<_, _>>()?;
+        self.declare_columns(&name, &declare.predicate, &declare.columns, declare.span)?;
+        Ok(name)
+    }
+
+    /// Records the declared columns of a predicate, given by its resolved name,
+    /// from a directive at `span` that writes the predicate as `written`.
+    ///
+    /// Fails for a second declaration of the predicate.
+    fn declare_columns(
+        &mut self,
+        name: &str,
+        written: &Identifier,
+        columns: &[ColumnDeclaration],
+        span: Option<Span>,
+    ) -> Result<(), Diagnostic> {
         let declaration = PredicateDeclaration {
-            types,
-            names: declare
-                .columns
+            types: columns
                 .iter()
-                .map(|column| column.name.clone())
-                .collect(),
-            span: declare.span,
+                .map(|column| self.declared_type(&column.datatype, span))
+                .collect::<Result<_, _>>()?,
+            names: columns.iter().map(|column| column.name.clone()).collect(),
+            span,
         };
         if self
             .state
             .declarations
-            .insert(name.clone(), declaration)
+            .insert(name.to_owned(), declaration)
             .is_some()
         {
             return Err(TranslationError::DuplicateDeclaration {
-                predicate: declare.predicate.to_string(),
+                predicate: written.to_string(),
             }
-            .at(declare.span));
+            .at(span));
         }
 
-        Ok(name)
+        Ok(())
     }
 
     /// Records an `@input` directive, which names a predicate that a `@use` of the program
@@ -310,26 +319,7 @@ impl Validator<'_> {
 
         let mut declared = None;
         if let Some(columns) = &input.columns {
-            let declaration = PredicateDeclaration {
-                types: columns
-                    .iter()
-                    .map(|column| self.declared_type(&column.datatype, input.span))
-                    .collect::<Result<_, _>>()?,
-                names: columns.iter().map(|column| column.name.clone()).collect(),
-                span: input.span,
-            };
-            if self
-                .state
-                .declarations
-                .insert(name.clone(), declaration)
-                .is_some()
-            {
-                return Err(TranslationError::DuplicateDeclaration {
-                    predicate: input.predicate.to_string(),
-                }
-                .at(input.span));
-            }
-
+            self.declare_columns(&name, &input.predicate, columns, input.span)?;
             declared = Some(name.clone());
         }
 

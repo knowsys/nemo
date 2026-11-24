@@ -3,38 +3,31 @@
 
 #[cfg(feature = "parquet")]
 use nemo_io::compression::Compression;
-use nemo_io::file_format::{FileFormat, RdfVariant};
+use nemo_io::file_format::FileFormat;
 use nemo_physical::diagnostics::Diagnostic;
 
+#[cfg(not(feature = "parquet"))]
+use crate::diagnostics::TranslationError;
 use crate::{
-    diagnostics::TranslationError,
     engine::{
         ExportFormat, ExportSpec,
-        compile::translation::{Validator, options::distinct_options, unsupported},
+        compile::translation::{
+            Validator,
+            options::{distinct_options, named_format},
+            unsupported,
+        },
         stores::Registered,
     },
-    model::{ExportDirective, Identifier, Span},
+    model::{ExportDirective, Span},
 };
 
-/// Returns the error for an RDF export whose predicate's arity does not fit the serialization.
-///
-/// A serialization of triples needs three columns, and one of quads needs four,
-/// with the graph first.
-pub(crate) fn rdf_export_arity(
-    variant: RdfVariant,
-    predicate: &str,
-    arity: usize,
-) -> TranslationError {
-    TranslationError::RdfExportArity {
-        columns: variant.width().into(),
-        layout: String::from(if variant.quads() {
-            " (graph, subject, predicate, object)"
-        } else {
-            " (subject, predicate, object)"
-        }),
-        predicate: predicate.to_owned(),
-        arity: arity.into(),
-    }
+/// An export directive that the validation resolved into its specification.
+pub(crate) struct ResolvedExport {
+    /// The specification.
+    pub(crate) spec: ExportSpec,
+    /// The source position of the directive,
+    /// at which the checks that need every predicate's arity report.
+    pub(crate) span: Option<Span>,
 }
 
 impl<'a> Validator<'a> {
@@ -43,21 +36,15 @@ impl<'a> Validator<'a> {
     /// The arity checks happen later, in [validate_exports](Self::validate_exports).
     pub(super) fn export_directive(&mut self, export: &ExportDirective) -> Result<(), Diagnostic> {
         let predicate = self.resolve(&export.predicate, export.span)?;
-        let Identifier::Bare(name) = &export.format else {
-            return Err(TranslationError::UnknownFormat {
-                name: export.format.to_string(),
-            }
-            .at(export.span));
-        };
-        let Some(format) = FileFormat::from_name(name) else {
-            return Err(TranslationError::UnknownFormat { name: name.clone() }.at(export.span));
-        };
+        let format = named_format(&export.format, export.span)?;
         let Some(spec) = self.export_spec(export, predicate, format)? else {
             return Ok(());
         };
 
-        self.export_spans.push(export.span);
-        self.exports.push(spec);
+        self.exports.push(ResolvedExport {
+            spec,
+            span: export.span,
+        });
         Ok(())
     }
 
@@ -168,7 +155,7 @@ impl<'a> Validator<'a> {
     /// as [export_arity_problems] does, and handles their problems.
     pub(super) fn validate_exports(&mut self) -> Result<(), Diagnostic> {
         let predicates = &*self.stores.predicates;
-        let problems = export_arity_problems(&self.exports, &self.export_spans, &|predicate| {
+        let problems = export_arity_problems(&self.exports, &|predicate| {
             predicates
                 .get(predicate)
                 .map(|&Registered { arity, .. }| arity)
@@ -182,67 +169,18 @@ impl<'a> Validator<'a> {
 }
 
 /// Returns the problems of the exports that need their predicates' arities,
-/// which `arity_of` gives, or `None` for a predicate without one.
-///
-/// An RDF export needs three columns, or four for quads,
-/// and the `format` and `columns` options of a DSV or JSON export must list one format and one
-/// name per column.
-/// `spans` contains the position of each export directive.
+/// which `arity_of` gives, or `None` for a predicate without one
+/// (see [arity_problem](ExportSpec::arity_problem)).
 pub(crate) fn export_arity_problems(
-    exports: &[ExportSpec],
-    spans: &[Option<Span>],
+    exports: &[ResolvedExport],
     arity_of: &dyn Fn(&str) -> Option<usize>,
 ) -> Vec<Diagnostic> {
-    let mut problems = Vec::new();
-    for (spec, &span) in exports.iter().zip(spans) {
-        let Some(arity) = arity_of(&spec.predicate) else {
-            continue;
-        };
-
-        match &spec.format {
-            ExportFormat::Rdf { variant, .. } if arity != variant.width() => {
-                problems.push(rdf_export_arity(*variant, &spec.predicate, arity).at(span));
-            }
-            ExportFormat::Dsv {
-                formats: Some(formats),
-                ..
-            }
-            | ExportFormat::Json {
-                formats: Some(formats),
-                ..
-            } if formats.len() != arity => {
-                problems.push(
-                    TranslationError::ExportFormatArity {
-                        predicate: spec.predicate.clone(),
-                        declared: formats.len().into(),
-                        arity: arity.into(),
-                    }
-                    .at(span),
-                );
-            }
-
-            // With formats, the names were counted against them already.
-            ExportFormat::Dsv {
-                formats: None,
-                columns: Some(names),
-                ..
-            }
-            | ExportFormat::Json {
-                formats: None,
-                columns: Some(names),
-                ..
-            } if names.len() != arity => {
-                problems.push(
-                    TranslationError::ColumnNameCount {
-                        names: names.len().into(),
-                        columns: arity.into(),
-                    }
-                    .at(span),
-                );
-            }
-            _ => {}
-        }
-    }
-
-    problems
+    exports
+        .iter()
+        .filter_map(|export| {
+            let arity = arity_of(&export.spec.predicate)?;
+            let problem = export.spec.arity_problem(arity)?;
+            Some(problem.at(export.span))
+        })
+        .collect()
 }

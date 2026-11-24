@@ -385,10 +385,9 @@ impl Engine {
     /// By default, imports are loaded partially:
     /// the columns no rule reads are skipped, and the rows no rule can use are discarded.
     /// This does not change what the rules derive.
-    /// Skipped columns are never parsed,
-    /// so a row that is malformed only in a skipped column
-    /// is stored rather than dropped and reported.
-    /// The counts and warnings of a partial load can therefore differ from those of a whole one.
+    /// A skipped column is still read, so a row that is malformed there is dropped and
+    /// reported as in a whole load,
+    /// but rows that differ only in skipped columns are stored as one.
     /// Call this before writing imported tables out unchanged,
     /// or before tracing facts by all their source columns.
     ///
@@ -1184,12 +1183,12 @@ impl Engine {
         self.located(answered)
     }
 
-    /// Returns the rule with the given statement id, by which traces and queries refer to it.
+    /// Returns the rule with the given statement index, by which traces and queries refer to it.
     ///
-    /// A statement id is the position of a statement in the written program.
+    /// A statement index is the position of a statement in the written program, counted from 0.
     /// The rule is a rule of the written program or a bound import,
     /// with its text, `#[name]` and source position.
-    /// Returns `None` for an id that names no such statement.
+    /// Returns `None` for an index that names no such statement.
     pub fn rule(&self, id: usize) -> Option<WrittenRule> {
         let statement = self.loaded.as_ref()?.written.statement(id)?;
         match self.pipeline.statement(statement) {
@@ -1304,7 +1303,7 @@ impl Engine {
     /// A rule's position is its index among the rules of the compiled program,
     /// which are the rules after the pipeline stages rewrote them.
     /// Telemetry events and [join_order](Self::join_order) name rules by their position,
-    /// while traces name them by statement id (see [rule](Self::rule)).
+    /// while traces name them by statement index (see [rule](Self::rule)).
     /// A bound import is a rule here too, rendered as its directive.
     /// Returns none before [load](Self::load).
     pub fn compiled_rules(&self) -> Vec<&str> {

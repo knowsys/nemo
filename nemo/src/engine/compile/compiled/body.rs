@@ -1,11 +1,33 @@
 //! The compiled positive body of a rule: its atoms, filters, bindings and computed columns.
 
-use nemo_physical::{function::StackProgram, management::TableId};
+use nemo_physical::{
+    function::{OpCode, StackProgram},
+    management::TableId,
+    value::DataValue,
+};
 
 use crate::{
     engine::compile::compiled::{FilterOrigin, VariableId},
     model::Span,
 };
+
+/// Returns a filter program that keeps the rows whose input is the same term as a constant.
+pub(crate) fn same_constant(value: DataValue) -> StackProgram {
+    StackProgram::new(
+        vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
+        vec![value],
+        1,
+    )
+}
+
+/// Returns a filter program that keeps the rows whose two inputs are the same term.
+pub(crate) fn same_columns() -> StackProgram {
+    StackProgram::new(
+        vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same],
+        Vec::new(),
+        2,
+    )
+}
 
 /// One positive body atom, which binds a variable to each column of its table.
 #[derive(Debug)]

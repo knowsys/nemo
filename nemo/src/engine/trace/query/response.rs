@@ -235,7 +235,7 @@ impl<'a> ResponseAssembly<'a> {
                 .engine
                 .loaded
                 .as_ref()
-                .and_then(|loaded| loaded.written.id(statement))
+                .and_then(|loaded| loaded.written.index_of(statement))
                 .expect("neighborhoods name written statements"),
             relevant_head_predicate: relevant,
             relevant_head_predicate_index: head,
@@ -261,10 +261,7 @@ impl<'a> ResponseAssembly<'a> {
 
     /// Returns the resolved name of a predicate.
     fn name(&self, predicate: &Identifier) -> String {
-        self.engine
-            .translation
-            .resolve(predicate)
-            .unwrap_or_else(|| predicate.to_string())
+        self.engine.translation.resolved_name(predicate)
     }
 
     /// Returns the entry ids of the rows of a slice of a predicate's facts,

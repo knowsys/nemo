@@ -10,11 +10,10 @@
 //! - *Constant folding* ([fold_constants]) runs over the compiled rules after their join
 //!   orders are chosen and before stratification.
 //!
-//! What is left out is never read.
-//! A pruned column's cells are never parsed or checked against the declaration.
-//! A row whose only malformed or undeclared value is in a pruned column is therefore stored
-//! (and derived from), where a load without pruning would have dropped and reported it.
-//! The rows the rules read are the same, but error counts and warnings may differ.
+//! A pruned column is still read, and still decides whether a row is well-formed,
+//! so a load drops and reports the same malformed rows with pruning as without.
+//! Rows that differ only in pruned columns are stored as one,
+//! so a load with pruning may store fewer rows, though the rules read the same.
 //!
 //! [retain_imports](crate::engine::Engine::retain_imports) turns projection pushdown off,
 //! for tables that must be stored as their files contain them.

@@ -18,12 +18,26 @@ use crate::{
     model::{Identifier, Operation, Operator, Span, Term, TermKind, Variable, VariableKind, Walk},
 };
 
+use self::BuiltinForm::{Counted, Fixed, Folded, Optional};
+
 /// A rule column, which is a variable or, for a variable that an assignment binds,
 /// the assignment's computed column.
 ///
 /// In a compiled rule, the variables are numbered in the order in which the positive body
 /// atoms first bind them.
 pub(crate) type VariableId = usize;
+
+/// Returns the position of a rule column among some rule columns,
+/// and appends the column first if it is not among them.
+pub(crate) fn position_or_append(columns: &mut Vec<VariableId>, column: VariableId) -> usize {
+    match columns.iter().position(|&existing| existing == column) {
+        Some(position) => position,
+        None => {
+            columns.push(column);
+            columns.len() - 1
+        }
+    }
+}
 
 /// The column that stands for an aggregate's result while the head expression around the
 /// aggregate is compiled.
@@ -286,8 +300,6 @@ enum BuiltinForm {
     Counted(usize, fn(u16) -> OpCode),
 }
 
-use BuiltinForm::{Counted, Fixed, Folded, Optional};
-
 /// Returns how a builtin accepts its arguments.
 fn builtin_form(operator: Operator) -> BuiltinForm {
     match operator {
@@ -472,13 +484,7 @@ impl StackProgramBuilder {
 
     /// Emits a read of the input for column `id`, which is added to the inputs on first use.
     fn input(&mut self, id: VariableId) {
-        let input = match self.inputs.iter().position(|&existing| existing == id) {
-            Some(position) => position,
-            None => {
-                self.inputs.push(id);
-                self.inputs.len() - 1
-            }
-        };
+        let input = position_or_append(&mut self.inputs, id);
         let operand = self.operand(input);
         self.operations.push(OpCode::Input(operand));
     }

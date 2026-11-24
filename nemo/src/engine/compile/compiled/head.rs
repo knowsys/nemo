@@ -2,6 +2,8 @@
 
 use nemo_physical::{management::TableId, value::DataValue};
 
+use crate::engine::compile::compiled::VariableId;
+
 /// One head atom: the table that receives the rule's rows, and the column of each position.
 #[derive(Debug)]
 pub(crate) struct HeadAtom {
@@ -10,7 +12,7 @@ pub(crate) struct HeadAtom {
     /// The rule column at each position.
     ///
     /// The columns are distinct, since a variable written again becomes a computed copy.
-    pub(crate) columns: Vec<usize>,
+    pub(crate) columns: Vec<VariableId>,
 }
 
 /// The existential head of a rule with `!`-variables, evaluated by the restricted chase.
@@ -27,7 +29,7 @@ pub(crate) struct HeadAtom {
 #[derive(Debug)]
 pub(crate) struct ExistentialHead {
     /// The rule columns of the universal head variables, in order of first mention.
-    pub(crate) frontier: Vec<usize>,
+    pub(crate) frontier: Vec<VariableId>,
     /// The number of distinct existential variables,
     /// which are numbered in order of first mention.
     pub(crate) existentials: usize,

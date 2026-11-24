@@ -475,7 +475,7 @@ impl Engine {
         into_python(py, &response)
     }
 
-    /// Returns the rule with the statement id `id`, by which traces and queries refer to it.
+    /// Returns the rule with the statement index `id`, by which traces and queries refer to it.
     ///
     /// The rule is a dict with its text, its `#[name]` and its source position,
     /// or `None` if no rule has that id.

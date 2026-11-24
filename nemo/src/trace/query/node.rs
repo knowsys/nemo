@@ -16,10 +16,14 @@ pub struct TableEntries {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableEntry {
-    /// The fact's entry id.
+    /// The fact's entry id, which is its position among the stored rows of its predicate.
     ///
-    /// It is absent for a fact matched at an import's endpoint, such as a SPARQL endpoint,
-    /// since such facts are not stored.
+    /// It is absent if the engine does not store the fact as the program gives it:
+    /// - for a fact matched at an import's endpoint, such as a SPARQL endpoint;
+    /// - for a fact of a predicate whose load left out the columns or rows that no rule can
+    ///   use (see [retain_imports](crate::engine::Engine::retain_imports));
+    /// - for a fact that the engine does not store of a predicate that a pipeline stage
+    ///   narrowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_id: Option<usize>,
     /// The fact's terms, in canonical term syntax.

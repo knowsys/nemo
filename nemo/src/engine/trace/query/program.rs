@@ -145,14 +145,19 @@ impl<'a> ProgramWriter<'a> {
     }
 
     /// Returns a new predicate name with the given role, which nothing uses yet.
-    fn fresh(&mut self, role: &str) -> Identifier {
+    fn fresh_name(&mut self, role: &str) -> String {
         loop {
             self.named += 1;
             let name = format!("query_{role}_{}", self.named);
             if self.taken.insert(name.clone()) {
-                return Identifier::Iri(name);
+                return name;
             }
         }
+    }
+
+    /// Returns a new predicate with the given role, named by [fresh_name](Self::fresh_name).
+    fn fresh(&mut self, role: &str) -> Identifier {
+        Identifier::Iri(self.fresh_name(role))
     }
 
     /// Returns the name under which the program reads a predicate of the written program,
@@ -169,11 +174,8 @@ impl<'a> ProgramWriter<'a> {
             self.stored.push(predicate.to_owned());
             predicate.to_owned()
         } else {
-            let Identifier::Iri(copy) = self.fresh("copy") else {
-                unreachable!("fresh names are IRIs")
-            };
             self.pending.push(predicate.to_owned());
-            copy
+            self.fresh_name("copy")
         };
         self.sources.insert(predicate.to_owned(), source.clone());
         Identifier::Iri(source)
@@ -186,16 +188,13 @@ impl<'a> ProgramWriter<'a> {
         arity: usize,
         rows: Vec<Vec<StorageValue>>,
     ) -> Identifier {
-        let predicate = self.fresh(role);
-        let Identifier::Iri(name) = &predicate else {
-            unreachable!("fresh names are IRIs")
-        };
+        let name = self.fresh_name(role);
         self.inputs.push(InputRows {
             predicate: name.clone(),
             arity,
             rows,
         });
-        predicate
+        Identifier::Iri(name)
     }
 
     /// Writes the instances of a written rule at a node,
@@ -214,18 +213,6 @@ impl<'a> ProgramWriter<'a> {
         let mut body = Vec::with_capacity(rule.body.len() + 1);
         let mut terms_of_premises = Vec::new();
         let mut variables: Vec<Variable> = Vec::new();
-        let note = |variables: &mut Vec<Variable>, terms: &[Term]| {
-            for term in terms {
-                term.walk(&mut |term: &Term| {
-                    if let TermKind::Variable(variable) = &term.kind
-                        && variable.kind == VariableKind::Universal
-                        && !variables.contains(variable)
-                    {
-                        variables.push(variable.clone());
-                    }
-                });
-            }
-        };
 
         let mut premise = premises.iter();
         for literal in &rule.body {
@@ -238,7 +225,7 @@ impl<'a> ProgramWriter<'a> {
                         .into_iter()
                         .map(|term| names.name_anonymous(term))
                         .collect();
-                    note(&mut variables, &terms);
+                    note_variables(&mut variables, &terms);
                     let predicate = premise
                         .next()
                         .expect("every positive literal has a premise")
@@ -260,7 +247,7 @@ impl<'a> ProgramWriter<'a> {
         for term in self.engine.translation.positional(&rule.head[head]) {
             match &term.kind {
                 TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
-                    note(&mut variables, std::slice::from_ref(&term));
+                    note_variables(&mut variables, std::slice::from_ref(&term));
                     head_terms.push(term);
                 }
                 _ => {
@@ -480,15 +467,29 @@ impl<'a> ProgramWriter<'a> {
 
     /// Returns the resolved name of a predicate of the written program.
     fn resolve(&self, identifier: &Identifier) -> String {
-        self.engine
-            .translation
-            .resolve(identifier)
-            .unwrap_or_else(|| identifier.to_string())
+        self.engine.translation.resolved_name(identifier)
     }
 }
 
+/// A query program, with the predicate that holds the facts of each node that it computes.
+pub(super) struct WrittenQuery {
+    /// The program.
+    pub(super) program: QueryProgram,
+    /// The predicate that holds the facts of each node,
+    /// in the order of the nodes that the program was written for.
+    pub(super) facts: Vec<Identifier>,
+}
+
+/// What the bottom-up pass over a tree writes for each node, by node.
+struct PossibleFacts {
+    /// The predicate that holds the facts that the node may have.
+    possible: Vec<Identifier>,
+    /// The instances that derive the node's possible facts, if a rule expands the node.
+    instances: Vec<Option<Instances>>,
+}
+
 /// Returns the query program of a tree whose shape is fixed,
-/// and the predicate that holds each node's facts, by node.
+/// with the predicate that holds each node's facts, by node.
 ///
 /// The nodes' possible facts are written bottom-up, so that each node is restricted by its
 /// subtree and its selection.
@@ -496,98 +497,118 @@ impl<'a> ProgramWriter<'a> {
 /// the root has its possible facts, and a child has the premises of the instances whose head
 /// its parent keeps.
 /// A listing has the possible facts of its negated predicate.
-pub(super) fn tree_program(engine: &Engine, tree: &QueryTree) -> (QueryProgram, Vec<Identifier>) {
+pub(super) fn tree_program(engine: &Engine, tree: &QueryTree) -> WrittenQuery {
     let mut writer = ProgramWriter::new(engine);
-    let count = tree.nodes.len();
-
-    // A child comes after its parent among the nodes, so the reverse order is bottom-up.
-    let mut possible: Vec<Option<Identifier>> = vec![None; count];
-    let mut instances: Vec<Option<Instances>> = vec![None; count];
-    for index in (0..count).rev() {
-        let node = &tree.nodes[index];
-        let selection = node
-            .selection
-            .clone()
-            .map(|rows| writer.input("selection", node.arity, rows));
-        possible[index] = Some(match node.expanded {
-            None => {
-                let source = writer.source(&node.predicate);
-                match selection {
-                    Some(selection) => {
-                        writer.facts(source, node.arity, Some(selection), "possible")
-                    }
-                    None => source,
-                }
-            }
-            Some(WrittenHead { statement, head }) => {
-                let Statement::Rule(rule) = engine.pipeline.statement(statement) else {
-                    unreachable!("a query expands nodes by rules")
-                };
-                let premises: Vec<Identifier> = node
-                    .children
-                    .iter()
-                    .filter(|&&child| !tree.nodes[child].listing)
-                    .map(|&child| {
-                        possible[child]
-                            .clone()
-                            .expect("a child's possible facts are written before its parent's")
-                    })
-                    .collect();
-                let written =
-                    writer.instances(rule, head, &premises, selection.map(Constraint::Facts));
-                let heads = writer.heads(&written, "possible");
-                instances[index] = Some(written);
-                heads
-            }
-        });
-    }
-
-    // A parent comes before its children among the nodes, so the order is top-down.
-    let mut facts: Vec<Option<Identifier>> = vec![None; count];
-    let root = possible[0].clone().expect("the root's facts are written");
-    let arity = tree.nodes[0].arity;
-    facts[0] = Some(writer.facts(root, arity, None, "facts"));
-    for index in 0..count {
-        let node = &tree.nodes[index];
-        let parent = facts[index]
-            .clone()
-            .expect("a node's facts are written before its children's");
-        let mut premise = 0;
-        for &child in &node.children {
-            let child_facts = if tree.nodes[child].listing {
-                let listed = possible[child]
-                    .clone()
-                    .expect("a listing's facts are written");
-                writer.facts(listed, tree.nodes[child].arity, None, "facts")
-            } else {
-                let written = instances[index]
-                    .as_ref()
-                    .expect("an expanded node has instances");
-                premise += 1;
-                writer.premises(written, premise - 1, Some(&parent), "facts")
-            };
-            facts[child] = Some(child_facts);
-        }
-    }
-
-    let facts: Vec<Identifier> = facts
-        .into_iter()
-        .map(|facts| facts.expect("every node's facts are written"))
-        .collect();
+    let possible = writer.possible_facts(tree);
+    let facts = writer.node_facts(tree, &possible);
     for predicate in &facts {
         writer.output(predicate);
     }
 
-    (writer.finish(), facts)
+    WrittenQuery {
+        program: writer.finish(),
+        facts,
+    }
+}
+
+impl ProgramWriter<'_> {
+    /// Writes the facts that each node of a tree may have, bottom-up.
+    ///
+    /// A node that no rule expands may have the facts of its predicate that its selection
+    /// keeps, and an expanded node the heads of the instances over its children's possible
+    /// facts that its selection keeps.
+    fn possible_facts(&mut self, tree: &QueryTree) -> PossibleFacts {
+        let count = tree.nodes.len();
+
+        // A child comes after its parent among the nodes, so the reverse order is bottom-up.
+        let mut possible: Vec<Option<Identifier>> = vec![None; count];
+        let mut instances: Vec<Option<Instances>> = vec![None; count];
+        for index in (0..count).rev() {
+            let node = &tree.nodes[index];
+            let selection = node
+                .selection
+                .clone()
+                .map(|rows| self.input("selection", node.arity, rows));
+            let Some(WrittenHead { statement, head }) = node.expanded else {
+                let source = self.source(&node.predicate);
+                possible[index] = Some(match selection {
+                    Some(selection) => self.facts(source, node.arity, Some(selection), "possible"),
+                    None => source,
+                });
+                continue;
+            };
+
+            let Statement::Rule(rule) = self.engine.pipeline.statement(statement) else {
+                unreachable!("a query expands nodes by rules")
+            };
+            let premises: Vec<Identifier> = node
+                .children
+                .iter()
+                .filter(|&&child| !tree.nodes[child].listing)
+                .map(|&child| {
+                    possible[child]
+                        .clone()
+                        .expect("a child's possible facts are written before its parent's")
+                })
+                .collect();
+            let written = self.instances(rule, head, &premises, selection.map(Constraint::Facts));
+            possible[index] = Some(self.heads(&written, "possible"));
+            instances[index] = Some(written);
+        }
+
+        PossibleFacts {
+            possible: possible
+                .into_iter()
+                .map(|possible| possible.expect("every node's possible facts are written"))
+                .collect(),
+            instances,
+        }
+    }
+
+    /// Writes the facts of each node of a tree that take part in a derivation of the root's
+    /// facts, top-down, and returns the predicate that holds them, by node.
+    fn node_facts(&mut self, tree: &QueryTree, possible: &PossibleFacts) -> Vec<Identifier> {
+        let count = tree.nodes.len();
+
+        // A parent comes before its children among the nodes, so the order is top-down.
+        let mut facts: Vec<Option<Identifier>> = vec![None; count];
+        let root = possible.possible[0].clone();
+        facts[0] = Some(self.facts(root, tree.nodes[0].arity, None, "facts"));
+        for index in 0..count {
+            let node = &tree.nodes[index];
+            let parent = facts[index]
+                .clone()
+                .expect("a node's facts are written before its children's");
+            let mut premise = 0;
+            for &child in &node.children {
+                let child_facts = if tree.nodes[child].listing {
+                    let listed = possible.possible[child].clone();
+                    self.facts(listed, tree.nodes[child].arity, None, "facts")
+                } else {
+                    let written = possible.instances[index]
+                        .as_ref()
+                        .expect("an expanded node has instances");
+                    premise += 1;
+                    self.premises(written, premise - 1, Some(&parent), "facts")
+                };
+                facts[child] = Some(child_facts);
+            }
+        }
+
+        facts
+            .into_iter()
+            .map(|facts| facts.expect("every node's facts are written"))
+            .collect()
+    }
 }
 
 /// Returns the query program that computes the facts of a tree's listings,
-/// and the predicate that holds the facts of each, in the order of `listings`.
+/// with the predicate that holds the facts of each, in the order of `listings`.
 pub(super) fn listing_program(
     engine: &Engine,
     tree: &QueryTree,
     listings: &[usize],
-) -> (QueryProgram, Vec<Identifier>) {
+) -> WrittenQuery {
     let mut writer = ProgramWriter::new(engine);
     let mut facts = Vec::with_capacity(listings.len());
     for &listing in listings {
@@ -598,7 +619,25 @@ pub(super) fn listing_program(
         facts.push(listed);
     }
 
-    (writer.finish(), facts)
+    WrittenQuery {
+        program: writer.finish(),
+        facts,
+    }
+}
+
+/// Adds the universal variables of some terms to `variables`, each once,
+/// in the order of their first mention.
+fn note_variables(variables: &mut Vec<Variable>, terms: &[Term]) {
+    for term in terms {
+        term.walk(&mut |term: &Term| {
+            if let TermKind::Variable(variable) = &term.kind
+                && variable.kind == VariableKind::Universal
+                && !variables.contains(variable)
+            {
+                variables.push(variable.clone());
+            }
+        });
+    }
 }
 
 /// Returns the literal that reads the instances of a node.

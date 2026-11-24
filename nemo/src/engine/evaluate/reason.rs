@@ -31,6 +31,7 @@ use crate::{
         Engine,
         compile::compiled::{CompiledFetch, CompiledProgram, CompiledRule},
         evaluate::{
+            PlanEnvironment,
             application::{self, Applied, DeltaWindow},
             fetch::{self, FetchOutcome, Fetched, PendingFetch},
         },
@@ -186,14 +187,17 @@ impl Engine {
             now: step,
         };
 
+        let mut environment = PlanEnvironment {
+            manager: &mut self.stores.manager,
+            dictionary: &mut self.stores.dictionary,
+            context,
+        };
         if let Some(fetch) = &rule.fetch {
             let outcome = fetch::apply(
                 rule,
                 index,
                 window,
-                &mut self.stores.manager,
-                &mut self.stores.dictionary,
-                context,
+                &mut environment,
                 suspended.map(|suspended| *suspended),
                 &mut self.request_ids,
             )?;
@@ -225,9 +229,7 @@ impl Engine {
             rule,
             skeleton,
             window,
-            &mut self.stores.manager,
-            &mut self.stores.dictionary,
-            context,
+            &mut environment,
             observe,
         )))
     }

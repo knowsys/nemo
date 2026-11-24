@@ -13,7 +13,7 @@ mod rule;
 
 pub(crate) use self::{
     aggregate::{AggregateColumn, CompiledAggregate, CompiledAggregateFunction},
-    body::{BodyAtom, ComputedColumn, RuleBinding, RuleFilter},
+    body::{BodyAtom, ComputedColumn, RuleBinding, RuleFilter, same_columns, same_constant},
     fetch::{CompiledFetch, FetchColumn},
     head::{ExistentialAtom, ExistentialHead, ExistentialTerm, HeadAtom},
     negation::{NegatedAtom, NegatedColumn},

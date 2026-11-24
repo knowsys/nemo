@@ -40,6 +40,25 @@ fn row_limit(value: ValueRef<'_>, span: Option<Span>) -> Result<u64, Diagnostic>
     }
 }
 
+/// Returns the format that a directive names, which must be a bare keyword.
+///
+/// `span` is the directive's position, for the error.
+pub(super) fn named_format(
+    format: &Identifier,
+    span: Option<Span>,
+) -> Result<FileFormat, Diagnostic> {
+    // The format is a keyword, not a name, so the base does not apply.
+    let Identifier::Bare(name) = format else {
+        return Err(TranslationError::UnknownFormat {
+            name: format.to_string(),
+        }
+        .at(span));
+    };
+
+    FileFormat::from_name(name)
+        .ok_or_else(|| TranslationError::UnknownFormat { name: name.clone() }.at(span))
+}
+
 /// Returns the name of a directive's option, which must be a bare keyword.
 ///
 /// `format` names the directive's format, for the error.

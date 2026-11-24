@@ -18,7 +18,9 @@ use nemo_physical::{
 use crate::{
     diagnostics::{EngineError, TraceError},
     engine::Engine,
-    model::{Atom, Directive, Literal, Rule, Statement, Term, TermKind, VariableKind, Walk},
+    model::{
+        Atom, Directive, Identifier, Literal, Rule, Statement, Term, TermKind, VariableKind, Walk,
+    },
     pipeline::StatementId,
     trace::query::{EntriesQuery, EntryQuery, Pagination, QueryChildren, QueryNode},
 };
@@ -80,8 +82,8 @@ pub(super) fn neighborhoods(engine: &Engine) -> HashMap<String, Neighborhood> {
         .expect("a query checked for a program")
         .written;
 
-    // Each mention: the predicate, and the head that writes it or the statement that reads it.
-    let mut found: Vec<(String, Option<WrittenHead>, Option<StatementId>)> = Vec::new();
+    let resolve = |predicate: &Identifier| engine.translation.resolve(predicate);
+    let mut result: HashMap<String, Neighborhood> = HashMap::new();
     for (statement, written_statement) in engine.pipeline.statements(written.revision()) {
         let (heads, body): (Vec<&Atom>, Vec<&Atom>) = match written_statement {
             Statement::Rule(rule) => (
@@ -90,8 +92,9 @@ pub(super) fn neighborhoods(engine: &Engine) -> HashMap<String, Neighborhood> {
             ),
             Statement::Directive(Directive::Import(import)) if import.is_bound() => {
                 // The import's own predicate is written by its fetch.
-                if let Some(name) = engine.translation.resolve(&import.predicate) {
-                    found.push((name, Some(WrittenHead { statement, head: 0 }), None));
+                if let Some(name) = resolve(&import.predicate) {
+                    let head = WrittenHead { statement, head: 0 };
+                    result.entry(name).or_default().below.push(head);
                 }
 
                 (Vec::new(), import.bindings.iter().collect())
@@ -99,27 +102,18 @@ pub(super) fn neighborhoods(engine: &Engine) -> HashMap<String, Neighborhood> {
             _ => continue,
         };
         for (head, atom) in heads.into_iter().enumerate() {
-            if let Some(name) = engine.translation.resolve(&atom.predicate) {
-                found.push((name, Some(WrittenHead { statement, head }), None));
+            if let Some(name) = resolve(&atom.predicate) {
+                let head = WrittenHead { statement, head };
+                result.entry(name).or_default().below.push(head);
             }
         }
         for atom in body {
-            if let Some(name) = engine.translation.resolve(&atom.predicate) {
-                found.push((name, None, Some(statement)));
+            if let Some(name) = resolve(&atom.predicate) {
+                let above = &mut result.entry(name).or_default().above;
+                if above.last() != Some(&statement) {
+                    above.push(statement);
+                }
             }
-        }
-    }
-
-    let mut result: HashMap<String, Neighborhood> = HashMap::new();
-    for (name, below, above) in found {
-        let entry = result.entry(name).or_default();
-        if let Some(below) = below {
-            entry.below.push(below);
-        }
-        if let Some(above) = above
-            && entry.above.last() != Some(&above)
-        {
-            entry.above.push(above);
         }
     }
 
@@ -141,12 +135,12 @@ impl QueryTree {
         };
 
         let mut tree = QueryTree::default();
-        tree.add(engine, Vec::new(), predicate, arity, entries, false)?;
+        tree.add_node(engine, Vec::new(), predicate, arity, entries, false)?;
         Ok(tree)
     }
 
     /// Adds a node with the selection and slice of `entries`, and returns its index.
-    fn add(
+    fn add_node(
         &mut self,
         engine: &mut Engine,
         address: Vec<usize>,
@@ -227,28 +221,20 @@ impl QueryTree {
     ) -> Result<Vec<usize>, Diagnostic> {
         let literals: Vec<(&Atom, bool)> = positive_literals(rule)
             .into_iter()
-            .map(|position| {
-                let Literal::Positive(atom) = &rule.body[position] else {
-                    unreachable!("the position is a positive literal")
-                };
-                (atom, false)
-            })
+            .map(|atom| (atom, false))
             .chain(negated_literals(rule).into_iter().map(|atom| (atom, true)))
             .collect();
 
         let mut children = Vec::with_capacity(literals.len());
         for (ordinal, (atom, listing)) in literals.into_iter().enumerate() {
-            let predicate = engine
-                .translation
-                .resolve(&atom.predicate)
-                .unwrap_or_else(|| atom.predicate.to_string());
+            let predicate = engine.translation.resolved_name(&atom.predicate);
             let arity = engine.translation.positional(atom).len();
             let entries = requested
                 .get(ordinal)
                 .and_then(|request| request.table_entries.as_ref());
             let mut address = self.nodes[node].address.clone();
             address.push(ordinal);
-            children.push(self.add(engine, address, predicate, arity, entries, listing)?);
+            children.push(self.add_node(engine, address, predicate, arity, entries, listing)?);
         }
 
         self.nodes[node].expanded = Some(head);
@@ -257,7 +243,7 @@ impl QueryTree {
     }
 }
 
-/// Returns the written rule that an expansion names by its statement id.
+/// Returns the written rule that an expansion names by its statement index.
 ///
 /// Fails for an id that names no rule, and for the fetch rule of a bound import.
 pub(super) fn named_rule(engine: &Engine, id: usize) -> Result<(StatementId, Rule), Diagnostic> {
@@ -325,13 +311,14 @@ pub(super) fn check_kind(rule: &Rule) -> Result<(), Diagnostic> {
     }
 }
 
-/// Returns the positions of a rule's positive literals.
-pub(super) fn positive_literals(rule: &Rule) -> Vec<usize> {
+/// Returns the atoms of a rule's positive literals, in body order.
+pub(super) fn positive_literals(rule: &Rule) -> Vec<&Atom> {
     rule.body
         .iter()
-        .enumerate()
-        .filter(|(_, literal)| matches!(literal, Literal::Positive(_)))
-        .map(|(position, _)| position)
+        .filter_map(|literal| match literal {
+            Literal::Positive(atom) => Some(atom),
+            _ => None,
+        })
         .collect()
 }
 
@@ -424,20 +411,13 @@ fn row_at(engine: &mut Engine, table: TableId, id: usize) -> Option<Vec<StorageV
 /// Parses the terms of a selection, which are written as the terms of an atom,
 /// such as `a, "b", 3`.
 ///
-/// Fails for text that does not parse, and for named terms.
+/// Fails for text that does not parse.
 fn selection_terms(text: &str) -> Result<Vec<Term>, Diagnostic> {
-    let refusal = |reason: String| {
+    Term::parse_list(text).map_err(|problem| {
         TraceError::NotTerms {
             text: text.to_owned(),
-            reason,
+            reason: problem.message().to_owned(),
         }
         .diagnostic()
-    };
-    let atom = Atom::parse(&format!("p({text})"))
-        .map_err(|problem| refusal(problem.message().to_owned()))?;
-    if atom.labels.is_some() {
-        return Err(refusal(String::from("a selection cannot name columns")));
-    }
-
-    Ok(atom.terms)
+    })
 }

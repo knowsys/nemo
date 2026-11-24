@@ -1,6 +1,6 @@
 //! Helpers for terms: tests of a term's form, and the desugaring of patterns.
 
-use nemo_physical::{diagnostics::Diagnostic, value::ValueRef};
+use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     diagnostics::TranslationError,
@@ -142,26 +142,18 @@ fn shape_conditions(
     conditions: &mut Vec<Operation>,
 ) -> Result<(), Diagnostic> {
     let span = pattern.span;
-    let equals = |left: Term, right: Term| Operation {
-        operator: Operator::Equal,
-        arguments: vec![left, right],
+    let label_term = |name: &Identifier| Term {
+        kind: TermKind::Constant(name.clone()),
         span,
     };
     match &pattern.kind {
         TermKind::Tuple(elements) => {
-            conditions.push(Operation {
-                operator: Operator::IsTuple,
-                arguments: vec![access.clone()],
-                span,
-            });
-            conditions.push(equals(
-                applied(Operator::Length, vec![access.clone()], span),
-                integer(elements.len()),
-            ));
-            conditions.push(equals(
-                applied(Operator::Label, vec![access.clone()], span),
-                Term::string(""),
-            ));
+            let shape = Shape {
+                test: Operator::IsTuple,
+                length: elements.len(),
+                label: Term::string(""),
+            };
+            shape.conditions(&access, span, conditions);
             for (index, element) in elements.iter().enumerate() {
                 position_conditions(&access, integer(index), element, conditions)?;
             }
@@ -175,46 +167,23 @@ fn shape_conditions(
                 return Err(TranslationError::LabeledTupleNamedFields.at(span));
             }
 
-            conditions.push(Operation {
-                operator: Operator::IsTuple,
-                arguments: vec![access.clone()],
-                span,
-            });
-            conditions.push(equals(
-                applied(Operator::Length, vec![access.clone()], span),
-                integer(arguments.len()),
-            ));
-            conditions.push(equals(
-                applied(Operator::Label, vec![access.clone()], span),
-                Term {
-                    kind: TermKind::Constant(name.clone()),
-                    span,
-                },
-            ));
+            let shape = Shape {
+                test: Operator::IsTuple,
+                length: arguments.len(),
+                label: label_term(name),
+            };
+            shape.conditions(&access, span, conditions);
             for (index, argument) in arguments.iter().enumerate() {
                 position_conditions(&access, integer(index), argument, conditions)?;
             }
         }
         TermKind::Map { label, pairs } => {
-            conditions.push(Operation {
-                operator: Operator::IsMap,
-                arguments: vec![access.clone()],
-                span,
-            });
-            conditions.push(equals(
-                applied(Operator::Length, vec![access.clone()], span),
-                integer(pairs.len()),
-            ));
-            conditions.push(equals(
-                applied(Operator::Label, vec![access.clone()], span),
-                match label {
-                    None => Term::string(""),
-                    Some(name) => Term {
-                        kind: TermKind::Constant(name.clone()),
-                        span,
-                    },
-                },
-            ));
+            let shape = Shape {
+                test: Operator::IsMap,
+                length: pairs.len(),
+                label: label.as_ref().map_or_else(|| Term::string(""), label_term),
+            };
+            shape.conditions(&access, span, conditions);
             for (key, value) in pairs {
                 if has_pattern_variables(key) {
                     return Err(TranslationError::Unsupported {
@@ -235,6 +204,41 @@ fn shape_conditions(
     }
 
     Ok(())
+}
+
+/// The shape that a tuple or map pattern requires of a value:
+/// its kind, its number of elements, and its label.
+struct Shape {
+    /// The type test of the kind, `ISTUPLE` or `ISMAP`.
+    test: Operator,
+    /// The number of elements.
+    length: usize,
+    /// The label, or the empty string for a value without one.
+    label: Term,
+}
+
+impl Shape {
+    /// Adds the conditions that the value at `access` has this shape.
+    fn conditions(self, access: &Term, span: Option<Span>, conditions: &mut Vec<Operation>) {
+        let equals = |left: Term, right: Term| Operation {
+            operator: Operator::Equal,
+            arguments: vec![left, right],
+            span,
+        };
+        conditions.push(Operation {
+            operator: self.test,
+            arguments: vec![access.clone()],
+            span,
+        });
+        conditions.push(equals(
+            applied(Operator::Length, vec![access.clone()], span),
+            integer(self.length),
+        ));
+        conditions.push(equals(
+            applied(Operator::Label, vec![access.clone()], span),
+            self.label,
+        ));
+    }
 }
 
 /// Collects the shape conditions that one position of a pattern contributes.
@@ -312,54 +316,4 @@ fn extractions(access: Term, pattern: &Term, synthesized: &mut Vec<Operation>) {
             });
         }
     }
-}
-
-/// Returns a term that evaluates to a value, without a source position,
-/// or `None` for a value that contains a labeled null, which no term writes.
-///
-/// A literal of a datatype without a term of its own is written with its lexical form and
-/// its datatype.
-pub(crate) fn value_term(value: ValueRef<'_>) -> Option<Term> {
-    let kind = match value {
-        ValueRef::Iri(iri) => TermKind::Constant(Identifier::Iri(iri.to_cow().into_owned())),
-        ValueRef::String(text) => TermKind::String(text.to_owned()),
-        ValueRef::LanguageString(string) => TermKind::LanguageString {
-            text: string.text().to_owned(),
-            language: string.language().to_owned(),
-        },
-        ValueRef::Boolean(value) => TermKind::Boolean(value),
-        ValueRef::Number(number) => TermKind::Number(number.to_owned()),
-        ValueRef::Null(_) => return None,
-        ValueRef::Tuple(tuple) => {
-            let elements = tuple
-                .elements()
-                .map(value_term)
-                .collect::<Option<Vec<_>>>()?;
-            match tuple.label() {
-                Some(label) => TermKind::Function {
-                    name: Identifier::Iri(label.to_owned()),
-                    arguments: elements,
-                    labels: None,
-                },
-                None => TermKind::Tuple(elements),
-            }
-        }
-        ValueRef::Map(map) => TermKind::Map {
-            label: map.label().map(|label| Identifier::Iri(label.to_owned())),
-            pairs: map
-                .pairs()
-                .map(|(key, value)| Some((value_term(key)?, value_term(value)?)))
-                .collect::<Option<Vec<_>>>()?,
-        },
-        ValueRef::DateTime(_)
-        | ValueRef::Date(_)
-        | ValueRef::Time(_)
-        | ValueRef::Duration(_)
-        | ValueRef::Other(_) => TermKind::RdfLiteral {
-            lexical: value.lexical_form()?,
-            datatype: Identifier::Iri(value.datatype_iri()?.to_owned()),
-        },
-    };
-
-    Some(Term::new(kind))
 }

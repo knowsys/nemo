@@ -23,7 +23,7 @@ use nemo_physical::{diagnostics::Diagnostic, management::ColumnOrder, value::Val
 
 use crate::{
     diagnostics::{AboutResource, EngineError, TranslationError},
-    engine::{Engine, compile::translation::exports::rdf_export_arity},
+    engine::{Engine, stores::decode_stored},
 };
 
 /// One export: the predicate, and the file and serialization to write it to.
@@ -123,11 +123,30 @@ impl ExportFormat {
     }
 }
 
+/// Returns the error for an RDF export whose predicate's arity does not fit the serialization.
+///
+/// A serialization of triples needs three columns, and one of quads needs four,
+/// with the graph first.
+fn rdf_export_arity(variant: RdfVariant, predicate: &str, arity: usize) -> TranslationError {
+    TranslationError::RdfExportArity {
+        columns: variant.width().into(),
+        layout: String::from(if variant.quads() {
+            " (graph, subject, predicate, object)"
+        } else {
+            " (subject, predicate, object)"
+        }),
+        predicate: predicate.to_owned(),
+        arity: arity.into(),
+    }
+}
+
 impl ExportSpec {
-    /// Checks that rows with `arity` columns fit the specification's format:
-    /// the `format` and `columns` options of delimiter-separated values list one format and
-    /// one name per column, and an RDF statement has three columns, or four with its graph.
-    fn check_arity(&self, arity: usize) -> Result<(), Diagnostic> {
+    /// Returns the problem with writing rows of `arity` columns in the specification's
+    /// format, if there is one:
+    /// the `format` and `columns` options of delimiter-separated values and JSON list one
+    /// format and one name per column, and an RDF statement has three columns, or four with
+    /// its graph.
+    pub(crate) fn arity_problem(&self, arity: usize) -> Option<TranslationError> {
         match &self.format {
             ExportFormat::Dsv {
                 formats: Some(formats),
@@ -136,12 +155,11 @@ impl ExportSpec {
             | ExportFormat::Json {
                 formats: Some(formats),
                 ..
-            } if formats.len() != arity => Err(TranslationError::ExportFormatArity {
+            } if formats.len() != arity => Some(TranslationError::ExportFormatArity {
                 predicate: self.predicate.clone(),
                 declared: formats.len().into(),
                 arity: arity.into(),
-            }
-            .diagnostic()),
+            }),
             ExportFormat::Dsv {
                 columns: Some(names),
                 ..
@@ -149,15 +167,14 @@ impl ExportSpec {
             | ExportFormat::Json {
                 columns: Some(names),
                 ..
-            } if names.len() != arity => Err(TranslationError::ColumnNameCount {
+            } if names.len() != arity => Some(TranslationError::ColumnNameCount {
                 names: names.len().into(),
                 columns: arity.into(),
-            }
-            .diagnostic()),
+            }),
             ExportFormat::Rdf { variant, .. } if arity != variant.width() => {
-                Err(rdf_export_arity(*variant, &self.predicate, arity).diagnostic())
+                Some(rdf_export_arity(*variant, &self.predicate, arity))
             }
-            _ => Ok(()),
+            _ => None,
         }
     }
 
@@ -298,7 +315,8 @@ impl Engine {
     /// for example to write a predicate that the program does not export,
     /// or to write in another serialization.
     /// The rows are decoded from their table as they are written,
-    /// so an export holds no second copy of the table.
+    /// so an export to a file holds no second copy of the table.
+    /// An export to standard output is serialized whole before it is written.
     /// If the standard output is closed, an export to it ends without an error.
     ///
     /// # Errors
@@ -410,7 +428,9 @@ impl Engine {
             return Ok(());
         }
 
-        spec.check_arity(cursor.arity)?;
+        if let Some(problem) = spec.arity_problem(cursor.arity) {
+            return Err(problem.diagnostic());
+        }
 
         let order = ColumnOrder::identity(cursor.arity);
         self.stores
@@ -424,12 +444,11 @@ impl Engine {
             .manager
             .for_each_row_from(cursor.table, cursor.range, &order, 0, |values| {
                 row.clear();
-                row.extend(values.iter().map(|&value| {
-                    self.stores
-                        .dictionary
-                        .decode(value)
-                        .expect("stored values decode against their dictionary")
-                }));
+                row.extend(
+                    values
+                        .iter()
+                        .map(|&value| decode_stored(&self.stores.dictionary, value)),
+                );
                 if let Err(problem) = sink.write_row(&row) {
                     failure = Some(problem);
                     return ControlFlow::Break(());

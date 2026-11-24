@@ -36,7 +36,7 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
-        staging::{PredicateReading, Reading},
+        staging::{PredicateReading, ReadRequest, Reading},
         trace::query::{
             expand::name,
             program::{listing_program, tree_program},
@@ -79,13 +79,18 @@ pub(crate) fn tree_for_table(
     let listings: Vec<usize> = (0..tree.nodes.len())
         .filter(|&node| found[node].is_none())
         .collect();
-    let (program, facts) = listing_program(engine, &tree, &listings);
-    let reads: Vec<(String, Reading)> = listings
+    let written = listing_program(engine, &tree, &listings);
+    let reads: Vec<ReadRequest> = listings
         .iter()
-        .zip(&facts)
-        .map(|(&node, facts)| (name(facts), Reading::Page(page(&tree, node))))
+        .zip(&written.facts)
+        .map(|(&node, facts)| ReadRequest {
+            predicate: name(facts),
+            reading: Reading::Page(page(&tree, node)),
+        })
         .collect();
-    let mut listed = engine.run_query_program(program, &reads)?.into_iter();
+    let mut listed = engine
+        .run_query_program(written.program, &reads)?
+        .into_iter();
     let readings: Vec<PredicateReading> = found
         .into_iter()
         .enumerate()
@@ -122,13 +127,17 @@ pub(crate) fn table_entries_for_tree_nodes(
 /// Computes the facts of a tree's nodes, and returns what the response needs of them:
 /// each node's number of facts and its requested slice.
 fn answer(engine: &mut Engine, tree: &QueryTree) -> Result<Vec<PredicateReading>, Diagnostic> {
-    let (program, facts) = tree_program(engine, tree);
-    let reads: Vec<(String, Reading)> = facts
+    let written = tree_program(engine, tree);
+    let reads: Vec<ReadRequest> = written
+        .facts
         .iter()
         .enumerate()
-        .map(|(node, facts)| (name(facts), Reading::Page(page(tree, node))))
+        .map(|(node, facts)| ReadRequest {
+            predicate: name(facts),
+            reading: Reading::Page(page(tree, node)),
+        })
         .collect();
-    let readings = engine.run_query_program(program, &reads)?;
+    let readings = engine.run_query_program(written.program, &reads)?;
 
     arrange_for_entry_ids(engine, tree);
     Ok(readings)

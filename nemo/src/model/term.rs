@@ -60,7 +60,7 @@ pub enum TermKind {
         /// The names of the arguments, one per argument,
         /// if the term is written with named arguments, as in `person(name: ?n)`.
         ///
-        /// The parser parses an atom as a function term first, which is why the field exists.
+        /// A term in the place of an atom may have them, as the atom may.
         /// A function term used as a value may not have named arguments.
         labels: Option<Vec<String>>,
     },

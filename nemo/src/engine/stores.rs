@@ -5,9 +5,22 @@ use std::collections::HashMap;
 use nemo_physical::{
     dictionary::Dictionary,
     management::{TableId, TableManager},
+    storage::StorageValue,
+    value::ValueRef,
 };
 
 use crate::engine::evaluate::extensional::ExtensionalBlock;
+
+/// Returns the value that a value stored in the engine's tables stands for.
+///
+/// # Panics
+///
+/// Panics if the dictionary did not encode the value, which a stored value it always did.
+pub(crate) fn decode_stored(dictionary: &Dictionary, value: StorageValue) -> ValueRef<'_> {
+    dictionary
+        .decode(value)
+        .expect("stored values decode against their dictionary")
+}
 
 /// A registered predicate: the table that stores it, and the table's number of columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -72,7 +72,7 @@ drops it. A resource registered with `addResource` is read without a request.
 
 The queries of the explanation viewer of nemo-web (nev) use that
 viewer's protocol: plain camelCase objects, terms in term syntax, rules
-by statement id.
+by statement index.
 
 - `treeForTable({predicate, tableEntries?})` — the selected facts, their
   derivation expanded by the engine: a node per fact set, connected by
@@ -87,7 +87,7 @@ a cursor row — or term lists in term syntax, as `"<a>, 3"`;
 are its rule's positive premises, then one per negated literal listing
 the negated predicate's facts.
 
-`rule(id)` returns the rule a statement id names — `{rule, text, name,
+`rule(id)` returns the rule a statement index names — `{rule, text, name,
 source: {file, start, end, line, column}}` — so an editor can jump to
 it. `trace(facts)` explains facts by their derivations: per fact its
 node, whose `rule` is the rule and whose `premises` are the premises'

@@ -15,14 +15,15 @@ use nemo_physical::{
 use crate::{
     analysis::{
         AGGREGATE_RESULT, Condition, FilterOrigin, StackProgramBuilder, TermResolver,
-        VariableScope, constant_value, evaluate, hidden::is_hidden, terms::collect_aggregates,
+        VariableScope, constant_value, evaluate, hidden::is_hidden, position_or_append,
+        terms::collect_aggregates,
     },
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{
             AggregateColumn, BodyAtom, CompiledAggregate, CompiledAggregateFunction,
             ComputedColumn, ExistentialAtom, ExistentialTerm, HeadAtom, NegatedAtom, NegatedColumn,
-            RuleBinding, RuleFilter, VariableId,
+            RuleBinding, RuleFilter, VariableId, same_columns, same_constant,
         },
         compile::{layout::ColumnLayout, translation::unsupported},
     },
@@ -119,7 +120,7 @@ struct RawPost {
     /// The index of the expression's aggregate among the head's aggregate functions.
     aggregate: usize,
     /// The inputs as rule columns, or [AGGREGATE_RESULT] for the aggregate's result.
-    inputs: Vec<usize>,
+    inputs: Vec<VariableId>,
     /// The program.
     program: StackProgram,
 }
@@ -225,26 +226,22 @@ impl RuleCompiler<'_> {
                 term,
                 value,
             } => {
-                let id = self.column_of(variable);
-                self.equality_filter(
-                    vec![id],
-                    vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
-                    vec![value.clone()],
-                    FilterOrigin::Constant(term.span),
-                );
+                self.filters.push(RuleFilter {
+                    inputs: vec![self.column_of(variable)],
+                    program: same_constant(value.clone()),
+                    origin: FilterOrigin::Constant(term.span),
+                });
             }
             Condition::Repeated {
                 variable,
                 first,
                 span,
             } => {
-                let inputs = vec![self.column_of(variable), self.column_of(first)];
-                self.equality_filter(
-                    inputs,
-                    vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same],
-                    Vec::new(),
-                    FilterOrigin::Repeated(*span),
-                );
+                self.filters.push(RuleFilter {
+                    inputs: vec![self.column_of(variable), self.column_of(first)],
+                    program: same_columns(),
+                    origin: FilterOrigin::Repeated(*span),
+                });
             }
             Condition::Binding { target, expression } => {
                 let (inputs, program) =
@@ -408,11 +405,7 @@ impl RuleCompiler<'_> {
                 };
                 negated.filters.push(RuleFilter {
                     inputs: vec![position],
-                    program: StackProgram::new(
-                        vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
-                        vec![value],
-                        1,
-                    ),
+                    program: same_constant(value),
                     origin: FilterOrigin::Constant(term.span),
                 });
                 Ok(NegatedColumn::Private)
@@ -430,7 +423,7 @@ impl RuleCompiler<'_> {
     pub(super) fn existential_atom(
         &mut self,
         atom: &Atom,
-        frontier: &mut Vec<usize>,
+        frontier: &mut Vec<VariableId>,
         existentials: &mut HashMap<String, usize>,
     ) -> Result<ExistentialAtom, Diagnostic> {
         let table = self
@@ -444,14 +437,7 @@ impl RuleCompiler<'_> {
                         return Err(unsafe_variable("head variable", &variable.name, term.span));
                     };
 
-                    let index = match frontier.iter().position(|&column| column == id) {
-                        Some(index) => index,
-                        None => {
-                            frontier.push(id);
-                            frontier.len() - 1
-                        }
-                    };
-                    ExistentialTerm::Frontier(index)
+                    ExistentialTerm::Frontier(position_or_append(frontier, id))
                 }
                 TermKind::Variable(variable) if variable.kind == VariableKind::Existential => {
                     let next = existentials.len();
@@ -496,8 +482,8 @@ impl RuleCompiler<'_> {
             .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
-        let mut group: Vec<usize> = Vec::new();
-        let mut positions: Vec<usize> = Vec::new();
+        let mut group: Vec<VariableId> = Vec::new();
+        let mut positions: Vec<VariableId> = Vec::new();
         let mut columns: Vec<AggregateColumn> = Vec::new();
         let mut functions: Vec<CompiledAggregateFunction> = Vec::new();
         let mut raw_posts: Vec<RawPost> = Vec::new();
@@ -511,7 +497,7 @@ impl RuleCompiler<'_> {
                     AggregateColumn::Result(functions.len() - 1)
                 }
                 (_, 0) => {
-                    let id = self.group_column(term)?;
+                    let id = self.aggregate_head_column(term, "head variable")?;
                     if positions.contains(&id) {
                         return Err(unsupported(
                             "a repeated column in an aggregate head",
@@ -520,14 +506,7 @@ impl RuleCompiler<'_> {
                     }
 
                     positions.push(id);
-                    let index = match group.iter().position(|&existing| existing == id) {
-                        Some(index) => index,
-                        None => {
-                            group.push(id);
-                            group.len() - 1
-                        }
-                    };
-                    AggregateColumn::Group(index)
+                    AggregateColumn::Group(position_or_append(&mut group, id))
                 }
                 (_, 1) => {
                     functions.push(self.aggregate_parts(found[0])?);
@@ -592,28 +571,25 @@ impl RuleCompiler<'_> {
         Ok(())
     }
 
-    /// Returns the rule column of a position of an aggregate head without an aggregate:
-    /// the column of a group variable, or a computed column for an expression.
-    fn group_column(&mut self, term: &Term) -> Result<usize, Diagnostic> {
-        match &term.kind {
-            TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
-                match self.names.get(&variable.name) {
-                    Some(&id) => Ok(id),
-                    None => Err(unsafe_variable("head variable", &variable.name, term.span)),
-                }
-            }
-            TermKind::Variable(variable) if variable.kind == VariableKind::Anonymous => {
-                Err(TranslationError::AnonymousAsValue.at(term.span))
-            }
-            TermKind::Variable(variable) if variable.kind == VariableKind::Existential => {
-                unreachable!("a head with an existential variable is not an aggregate head")
-            }
-            _ => {
-                let (inputs, program) =
-                    self.compile_term(term, VariableScope::Rule(&self.names))?;
-                Ok(self.computed_program(inputs, program))
-            }
+    /// Returns the rule column of a term of an aggregate head:
+    /// the column of a bound variable, or a computed column for any other term.
+    ///
+    /// The term is a position without an aggregate, which is a group column,
+    /// or an operand of an aggregate.
+    /// `role` says what the term is used as, for the error about a variable that the body
+    /// does not bind.
+    fn aggregate_head_column(&mut self, term: &Term, role: &str) -> Result<VariableId, Diagnostic> {
+        if let TermKind::Variable(variable) = &term.kind
+            && variable.kind == VariableKind::Universal
+        {
+            return match self.names.get(&variable.name) {
+                Some(&id) => Ok(id),
+                None => Err(unsafe_variable(role, &variable.name, term.span)),
+            };
         }
+
+        let (inputs, program) = self.compile_term(term, VariableScope::Rule(&self.names))?;
+        Ok(self.computed_program(inputs, program))
     }
 
     /// Returns the written name of a variable that binds a rule column,
@@ -636,11 +612,11 @@ impl RuleCompiler<'_> {
         let kind = aggregate.kind;
         let input = match &aggregate.input {
             None => None,
-            Some(input) => Some(self.aggregate_column(input)?),
+            Some(input) => Some(self.aggregate_head_column(input, "aggregated variable")?),
         };
         let value = match &aggregate.value {
             None => None,
-            Some(term) => Some(self.aggregate_column(term)?),
+            Some(term) => Some(self.aggregate_head_column(term, "aggregated variable")?),
         };
         if aggregate.legacy_list {
             // A scope list after a comma means the same as one after `per`,
@@ -682,28 +658,6 @@ impl RuleCompiler<'_> {
             value,
             scope,
         })
-    }
-
-    /// Returns the rule column of one operand of an aggregate:
-    /// the variable's column for a bound variable, and a computed column for an expression.
-    fn aggregate_column(&mut self, term: &Term) -> Result<usize, Diagnostic> {
-        match &term.kind {
-            TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
-                match self.names.get(&variable.name) {
-                    Some(&id) => Ok(id),
-                    None => Err(unsafe_variable(
-                        "aggregated variable",
-                        &variable.name,
-                        term.span,
-                    )),
-                }
-            }
-            _ => {
-                let (inputs, program) =
-                    self.compile_term(term, VariableScope::Rule(&self.names))?;
-                Ok(self.computed_program(inputs, program))
-            }
-        }
     }
 
     /// Compiles a head atom over rule columns.
@@ -834,37 +788,20 @@ impl RuleCompiler<'_> {
         id
     }
 
-    /// Records an equality filter, given the parts of its program.
-    fn equality_filter(
-        &mut self,
-        inputs: Vec<VariableId>,
-        operations: Vec<OpCode>,
-        constants: Vec<DataValue>,
-        origin: FilterOrigin,
-    ) {
-        let arity = inputs.len();
-        let program = StackProgram::new(operations, constants, arity);
-        self.filters.push(RuleFilter {
-            inputs,
-            program,
-            origin,
-        });
-    }
-
     /// Records a computed column, given the parts of its program, and returns its rule column.
     fn computed_column(
         &mut self,
         inputs: Vec<VariableId>,
         operations: Vec<OpCode>,
         constants: Vec<DataValue>,
-    ) -> usize {
+    ) -> VariableId {
         let arity = inputs.len();
         let program = StackProgram::new(operations, constants, arity);
         self.computed_program(inputs, program)
     }
 
     /// Records a computed column with a compiled program, and returns its rule column.
-    fn computed_program(&mut self, inputs: Vec<VariableId>, program: StackProgram) -> usize {
+    fn computed_program(&mut self, inputs: Vec<VariableId>, program: StackProgram) -> VariableId {
         self.computed.push(ComputedColumn { inputs, program });
         self.variables + self.computed.len() - 1
     }
@@ -896,11 +833,7 @@ fn unsupported_nondeterministic(what: &str, span: Option<Span>) -> Diagnostic {
 fn equal_columns(first: usize, position: usize, span: Option<Span>) -> RuleFilter {
     RuleFilter {
         inputs: vec![first, position],
-        program: StackProgram::new(
-            vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same],
-            Vec::new(),
-            2,
-        ),
+        program: same_columns(),
         origin: FilterOrigin::Repeated(span),
     }
 }

@@ -25,37 +25,20 @@ impl Parser<'_> {
 
         // `:name` resolves against the empty prefix.
         if self.at(&TokenKind::Colon) && self.peek_second() == &TokenKind::Ident {
-            let colon = self.advance();
-            if Self::adjacent(colon.span, self.peek_span()) {
-                return Ok(Identifier::Prefixed {
-                    prefix: String::new(),
-                    name: self.name("a name")?,
-                });
-            }
-
-            return Err(self.unexpected("a name directly after the `:`"));
+            return self.prefixed_name(String::new());
         }
 
         let first = self.expect(&TokenKind::Ident, "a name")?;
 
         if self.at(&TokenKind::Colon) && Self::adjacent(first.span, self.peek_span()) {
             if self.peek_second() == &TokenKind::Ident {
-                let colon = self.advance();
-                if Self::adjacent(colon.span, self.peek_span()) {
-                    return Ok(Identifier::Prefixed {
-                        prefix: self.text(&first).to_owned(),
-                        name: self.name("a name")?,
-                    });
-                }
-
-                return Err(self.unexpected("a name directly after the `:`"));
+                let prefix = self.text(&first).to_owned();
+                return self.prefixed_name(prefix);
             }
 
             // A `:` at the end of a term leaves the local name empty,
-            // so that `ex:` names the IRI of the prefix.
-            // In an argument list, `ex: +1` is a named argument,
-            // whose label is consumed before this point.
-            // Anywhere else, a `+` or `-` after the `:` is an operator.
+            // so that `ex:` names the IRI of the prefix,
+            // and a `+` or `-` after the `:` is an operator.
             let second = self.peek_second();
             if second.ends_term() || matches!(second, TokenKind::Plus | TokenKind::Minus) {
                 self.advance();
@@ -74,6 +57,22 @@ impl Parser<'_> {
         }
 
         Ok(Identifier::Bare(self.text(&first).to_owned()))
+    }
+
+    /// Parses the `:` that is next and the name directly after it,
+    /// and returns the prefixed name with the given prefix.
+    ///
+    /// Fails if a space separates the name from the `:`.
+    fn prefixed_name(&mut self, prefix: String) -> Result<Identifier, Diagnostic> {
+        let colon = self.advance();
+        if !Self::adjacent(colon.span, self.peek_span()) {
+            return Err(self.unexpected("a name directly after the `:`"));
+        }
+
+        Ok(Identifier::Prefixed {
+            prefix,
+            name: self.name("a name")?,
+        })
     }
 
     /// Parses a module name, such as `super::util::pairs`.

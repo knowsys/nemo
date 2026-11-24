@@ -2,7 +2,10 @@
 
 use nemo_physical::management::TableId;
 
-use crate::{engine::compile::compiled::ComputedColumn, model::AggregateKind};
+use crate::{
+    engine::compile::compiled::{ComputedColumn, VariableId},
+    model::AggregateKind,
+};
 
 /// One head atom with aggregates.
 ///
@@ -19,7 +22,7 @@ pub(crate) struct CompiledAggregate {
     ///
     /// They are the head atom's columns without an aggregate, in order of first mention,
     /// followed by the variables that a post program combines with an aggregate's result.
-    pub(crate) group: Vec<usize>,
+    pub(crate) group: Vec<VariableId>,
     /// The aggregates, in the order of the head positions that contain them.
     pub(crate) functions: Vec<CompiledAggregateFunction>,
     /// The *post programs*, which compute the head expressions that combine an aggregate's
@@ -41,15 +44,15 @@ pub(crate) struct CompiledAggregateFunction {
     /// which reads no column.
     ///
     /// It is never a group column. For a map aggregate, it is the column of the keys.
-    pub(crate) input: Option<usize>,
+    pub(crate) input: Option<VariableId>,
     /// The value column of a map aggregate, or `None` for every other kind.
-    pub(crate) value: Option<usize>,
+    pub(crate) value: Option<VariableId>,
     /// The columns of the aggregate's `per` list, without the input and value columns,
     /// or `None` for `#count()`.
     ///
     /// `#count()` receives one contribution per body match,
     /// so all the rule's variables act as its scope columns.
-    pub(crate) scope: Option<Vec<usize>>,
+    pub(crate) scope: Option<Vec<VariableId>>,
 }
 
 /// Where the value of one column of an aggregate head atom comes from.

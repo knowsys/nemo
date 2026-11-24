@@ -21,14 +21,14 @@ use nemo_physical::{diagnostics::Diagnostic, storage::StorageValue, value::DataV
 use crate::{
     engine::{
         Engine,
-        staging::{QueryProgram, Reading},
+        staging::{QueryProgram, ReadRequest, Reading},
         trace::query::{
             MAX_DEPTH, MAX_NODES,
             program::{Constraint, ProgramWriter, tree_program},
             request::{Neighborhood, QueryTree, WrittenHead, check_kind, positive_literals},
         },
     },
-    model::{Identifier, Literal, Rule, Statement},
+    model::{Identifier, Rule, Statement},
 };
 
 /// The rows of a set of facts, in the order of their encoded values.
@@ -58,8 +58,12 @@ pub(super) fn grow(
     tree: &mut QueryTree,
     neighborhoods: &HashMap<String, Neighborhood>,
 ) -> Result<Vec<Option<Rows>>, Diagnostic> {
-    let (program, facts) = tree_program(engine, tree);
-    let mut root = engine.run_query_program(program, &[(name(&facts[0]), Reading::All)])?;
+    let written = tree_program(engine, tree);
+    let root_read = ReadRequest {
+        predicate: name(&written.facts[0]),
+        reading: Reading::All,
+    };
+    let mut root = engine.run_query_program(written.program, &[root_read])?;
     let mut found: Vec<Option<Rows>> = vec![Some(std::mem::take(&mut root[0].rows))];
     let mut level: Vec<usize> = vec![0];
 
@@ -70,8 +74,11 @@ pub(super) fn grow(
         }
 
         let tags: Vec<StorageValue> = level.iter().map(|&node| tag(engine, node)).collect();
-        let (program, reads, candidates) =
-            level_program(engine, tree, &level, &tags, &found, neighborhoods);
+        let LevelProgram {
+            program,
+            reads,
+            candidates,
+        } = level_program(engine, tree, &level, &tags, &found, neighborhoods);
         if candidates.is_empty() {
             break;
         }
@@ -136,6 +143,18 @@ fn tag(engine: &mut Engine, node: usize) -> StorageValue {
         .expect("an integer is encoded")
 }
 
+/// The program of one level of growth, what to read of it,
+/// and the candidate rules in the order in which they are tried.
+struct LevelProgram {
+    /// The program.
+    program: QueryProgram,
+    /// What to read of the program: for each candidate, the tagged facts of the nodes that it
+    /// derives, followed by the tagged facts of each of its premises.
+    reads: Vec<ReadRequest>,
+    /// The candidate rules.
+    candidates: Vec<Candidate>,
+}
+
 /// Returns the program of one level of growth, what to read of it,
 /// and the candidate rules in the order in which they are tried.
 ///
@@ -148,7 +167,7 @@ fn level_program(
     tags: &[StorageValue],
     found: &[Option<Rows>],
     neighborhoods: &HashMap<String, Neighborhood>,
-) -> (QueryProgram, Vec<(String, Reading)>, Vec<Candidate>) {
+) -> LevelProgram {
     // The level's nodes, by predicate, in the order of their first node.
     let mut predicates: Vec<(&str, Vec<usize>)> = Vec::new();
     for &node in level {
@@ -191,16 +210,7 @@ fn level_program(
 
             let sources: Vec<Identifier> = positive_literals(rule)
                 .into_iter()
-                .map(|position| {
-                    let Literal::Positive(atom) = &rule.body[position] else {
-                        unreachable!("the position is a positive literal")
-                    };
-                    let name = engine
-                        .translation
-                        .resolve(&atom.predicate)
-                        .unwrap_or_else(|| atom.predicate.to_string());
-                    writer.source(&name)
-                })
+                .map(|atom| writer.source(&engine.translation.resolved_name(&atom.predicate)))
                 .collect();
             let instances = writer.instances(
                 rule,
@@ -216,16 +226,26 @@ fn level_program(
                 rule: rule.clone(),
                 readings: reads.len(),
             });
-            reads.push((name(&covered), Reading::All));
+            reads.push(ReadRequest {
+                predicate: name(&covered),
+                reading: Reading::All,
+            });
             for premise in 0..sources.len() {
                 let facts = writer.premises(&instances, premise, None, "premise");
                 writer.output(&facts);
-                reads.push((name(&facts), Reading::All));
+                reads.push(ReadRequest {
+                    predicate: name(&facts),
+                    reading: Reading::All,
+                });
             }
         }
     }
 
-    (writer.finish(), reads, candidates)
+    LevelProgram {
+        program: writer.finish(),
+        reads,
+        candidates,
+    }
 }
 
 /// Returns the name of a predicate of a query program.

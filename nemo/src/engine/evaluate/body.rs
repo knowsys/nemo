@@ -11,29 +11,19 @@
 use std::ops::Range;
 
 use nemo_physical::{
-    function::{OpCode, StackProgram},
     management::{Revision, TableId},
     plan::{ComputedColumnSpec, FilterSpec, Marker, NodeId, OperationPlan},
     value::DataValue,
 };
 
 use crate::engine::compile::compiled::{
-    BodyAtom, CompiledRule, FilterOrigin, NegatedAtom, NegatedColumn, RuleFilter,
+    BodyAtom, CompiledRule, FilterOrigin, NegatedAtom, NegatedColumn, RuleFilter, same_constant,
 };
 
 /// Returns the placeholder range of a load whose range is set before every execution of its
 /// plan.
 pub(super) fn unpatched() -> Range<Revision> {
     Revision(0)..Revision(0)
-}
-
-/// Returns a filter program that keeps the rows whose input is the same term as a constant.
-pub(crate) fn same_constant(value: DataValue) -> StackProgram {
-    StackProgram::new(
-        vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Same],
-        vec![value],
-        1,
-    )
 }
 
 /// Returns a node filtered by each of the given filters in turn.

@@ -23,6 +23,7 @@ use crate::{
         compile::{compiled::CompiledProgram, translation::TranslationState},
         evaluate::body::combined_positions,
         loaded::LoadedProgram,
+        stores::decode_stored,
         trace::proof::{Explanation, ProvenRow},
     },
     model::{Atom, Literal, Term, Variable},
@@ -197,10 +198,7 @@ impl<'a> Converter<'a> {
 
     /// Returns a stored value, decoded.
     fn decode(&self, value: StorageValue) -> DataValue {
-        self.dictionary
-            .decode(value)
-            .expect("stored values decode against their dictionary")
-            .to_owned()
+        decode_stored(self.dictionary, value).to_owned()
     }
 
     /// Widens a stored row to the width of the literal `at`,
@@ -226,8 +224,6 @@ impl<'a> Converter<'a> {
 
     /// Returns the resolved name of an atom's predicate.
     fn name(&self, atom: &Atom) -> String {
-        self.state
-            .resolve(&atom.predicate)
-            .unwrap_or_else(|| atom.predicate.to_string())
+        self.state.resolved_name(&atom.predicate)
     }
 }

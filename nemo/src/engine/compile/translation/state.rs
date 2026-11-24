@@ -80,6 +80,13 @@ impl TranslationState {
         self.scope.lookup(identifier)
     }
 
+    /// Returns the resolved name of an identifier of the loaded program,
+    /// or the identifier as written if it does not [resolve](Self::resolve).
+    pub(crate) fn resolved_name(&self, identifier: &Identifier) -> String {
+        self.resolve(identifier)
+            .unwrap_or_else(|| identifier.to_string())
+    }
+
     /// Returns the terms of an atom that was translated, in declaration order.
     ///
     /// A named argument is placed at its declared column,

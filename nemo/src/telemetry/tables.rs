@@ -9,7 +9,20 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 use crate::telemetry::EngineTimings;
 
 /// One named number of a table.
-pub type NamedCount = (&'static str, u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedCount {
+    /// The number's name, under which reports show it.
+    pub name: &'static str,
+    /// The number.
+    pub value: u64,
+}
+
+impl NamedCount {
+    /// Creates a named number.
+    pub(crate) const fn new(name: &'static str, value: u64) -> Self {
+        Self { name, value }
+    }
+}
 
 /// Named numbers serialized as one JSON object, in their order.
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +31,8 @@ pub struct NamedCounts<'a>(pub &'a [NamedCount]);
 impl Serialize for NamedCounts<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, value) in self.0 {
-            map.serialize_entry(name, value)?;
+        for count in self.0 {
+            map.serialize_entry(count.name, &count.value)?;
         }
 
         map.end()
@@ -34,7 +47,7 @@ impl PhaseTable {
     /// Returns the table of the phases of plan execution, followed by its total.
     pub(crate) fn of_execution(timings: &PhaseTimings) -> Self {
         let mut rows = Self::named(timings);
-        rows.push(("total", timings.total));
+        rows.push(NamedCount::new("total", timings.total));
         Self(rows)
     }
 
@@ -47,10 +60,10 @@ impl PhaseTable {
         let execution = &timings.execution;
         let mut rows = Self::named(execution);
         rows.extend([
-            ("glue", Self::glue(execution)),
-            ("plan", timings.apply.saturating_sub(execution.total)),
-            ("store", timings.store),
-            ("consolidate", timings.consolidate),
+            NamedCount::new("glue", Self::glue(execution)),
+            NamedCount::new("plan", timings.apply.saturating_sub(execution.total)),
+            NamedCount::new("store", timings.store),
+            NamedCount::new("consolidate", timings.consolidate),
         ]);
         Self(rows)
     }
@@ -60,12 +73,12 @@ impl PhaseTable {
     /// `setup` is measured within `join`.
     fn named(timings: &PhaseTimings) -> Vec<NamedCount> {
         vec![
-            ("order", timings.order),
-            ("join", timings.join),
-            ("setup", timings.setup),
-            ("merge", timings.merge),
-            ("build", timings.build),
-            ("encode", timings.encode),
+            NamedCount::new("order", timings.order),
+            NamedCount::new("join", timings.join),
+            NamedCount::new("setup", timings.setup),
+            NamedCount::new("merge", timings.merge),
+            NamedCount::new("build", timings.build),
+            NamedCount::new("encode", timings.encode),
         ]
     }
 
@@ -93,7 +106,7 @@ impl WorkTable {
     /// Returns the table of the counters of plan execution.
     pub(crate) fn of_execution(counts: &WorkCounts) -> Self {
         let mut rows = Self::counted(counts);
-        rows.push(("buffer", counts.buffer_bytes));
+        rows.push(NamedCount::new("buffer", counts.buffer_bytes));
         Self(rows)
     }
 
@@ -102,9 +115,9 @@ impl WorkTable {
     pub fn of_run(timings: &EngineTimings) -> Self {
         let mut rows = Self::counted(&timings.counts);
         rows.extend([
-            ("consolidated", timings.consolidated_rows),
-            ("storedOrders", timings.stored_orders),
-            ("buffer", timings.counts.buffer_bytes),
+            NamedCount::new("consolidated", timings.consolidated_rows),
+            NamedCount::new("storedOrders", timings.stored_orders),
+            NamedCount::new("buffer", timings.counts.buffer_bytes),
         ]);
         Self(rows)
     }
@@ -112,11 +125,11 @@ impl WorkTable {
     /// Returns the counters that the executor keeps, in order.
     fn counted(counts: &WorkCounts) -> Vec<NamedCount> {
         vec![
-            ("joins", counts.joins),
-            ("blocks", counts.blocks),
-            ("rows", counts.rows),
-            ("arrangements", counts.arrangements),
-            ("arrangedRows", counts.arranged_rows),
+            NamedCount::new("joins", counts.joins),
+            NamedCount::new("blocks", counts.blocks),
+            NamedCount::new("rows", counts.rows),
+            NamedCount::new("arrangements", counts.arrangements),
+            NamedCount::new("arrangedRows", counts.arranged_rows),
         ]
     }
 
@@ -129,6 +142,11 @@ impl WorkTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Returns the rows of a table as pairs of name and number.
+    fn pairs(rows: &[NamedCount]) -> Vec<(&'static str, u64)> {
+        rows.iter().map(|count| (count.name, count.value)).collect()
+    }
 
     /// Returns an accounting with every number distinct, so that a row swapped with another
     /// shows.
@@ -167,7 +185,7 @@ mod tests {
 
         // The glue leaves `setup` out of the sum, since it is measured within `join`.
         assert_eq!(
-            table.rows(),
+            pairs(table.rows()),
             [
                 ("order", 11),
                 ("join", 12),
@@ -188,7 +206,7 @@ mod tests {
     fn the_execution_phases_end_with_their_total() {
         let table = PhaseTable::of_execution(&timings().execution);
         assert_eq!(table.rows().len(), 7);
-        assert_eq!(table.rows()[6], ("total", 100));
+        assert_eq!(pairs(table.rows())[6], ("total", 100));
     }
 
     /// Both work tables end with the peak buffer size,
@@ -197,7 +215,7 @@ mod tests {
     fn the_work_tables_keep_the_buffer_last() {
         let execution = WorkTable::of_execution(&timings().counts);
         assert_eq!(
-            execution.rows(),
+            pairs(execution.rows()),
             [
                 ("joins", 31),
                 ("blocks", 34),
@@ -210,8 +228,8 @@ mod tests {
         let run = WorkTable::of_run(&timings());
         assert_eq!(run.rows()[..5], execution.rows()[..5]);
         assert_eq!(
-            run.rows()[5..],
-            [("consolidated", 19), ("storedOrders", 22), ("buffer", 36),]
+            pairs(&run.rows()[5..]),
+            [("consolidated", 19), ("storedOrders", 22), ("buffer", 36)]
         );
     }
 }

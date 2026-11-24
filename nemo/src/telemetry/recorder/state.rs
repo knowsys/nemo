@@ -20,9 +20,9 @@ const ITERATION_POINTS: usize = 4096;
 
 /// The number of rule positions accepted while the rule texts are not set.
 ///
-/// No program has nearly this many rules,
-/// so an event with a larger position is taken to come from another producer on the `tracing`
-/// target.
+/// No program has nearly this many rules.
+/// A larger position is attributed to no rule,
+/// so that an event with a stray position cannot grow the table of rules without bound.
 const MAX_RULES: usize = 1 << 20;
 
 /// The state that a recorder aggregates from the events.
@@ -85,9 +85,8 @@ impl RecorderState {
     ///
     /// Returns `None` for a position beyond the rule texts,
     /// or beyond [MAX_RULES] while no texts are set.
-    /// An event for such a position is taken to come from another producer on the `tracing`
-    /// target.
-    /// Its numbers still count towards the run's totals, but are attributed to no rule.
+    /// The numbers of an event for such a position count towards the run's totals,
+    /// but are attributed to no rule.
     fn rule(&mut self, index: usize) -> Option<&mut RuleStats> {
         let known = if self.texts.is_empty() {
             MAX_RULES

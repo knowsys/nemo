@@ -1,8 +1,9 @@
 //! The written program: the program as loaded, before the pipeline stages rewrite it.
 //!
-//! Results, traces and diagnostics refer to statements by *statement id*:
-//! a statement's position in the written program.
-//! The ids follow from the program text alone, and an extension appends to them.
+//! Results, traces and diagnostics refer to statements by *statement index*:
+//! a statement's position in the written program, counted from 0.
+//! It is not the pipeline's [StatementId].
+//! The indices follow from the program text alone, and an extension appends to them.
 //! The pipeline stages rewrite the program into the compiled program,
 //! and results are mapped back onto the written statements.
 //! No user wrote a predicate that a stage made,
@@ -25,11 +26,10 @@ use crate::{
 pub(crate) struct WrittenProgram {
     /// The written revision.
     revision: RevisionId,
-    /// The written statements, in order: a statement's position is its
-    /// id.
+    /// The written statements, in order: a statement's position is its statement index.
     statements: Vec<StatementId>,
-    /// Per written statement, its id.
-    ids: HashMap<StatementId, usize>,
+    /// Per written statement, its statement index.
+    indices: HashMap<StatementId, usize>,
     /// Every predicate the written statements name, by resolved name,
     /// with what they establish about it.
     predicates: HashMap<String, WrittenPredicate>,
@@ -78,10 +78,10 @@ impl WrittenProgram {
     /// and the predicates that the pipeline stages made on the way to `revision`.
     pub(crate) fn new(pipeline: &Pipeline, written: RevisionId, revision: RevisionId) -> Self {
         let statements: Vec<StatementId> = pipeline.statements(written).map(|(id, _)| id).collect();
-        let ids = statements
+        let indices = statements
             .iter()
             .enumerate()
-            .map(|(position, &id)| (id, position))
+            .map(|(index, &id)| (id, index))
             .collect();
         let texts = || pipeline.statements(written).map(|(_, statement)| statement);
         let scope = NameScope::of(texts());
@@ -95,7 +95,7 @@ impl WrittenProgram {
         Self {
             revision: written,
             statements,
-            ids,
+            indices,
             predicates,
             outputs,
             stage_made,
@@ -107,15 +107,16 @@ impl WrittenProgram {
         self.revision
     }
 
-    /// Returns the id of a written statement, or `None` for a statement a stage made.
-    pub(crate) fn id(&self, statement: StatementId) -> Option<usize> {
-        self.ids.get(&statement).copied()
+    /// Returns the statement index of a written statement,
+    /// or `None` for a statement a stage made.
+    pub(crate) fn index_of(&self, statement: StatementId) -> Option<usize> {
+        self.indices.get(&statement).copied()
     }
 
-    /// Returns the statement with the given id, or `None` for an id beyond the written
-    /// program.
-    pub(crate) fn statement(&self, id: usize) -> Option<StatementId> {
-        self.statements.get(id).copied()
+    /// Returns the statement with the given statement index,
+    /// or `None` for an index beyond the written program.
+    pub(crate) fn statement(&self, index: usize) -> Option<StatementId> {
+        self.statements.get(index).copied()
     }
 
     /// Returns whether the written program names a predicate, by its

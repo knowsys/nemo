@@ -3,14 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A rule of the written program, with its id, text and source position.
+/// A rule of the written program, with its statement index, text and source position.
 ///
 /// It is a rule statement, or a bound import,
 /// which is an import with a `where` clause and also derives facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WrittenRule {
-    /// The rule's statement id: its position in the written program.
+    /// The rule's statement index: its position in the written program, counted from 0.
     pub rule: usize,
     /// The rule's text, as written.
     pub text: String,

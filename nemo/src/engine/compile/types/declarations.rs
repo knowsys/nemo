@@ -64,64 +64,11 @@ pub(super) fn declaration_violations(
             .predicates
             .get(name)
             .and_then(|declaration| declaration.types.get(position));
-        if let Some(column) = column
-            && !written.is_subset(column, labels)
-        {
-            let written_syntax = TypeSyntax::of(written).to_string();
-            let declared_syntax = TypeSyntax::of(column).to_string();
-            let problem = if written.intersects(&column.unfolded(labels, Type::DEPTH)) {
-                let mut problem = TypeError::RuleMayWriteOutside {
-                    written: written_syntax,
-                    name: name.to_owned(),
-                    declared: declared_syntax,
-                }
-                .at(source.span)
-                .with_predicate(name);
-                if let Some(origin) = origin {
-                    problem = context.explain(problem, origin, column);
-                }
-
-                problem
-            } else {
-                let mut problem = TypeError::RuleWritesOutside {
-                    written: written_syntax,
-                    name: name.to_owned(),
-                    declared: declared_syntax,
-                }
-                .at(source.span)
-                .with_predicate(name);
-
-                // No condition makes such a write fit, so it gets no hint,
-                // only the note on where its values come from.
-                if let Some(origin) = origin {
-                    problem = context.explain_column(problem, origin, column, false);
-                }
-
-                // If the declared type has no tuples, and a tuple arrives whose label is close
-                // to a builtin's name, the label was probably meant as a call.
-                if !column.domains().contains(ValueDomain::Tuple)
-                    && let Some(hint) = builtin_hint(written)
-                {
-                    problem = problem.with_hint(hint);
-                }
-
-                problem
-            };
-            problems.push(problem);
-            return;
-        }
-        if let Some(problem) = construction_problem(written, labels, source.span) {
-            // The labeled values must fit their labels' types, so the required type is the
-            // written type with every such label taken as its type.
-            // A construction outside its label's type gets no hint,
-            // since no condition makes it fit.
-            let hinting = problem.code() != codes::RULE_BUILDS_OUTSIDE_TYPE;
-            problems.push(match origin {
-                Some(origin) => {
-                    context.explain_column(problem, origin, &nominal(written, labels), hinting)
-                }
-                None => problem,
-            });
+        match column {
+            Some(column) if !written.is_subset(column, labels) => {
+                problems.push(context.outside_declaration(name, written, column, origin));
+            }
+            _ => problems.extend(context.outside_label_types(written, origin)),
         }
     });
 }
@@ -144,6 +91,80 @@ struct WriteContext<'a> {
 }
 
 impl WriteContext<'_> {
+    /// Returns the error for a write of `written` into a column of the predicate `name`,
+    /// which its declaration gives the type `column`, and which `written` is not within.
+    ///
+    /// `origin` is the rule column that the write takes its values from, if there is one.
+    fn outside_declaration(
+        &self,
+        name: &str,
+        written: &Type,
+        column: &Type,
+        origin: Option<usize>,
+    ) -> Diagnostic {
+        let labels = self.inputs.declared.labels;
+        let written_syntax = TypeSyntax::of(written).to_string();
+        let declared_syntax = TypeSyntax::of(column).to_string();
+        if written.intersects(&column.unfolded(labels, Type::DEPTH)) {
+            let problem = TypeError::RuleMayWriteOutside {
+                written: written_syntax,
+                name: name.to_owned(),
+                declared: declared_syntax,
+            }
+            .at(self.source.span)
+            .with_predicate(name);
+            return match origin {
+                Some(origin) => self.explain(problem, origin, column),
+                None => problem,
+            };
+        }
+
+        let mut problem = TypeError::RuleWritesOutside {
+            written: written_syntax,
+            name: name.to_owned(),
+            declared: declared_syntax,
+        }
+        .at(self.source.span)
+        .with_predicate(name);
+
+        // No condition makes such a write fit, so it gets no hint,
+        // only the note on where its values come from.
+        if let Some(origin) = origin {
+            problem = self.explain_column(problem, origin, column, false);
+        }
+
+        // If the declared type has no tuples, and a tuple arrives whose label is close
+        // to a builtin's name, the label was probably meant as a call.
+        if !column.domains().contains(ValueDomain::Tuple)
+            && let Some(hint) = builtin_hint(written)
+        {
+            problem = problem.with_hint(hint);
+        }
+
+        problem
+    }
+
+    /// Returns the error for a write of `written` that builds labeled values outside the types
+    /// of their labels, if it does.
+    ///
+    /// `origin` is the rule column that the write takes its values from, if there is one.
+    fn outside_label_types(&self, written: &Type, origin: Option<usize>) -> Option<Diagnostic> {
+        let labels = self.inputs.declared.labels;
+        let problem = construction_problem(written, labels, self.source.span)?;
+
+        // The labeled values must fit their labels' types, so the required type is the
+        // written type with every such label taken as its type.
+        // A construction outside its label's type gets no hint,
+        // since no condition makes it fit.
+        let hinting = problem.code() != codes::RULE_BUILDS_OUTSIDE_TYPE;
+        Some(match origin {
+            Some(origin) => {
+                self.explain_column(problem, origin, &nominal(written, labels), hinting)
+            }
+            None => problem,
+        })
+    }
+
     /// Adds to a problem where the values of rule column `column` come from that `required`
     /// does not contain, and a hint at a condition that establishes the type.
     ///
@@ -167,16 +188,7 @@ impl WriteContext<'_> {
         let rule = self.rule;
         let labels = self.inputs.declared.labels;
         if column < rule.variables {
-            let note = origin_note(
-                rule,
-                self.source,
-                column,
-                required,
-                self.types,
-                self.table_names,
-                self.inputs,
-            );
-            if let Some(note) = note {
+            if let Some(note) = self.origin_note(column, required) {
                 problem = problem.with_note(note);
             }
             if hinting
@@ -239,63 +251,63 @@ impl WriteContext<'_> {
 
         problem
     }
-}
 
-/// Returns the note on where the values of a written rule column come from that `declared`
-/// does not contain.
-///
-/// For a variable, the note names the first body column that the variable is read from
-/// whose type is not within the declared type.
-/// It also gives the type that this column had before the analyzed change, if that type fit.
-/// Returns `None` for a computed column, whose expression gives its values,
-/// and for a variable whose body columns all lie within the declared type.
-fn origin_note(
-    rule: &CompiledRule,
-    source: RuleSourceInfo<'_>,
-    column: usize,
-    declared: &Type,
-    types: &HashMap<TableId, Vec<Type>>,
-    table_names: &TableNames<'_>,
-    inputs: &AnalysisInputs<'_>,
-) -> Option<String> {
-    let labels = inputs.declared.labels;
-    if column >= rule.variables {
-        return None;
+    /// Returns the note on where the values of a written rule column come from that `declared`
+    /// does not contain.
+    ///
+    /// For a variable, the note names the first body column that the variable is read from
+    /// whose type is not within the declared type.
+    /// It also gives the type that this column had before the analyzed change, if that type fit.
+    /// Returns `None` for a computed column, whose expression gives its values,
+    /// and for a variable whose body columns all lie within the declared type.
+    fn origin_note(&self, column: usize, declared: &Type) -> Option<String> {
+        let WriteContext {
+            rule,
+            source,
+            inputs,
+            types,
+            table_names,
+            ..
+        } = *self;
+        let labels = inputs.declared.labels;
+        if column >= rule.variables {
+            return None;
+        }
+
+        rule.body.iter().find_map(|atom| {
+            atom.variables
+                .iter()
+                .enumerate()
+                .filter(|&(_, &variable)| variable == column)
+                .find_map(|(position, _)| {
+                    let held = &types[&atom.table][position];
+                    if held.is_subset(declared, labels) {
+                        return None;
+                    }
+
+                    let (predicate, arity) = table_names[&atom.table];
+                    let mut note = format!(
+                        "{} is read from column {} of `{predicate}`, which holds {}",
+                        variable_name(source, column),
+                        written_column(inputs.plan, predicate, arity, position) + 1,
+                        TypeSyntax::of(held)
+                    );
+                    let before = inputs
+                        .previous
+                        .and_then(|previous| previous.get(&atom.table))
+                        .and_then(|previous| previous.get(position))
+                        .filter(|before| before.is_subset(declared, labels));
+                    if let Some(before) = before {
+                        note.push_str(&format!(
+                            ", and held {} before this change",
+                            TypeSyntax::of(before)
+                        ));
+                    }
+
+                    Some(note)
+                })
+        })
     }
-
-    rule.body.iter().find_map(|atom| {
-        atom.variables
-            .iter()
-            .enumerate()
-            .filter(|&(_, &variable)| variable == column)
-            .find_map(|(position, _)| {
-                let held = &types[&atom.table][position];
-                if held.is_subset(declared, labels) {
-                    return None;
-                }
-
-                let (predicate, arity) = table_names[&atom.table];
-                let mut note = format!(
-                    "{} is read from column {} of `{predicate}`, which holds {}",
-                    variable_name(source, column),
-                    written_column(inputs.plan, predicate, arity, position) + 1,
-                    TypeSyntax::of(held)
-                );
-                let before = inputs
-                    .previous
-                    .and_then(|previous| previous.get(&atom.table))
-                    .and_then(|previous| previous.get(position))
-                    .filter(|before| before.is_subset(declared, labels));
-                if let Some(before) = before {
-                    note.push_str(&format!(
-                        ", and held {} before this change",
-                        TypeSyntax::of(before)
-                    ));
-                }
-
-                Some(note)
-            })
-    })
 }
 
 /// The type tests that a hint can offer, each with the domains that it keeps,
@@ -532,4 +544,22 @@ pub(super) fn nominal(written: &Type, labels: &LabelTypes) -> Type {
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::model::Operator;
+
+    /// Every type test and conversion that a hint offers is a builtin.
+    #[test]
+    fn the_establishing_tests_are_builtins() {
+        for (_, test, conversion) in &ESTABLISHING {
+            assert!(Operator::from_name(test).is_some(), "{test}");
+            if let Some(conversion) = conversion {
+                assert!(Operator::from_name(conversion).is_some(), "{conversion}");
+            }
+        }
+    }
 }

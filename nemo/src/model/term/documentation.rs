@@ -608,3 +608,28 @@ impl AggregateKind {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every signature that is written as a call names the builtin that it documents.
+    #[test]
+    fn call_signatures_name_their_builtin() {
+        for &name in Operator::NAMES {
+            let operator = Operator::from_name(name).expect("the names are the operators'");
+            for signature in operator.documentation().signatures {
+                let Some((called, _)) = signature.split_once('(') else {
+                    continue;
+                };
+                let is_name = !called.is_empty()
+                    && called
+                        .chars()
+                        .all(|character| character.is_ascii_alphanumeric() || character == '_');
+                if is_name {
+                    assert_eq!(Operator::from_name(called), Some(operator), "{signature}");
+                }
+            }
+        }
+    }
+}

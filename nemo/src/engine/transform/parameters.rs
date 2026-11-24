@@ -14,7 +14,6 @@ use std::collections::HashMap;
 use nemo_physical::value::DataValue;
 
 use crate::{
-    analysis::terms::value_term,
     model::{Directive, Statement, Term, TermKind, VariableKind, Walk},
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
@@ -46,7 +45,7 @@ impl SubstituteParameters {
     ) -> Self {
         let mut terms: HashMap<String, Term> = values
             .iter()
-            .filter_map(|(name, value)| Some((name.clone(), value_term(value.as_ref())?)))
+            .filter_map(|(name, value)| Some((name.clone(), Term::value(value)?)))
             .collect();
 
         // The written terms may read other parameters, whose terms then take their place.

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use nemo_physical::{management::TableId, storage::StorageValue, value::DataValue};
 
 use crate::{
-    engine::Engine,
+    engine::{Engine, stores::decode_stored},
     model::{Identifier, Span, Statement, Term, TermKind},
     pipeline::{
         CellContent, Justification, ProofCell, ProofDag, ProofNode, ProofNodeId, StatementId,
@@ -48,12 +48,7 @@ impl<'a> Responder<'a> {
 
     /// Returns a stored value in canonical term syntax.
     pub(crate) fn rendered(&self, value: StorageValue) -> String {
-        let value = self
-            .engine
-            .stores
-            .dictionary
-            .decode(value)
-            .expect("stored values decode against their dictionary");
+        let value = decode_stored(&self.engine.stores.dictionary, value);
         self.engine.term_text(value)
     }
 
@@ -89,7 +84,7 @@ impl<'a> Responder<'a> {
     /// `listed` gives the position of each rule listed so far, by its statement.
     /// The part lists the rules that the nodes apply and that are not in `listed` yet,
     /// and adds them to `listed`.
-    pub(super) fn part(
+    pub(super) fn trace_part(
         &self,
         nodes: &[ProofNode],
         listed: &mut HashMap<StatementId, usize>,
@@ -240,7 +235,7 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
         rule: engine
             .loaded
             .as_ref()
-            .and_then(|loaded| loaded.written.id(statement))
+            .and_then(|loaded| loaded.written.index_of(statement))
             .expect("rule references name written statements"),
         text: written.to_string(),
         name,

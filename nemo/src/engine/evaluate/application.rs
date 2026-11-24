@@ -10,7 +10,7 @@ use std::{cmp::Ordering, ops::Range};
 
 use nemo_physical::{
     dictionary::Dictionary,
-    function::{EvaluationContext, OpCode},
+    function::OpCode,
     management::{Revision, TableId, TableManager},
     plan::{
         AggregateColumnSpec, AggregateFunction, ComputedColumnSpec, Expression, FilterSpec,
@@ -28,7 +28,10 @@ use crate::{
             AggregateColumn, CompiledAggregate, CompiledAggregateFunction, CompiledRule,
             ExistentialAtom, ExistentialHead, ExistentialTerm,
         },
-        evaluate::body::{BodySpace, filtered, unpatched},
+        evaluate::{
+            PlanEnvironment,
+            body::{BodySpace, filtered, unpatched},
+        },
     },
     model::AggregateKind,
 };
@@ -98,6 +101,30 @@ pub(crate) enum RangeRole {
     Delta,
     /// Everything up to the present.
     Full,
+}
+
+impl RangeRole {
+    /// Returns the role of the body atom at `position` in the semi-naive variant whose delta
+    /// atom is at `pivot`:
+    /// the atoms before the pivot read what was there at the rule's last application,
+    /// the pivot reads its delta, and the atoms after it read everything.
+    pub(crate) fn in_variant(position: usize, pivot: usize) -> Self {
+        match position.cmp(&pivot) {
+            Ordering::Less => RangeRole::Before,
+            Ordering::Equal => RangeRole::Delta,
+            Ordering::Greater => RangeRole::Full,
+        }
+    }
+
+    /// Returns the revisions that a load in this role reads,
+    /// if the delta begins at `start` and the present is `now`.
+    pub(crate) fn range(self, start: Revision, now: Revision) -> Range<Revision> {
+        match self {
+            RangeRole::Full => Revision(0)..now,
+            RangeRole::Before => Revision(0)..start,
+            RangeRole::Delta => start..now,
+        }
+    }
 }
 
 /// A load node of a skeleton, with its table and its range role.
@@ -188,8 +215,8 @@ pub(crate) struct DeltaWindow {
 ///
 /// Returns the derived rows per head table, without the rows already stored,
 /// and the evaluation-error counts.
-/// The filters and computed columns are evaluated in `context`,
-/// and `observe` asks for one [VariantObservation] per variant,
+/// The filters and computed columns are evaluated in the run's context,
+/// which `environment` has, and `observe` asks for one [VariantObservation] per variant,
 /// unless the rule aggregates or has no variables.
 ///
 /// Each application sets the loads' revision ranges for the rule's delta window
@@ -200,9 +227,7 @@ pub(crate) fn apply(
     rule: &CompiledRule,
     skeleton: &mut PlanSkeleton,
     window: DeltaWindow,
-    manager: &mut TableManager,
-    dictionary: &mut Dictionary,
-    context: EvaluationContext,
+    environment: &mut PlanEnvironment<'_>,
     observe: bool,
 ) -> Applied {
     // An aggregate rule always reads everything, since its groups are computed whole.
@@ -227,28 +252,28 @@ pub(crate) fn apply(
 
     // Clear the previous application's join scratch, keeping its memory.
     skeleton.arena.reset();
-    let ranges = skeleton.retarget(last, now, snapping, aggregating, manager);
+    let ranges = skeleton.retarget(last, now, snapping, aggregating, environment.manager);
 
     // The observation reads only the row counts of the ranges, before the execution.
     // An aggregate rule has a single variant, so there is nothing to compare,
     // and a rule without variables has no order to compare its variants with.
     let observations = if observe && !aggregating && !rule.order.is_empty() {
-        skeleton.observe(&ranges, manager)
+        skeleton.observe(&ranges, environment.manager)
     } else {
         Vec::new()
     };
 
     let results = skeleton.plan.execute_with_layout(
         &skeleton.layout,
-        manager,
-        dictionary,
-        context,
+        environment.manager,
+        environment.dictionary,
+        environment.context,
         &skeleton.arena,
     );
 
     Applied {
         observations,
-        ..deliver(rule, skeleton, results, dictionary)
+        ..deliver(rule, skeleton, results, environment.dictionary)
     }
 }
 
@@ -283,11 +308,7 @@ impl PlanSkeleton {
             } else {
                 last
             };
-            ranges.push(match role {
-                RangeRole::Full => Revision(0)..now,
-                RangeRole::Before => Revision(0)..start,
-                RangeRole::Delta => start..now,
-            });
+            ranges.push(role.range(start, now));
         }
 
         if !aggregating {
@@ -494,11 +515,7 @@ impl<'r> PlanSkeletonBuilder<'r> {
             let mut delta = 0;
             let first_load = self.loads.len();
             for (position, atom) in rule.body.iter().enumerate() {
-                let role = match position.cmp(&pivot) {
-                    Ordering::Less => RangeRole::Before,
-                    Ordering::Equal => RangeRole::Delta,
-                    Ordering::Greater => RangeRole::Full,
-                };
+                let role = RangeRole::in_variant(position, pivot);
                 let node = self
                     .plan
                     .load(atom.table, unpatched(), self.space.atom_markers(atom));

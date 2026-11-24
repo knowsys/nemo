@@ -266,7 +266,8 @@ impl RewriteContext {
     /// `rule_variables` contains the rule's variables, which the fresh variables avoid.
     ///
     /// Returns `None` if one of the atoms cannot be composed:
-    /// if its arity is not the query's, which translation reports,
+    /// if its arity is not the width of the query, as when the import's `format` skips a
+    /// column, or when the program is in error, which translation then reports,
     /// if one of its constants has no SPARQL form,
     /// or if it is negated and has an argument that is neither a variable nor ground.
     /// The rule then goes to translation as written.

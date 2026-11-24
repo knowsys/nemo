@@ -534,6 +534,18 @@ fn unspaced_less_than_is_not_an_iri() {
     assert!(matches!(iri.kind, TermKind::Constant(_)));
 }
 
+/// A list of terms is written as the arguments of an atom, without labels,
+/// and an empty text has no terms.
+#[test]
+fn term_lists_are_written_as_arguments_without_labels() {
+    let terms = Term::parse_list("a, \"b\", (1, 2)").expect("the list parses");
+    let written: Vec<String> = terms.iter().map(ToString::to_string).collect();
+    assert_eq!(written, ["a", "\"b\"", "(1, 2)"]);
+    assert!(Term::parse_list("  ").expect("no terms").is_empty());
+    assert!(Term::parse_list("name: a").is_err());
+    assert!(Term::parse_list("a,").is_err());
+}
+
 /// The literals of a body are atoms, negated atoms or operations.
 #[test]
 fn body_literals_classify_without_reparsing() {

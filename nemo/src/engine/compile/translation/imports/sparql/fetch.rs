@@ -10,7 +10,7 @@ use nemo_physical::{
 };
 
 use crate::{
-    analysis::{Condition, normalize_body},
+    analysis::{constant_value, normalize_body},
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{CompiledFetch, CompiledRule, FetchColumn, HeadAtom},
@@ -85,13 +85,6 @@ impl<'a> Validator<'a> {
         let written: Vec<&Atom> = import.bindings.iter().collect();
         let body = normalize_body(&written, Vec::new(), &*self)?;
         let mut compiler = RuleCompiler::new(self);
-        debug_assert!(
-            body.conditions.iter().all(|condition| matches!(
-                condition,
-                Condition::Constant { .. } | Condition::Repeated { .. }
-            )),
-            "binding atoms hold no expressions"
-        );
         for atom in &body.atoms {
             compiler.body_atom(atom)?;
         }
@@ -225,7 +218,13 @@ impl<'a> Validator<'a> {
                 TermKind::Variable(_) => {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }
-                _ if term.is_ground() => FetchColumn::Constant(self.evaluate(term)?),
+                // A term that calls a nondeterministic function is no constant.
+                _ if term.is_ground() => match constant_value(self, term)? {
+                    Some(value) => FetchColumn::Constant(value),
+                    None => {
+                        return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
+                    }
+                },
                 _ => {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }

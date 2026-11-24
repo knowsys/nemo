@@ -29,6 +29,7 @@ use crate::{
             contexts::RunContexts,
             extensional::ExtensionalBlock,
         },
+        stores::decode_stored,
         trace::proof::{Explanation, ProvenRow, targets},
     },
     model::AggregateKind,
@@ -147,12 +148,7 @@ impl<'a> ProofSearch<'a> {
     /// Returns the row's values, decoded.
     pub(super) fn decode(&self, row: &[StorageValue]) -> Vec<DataValue> {
         row.iter()
-            .map(|&value| {
-                self.dictionary
-                    .decode(value)
-                    .expect("stored values decode against their dictionary")
-                    .to_owned()
-            })
+            .map(|&value| decode_stored(self.dictionary, value).to_owned())
             .collect()
     }
 
@@ -180,14 +176,25 @@ impl<'a> ProofSearch<'a> {
             .any(|extensional| extensional.range.contains(&revision))
     }
 
-    /// Returns the candidate applications for a fact added at a derived revision,
-    /// each as a rule index and a step.
+    /// Returns the candidate applications for a fact of a table, added at a derived revision.
     ///
     /// The candidate is the logged application of that step, which wrote the fact.
     /// The log can lack that application after the engine recovers from a program update.
     /// Then every rule that writes the table and can fire is a candidate, at the revision.
-    fn candidates(&self, table: TableId, revision: Revision) -> Vec<(usize, u64)> {
+    fn candidates<'f>(
+        &self,
+        table: TableId,
+        row: &'f [StorageValue],
+        revision: Revision,
+    ) -> Vec<CandidateApplication<'f>> {
         let program = self.program;
+        let candidate = |rule: usize, step: u64| CandidateApplication {
+            rule,
+            step,
+            table,
+            row,
+        };
+
         let at = self
             .applications
             .partition_point(|logged| logged.step < revision.0);
@@ -198,14 +205,14 @@ impl<'a> ProofSearch<'a> {
                 .get(logged.rule as usize)
                 .is_some_and(|rule| targets(rule, table))
         {
-            return vec![(logged.rule as usize, logged.step)];
+            return vec![candidate(logged.rule as usize, logged.step)];
         }
 
         (0..program.rules.len())
             .filter(|&rule| {
                 !program.rules[rule].never_fires && targets(&program.rules[rule], table)
             })
-            .map(|rule| (rule, revision.0))
+            .map(|rule| candidate(rule, revision.0))
             .collect()
     }
 
@@ -233,13 +240,7 @@ impl<'a> ProofSearch<'a> {
                     proof: Explanation::Loaded,
                 }));
             } else {
-                for (rule, step) in self.candidates(table, revision) {
-                    let candidate = CandidateApplication {
-                        rule,
-                        step,
-                        table,
-                        row,
-                    };
+                for candidate in self.candidates(table, row, revision) {
                     proven = self.attempt(&candidate)?;
                     if proven.is_some() {
                         break;
@@ -280,7 +281,7 @@ impl<'a> ProofSearch<'a> {
         // An ordinary head grounds the body through its columns. An
         // existential insert grounds it through its frontier columns,
         // if the fact's nulls and constants match the insert.
-        let mut groundings: Vec<(Vec<(usize, DataValue)>, bool)> = Vec::new();
+        let mut groundings: Vec<BodyGrounding> = Vec::new();
         for head in rule
             .heads
             .iter()
@@ -295,17 +296,20 @@ impl<'a> ProofSearch<'a> {
                 .iter()
                 .filter(|insert| insert.table == candidate.table)
             {
-                if let Some(grounding) =
-                    insert_grounding(existential, insert, &values, candidate.row)
+                if let Some(columns) = insert_grounding(existential, insert, &values, candidate.row)
                 {
-                    groundings.push((grounding, false));
+                    groundings.push(BodyGrounding {
+                        columns,
+                        nondeterministic: false,
+                    });
                 }
             }
         }
 
         let positions = combined_positions(rule);
-        for (grounding, nondeterministic) in groundings {
-            let Some(witness) = self.first_witness(candidate.rule, &grounding, candidate.step)
+        for grounding in groundings {
+            let Some(witness) =
+                self.first_witness(candidate.rule, &grounding.columns, candidate.step)
             else {
                 continue;
             };
@@ -318,7 +322,7 @@ impl<'a> ProofSearch<'a> {
                     witness,
                     premises,
                     None,
-                    nondeterministic,
+                    grounding.nondeterministic,
                 )));
             }
         }
@@ -660,18 +664,22 @@ pub(super) fn added_before(
         .is_some_and(|added| added.0 < step)
 }
 
-/// Returns the grounding of a rule's body by one ordinary head that writes the fact,
-/// and whether a column was left out of it because it calls a nondeterministic function,
-/// such as `RAND()`.
-///
-/// Such a value cannot be reproduced,
-/// so the premises explain the fact except for that column.
-fn head_grounding(
-    rule: &CompiledRule,
-    head: &HeadAtom,
-    values: &[DataValue],
-) -> (Vec<(usize, DataValue)>, bool) {
-    let mut grounding: Vec<(usize, DataValue)> = Vec::new();
+/// The values that a head which writes a fact fixes for the rule's columns,
+/// with which the rule's body is grounded.
+struct BodyGrounding {
+    /// The value of each rule column that the head fixes, by column.
+    columns: Vec<(usize, DataValue)>,
+    /// Whether a head column was left out since it calls a nondeterministic function,
+    /// such as `RAND()`.
+    ///
+    /// Such a value cannot be reproduced,
+    /// so the premises explain the fact except for that column.
+    nondeterministic: bool,
+}
+
+/// Returns the grounding of a rule's body by one ordinary head that writes the fact.
+fn head_grounding(rule: &CompiledRule, head: &HeadAtom, values: &[DataValue]) -> BodyGrounding {
+    let mut columns: Vec<(usize, DataValue)> = Vec::new();
     let mut nondeterministic = false;
     for (&column, value) in head.columns.iter().zip(values) {
         if column >= rule.variables
@@ -683,10 +691,13 @@ fn head_grounding(
             continue;
         }
 
-        grounding.push((column, value.clone()));
+        columns.push((column, value.clone()));
     }
 
-    (grounding, nondeterministic)
+    BodyGrounding {
+        columns,
+        nondeterministic,
+    }
 }
 
 /// Returns the grounding of a rule's body by one existential insert that writes the fact.

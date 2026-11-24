@@ -12,7 +12,7 @@
 //! [Engine::trace](crate::engine::Engine::trace) returns the derivations of the requested facts
 //! as one graph, a [TraceResponse], in which every fact is one node.
 //! A [Proof] walks the graph like a tree.
-//! Each rule is listed once per response, with its *statement id*,
+//! Each rule is listed once per response, with its *statement index*,
 //! which is its position in the written program.
 //! [Engine::trace_predicates](crate::engine::Engine::trace_predicates) hands out a response in
 //! [parts](TracePart).

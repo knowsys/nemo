@@ -18,3 +18,29 @@ pub(super) mod extensional;
 pub(super) mod fetch;
 pub(super) mod reason;
 pub(super) mod run_state;
+
+use nemo_physical::{
+    dictionary::Dictionary,
+    function::EvaluationContext,
+    management::TableManager,
+    plan::{OperationPlan, PlanResults},
+};
+
+/// What the plans of a rule application execute against:
+/// the engine's tables, the dictionary that encodes their values,
+/// and the context of the run, in which the plans evaluate expressions.
+pub(crate) struct PlanEnvironment<'e> {
+    /// The tables.
+    pub(crate) manager: &'e mut TableManager,
+    /// The dictionary.
+    pub(crate) dictionary: &'e mut Dictionary,
+    /// The run's evaluation context.
+    pub(crate) context: EvaluationContext,
+}
+
+impl PlanEnvironment<'_> {
+    /// Executes a plan.
+    pub(crate) fn execute(&mut self, plan: &OperationPlan) -> PlanResults {
+        plan.execute(self.manager, self.dictionary, self.context)
+    }
+}

@@ -5,7 +5,7 @@
 //! and a node is *expanded* by a rule that derives its facts.
 //! An expanded node has one child per positive body literal of its rule, in body order,
 //! followed by one child per negated literal, which lists facts of the negated predicate.
-//! Rules are named by *statement id*, their position in the written program,
+//! Rules are named by *statement index*, their position in the written program,
 //! as [WrittenRule::rule](crate::trace::WrittenRule::rule) names them.
 //! A node's facts are numbered by *entry id*, their position in the predicate's stored order,
 //! which is the numbering of the engine's [cursors](crate::engine::Engine::cursor).

@@ -96,7 +96,7 @@ impl Engine {
         let responder = Responder::new(self, canonical_constants);
         let mut listed = HashMap::new();
         for nodes in written.proof.nodes().chunks(BATCH) {
-            sink(responder.part(nodes, &mut listed))?;
+            sink(responder.trace_part(nodes, &mut listed))?;
         }
 
         Ok(responder.traced(&named, &written.requested[rows..]))

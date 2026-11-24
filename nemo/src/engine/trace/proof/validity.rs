@@ -175,10 +175,7 @@ impl<'a> Checker<'a> {
 
     /// Returns the resolved name of an atom's predicate.
     fn name(&self, atom: &Atom) -> String {
-        self.engine
-            .translation
-            .resolve(&atom.predicate)
-            .unwrap_or_else(|| atom.predicate.to_string())
+        self.engine.translation.resolved_name(&atom.predicate)
     }
 }
 

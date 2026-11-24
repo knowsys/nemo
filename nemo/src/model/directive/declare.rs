@@ -48,57 +48,49 @@ pub enum BaseType {
     Map,
 }
 
-impl BaseType {
-    /// Returns the type's name in declarations.
-    pub fn name(&self) -> &'static str {
-        match self {
-            BaseType::Any => "any",
-            BaseType::String => "string",
-            BaseType::LanguageString => "langstring",
-            BaseType::Iri => "iri",
-            BaseType::Int => "int",
-            BaseType::Double => "double",
-            BaseType::Float => "float",
-            BaseType::Decimal => "decimal",
-            BaseType::Number => "number",
-            BaseType::DateTime => "datetime",
-            BaseType::Date => "date",
-            BaseType::Time => "time",
-            BaseType::Duration => "duration",
-            BaseType::DayTimeDuration => "daytimeduration",
-            BaseType::YearMonthDuration => "yearmonthduration",
-            BaseType::Bool => "bool",
-            BaseType::Null => "null",
-            BaseType::Tuple => "tuple",
-            BaseType::Map => "map",
-        }
-    }
+/// Implements [BaseType::name] and [BaseType::from_name] from one table of names,
+/// so that the two cannot disagree.
+macro_rules! base_type_names {
+    ($($variant:ident => $name:literal,)+) => {
+        impl BaseType {
+            /// Returns the type's name in declarations.
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(BaseType::$variant => $name,)+
+                }
+            }
 
-    /// Returns the base type that a keyword names, or `None` for any other name.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "any" => BaseType::Any,
-            "string" => BaseType::String,
-            "langstring" => BaseType::LanguageString,
-            "iri" => BaseType::Iri,
-            "int" => BaseType::Int,
-            "double" => BaseType::Double,
-            "float" => BaseType::Float,
-            "decimal" => BaseType::Decimal,
-            "number" => BaseType::Number,
-            "datetime" => BaseType::DateTime,
-            "date" => BaseType::Date,
-            "time" => BaseType::Time,
-            "duration" => BaseType::Duration,
-            "daytimeduration" => BaseType::DayTimeDuration,
-            "yearmonthduration" => BaseType::YearMonthDuration,
-            "bool" => BaseType::Bool,
-            "null" => BaseType::Null,
-            "tuple" => BaseType::Tuple,
-            "map" => BaseType::Map,
-            _ => return None,
-        })
-    }
+            /// Returns the base type that a keyword names, or `None` for any other name.
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(BaseType::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+base_type_names! {
+    Any => "any",
+    String => "string",
+    LanguageString => "langstring",
+    Iri => "iri",
+    Int => "int",
+    Double => "double",
+    Float => "float",
+    Decimal => "decimal",
+    Number => "number",
+    DateTime => "datetime",
+    Date => "date",
+    Time => "time",
+    Duration => "duration",
+    DayTimeDuration => "daytimeduration",
+    YearMonthDuration => "yearmonthduration",
+    Bool => "bool",
+    Null => "null",
+    Tuple => "tuple",
+    Map => "map",
 }
 
 impl Display for BaseType {

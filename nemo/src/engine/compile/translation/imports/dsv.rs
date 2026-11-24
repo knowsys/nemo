@@ -158,8 +158,7 @@ impl Validator<'_> {
             .collect();
         self.register_import(import, kept_types, &layout)?;
 
-        // A preloaded import's rows are already stored, so there is nothing to read.
-        if import.preloaded {
+        if import.reads_nothing {
             return Ok(ImportReading::Nothing);
         }
 

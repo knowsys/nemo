@@ -195,7 +195,7 @@ pub(crate) fn run(
     let canonical_constants = engine.render_constants(response::constants(&written.proof));
 
     let responder = Responder::new(engine, canonical_constants);
-    let part = responder.part(written.proof.nodes(), &mut HashMap::new());
+    let part = responder.trace_part(written.proof.nodes(), &mut HashMap::new());
 
     Ok(TraceResponse {
         version: VERSION,

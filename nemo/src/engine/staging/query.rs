@@ -44,7 +44,7 @@ use crate::{
             Staged, refuse_unstable,
             translate::{StagedProgram, Translated, TranslatedProgram},
         },
-        stores::Registered,
+        stores::{Registered, decode_stored},
         written::WrittenProgram,
     },
     model::{Program, Statement},
@@ -83,6 +83,15 @@ pub(in crate::engine) enum Reading {
     Page(Pagination),
     /// The number of its facts and all of them.
     All,
+}
+
+/// A predicate of a query program to read once the program ran, and what to read of it.
+#[derive(Debug, Clone)]
+pub(in crate::engine) struct ReadRequest {
+    /// The predicate's name, as the program writes it.
+    pub(in crate::engine) predicate: String,
+    /// What to read of it.
+    pub(in crate::engine) reading: Reading,
 }
 
 /// What was read of a predicate of a query program.
@@ -125,7 +134,7 @@ impl Engine {
     pub(in crate::engine) fn run_query_program(
         &mut self,
         program: QueryProgram,
-        reads: &[(String, Reading)],
+        reads: &[ReadRequest],
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
         assert!(
             self.suspension.is_none(),
@@ -179,7 +188,7 @@ impl Engine {
     fn evaluate_query_program(
         &mut self,
         program: QueryProgram,
-        reads: &[(String, Reading)],
+        reads: &[ReadRequest],
         start: u64,
         loaded: Option<&LoadedProgram>,
         marks: LoadMarks,
@@ -222,7 +231,7 @@ impl Engine {
         staged: Staged,
         parameters: HashMap<String, DataValue>,
         start: u64,
-        reads: &[(String, Reading)],
+        reads: &[ReadRequest],
         marks: LoadMarks,
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
         let revision = staged.revision;
@@ -250,7 +259,7 @@ impl Engine {
         reasoned.map(|()| {
             reads
                 .iter()
-                .map(|(predicate, reading)| self.read_query_predicate(predicate, *reading))
+                .map(|read| self.read_query_predicate(&read.predicate, read.reading))
                 .collect()
         })
     }
@@ -297,11 +306,7 @@ impl Engine {
         let mut buffer = RowBuffer::new(arity);
         for row in &rows {
             for (seed, &value) in seeds.iter_mut().zip(row) {
-                let value = self
-                    .stores
-                    .dictionary
-                    .decode(value)
-                    .expect("stored values decode against their dictionary");
+                let value = decode_stored(&self.stores.dictionary, value);
                 *seed = seed.union(&Type::of_value(value));
             }
             buffer.push_row(row);

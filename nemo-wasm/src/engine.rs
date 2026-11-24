@@ -804,7 +804,7 @@ impl NemoEngine {
         protocol_value(&response)
     }
 
-    /// Returns the rule with the statement id `id`, by which traces and queries refer to it,
+    /// Returns the rule with the statement index `id`, by which traces and queries refer to it,
     /// or `undefined` if no rule has that id.
     ///
     /// The rule is `{rule, text, name?, source?: {file, start, end, line, column}, instances?}`.

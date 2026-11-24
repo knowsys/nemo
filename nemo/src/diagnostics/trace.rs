@@ -18,7 +18,7 @@ diagnostic_kinds! {
                         has columns.";
         UnknownRule { rule: usize }
             => UNKNOWN_RULE = 502, error, "statement {rule} is not a rule",
-               explain "A query names a statement id that is not a rule of the program as \
+               explain "A query names a statement index that is not a rule of the program as \
                         written.";
         QueryHeadKind
             => QUERY_HEAD_KIND = 503, error,

@@ -16,8 +16,8 @@ use nemo_physical::{
 };
 
 use crate::engine::{
-    compile::compiled::{CompiledFetch, FetchColumn},
-    evaluate::body::{filtered, same_constant},
+    compile::compiled::{CompiledFetch, FetchColumn, same_constant},
+    evaluate::body::filtered,
     trace::proof::{
         ProvenRow,
         search::{CandidateApplication, ProofSearch, added_before},

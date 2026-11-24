@@ -39,7 +39,7 @@ pub struct QueryNode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryChildren {
-    /// The rule, by statement id.
+    /// The rule, by statement index.
     pub rule: usize,
     /// The index of the head atom that derives the node's facts, among the rule's head atoms.
     pub head_index: usize,

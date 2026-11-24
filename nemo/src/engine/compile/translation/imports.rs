@@ -54,16 +54,17 @@ use crate::{
         compile::import_plan::ImportPlan,
         compile::layout::ColumnLayout,
         compile::translation::{
-            InputReader, Validator, exports::export_arity_problems, options::distinct_options,
+            InputReader, Validator,
+            exports::export_arity_problems,
+            options::{distinct_options, named_format},
         },
-        compile::types,
         link::directory_of,
         remote::ResourceRequest,
         stores::Registered,
     },
     model::{
-        Atom, Identifier, ImportDirective, Operation, Operator, Span, Substitution, Term, TermKind,
-        Variable, VariableKind, Walk,
+        Atom, ImportDirective, Operation, Operator, Span, Substitution, Term, TermKind, Variable,
+        VariableKind, Walk,
     },
     pipeline::{Pipeline, StatementId},
     telemetry::EngineEvent,
@@ -91,10 +92,11 @@ pub(crate) struct PendingImport {
     /// The position of the directive among the translated statements,
     /// by which its remote resource is fetched, if it reads one.
     pub(crate) statement: usize,
-    /// Whether the import's data is already stored.
+    /// Whether the import reads nothing: its data is already stored,
+    /// or the fetch of its resource failed under `on_error = warn`.
     ///
-    /// Its options are then validated and its predicate is registered, but nothing is read.
-    pub(crate) preloaded: bool,
+    /// Its options are still validated and its predicate is registered.
+    pub(crate) reads_nothing: bool,
     /// The rule index reserved for the fetch rule of an import with atoms in its `where`
     /// clause.
     pub(crate) rule_index: usize,
@@ -271,17 +273,8 @@ impl<'a> Validator<'a> {
     ) -> Result<PendingImport, Diagnostic> {
         let predicate = self.resolve(&import.predicate, import.span)?;
 
-        // The format is a keyword, not a name, so the base does not apply.
-        let Identifier::Bare(name) = &import.format else {
-            return Err(TranslationError::UnknownFormat {
-                name: import.format.to_string(),
-            }
-            .at(import.span));
-        };
-        let Some(format) = FileFormat::from_name(name) else {
-            return Err(TranslationError::UnknownFormat { name: name.clone() }.at(import.span));
-        };
-        distinct_options(&import.options, name)?;
+        let format = named_format(&import.format, import.span)?;
+        distinct_options(&import.options, format.name())?;
 
         // The conditions read the columns that the import names, which needs no width,
         // so a check finds a condition on a column without a name, too.
@@ -308,7 +301,7 @@ impl<'a> Validator<'a> {
             conditions: import.conditions.clone(),
             span: import.span,
             statement: index,
-            preloaded: self.is_preloaded(index),
+            reads_nothing: self.is_preloaded(index),
             rule_index,
         })
     }
@@ -438,17 +431,14 @@ impl<'a> Validator<'a> {
 
         // The declaration covers every kept column, the pruned ones included,
         // so that pruning never changes what is checked.
-        let checked: Vec<Type> = if kept_types.len() == layout.kept() {
-            (0..layout.kept())
-                .map(|kept| match layout.delivered_position(kept) {
-                    Some(position) => delivered[position].clone(),
-                    None => kept_types[kept].clone(),
-                })
-                .collect()
-        } else {
-            delivered.clone()
-        };
-        self.seed_import(import, table, &checked, delivered)?;
+        let checked: Vec<Type> = (0..layout.kept())
+            .map(|kept| match layout.delivered_position(kept) {
+                Some(position) => delivered[position].clone(),
+                None => kept_types[kept].clone(),
+            })
+            .collect();
+        self.check_import_declaration(import, &checked)?;
+        self.seed(table, &delivered);
         Ok(table)
     }
 
@@ -659,23 +649,14 @@ impl<'a> Validator<'a> {
             .map(|(_, filter)| filter);
         Ok(selection)
     }
+}
 
-    /// Records the types that an import can write to a table's columns,
-    /// after [checking](Self::check_import_declaration) them against the predicate's
-    /// declaration.
-    ///
-    /// `checked` contains a type per kept column, and `column_types` one per delivered column.
-    fn seed_import(
-        &mut self,
-        import: &PendingImport,
-        table: TableId,
-        checked: &[Type],
-        column_types: Vec<Type>,
-    ) -> Result<(), Diagnostic> {
-        self.check_import_declaration(import, checked)?;
-        self.seed(table, &column_types);
-        Ok(())
-    }
+/// An unsized import, resolved with the number of columns of its resource.
+struct SizedImport {
+    /// How the import reads its resource.
+    reading: ImportReading,
+    /// Whether resolving the import registered its predicate, which nothing had registered.
+    registers_predicate: bool,
 }
 
 impl InputReader<'_> {
@@ -712,19 +693,11 @@ impl InputReader<'_> {
             } = resolved;
             let reading = match reading {
                 ImportReading::Unsized(shape) => {
-                    let registered = self
-                        .validator
-                        .stores
-                        .predicates
-                        .contains_key(&import.predicate);
-                    let reading = self.size_import(&import, shape, fetched.as_ref())?;
-                    if !registered
-                        && self
-                            .validator
-                            .stores
-                            .predicates
-                            .contains_key(&import.predicate)
-                    {
+                    let SizedImport {
+                        reading,
+                        registers_predicate,
+                    } = self.size_import(&import, shape, fetched.as_ref())?;
+                    if registers_predicate {
                         sized.push(import.predicate.clone());
                     }
 
@@ -733,8 +706,7 @@ impl InputReader<'_> {
                 reading => reading,
             };
 
-            // A preloaded import's rows are already stored, so there is nothing to read.
-            if import.preloaded {
+            if import.reads_nothing {
                 continue;
             }
 
@@ -777,15 +749,14 @@ impl InputReader<'_> {
                 .any(|name| name == predicate)
                 .then(|| predicates[predicate].arity)
         };
-        let problems =
-            export_arity_problems(&program.exports, &self.validator.export_spans, &arity_of);
+        let problems = export_arity_problems(&self.validator.exports, &arity_of);
         if let Some(problem) = problems.into_iter().next() {
             return Err(problem);
         }
 
         let inputs = self.validator.analysis_inputs();
         for name in sized {
-            let column_types = types::input_column_types(name, &inputs);
+            let column_types = inputs.input_column_types(name);
             program
                 .column_types
                 .insert(predicates[name].table, column_types);
@@ -805,7 +776,7 @@ impl InputReader<'_> {
         import: &PendingImport,
         shape: UnsizedImport,
         fetched: Option<&Arc<[u8]>>,
-    ) -> Result<ImportReading, Diagnostic> {
+    ) -> Result<SizedImport, Diagnostic> {
         let registered = self.validator.registered_width(&import.predicate);
         let reading = match shape {
             UnsizedImport::Dsv(shape) => match registered {
@@ -832,10 +803,16 @@ impl InputReader<'_> {
             }
         };
 
-        Ok(reading.unwrap_or_else(|| {
+        // Resolving the import with a number of columns registers its predicate.
+        let registers_predicate = registered.is_none() && reading.is_some();
+        let reading = reading.unwrap_or_else(|| {
             self.validator.state.open.insert(import.predicate.clone());
             ImportReading::Nothing
-        }))
+        });
+        Ok(SizedImport {
+            reading,
+            registers_predicate,
+        })
     }
 
     /// Returns the path that a relative resource names, for a directive at `span`.

@@ -318,20 +318,17 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
     fn query(&mut self, atoms: &[&RemoteAtom], projected: &[String]) -> Option<SparqlQuery> {
         let names = self.query_names(atoms);
         let mut composition = Composition::default();
-        for atom in atoms {
-            let pattern = self.instantiate(atom, &names)?;
-            if atom.negated {
-                composition.exclude(pattern);
-            } else {
-                composition.join(pattern);
-            }
-        }
-
-        if composition.joins_nothing() {
-            // Without a positive pattern, the exclusion built above is unused,
-            // and the query is the atom's own pattern, instantiated again.
-            composition = Composition::default();
+        if atoms.iter().all(|atom| atom.negated) {
             composition.join(self.instantiate(atoms[0], &names)?);
+        } else {
+            for atom in atoms {
+                let pattern = self.instantiate(atom, &names)?;
+                if atom.negated {
+                    composition.exclude(pattern);
+                } else {
+                    composition.join(pattern);
+                }
+            }
         }
 
         let dataset = (atoms.len() == 1)

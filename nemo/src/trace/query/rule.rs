@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryRule {
-    /// The rule's statement id.
+    /// The rule's statement index.
     pub id: usize,
     /// The head atom.
     pub relevant_head_predicate: PredicateWithParameters,
