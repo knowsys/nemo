@@ -167,6 +167,35 @@ fn nondeterministic_assignments_draw_per_row() {
     assert_eq!(count(&mut engine, "passed"), 3);
 }
 
+/// A nondeterministic function at a column of a body atom is called once per row,
+/// as in an assignment.
+/// A negated atom and the head of a rule with existential variables take no expressions,
+/// so a call there is refused, and an assignment in the body calls it per row instead.
+#[test]
+fn nondeterministic_columns_draw_per_row() {
+    // A value drawn once would match all 64 rows or none.
+    let facts: String = (0..64).map(|row| format!("q({row}, 0) . ")).collect();
+    let mut engine = run(&format!(
+        "{facts}hit(?x) :- q(?x, INT(FLOOR(RAND() * 2))) ."
+    ));
+    let hits = count(&mut engine, "hit");
+    assert!(0 < hits && hits < 64, "{hits} of 64 rows");
+
+    for rule in [
+        "miss(?x) :- q(?x, ?y), ~q(?x, INT(FLOOR(RAND() * 2))) .",
+        "ex(?x, !v, STRUUID()) :- q(?x, ?y) .",
+        "ex(?x, !v), plain(?x, STRUUID()) :- q(?x, ?y) .",
+    ] {
+        let problems = check(&format!("{facts}{rule}"));
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.code() == codes::UNSUPPORTED),
+            "{rule}: {problems:?}"
+        );
+    }
+}
+
 /// A recursive rule that calls a nondeterministic function stores one row per input row.
 #[test]
 fn recursive_draws_happen_once_per_row() {

@@ -299,14 +299,19 @@ fn declared_arity_problems(
     });
     let mut problems = Vec::new();
     for (name, declaration) in declared {
-        if let Some(&Registered { arity, .. }) = predicates.get(name)
-            && plan.stored_layout(name, arity).kept() != declaration.types.len()
-        {
+        // A registered predicate's arity counts its delivered columns,
+        // and a declaration its kept ones (see `ColumnLayout`).
+        let Some(&Registered { arity, .. }) = predicates.get(name) else {
+            continue;
+        };
+
+        let kept = plan.stored_layout(name, arity).kept();
+        if kept != declaration.types.len() {
             problems.push(
                 TypeError::DeclaredArity {
                     name: name.clone(),
                     declared: declaration.types.len().into(),
-                    arity: arity.into(),
+                    arity: kept.into(),
                 }
                 .at(declaration.span),
             );

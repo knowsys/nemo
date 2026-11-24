@@ -229,6 +229,18 @@ fn a_root_without_a_shape_stands_alone() {
     assert_eq!(node_facts(&response, &[]), ["reach(a, c)"]);
 }
 
+/// An anonymous variable nested in a premise's pattern is named for the query,
+/// as one standing for a whole argument is.
+#[test]
+fn a_premise_with_a_nested_anonymous_variable_expands() {
+    let mut engine = run("p((1, 2)) . p((3, 4)) . q(?x) :- p((?x, _)) .");
+    let response = engine
+        .tree_for_table(tree("q", vec![EntryQuery::Terms("1".into())]))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(tree_facts(&response, &[]), ["q(1)"]);
+    assert_eq!(tree_facts(&response, &[0]), ["p((1, 2))"]);
+}
+
 #[test]
 fn negated_literals_list_their_predicate() {
     let mut engine = run("

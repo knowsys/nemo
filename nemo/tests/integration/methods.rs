@@ -182,6 +182,32 @@ fn telemetry_events_account_for_the_run() {
     assert!(snapshot.contains("reach(?x, ?y)"), "{snapshot}");
 }
 
+/// The total that telemetry reports counts the facts of the program's predicates,
+/// as the engine does, and not the tables that the engine adds for its own use.
+#[test]
+fn telemetry_counts_the_facts_that_the_engine_counts() {
+    let program = parse(
+        "p(1) . p(2) .
+         c(1) :- ~p(7) .
+         d(?x, ?y) :- p(?x), ?y = 5 .
+         s(?x, #count(?y)) :- d(?x, ?y) .
+         t(?x, !n) :- p(?x) .",
+    );
+    let mut engine = Engine::new();
+    let recorder = Arc::new(Recorder::new());
+    engine.set_telemetry(recorder.clone());
+    engine.load(program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let facts = engine.loaded_facts() + engine.derived_facts();
+    assert_eq!(facts, 9);
+    let snapshot = recorder.snapshot_json();
+    assert!(
+        snapshot.contains(&format!("\"total\":{facts},")),
+        "{snapshot}"
+    );
+}
+
 /// Telemetry compares the delta atom of a variant with the atoms that bind the first variable
 /// of the rule's order, so a rule without variables, which has no order, is not observed.
 #[test]

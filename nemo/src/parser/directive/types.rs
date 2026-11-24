@@ -84,23 +84,27 @@ impl Parser<'_> {
     /// Returns `None` if neither `(` nor `{` is next.
     fn shaped_type(&mut self, label: TypeLabel) -> Result<Option<TypeExpression>, Diagnostic> {
         if self.eat(&TokenKind::ParenOpen).is_some() {
-            let fields = self.list(
-                &TokenKind::ParenClose,
-                "`)` closing the tuple type",
-                Self::type_expression,
-            )?;
+            let fields = self.nested(|parser| {
+                parser.list(
+                    &TokenKind::ParenClose,
+                    "`)` closing the tuple type",
+                    Self::type_expression,
+                )
+            })?;
             return Ok(Some(TypeExpression::Tuple { label, fields }));
         }
         if self.eat(&TokenKind::BraceOpen).is_some() {
-            let fields = self.list(
-                &TokenKind::BraceClose,
-                "`}` closing the map type",
-                |parser| {
-                    let name = parser.name("the map field's name")?;
-                    parser.expect(&TokenKind::Colon, "`:` after the field name")?;
-                    Ok((name, parser.type_expression()?))
-                },
-            )?;
+            let fields = self.nested(|parser| {
+                parser.list(
+                    &TokenKind::BraceClose,
+                    "`}` closing the map type",
+                    |parser| {
+                        let name = parser.name("the map field's name")?;
+                        parser.expect(&TokenKind::Colon, "`:` after the field name")?;
+                        Ok((Identifier::bare(name), parser.type_expression()?))
+                    },
+                )
+            })?;
             return Ok(Some(TypeExpression::Map { label, fields }));
         }
 

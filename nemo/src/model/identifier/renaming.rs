@@ -19,7 +19,8 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::model::{
     Aggregate, Atom, Attribute, Directive, ExportDirective, Identifier, ImportDirective, Literal,
-    Operation, Rule, Span, Statement, Term, TermKind, TypeExpression, TypeLabel, VariableKind,
+    Operation, ParameterDirective, Rule, Span, Statement, Term, TermKind, TypeExpression,
+    TypeLabel, VariableKind,
 };
 
 /// The role of a name in a statement, which says what the name means.
@@ -328,6 +329,7 @@ fn aggregate(
 /// and are not resolved as program names.
 /// So the format is visited as [reserved](IdentifierRole::Reserved),
 /// and the keys are not visited at all.
+/// The keywords in an option's value are reserved too (see [option]).
 fn directive(
     directive: &mut Directive,
     rename: &mut impl IdentifierRenaming,
@@ -349,8 +351,8 @@ fn directive(
 
             // An option's key is matched by its spelling and is not a program name.
             // Only its value can contain one.
-            for (_, value) in options {
-                term(value, rename)?;
+            for (key, value) in options {
+                option(key, value, rename)?;
             }
 
             for (_, value) in guards {
@@ -374,8 +376,8 @@ fn directive(
         }) => {
             set(predicate, rename, IdentifierRole::Predicate, *span)?;
             set(format, rename, IdentifierRole::Reserved, *span)?;
-            for (_, value) in options {
-                term(value, rename)?;
+            for (key, value) in options {
+                option(key, value, rename)?;
             }
 
             for (_, value) in guards {
@@ -436,11 +438,19 @@ fn directive(
 
             datatype(&mut external.result, rename)?;
         }
-        Directive::Parameter(parameter) => {
-            if let Some(renamed) = rename.global(&parameter.variable.name) {
-                parameter.variable.name = renamed;
+        Directive::Parameter(ParameterDirective {
+            variable,
+            datatype,
+            value,
+            span: _,
+        }) => {
+            if let Some(renamed) = rename.global(&variable.name) {
+                variable.name = renamed;
             }
-            if let Some(value) = &mut parameter.value {
+            if let Some(datatype) = datatype {
+                self::datatype(datatype, rename)?;
+            }
+            if let Some(value) = value {
                 term(value, rename)?;
             }
         }
@@ -453,8 +463,52 @@ fn directive(
     Ok(())
 }
 
+/// Renames the names inside the value of a directive's option.
+///
+/// The column formats of `format`, the mode of `on_error`, and the header names written bare
+/// as the keys of `http_headers` are matched by their spelling,
+/// so they are visited as [reserved](IdentifierRole::Reserved).
+fn option(
+    key: &Term,
+    value: &mut Term,
+    rename: &mut impl IdentifierRenaming,
+) -> Result<(), Diagnostic> {
+    let TermKind::Constant(Identifier::Bare(name)) = &key.kind else {
+        return term(value, rename);
+    };
+
+    match (name.as_str(), &mut value.kind) {
+        ("format" | "on_error", TermKind::Constant(keyword)) => {
+            set(keyword, rename, IdentifierRole::Reserved, value.span)
+        }
+        ("format", TermKind::Tuple(elements)) => {
+            for element in elements {
+                option(key, element, rename)?;
+            }
+
+            Ok(())
+        }
+        ("http_headers", TermKind::Map { label: None, pairs }) => {
+            for (header, entry) in pairs {
+                match &mut header.kind {
+                    TermKind::Constant(header_name) => {
+                        set(header_name, rename, IdentifierRole::Reserved, header.span)?
+                    }
+                    _ => term(header, rename)?,
+                }
+
+                term(entry, rename)?;
+            }
+
+            Ok(())
+        }
+        _ => term(value, rename),
+    }
+}
+
 /// Renames the names inside a type expression,
-/// which are the names of declared types and the labels of tuple and map types.
+/// which are the names of declared types, the labels of tuple and map types,
+/// and the names of the fields of map types.
 ///
 /// All of them are [values](IdentifierRole::Value).
 fn datatype(
@@ -474,7 +528,8 @@ fn datatype(
         }
         TypeExpression::Map { label, fields } => {
             type_label(label, rename)?;
-            for (_, value) in fields {
+            for (name, value) in fields {
+                set(name, rename, IdentifierRole::Value, None)?;
                 self::datatype(value, rename)?;
             }
         }

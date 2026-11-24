@@ -77,13 +77,11 @@ const ROUND_TRIPS: &[&str] = &[
     "q(?v) :- p(config{port = ?v}) .",
 ];
 
-/// Block comments are skipped, even an unterminated one at the end,
-/// and blank nodes are terms that are displayed as written.
+/// Block comments are skipped, and blank nodes are terms that are displayed as written.
 #[test]
 fn block_comments_are_trivia_and_blank_nodes_are_terms() {
-    let (program, diagnostics) = Program::parse(
-        "p(_:a, /* inline */ 1) . /* between\nstatements */ q(?x) :- p(_:a, ?x) . /* unterminated",
-    );
+    let (program, diagnostics) =
+        Program::parse("p(_:a, /* inline */ 1) . /* between\nstatements */ q(?x) :- p(_:a, ?x) .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(program.statements.len(), 2);
     let rendered = program.statements[0].to_string();
@@ -96,6 +94,19 @@ fn block_comments_are_trivia_and_blank_nodes_are_terms() {
     let (program, diagnostics) = Program::parse("r(?y) :- s(_, ?y, _x) .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert!(program.statements[0].to_string().contains("s(_, ?y, _x)"));
+}
+
+/// A block comment that is not closed is reported at its `/*`,
+/// and the statements before it are kept.
+#[test]
+fn an_unterminated_block_comment_is_reported_where_it_begins() {
+    let source = "p(1) .\n/* a note\nq(2) .\nr(?x) :- p(?x) .\n";
+    let (program, diagnostics) = Program::parse(source);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::UNTERMINATED_COMMENT);
+    let span = diagnostics[0].labels()[0].span;
+    assert_eq!(&source[span.start as usize..span.end as usize], "/*");
+    assert_eq!(program.to_string(), "p(1) .");
 }
 
 /// Every IRI written in term syntax is parsed back as the same IRI.
@@ -466,6 +477,29 @@ fn nesting_through_format_strings_counts_too() {
     assert_eq!(problem.code(), codes::TOO_DEEP, "{problem:?}");
 }
 
+/// Tuple types nested deeper than [MAX_NESTING] are an error, as nested terms are.
+#[test]
+fn types_nested_deeper_than_the_limit_return_an_error() {
+    let deep = format!(
+        "@declare p({}int{}) .",
+        "(".repeat(MAX_NESTING + 8),
+        ")".repeat(MAX_NESTING + 8)
+    );
+    let (_, diagnostics) = Program::parse(&deep);
+    let problem = diagnostics.first().expect("parsing returns an error");
+    assert_eq!(problem.code(), codes::TOO_DEEP, "{problem:?}");
+}
+
+/// Format strings nested far deeper than [MAX_NESTING] are an error of the lexer,
+/// which finds their embedded expressions before any term is parsed.
+#[test]
+fn format_strings_nested_far_deeper_than_the_limit_return_an_error() {
+    let deep = format!("p({}1{}) .", "f\"{".repeat(100_000), "}\"".repeat(100_000));
+    let (_, diagnostics) = Program::parse(&deep);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::TOO_DEEP, "{diagnostics:?}");
+}
+
 /// Terms nested less deeply than [MAX_NESTING] parse.
 #[test]
 fn nesting_within_the_limit_is_accepted() {
@@ -478,16 +512,23 @@ fn nesting_within_the_limit_is_accepted() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
-/// `?x<?y` without spaces is a comparison, since no `>` follows the `<`,
-/// while `<…>` is an IRI.
+/// `<` directly after a term compares it, even when a `>` follows before any whitespace,
+/// while `<…>` where a term starts is an IRI.
 #[test]
 fn unspaced_less_than_is_not_an_iri() {
-    let rule = Rule::parse("p(?x) :- q(?x, ?y), ?x<?y .").expect("the rule parses");
-    let Literal::Operation(operation) = &rule.body[1] else {
-        panic!("expected the comparison literal");
-    };
+    for source in [
+        "p(?x) :- q(?x, ?y), ?x<?y .",
+        "p(?x) :- q(?x,?y),?x<?y,?y>0 .",
+        "p(?x) :- q(?x,?y),2<?y,?y>0 .",
+        "p(?x) :- q(?x,?y),(?x)<?y,?y>0 .",
+    ] {
+        let rule = Rule::parse(source).unwrap_or_else(|problem| panic!("{source}: {problem:?}"));
+        let Literal::Operation(operation) = &rule.body[1] else {
+            panic!("{source}: expected the comparison literal");
+        };
 
-    assert_eq!(operation.operator, Operator::Less);
+        assert_eq!(operation.operator, Operator::Less, "{source}");
+    }
 
     let iri = Term::parse("<https://example.org/a>").expect("the IRI parses");
     assert!(matches!(iri.kind, TermKind::Constant(_)));
@@ -681,6 +722,18 @@ fn the_end_of_an_embedded_expression_is_not_the_end_of_the_input() {
         diagnostics[0].field("found"),
         Some("the end of the embedded expression")
     );
+}
+
+/// A `%` in an embedded expression does not start a comment,
+/// which would hide the rest of the expression.
+#[test]
+fn a_percent_sign_in_an_embedded_expression_is_not_a_comment() {
+    let source = "r(f\"{1 % 2}\") .";
+    let (_, diagnostics) = Program::parse(source);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::UNEXPECTED_CHARACTER);
+    let span = diagnostics[0].labels()[0].span;
+    assert_eq!(&source[span.start as usize..span.end as usize], "%");
 }
 
 /// The error for a builtin's name in place of an atom says that it is a call,

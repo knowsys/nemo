@@ -186,6 +186,28 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
 
 /// A failed application, an endpoint that responds with an error, is reported,
 /// and the program stays loaded for the next attempt.
+/// A plain import that no rule reads is fetched at load whether the program has rules or not,
+/// since the rewrite stage removes only the imports whose readers it rewrites.
+#[test]
+fn an_import_that_no_rule_reads_is_fetched_beside_other_rules() {
+    let import = r#"
+        @import t from sparql {
+            endpoint = <http://example.org/sparql>,
+            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+        } .
+    "#;
+    for rules in ["", "q(1) . p(?x) :- q(?x) ."] {
+        let refusing =
+            Responder::failing_endpoint(|_| Err(Failure::response(503, "the endpoint is down")));
+        let mut engine = Engine::new();
+        let program = parse_into(&mut engine, &format!("{import}{rules}"));
+        let Err(problem) = refusing.serve(&mut engine, |engine| engine.load(program)) else {
+            panic!("{rules:?}: the fetch fails");
+        };
+        assert_eq!(problem.code(), codes::UNFETCHABLE, "{rules}: {problem:?}");
+    }
+}
+
 #[test]
 fn a_failed_fetch_keeps_the_program() {
     let refusing =

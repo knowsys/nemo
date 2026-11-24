@@ -75,10 +75,14 @@ ex:e2 a ex:Event ; ex:p1 ex:s2 . ex:s2 ex:p2 ex:n2 .
 ex:e3 a ex:Event ; ex:p1 ex:s3 .
 "#;
 
-/// The prefixes and the plain import of every triple that the programs share.
-const PRELUDE: &str = r#"
+/// The prefixes that the programs share.
+const PREFIXES: &str = r#"
 @prefix ex: <http://ex.org/> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+"#;
+
+/// The plain import of every triple, which the programs over the whole graph read.
+const TRIPLES: &str = r#"
 @import t from sparql {
     endpoint = <http://endpoint.test/sparql>,
     query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
@@ -205,7 +209,7 @@ enum ExpectedFetch {
 /// Runs a program as written and rewritten, and checks that both derive the same facts,
 /// that the program derives something, and that the rewrite fetches as expected.
 fn check(program: &str, outputs: &[&str], fetch: ExpectedFetch) {
-    let source = format!("{PRELUDE}{program}");
+    let source = format!("{PREFIXES}{TRIPLES}{program}");
     let dataset = dataset();
     let written = run(&source, outputs, false, &dataset);
     let rewritten = run(&source, outputs, true, &dataset);
@@ -251,10 +255,10 @@ fn check_bound_import(query: &str, columns: &str, facts: &str, bindings: &str, h
         import("fetched", "")
     );
     let dataset = dataset();
-    let bound = run(&format!("{PRELUDE}{bound}"), &["out"], true, &dataset);
+    let bound = run(&format!("{PREFIXES}{bound}"), &["out"], true, &dataset);
 
     // The join stays as written: the rewrite stage would bind the plain import too.
-    let joined = run(&format!("{PRELUDE}{joined}"), &["out"], false, &dataset);
+    let joined = run(&format!("{PREFIXES}{joined}"), &["out"], false, &dataset);
     assert!(
         !joined.outputs[0].1.is_empty(),
         "the program derives something"
@@ -368,7 +372,7 @@ notThree(?x) :- item(?x), ~t(?x, ex:value, 3) .
 #[test]
 fn values_held_in_other_spellings_are_missed_by_bindings() {
     let source = format!(
-        r#"{PRELUDE}
+        r#"{PREFIXES}{TRIPLES}
 wanted(3) . wanted(4) . wanted(-5.0E0) .
 wanted("2024-01-01T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>) .
 wanted("P1D"^^<http://www.w3.org/2001/XMLSchema#dayTimeDuration>) .
@@ -421,9 +425,9 @@ out(?x, ?v) :- values(?x, ?v, ?o), {condition} .
 "#
     );
     let dataset = dataset();
-    let pushed = run(&format!("{PRELUDE}{program}"), &["out"], true, &dataset);
+    let pushed = run(&format!("{PREFIXES}{program}"), &["out"], true, &dataset);
     let local = run(
-        &format!("{PRELUDE}{program}all(?x, ?v, ?o) :- values(?x, ?v, ?o) .\n@output all .\n"),
+        &format!("{PREFIXES}{program}all(?x, ?v, ?o) :- values(?x, ?v, ?o) .\n@output all .\n"),
         &["out"],
         true,
         &dataset,
@@ -495,8 +499,13 @@ all(?x, ?v, ?o) :- values(?x, ?v, ?o) .
 "
     );
     let dataset = dataset();
-    let conditioned = run(&format!("{PRELUDE}{conditioned}"), &["out"], true, &dataset);
-    let filtered = run(&format!("{PRELUDE}{filtered}"), &["out"], true, &dataset);
+    let conditioned = run(
+        &format!("{PREFIXES}{conditioned}"),
+        &["out"],
+        true,
+        &dataset,
+    );
+    let filtered = run(&format!("{PREFIXES}{filtered}"), &["out"], true, &dataset);
     assert!(
         conditioned
             .queries
@@ -606,6 +615,21 @@ fn a_bound_aggregate_keeps_its_meaning() {
         "known(ex:alice) . known(ex:frank) . known(ex:nobody) .",
         "known(?x)",
         "out(?x, ?n)",
+    );
+}
+
+/// `#count()` counts the body matches, which differ in a column that the rest of the rule
+/// does not read, so the rule stays as written.
+#[test]
+fn a_count_of_matches_keeps_its_meaning() {
+    check(
+        r#"
+person(ex:alice) . person(ex:bob) .
+names(?x, #count()) :- person(?x), t(?x, ex:name, ?n) .
+@output names .
+"#,
+        &["names"],
+        ExpectedFetch::Unbound,
     );
 }
 
@@ -1002,7 +1026,7 @@ restricted(?p) :- restriction(?r), onProperty(?r, ?p) .
 #[test]
 fn a_recursion_through_blank_nodes_stops_and_warns() {
     let source = format!(
-        r#"{PRELUDE}
+        r#"{PREFIXES}{TRIPLES}
 cell(?c, ?l) :- t(?c, ex:unionOf, ?l) .
 cell(?c, ?n) :- cell(?c, ?l), t(?l, rdf:rest, ?n) .
 member(?c, ?m) :- cell(?c, ?l), t(?l, rdf:first, ?m) .
@@ -1092,8 +1116,13 @@ all(?x, ?v, ?o) :- values(?x, ?v, ?o) .
 "
     );
     let dataset = dataset();
-    let conditioned = run(&format!("{PRELUDE}{conditioned}"), &["out"], true, &dataset);
-    let filtered = run(&format!("{PRELUDE}{filtered}"), &["out"], true, &dataset);
+    let conditioned = run(
+        &format!("{PREFIXES}{conditioned}"),
+        &["out"],
+        true,
+        &dataset,
+    );
+    let filtered = run(&format!("{PREFIXES}{filtered}"), &["out"], true, &dataset);
     assert!(
         !filtered.outputs[0].1.is_empty(),
         "{condition}: the program derives something"

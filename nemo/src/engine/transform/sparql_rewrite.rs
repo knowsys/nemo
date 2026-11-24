@@ -24,7 +24,7 @@
 //! since a service may read or bind variables by name,
 //! as Wikidata's label service binds `?xLabel` for `?x`.
 //! A rule that only copies a bound import into its head is folded into the import itself.
-//! A plain import that no rule reads after the rewrite is removed.
+//! A plain import that a rule read before the rewrite and no rule reads after it is removed.
 //! Everything that the stage writes is program syntax,
 //! and the revision it produces prints and parses back to itself.
 //!
@@ -115,31 +115,49 @@ use self::{context::RewriteContext, recovery::SparqlRewriteRecord, rule::RuleRew
 pub(crate) struct SparqlRewrite;
 
 impl SparqlRewrite {
-    /// Removes each candidate import that no rule reads after the rewrite,
-    /// since the rewritten rules query its endpoint directly.
-    fn remove_unread(&self, commit: &mut Commit<'_>, context: &RewriteContext) {
-        let mut read: HashSet<String> = HashSet::new();
-        for id in commit.ids() {
-            let Statement::Rule(rule) = commit.statement(id) else {
-                continue;
-            };
-
-            for literal in &rule.body {
-                let Some(atom) = literal.atom() else {
-                    continue;
-                };
-                if let Ok(name) = context.scope.resolve(&atom.predicate, atom.span) {
-                    read.insert(name);
-                }
-            }
-        }
-
+    /// Removes each candidate import that a rule read before the rewrite and no rule reads
+    /// after it, since the rewritten rules query its endpoint directly.
+    ///
+    /// `read_before` contains the predicates that the rules read before the rewrite.
+    /// An import that no rule read stays, and is fetched as without the stage.
+    fn remove_unread(
+        &self,
+        commit: &mut Commit<'_>,
+        context: &RewriteContext,
+        read_before: &HashSet<String>,
+    ) {
+        let ids = commit.ids();
+        let read = read_by_rules(ids.iter().map(|&id| commit.statement(id)), context);
         for (name, candidate) in &context.candidates {
-            if !read.contains(name) {
+            if read_before.contains(name) && !read.contains(name) {
                 commit.remove(candidate.id);
             }
         }
     }
+}
+
+/// Returns the predicates that the bodies of the rules among some statements read.
+fn read_by_rules<'s>(
+    statements: impl Iterator<Item = &'s Statement>,
+    context: &RewriteContext,
+) -> HashSet<String> {
+    let mut read = HashSet::new();
+    for statement in statements {
+        let Statement::Rule(rule) = statement else {
+            continue;
+        };
+
+        for literal in &rule.body {
+            let Some(atom) = literal.atom() else {
+                continue;
+            };
+            if let Ok(name) = context.scope.resolve(&atom.predicate, atom.span) {
+                read.insert(name);
+            }
+        }
+    }
+
+    read
 }
 
 impl Transformation for SparqlRewrite {
@@ -163,6 +181,8 @@ impl Transformation for SparqlRewrite {
             return record;
         }
 
+        let read_before = read_by_rules(statements.iter(), &context);
+
         for (&id, statement) in ids.iter().zip(&statements) {
             let Statement::Rule(rule) = statement else {
                 continue;
@@ -174,7 +194,7 @@ impl Transformation for SparqlRewrite {
             }
         }
 
-        self.remove_unread(commit, &context);
+        self.remove_unread(commit, &context, &read_before);
         record
     }
 

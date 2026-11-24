@@ -6,12 +6,10 @@ use std::collections::HashMap;
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
+    analysis::terms::counts_matches,
     engine::{
         compile::import_plan::ImportPlan,
-        compile::optimize::{
-            ImportSurvey,
-            survey::{counts_matches, occurrences},
-        },
+        compile::optimize::{ImportSurvey, survey::occurrences},
         compile::translation::Validator,
     },
     model::{Term, TermKind, VariableKind},

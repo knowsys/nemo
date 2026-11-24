@@ -11,6 +11,7 @@ use nemo_io::sparql::{
 };
 
 use crate::{
+    analysis::terms::counts_matches,
     engine::transform::sparql_rewrite::{
         components::{ComputedArgument, LocalGroup, RemoteAtom, RemoteComponent},
         context::RewriteContext,
@@ -56,7 +57,7 @@ impl RewriteContext {
     /// or returns `None` if the rule stays as written.
     ///
     /// A rule stays as written if rewriting would not reduce what it fetches,
-    /// or if it uses named arguments.
+    /// if it uses named arguments, or if it counts its body matches.
     pub(super) fn rewrite(&mut self, rule: &Rule, commit: &mut Commit<'_>) -> Option<RuleRewrite> {
         // Named arguments are resolved only at translation, so the stage
         // leaves rules using them alone.
@@ -69,6 +70,12 @@ impl RewriteContext {
             }))
             .any(|atom| atom.labels.is_some());
         if labeled {
+            return None;
+        }
+
+        // A query projects only what the rest of the rule reads,
+        // so matches that differ elsewhere would be counted once.
+        if counts_matches(rule) {
             return None;
         }
 

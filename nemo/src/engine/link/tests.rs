@@ -1100,3 +1100,65 @@ anc(?p) :- parent(?c, ?p) .
     assert!(!linked.contains("where anc("), "{linked}");
     assert!(linked.contains("where <f::anc>("), "{linked}");
 }
+
+/// The keywords in a module's import options are matched by their spelling, as in the
+/// program itself: the column formats, the `on_error` mode, and the names of headers.
+#[test]
+fn an_instance_keeps_the_keywords_of_its_import_options() {
+    let module = r#"@base <http://example.org/module/> .
+@output rows .
+@import rows from csv {
+    resource = "https://example.org/rows.csv",
+    format = (string, int, skip),
+    on_error = warn,
+    http_headers = { Accept = "text/csv" }
+} .
+"#;
+    let mut engine = Engine::new();
+    engine
+        .add_module("lib::rows", module)
+        .expect("the name is a module name");
+    engine.add_resource("https://example.org/rows.csv", b"a,1,x\nb,2,y\n".to_vec());
+
+    let engine = run_in(
+        engine,
+        "@use lib::rows {} as l .\nseen(?x, ?n) :- l::rows(?x, ?n) .",
+    )
+    .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(count(&engine, "seen"), 2);
+}
+
+/// The declared type of a module's parameter is a name of the module, resolved in its scope.
+#[test]
+fn an_instance_resolves_the_type_of_a_parameter() {
+    let module = "@base <http://example.org/module/> .
+@output out .
+@type point(int, int) .
+@parameter $p: point = point(1, 2) .
+out($p) .
+";
+    let engine = run(
+        "@use lib::points {} as l .\nseen(?x) :- l::out(?x) .",
+        &[("lib::points", module)],
+    )
+    .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(count(&engine, "seen"), 1);
+}
+
+/// The field names of a module's map type are resolved in its scope, as the keys of its map
+/// values are.
+#[test]
+fn an_instance_resolves_the_field_names_of_a_map_type() {
+    let module = "@base <http://example.org/module/> .
+@output out .
+@type conf{ host: string } .
+@declare out(conf) .
+out(conf{host = \"a\"}) .
+";
+    let engine = run(
+        "@use lib::confs {} as l .\nseen(?x) :- l::out(?x) .",
+        &[("lib::confs", module)],
+    )
+    .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(count(&engine, "seen"), 1);
+}

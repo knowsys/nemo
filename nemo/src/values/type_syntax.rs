@@ -175,7 +175,8 @@ fn fmt_label(f: &mut Formatter<'_>, label: &LabelBound) -> fmt::Result {
 
 /// Writes a tuple shape as `label(t1, t2)`.
 ///
-/// A single element is followed by a comma, as in `(int,)`.
+/// A single element is written in parentheses alone, as in `(int)`,
+/// since a type in parentheses is a tuple type in a declaration.
 fn fmt_tuple(f: &mut Formatter<'_>, shape: &TupleShape) -> fmt::Result {
     fmt_label(f, &shape.label)?;
     f.write_str("(")?;
@@ -185,10 +186,6 @@ fn fmt_tuple(f: &mut Formatter<'_>, shape: &TupleShape) -> fmt::Result {
         }
 
         TypeSyntax(element).fmt(f)?;
-    }
-
-    if shape.elements.len() == 1 {
-        f.write_str(",")?;
     }
 
     f.write_str(")")
@@ -227,6 +224,8 @@ mod tests {
     use super::*;
 
     use nemo_physical::value::{DataValue, TupleValue};
+
+    use crate::model::Program;
 
     /// Returns the type syntax of a set of domains.
     fn render(domains: DomainSet) -> String {
@@ -293,8 +292,8 @@ mod tests {
         );
     }
 
-    /// A tuple shape is written as in a declaration, with a comma after a single element,
-    /// and a map domain without known shapes is written as `map`.
+    /// A tuple shape is written as in a declaration, which reads a single element in
+    /// parentheses as a tuple, and a map domain without known shapes is written as `map`.
     #[test]
     fn shapes_read_as_declarations() {
         let point = DataValue::tuple(TupleValue::labeled(
@@ -306,7 +305,10 @@ mod tests {
 
         let single =
             Type::of_value(DataValue::tuple(TupleValue::new([DataValue::integer(1)])).as_ref());
-        assert_eq!(TypeSyntax::of(&single).to_string(), "(int,)");
+        let written = TypeSyntax::of(&single).to_string();
+        assert_eq!(written, "(int)");
+        let (_, diagnostics) = Program::parse(&format!("@declare p({written}) ."));
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
         let mixed = Type::of(ValueDomain::String).union(&typed);
         assert_eq!(

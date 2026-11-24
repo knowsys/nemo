@@ -725,13 +725,8 @@ impl Engine {
             return;
         }
 
-        let mut total = 0;
-        for &Registered { table, .. } in self.stores.predicates.values() {
-            total += self
-                .stores
-                .manager
-                .row_count(table, Revision(0)..Revision(self.run.step)) as u64;
-        }
+        let counts = self.fact_counts();
+        let total = (counts.loaded + counts.derived) as u64;
         self.settings
             .telemetry
             .record(&EngineEvent::IterationFinished {

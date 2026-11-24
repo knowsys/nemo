@@ -4,7 +4,9 @@ use nemo_physical::{diagnostics::Diagnostic, value::ValueRef};
 
 use crate::{
     diagnostics::TranslationError,
-    model::{Aggregate, Identifier, Operation, Operator, Span, Term, TermKind, VariableKind, Walk},
+    model::{
+        Aggregate, Identifier, Operation, Operator, Rule, Span, Term, TermKind, VariableKind, Walk,
+    },
 };
 
 /// Collects the aggregates inside a term, through operations and structures alike,
@@ -18,6 +20,18 @@ pub(crate) fn collect_aggregates<'t>(term: &'t Term, into: &mut Vec<&'t Aggregat
             }
         }
     }
+}
+
+/// Returns whether a rule counts its body matches with `#count()`.
+///
+/// Every body position then affects the count,
+/// even an anonymous one or one whose variable occurs nowhere else.
+pub(crate) fn counts_matches(rule: &Rule) -> bool {
+    rule.head.iter().any(|atom| {
+        atom.any_term(|term| {
+            matches!(&term.kind, TermKind::Aggregate(aggregate) if aggregate.counts_matches())
+        })
+    })
 }
 
 /// Collects the names of the parameters that a term reads.

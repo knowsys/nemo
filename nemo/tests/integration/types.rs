@@ -852,6 +852,24 @@ fn a_declaration_fixes_the_arity() {
     assert_eq!(problem.code(), codes::DECLARED_ARITY, "{problem:?}");
 }
 
+/// The error for a declaration with fewer columns than an import names the import's columns,
+/// also those that no rule reads.
+#[test]
+fn a_declared_arity_counts_the_columns_that_no_rule_reads() {
+    let program = parse(
+        "@declare p(int, int) .
+@import p from csv { resource = \"p.csv\", format = (int, int, int) } .
+q(?x, ?y) :- p(?x, ?y, _) .",
+    );
+    let mut engine = Engine::new();
+    engine.add_resource("p.csv", b"1,2,3\n".to_vec());
+    let problem = engine
+        .load(program)
+        .expect_err("the declaration has two columns");
+    assert_eq!(problem.code(), codes::DECLARED_ARITY, "{problem:?}");
+    assert_eq!(problem.field("arity"), Some("3"), "{problem:?}");
+}
+
 /// A predicate used with two numbers of columns is an error at the second use.
 #[test]
 fn a_predicate_has_one_arity() {

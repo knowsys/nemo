@@ -25,27 +25,23 @@ use crate::{
 /// A text too long for 32-bit spans becomes one diagnostic and only the [End](TokenKind::End)
 /// token.
 pub(super) fn tokenize(source: &str, file: FileId) -> (Vec<Token>, Vec<Diagnostic>) {
-    tokenize_at(source, file, 0)
+    Lexer::new(source, file, 0).run()
 }
 
-/// Tokenizes a whole slice of a larger source text, such as an expression inside a format
-/// string, as [tokenize] does.
+/// Tokenizes an expression embedded in a format string, as [tokenize] does,
+/// except that `%` does not start a comment, which would hide the rest of the expression.
 ///
+/// The expression is a slice of a larger source text.
 /// `offset` is the position of the slice in the larger text, and the spans of the tokens
 /// are shifted by it.
-pub(super) fn tokenize_at(
+pub(super) fn tokenize_embedded(
     source: &str,
     file: FileId,
     offset: usize,
 ) -> (Vec<Token>, Vec<Diagnostic>) {
     Lexer {
-        source,
-        bytes: source.as_bytes(),
-        file,
-        offset,
-        position: 0,
-        tokens: Vec::new(),
-        diagnostics: Vec::new(),
+        line_comments: false,
+        ..Lexer::new(source, file, offset)
     }
     .run()
 }
@@ -66,9 +62,28 @@ struct Lexer<'a> {
     tokens: Vec<Token>,
     /// The diagnostics reported so far.
     diagnostics: Vec<Diagnostic>,
+    /// Whether `%` starts a comment that ends with the line.
+    line_comments: bool,
+    /// The number of embedded expressions of format strings around the current position.
+    embedding: usize,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
+    /// Creates a lexer for a text at `offset` in the text that `file` identifies.
+    fn new(source: &'a str, file: FileId, offset: usize) -> Self {
+        Self {
+            source,
+            bytes: source.as_bytes(),
+            file,
+            offset,
+            position: 0,
+            tokens: Vec::new(),
+            diagnostics: Vec::new(),
+            line_comments: true,
+            embedding: 0,
+        }
+    }
+
     /// Runs the lexer to the end of the input.
     fn run(mut self) -> (Vec<Token>, Vec<Diagnostic>) {
         // Spans store 32-bit offsets. A text that reaches beyond them is rejected as a whole,
@@ -263,26 +278,34 @@ impl Lexer<'_> {
         self.push(TokenKind::LanguageTag, start);
     }
 
-    /// Skips whitespace, `%` line comments, and `/* … */` block comments.
+    /// Skips whitespace, `%` line comments where they are allowed, and `/* … */` block comments.
     ///
-    /// An unterminated block comment extends to the end of the input.
+    /// An unterminated block comment extends to the end of the input,
+    /// and is reported as an error token over its `/*`.
     fn skip_trivia(&mut self) {
         loop {
             match self.peek() {
                 Some(byte) if byte.is_ascii_whitespace() => self.position += 1,
-                Some(b'%') => self.skip_while(|byte| byte != b'\n'),
-                Some(b'/') if self.peek_at(1) == Some(b'*') => {
-                    self.position += 2;
-                    while let Some(byte) = self.peek() {
-                        self.position += 1;
-                        if byte == b'*' && self.eat_byte(b'/') {
-                            break;
-                        }
-                    }
-                }
+                Some(b'%') if self.line_comments => self.skip_while(|byte| byte != b'\n'),
+                Some(b'/') if self.peek_at(1) == Some(b'*') => self.block_comment(),
                 _ => return,
             }
         }
+    }
+
+    /// Skips a block comment whose `/*` is at the current position.
+    fn block_comment(&mut self) {
+        let start = self.position;
+        self.position += 2;
+        let opener = self.span(start);
+        while let Some(byte) = self.peek() {
+            self.position += 1;
+            if byte == b'*' && self.eat_byte(b'/') {
+                return;
+            }
+        }
+
+        self.reject(opener, ParseError::UnterminatedComment.at(Some(opener)));
     }
 
     /// Returns the byte at the current position.
@@ -377,17 +400,41 @@ impl Lexer<'_> {
         })
     }
 
+    /// Returns whether the previous token ends an operand, so that a `<` after it compares.
+    ///
+    /// A bare name and the closing brackets other than `)` are left out,
+    /// since a keyword such as `where` and the `]` of an attribute stand before IRIs.
+    fn follows_operand(&self) -> bool {
+        self.tokens.last().is_some_and(|token| {
+            matches!(
+                token.kind,
+                TokenKind::Variable(_)
+                    | TokenKind::Iri
+                    | TokenKind::BlankNode
+                    | TokenKind::Number
+                    | TokenKind::String(_)
+                    | TokenKind::FString(_)
+                    | TokenKind::LanguageTag
+                    | TokenKind::ParenClose
+            )
+        })
+    }
+
     /// Lexes the token that starts with `<`, which is an IRI, `<=` or `<`.
     ///
-    /// `<` starts an IRI if a `>` follows before any whitespace.
+    /// `<` starts an IRI if a `>` follows before any whitespace,
+    /// unless it follows an operand, as in `?x<?y`.
     /// An IRI that contains the character U+0000, written directly or as an escape,
     /// becomes an error token.
     fn less_or_iri(&mut self, start: usize) {
         let rest = &self.bytes[start + 1..];
-        let closes = rest
-            .iter()
-            .take_while(|byte| !byte.is_ascii_whitespace())
-            .position(|&byte| byte == b'>');
+        let closes = if self.follows_operand() {
+            None
+        } else {
+            rest.iter()
+                .take_while(|byte| !byte.is_ascii_whitespace())
+                .position(|&byte| byte == b'>')
+        };
 
         match closes {
             Some(length) => {

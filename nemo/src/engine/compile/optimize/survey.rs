@@ -251,18 +251,6 @@ fn count(term: &Term, weight: usize, counts: &mut HashMap<String, usize>) {
     }
 }
 
-/// Returns whether a rule counts its body matches with `#count()`.
-///
-/// Every body position then affects the count,
-/// even an anonymous one or one whose variable occurs nowhere else.
-pub(crate) fn counts_matches(rule: &Rule) -> bool {
-    rule.head.iter().any(|atom| {
-        atom.any_term(|term| {
-            matches!(&term.kind, TermKind::Aggregate(aggregate) if aggregate.counts_matches())
-        })
-    })
-}
-
 impl ImportSurvey {
     /// Records which columns of a predicate an import's `where` clause reads,
     /// as one flag per kept column.

@@ -39,7 +39,9 @@ diagnostic_kinds! {
                hint "write `}}` for a literal `}`";
         TooDeep { limit: usize }
             => TOO_DEEP = 216, error, "terms are nested more than {limit} levels deep",
-               explain "Terms are nested deeper than the parser allows.";
+               explain "Terms or type expressions are nested deeper than the parser allows. \
+                        A format string inside the expression of a format string counts as \
+                        a level too.";
         MalformedNumber
             => MALFORMED_NUMBER = 217, error, "number literal is out of range",
                explain "A number literal in a radix form (`0b`, `0o`, or `0x`) exceeds the \
@@ -123,5 +125,9 @@ diagnostic_kinds! {
                explain "An IRI written between angle brackets contains the character U+0000, \
                         as written or as the character escape `\\u0000`. No IRI contains it.",
                hint "percent-encode it as `%00`";
+        UnterminatedComment
+            => UNTERMINATED_COMMENT = 235, error, "unterminated block comment",
+               explain "A block comment begins with `/*` and is not closed by `*/` before \
+                        the end of the text, so it would hide all the text after it.";
     }
 }

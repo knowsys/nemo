@@ -148,7 +148,9 @@ pub enum TypeExpression {
         /// What the type says about the label.
         label: TypeLabel,
         /// The fields, each the name of a key with the type of its value.
-        fields: Vec<(String, TypeExpression)>,
+        ///
+        /// A key's name is a value, as a key in a map value is.
+        fields: Vec<(Identifier, TypeExpression)>,
     },
     /// A union type like `iri | null`, which has the values of all its members.
     ///

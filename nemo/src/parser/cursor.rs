@@ -174,7 +174,7 @@ impl<'a> Parser<'a> {
 
         Parser::whole(
             self.source,
-            lexer::tokenize_at(slice, span.file, span.start as usize),
+            lexer::tokenize_embedded(slice, span.file, span.start as usize),
             self.depth,
             "the end of the embedded expression",
             Self::term,

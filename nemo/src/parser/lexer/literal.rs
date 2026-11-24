@@ -5,7 +5,10 @@ use nemo_physical::value::{Escape, NameKind};
 use crate::{
     diagnostics::ParseError,
     model::Span,
-    parser::lexer::{FStringPart, Lexer, TokenKind},
+    parser::{
+        cursor::MAX_NESTING,
+        lexer::{FStringPart, Lexer, TokenKind},
+    },
 };
 
 /// The result of one step through the body of a literal.
@@ -184,7 +187,32 @@ impl Lexer<'_> {
     /// Braces inside the expression nest, and braces inside its string literals are skipped.
     /// Returns `None` if the input ends inside the expression,
     /// and reports an unterminated format string that starts at `start`.
+    ///
+    /// Returns `None` as well if [MAX_NESTING] other expressions enclose this one,
+    /// and reports that at its brace.
+    /// The rest of the input then belongs to the error token that starts at `start`,
+    /// since where the format string ends is not known.
     fn embedded_expression(&mut self, start: usize) -> Option<Span> {
+        if self.embedding >= MAX_NESTING {
+            let brace = self.position;
+            self.position += 1;
+            let span = self.span(brace);
+            self.diagnostics
+                .push(ParseError::TooDeep { limit: MAX_NESTING }.at(Some(span)));
+            self.position = self.bytes.len();
+            self.push(TokenKind::Error, start);
+            return None;
+        }
+
+        self.embedding += 1;
+        let region = self.embedded_region(start);
+        self.embedding -= 1;
+        region
+    }
+
+    /// Consumes the expression of [embedded_expression](Self::embedded_expression),
+    /// without counting its nesting.
+    fn embedded_region(&mut self, start: usize) -> Option<Span> {
         self.position += 1;
         let expression = self.position;
         let mut depth = 1usize;

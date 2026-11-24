@@ -9,6 +9,8 @@
 //! - a constant or a parameter, the term identical to its value;
 //! - a variable written again in the atom, the term identical to that of its first column;
 //! - an expression or a pattern, an equality with the column's variable.
+//!   A ground term that calls a nondeterministic function is an expression here,
+//!   so that it is called once per row.
 //!
 //! The equalities of expressions and patterns are resolved with the body's own operations.
 //! An equality whose expression reads only variables that the atoms bind is a *binding*.
@@ -34,6 +36,7 @@ use crate::{
     analysis::{
         PredicateDeclaration, TermResolver, evaluate,
         hidden::Hidden,
+        is_volatile,
         terms::{destructure, is_pattern, is_structured, mentions},
     },
     diagnostics::TranslationError,
@@ -371,8 +374,13 @@ impl BodyNormalizer<'_> {
                 what: String::from("an existential variable in a rule body"),
             }
             .at(term.span)),
-            _ if mentions(term, VariableKind::Universal) || is_pattern(term) => {
-                // An expression argument, or a pattern whose only variables are anonymous.
+            _ if mentions(term, VariableKind::Universal)
+                || is_pattern(term)
+                || is_volatile(term) =>
+            {
+                // An expression argument, a pattern whose only variables are anonymous,
+                // or a ground term that calls a nondeterministic function, which is called
+                // once per row.
                 // The column gets a hidden variable, and a deferred equality with the term
                 // constrains it. An expression is compared once the binding fixpoint has
                 // bound its inputs, and a pattern is destructured.

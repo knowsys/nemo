@@ -15,7 +15,7 @@ use nemo_physical::{
 use crate::{
     analysis::{
         AGGREGATE_RESULT, Condition, FilterOrigin, StackProgramBuilder, TermResolver,
-        VariableScope, evaluate, hidden::is_hidden, terms::collect_aggregates,
+        VariableScope, evaluate, hidden::is_hidden, is_volatile, terms::collect_aggregates,
     },
     diagnostics::TranslationError,
     engine::{
@@ -397,6 +397,10 @@ impl RuleCompiler<'_> {
             TermKind::Variable(variable) if variable.kind != VariableKind::Global => Err(
                 unsupported("an existential variable in a negated atom", term.span),
             ),
+            _ if is_volatile(term) => Err(unsupported_nondeterministic(
+                "a nondeterministic function in a negated atom",
+                term.span,
+            )),
             _ => {
                 // A ground term, or a parameter, becomes a private column constrained to its
                 // value.
@@ -419,6 +423,7 @@ impl RuleCompiler<'_> {
     ///
     /// Universal variables join the frontier, existential variables are numbered in order of
     /// first mention, and every other term is a constant.
+    /// A term that calls a nondeterministic function is refused, since it is no constant.
     /// The head's atoms share `frontier` and `existentials`, the numbers of the existential
     /// variables by name.
     pub(super) fn existential_atom(
@@ -454,6 +459,13 @@ impl RuleCompiler<'_> {
                 }
                 TermKind::Variable(variable) if variable.kind == VariableKind::Anonymous => {
                     return Err(TranslationError::AnonymousAsValue.at(term.span));
+                }
+                _ if is_volatile(term) => {
+                    return Err(unsupported_nondeterministic(
+                        "a nondeterministic function in the head of a rule with existential \
+                         variables",
+                        term.span,
+                    ));
                 }
                 _ => {
                     let value = evaluate(self.context.resolver(), term)?;
@@ -865,6 +877,13 @@ struct NegatedColumns {
     shared_at: HashMap<VariableId, usize>,
     /// Per local variable of the atom, the delivered position of its first occurrence.
     local: HashMap<String, usize>,
+}
+
+/// Returns the error for a call of a nondeterministic function at a column that takes no
+/// expression, where it would be called once for the whole rule instead of once per row.
+fn unsupported_nondeterministic(what: &str, span: Option<Span>) -> Diagnostic {
+    unsupported(what, span)
+        .with_hint("assign its value to a variable in the body, as in `?v = RAND()`")
 }
 
 /// Returns the filter that requires two columns of a negated atom to be identical,

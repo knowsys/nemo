@@ -643,12 +643,15 @@ impl VariableNames {
 
     /// Returns a term with each anonymous variable in it replaced by a new universal one,
     /// so that the premise it is in can be a head.
-    fn name_anonymous(&mut self, term: Term) -> Term {
-        match &term.kind {
-            TermKind::Variable(variable) if variable.kind == VariableKind::Anonymous => {
-                Term::variable(self.fresh("anonymous"))
+    fn name_anonymous(&mut self, mut term: Term) -> Term {
+        term.walk_mut(&mut |term: &mut Term| {
+            if let TermKind::Variable(variable) = &term.kind
+                && variable.kind == VariableKind::Anonymous
+            {
+                *term = Term::variable(self.fresh("anonymous"));
             }
-            _ => term,
-        }
+        });
+
+        term
     }
 }

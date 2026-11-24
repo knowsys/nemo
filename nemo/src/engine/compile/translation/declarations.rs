@@ -148,12 +148,12 @@ impl Validator<'_> {
     fn map_type(
         &self,
         label: &TypeLabel,
-        fields: &[(String, TypeExpression)],
+        fields: &[(Identifier, TypeExpression)],
         span: Option<Span>,
     ) -> Result<Type, Diagnostic> {
         let mut pairs = Vec::with_capacity(fields.len());
         for (key, field) in fields {
-            let key = DataValue::iri(self.resolve(&Identifier::bare(key.clone()), span)?);
+            let key = DataValue::iri(self.resolve(key, span)?);
             pairs.push((key, self.declared_type(field, span)?));
         }
 
@@ -167,7 +167,7 @@ impl Validator<'_> {
                         .iter()
                         .any(|(earlier, _)| earlier == key)
                 })
-                .map(|(_, (key, _))| key.clone())
+                .map(|(_, (key, _))| key.to_string())
                 .expect("a map type fails to build only for a repeated key");
             return Err(TranslationError::DuplicateMapKey { key: repeated }.at(span));
         };
