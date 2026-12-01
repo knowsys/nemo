@@ -1,18 +1,17 @@
 //! Projection pushdown: the pass that prunes the columns of imported predicates that no rule
 //! reads.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    analysis::terms::counts_matches,
+    analysis::terms::{counts_matches, variables_used_outside},
     engine::{
-        compile::import_plan::ImportPlan,
-        compile::optimize::{ImportSurvey, survey::occurrences},
+        compile::import_plan::ImportPlan, compile::optimize::ImportSurvey,
         compile::translation::Validator,
     },
-    model::{Term, TermKind, VariableKind},
+    model::{Atom, Term, TermKind, VariableKind, Walk},
 };
 
 /// Returns the plan that prunes the columns of imported predicates that no rule reads.
@@ -36,9 +35,8 @@ pub(crate) fn prune_unread_columns(
     // or `None` if its atoms disagree on its arity, which is an error of its own.
     let mut read: HashMap<String, Option<Vec<bool>>> = HashMap::new();
     for rule in &survey.rules {
-        let counts = occurrences(rule);
         let counted = counts_matches(rule);
-        for literal in &rule.body {
+        for (position, literal) in rule.body.iter().enumerate() {
             let Some(atom) = literal.atom() else {
                 continue;
             };
@@ -57,8 +55,13 @@ pub(crate) fn prune_unread_columns(
                 continue;
             }
 
+            let reads = AtomReads {
+                outside: variables_used_outside(rule, &[position]),
+                within: occurrences_within(atom),
+                counted,
+            };
             for (flag, term) in flags.iter_mut().zip(&atom.terms) {
-                *flag |= !unread(term, &counts, counted);
+                *flag |= !reads.unread(term);
             }
         }
     }
@@ -101,20 +104,46 @@ pub(crate) fn prune_unread_columns(
     Ok(plan)
 }
 
-/// Returns whether a term at an atom position reads nothing.
-///
-/// In a rule without `#count()`, this is the case for an anonymous variable,
-/// and for a universal variable that occurs nowhere else in the rule.
-/// `counts` contains the number of occurrences of each variable in the rule,
-/// and `counted` says whether the rule has `#count()`.
-fn unread(term: &Term, counts: &HashMap<String, usize>, counted: bool) -> bool {
-    !counted
-        && match &term.kind {
-            TermKind::Variable(variable) => match variable.kind {
-                VariableKind::Anonymous => true,
-                VariableKind::Universal => counts.get(&variable.name) == Some(&1),
+/// What a rule reads of one of its body atoms.
+struct AtomReads<'a> {
+    /// The universal variables that the rule uses outside the atom.
+    outside: HashSet<String>,
+    /// How often each universal variable occurs within the atom.
+    within: HashMap<&'a str, usize>,
+    /// Whether the rule has `#count()`, which reads every position.
+    counted: bool,
+}
+
+impl AtomReads<'_> {
+    /// Returns whether a term at a position of the atom reads nothing.
+    ///
+    /// In a rule without `#count()`, this is the case for an anonymous variable,
+    /// and for a universal variable that occurs nowhere else in the rule:
+    /// not outside the atom, and only once within it.
+    fn unread(&self, term: &Term) -> bool {
+        !self.counted
+            && match &term.kind {
+                TermKind::Variable(variable) => match variable.kind {
+                    VariableKind::Anonymous => true,
+                    VariableKind::Universal => {
+                        !self.outside.contains(&variable.name)
+                            && self.within.get(variable.name.as_str()) == Some(&1)
+                    }
+                    _ => false,
+                },
                 _ => false,
-            },
-            _ => false,
+            }
+    }
+}
+
+/// Returns how often each universal variable occurs within an atom, inside its terms too.
+fn occurrences_within(atom: &Atom) -> HashMap<&str, usize> {
+    let mut within = HashMap::new();
+    for variable in atom.variables() {
+        if variable.kind == VariableKind::Universal {
+            *within.entry(variable.name.as_str()).or_default() += 1;
         }
+    }
+
+    within
 }

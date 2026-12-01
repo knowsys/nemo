@@ -197,60 +197,6 @@ impl ImportSurvey {
     }
 }
 
-/// Returns how often each universal variable occurs in a rule.
-///
-/// Every occurrence counts, in the head and the body, in atoms and conditions,
-/// and inside other terms.
-/// A variable inside an aggregate counts twice,
-/// so that the aggregate alone makes the variable read.
-pub(crate) fn occurrences(rule: &Rule) -> HashMap<String, usize> {
-    let mut counts = HashMap::new();
-    for atom in &rule.head {
-        for term in &atom.terms {
-            count(term, 1, &mut counts);
-        }
-    }
-
-    for literal in &rule.body {
-        match literal {
-            Literal::Positive(atom) | Literal::Negative(atom) => {
-                for term in &atom.terms {
-                    count(term, 1, &mut counts);
-                }
-            }
-            Literal::Operation(operation) => {
-                for term in &operation.arguments {
-                    count(term, 1, &mut counts);
-                }
-            }
-        }
-    }
-
-    counts
-}
-
-/// Adds `weight` to the count of every universal variable that a term mentions,
-/// and two for every one inside an aggregate.
-fn count(term: &Term, weight: usize, counts: &mut HashMap<String, usize>) {
-    match &term.kind {
-        TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
-            *counts.entry(variable.name.clone()).or_insert(0) += weight;
-        }
-        TermKind::Aggregate(_) => {
-            for variable in term.variables() {
-                if variable.kind == VariableKind::Universal {
-                    *counts.entry(variable.name.clone()).or_insert(0) += 2;
-                }
-            }
-        }
-        _ => {
-            for subterm in term.subterms() {
-                count(subterm, weight, counts);
-            }
-        }
-    }
-}
-
 impl ImportSurvey {
     /// Records which columns of a predicate an import's `where` clause reads,
     /// as one flag per kept column.

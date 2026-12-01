@@ -11,11 +11,11 @@ use nemo_io::sparql::{
 };
 
 use crate::{
-    analysis::terms::counts_matches,
+    analysis::terms::{counts_matches, variables_used_outside},
     engine::transform::sparql_rewrite::{
         components::{ComputedArgument, LocalGroup, RemoteAtom, RemoteComponent},
         context::RewriteContext,
-        variables::{joined_variables, universal, universal_variables},
+        variables::{joined_variables, universal_variables},
     },
     model::{Atom, DeclareDirective, Identifier, ImportDirective, Literal, Rule, Term, Variable},
     pipeline::Commit,
@@ -97,8 +97,6 @@ pub(super) struct RuleRewriter<'a, 'c> {
     /// The universal variables that the rule joins on,
     /// with the fresh variables of the computed arguments.
     joined: HashSet<String>,
-    /// The universal variables of the head.
-    head_variables: HashSet<String>,
     /// The number of candidate queries instantiated so far,
     /// which is the suffix that distinguishes each instance's private variables.
     instances: usize,
@@ -120,7 +118,6 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
             rule,
             variables: universal_variables(rule),
             joined: joined_variables(rule),
-            head_variables: rule.head.iter().flat_map(universal).collect(),
             instances: 0,
             replacements: Vec::new(),
             literals: Vec::new(),
@@ -213,15 +210,8 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
     /// If the rest of the rule reads none, the projection is the component's first variable,
     /// and the result is `None` if the component has no variable.
     fn projection(&self, atoms: &[&RemoteAtom], variables: &[String]) -> Option<Vec<String>> {
-        let mut elsewhere = self.head_variables.clone();
-        for (position, literal) in self.rule.body.iter().enumerate() {
-            if atoms.iter().any(|atom| atom.position == position) {
-                continue;
-            }
-
-            elsewhere.extend(universal(literal));
-        }
-
+        let positions: Vec<usize> = atoms.iter().map(|atom| atom.position).collect();
+        let mut elsewhere = variables_used_outside(self.rule, &positions);
         elsewhere.extend(atoms.iter().flat_map(|atom| {
             atom.computed
                 .iter()

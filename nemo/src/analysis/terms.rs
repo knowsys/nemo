@@ -1,5 +1,7 @@
 //! Helpers for terms: tests of a term's form, and the desugaring of patterns.
 
+use std::collections::HashSet;
+
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
@@ -32,6 +34,26 @@ pub(crate) fn counts_matches(rule: &Rule) -> bool {
             matches!(&term.kind, TermKind::Aggregate(aggregate) if aggregate.counts_matches())
         })
     })
+}
+
+/// Returns the universal variables that a rule uses outside its body literals at the positions
+/// in `excluded`: in its head, and in its other body literals.
+///
+/// Every occurrence counts: in atoms, conditions and aggregates, in the scopes of aggregates,
+/// and inside other terms.
+pub(crate) fn variables_used_outside(rule: &Rule, excluded: &[usize]) -> HashSet<String> {
+    let head = rule.head.iter().flat_map(|atom| atom.variables());
+    let body = rule
+        .body
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| !excluded.contains(position))
+        .flat_map(|(_, literal)| literal.variables());
+
+    head.chain(body)
+        .filter(|variable| variable.kind == VariableKind::Universal)
+        .map(|variable| variable.name.clone())
+        .collect()
 }
 
 /// Collects the names of the parameters that a term reads.
@@ -315,5 +337,30 @@ fn extractions(access: Term, pattern: &Term, synthesized: &mut Vec<Operation>) {
                 span: subterm.span,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule uses a variable outside some of its body literals if its head, the scope of an
+    /// aggregate, a negated atom, a condition, or another atom mentions it.
+    #[test]
+    fn variables_outside_some_literals_are_those_of_the_head_and_the_other_literals() {
+        let rule = Rule::parse(
+            "r(?x, #sum(?v per ?w)) :- p(?x, ?v, ?w, ?y, ?u), ~q(?y), ?z = ?u + 1, s(?z) .",
+        )
+        .expect("the rule parses");
+        let used = |excluded: &[usize]| {
+            let mut used: Vec<String> = variables_used_outside(&rule, excluded)
+                .into_iter()
+                .collect();
+            used.sort();
+            used
+        };
+
+        assert_eq!(used(&[0]), ["u", "v", "w", "x", "y", "z"]);
+        assert_eq!(used(&[0, 2]), ["v", "w", "x", "y", "z"]);
     }
 }
