@@ -13,12 +13,16 @@
 //! The program that the stages make of it is validated in the engine's stores,
 //! and its input is read.
 //!
+//! The [TermEvaluator] evaluates terms of the loaded program outside a translation,
+//! as tracing does.
+//!
 //! The validator is in [validator], and the reader in [input].
 //! The other submodules split the work by statement kind,
 //! and each of them adds an `impl` block to the validator, or to the reader, or to both.
 
 mod compiler;
 mod declarations;
+mod evaluator;
 pub(crate) mod exports;
 mod facts;
 mod imported_rows;
@@ -34,6 +38,7 @@ mod validator;
 use nemo_physical::diagnostics::Diagnostic;
 
 pub(crate) use self::{
+    evaluator::TermEvaluator,
     input::{InputReader, ReadingSetup},
     state::TranslationState,
     validator::{ValidationPurpose, ValidationSetup, ValidationStores, Validator},

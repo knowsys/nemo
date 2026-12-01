@@ -75,6 +75,12 @@ impl NullLabels {
         scope
     }
 
+    /// Returns the open shared scope with the given name, or `None` if there is none.
+    pub(super) fn find_shared(&self, name: &str) -> Option<LabelScope> {
+        let number = self.numbers.get(name)?;
+        self.shared.get(number).copied()
+    }
+
     /// Opens a new scope, which no other call returns.
     ///
     /// The name serves only to report which scope minted a null.

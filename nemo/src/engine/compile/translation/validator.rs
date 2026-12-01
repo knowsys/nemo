@@ -18,7 +18,7 @@ use crate::{
         VariableScope, hidden::Hidden, is_volatile, place_fact_arguments, place_rule_arguments,
         terms::collect_blank_nodes,
     },
-    diagnostics::{EngineError, TraceError, TranslationError},
+    diagnostics::TranslationError,
     engine::{
         compile::compiled::{CompiledProgram, CompiledRule, RuleSource, VariableId},
         compile::import_plan::{ImportPlan, Instability},
@@ -137,7 +137,7 @@ fn stage_names(stages: &[&str]) -> String {
 /// The name of the label scope in which a program's blank nodes are nulls.
 ///
 /// In this scope, `_:a` names the same null in every statement and revision of the program.
-const PROGRAM_BLANK_NODES: &str = "program";
+pub(super) const PROGRAM_BLANK_NODES: &str = "program";
 
 /// The rules of one translation as they are compiled,
 /// with what the reports and the type analysis need of each rule.
@@ -700,57 +700,6 @@ impl<'a> Validator<'a> {
             .collect()
     }
 
-    /// Resolves a fact for tracing into its predicate's table and its values.
-    ///
-    /// The fact's predicate is one that the engine stores whole.
-    /// Nothing is stored, no column type is recorded, and an unknown predicate is not
-    /// registered.
-    pub(crate) fn trace_fact(
-        &mut self,
-        fact: &Fact,
-    ) -> Result<(TableId, Vec<DataValue>), Diagnostic> {
-        let positional = self.positional_fact(fact)?;
-        let fact = positional.as_ref().unwrap_or(fact);
-        let name = self.resolve(&fact.predicate, fact.span)?;
-        let Some(&Registered { table, width }) = self.stores.predicates.get(&name) else {
-            return Err(EngineError::UnknownPredicate { predicate: name }.diagnostic());
-        };
-
-        // A predicate stored whole has a table column for each argument.
-        if fact.terms.len() != width {
-            let written = fact.to_string();
-            return Err(TraceError::FactArity {
-                predicate: name,
-                arity: width.into(),
-                fact: written.strip_suffix(" .").unwrap_or(&written).to_owned(),
-                found: fact.terms.len().into(),
-            }
-            .diagnostic());
-        }
-
-        // A label the program never mentioned has no stored null.
-        let mut labels = Vec::new();
-        collect_blank_nodes(fact, &mut labels);
-        if let Some(label) = labels.into_iter().find(|label| {
-            self.stores
-                .dictionary
-                .find_labeled_null(self.program_blanks, label)
-                .is_none()
-        }) {
-            return Err(TraceError::UnknownBlankNode {
-                label: label.to_owned(),
-            }
-            .diagnostic());
-        }
-
-        let values = fact
-            .terms
-            .iter()
-            .map(|term| self.evaluate(term))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((table, values))
-    }
-
     /// Dissolves the validator into the translation state that persists,
     /// and the collected fact rows by table.
     ///
@@ -866,13 +815,7 @@ impl<'a> Validator<'a> {
         normalization: impl FnOnce(&NormalizationContext<'_>) -> T,
     ) -> T {
         let text = |span: Span| self.stores.pipeline.span_text(span).map(str::to_owned);
-        let context = NormalizationContext {
-            resolver: self,
-            declarations: &self.state.declarations,
-            prefixes: self.state.scope.prefixes(),
-            text: &text,
-        };
-        normalization(&context)
+        normalization(&self.state.normalization_context(self, &text))
     }
 
     /// Returns a rule in normal form, as [normalize](crate::analysis::normalize) does.
@@ -906,27 +849,7 @@ impl<'a> Validator<'a> {
         identifier: &Identifier,
         span: Option<Span>,
     ) -> Result<String, Diagnostic> {
-        self.state
-            .scope
-            .lookup(identifier)
-            .ok_or_else(|| match identifier {
-                Identifier::Prefixed { prefix, .. } => TranslationError::UndeclaredPrefix {
-                    prefix: prefix.clone(),
-                }
-                .at(span),
-                // A qualified name that reaches translation belongs to no module instance,
-                // since linking resolves the names of a program that uses modules.
-                Identifier::Qualified { module, name } => {
-                    TranslationError::QualifiedWithoutModules {
-                        module: module.clone(),
-                        name: name.clone(),
-                    }
-                    .at(span)
-                }
-                Identifier::Bare(_) | Identifier::Iri(_) => {
-                    unreachable!("bare and absolute names always resolve")
-                }
-            })
+        self.state.resolve_at(identifier, span)
     }
 
     /// Returns the table of a predicate, and registers it on first use,

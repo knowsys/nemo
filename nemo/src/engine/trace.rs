@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use nemo_physical::{diagnostics::Diagnostic, management::TableId, value::DataValue};
 
 use crate::{
+    analysis::{TermResolver, terms::collect_blank_nodes},
     diagnostics::{EngineError, TraceError},
-    engine::{Engine, compile::translation},
+    engine::{Engine, compile::translation::TermEvaluator, stores::Registered},
     model::{Fact, Identifier, Term, TermKind},
 };
 
@@ -36,7 +37,7 @@ impl Engine {
     /// or is not stored with all its facts.
     /// The first error is returned.
     pub(super) fn ground_facts(
-        &mut self,
+        &self,
         facts: &[Fact],
     ) -> Result<Vec<(TableId, Vec<DataValue>)>, Diagnostic> {
         for fact in facts {
@@ -45,12 +46,60 @@ impl Engine {
             }
         }
 
-        self.lend_validator(|validator| {
-            facts
-                .iter()
-                .map(|fact| validator.trace_fact(fact))
-                .collect()
-        })
+        let evaluator = self.term_evaluator();
+        facts
+            .iter()
+            .map(|fact| self.ground_fact(&evaluator, fact))
+            .collect()
+    }
+
+    /// Resolves one fact into its predicate's table and its values,
+    /// with the checks that a fact of the program gets.
+    ///
+    /// The fact's predicate is one that the engine stores whole.
+    fn ground_fact(
+        &self,
+        evaluator: &TermEvaluator<'_>,
+        fact: &Fact,
+    ) -> Result<(TableId, Vec<DataValue>), Diagnostic> {
+        let positional = evaluator.positional_fact(fact)?;
+        let fact = positional.as_ref().unwrap_or(fact);
+        let name = evaluator.resolve(&fact.predicate, fact.span)?;
+        let Some(&Registered { table, width }) = self.stores.predicates.get(&name) else {
+            return Err(EngineError::UnknownPredicate { predicate: name }.diagnostic());
+        };
+
+        // A predicate stored whole has a table column for each argument.
+        if fact.terms.len() != width {
+            let written = fact.to_string();
+            return Err(TraceError::FactArity {
+                predicate: name,
+                arity: width.into(),
+                fact: written.strip_suffix(" .").unwrap_or(&written).to_owned(),
+                found: fact.terms.len().into(),
+            }
+            .diagnostic());
+        }
+
+        // A label the program never mentioned has no null.
+        let mut labels = Vec::new();
+        collect_blank_nodes(fact, &mut labels);
+        if let Some(label) = labels
+            .into_iter()
+            .find(|label| !evaluator.knows_blank_node(label))
+        {
+            return Err(TraceError::UnknownBlankNode {
+                label: label.to_owned(),
+            }
+            .diagnostic());
+        }
+
+        let values = fact
+            .terms
+            .iter()
+            .map(|term| evaluator.evaluate(term))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((table, values))
     }
 
     /// Evaluates the terms of a node query's selection of facts of a predicate, given by its
@@ -62,7 +111,7 @@ impl Engine {
     /// and a blank node is refused, since it names a stored null and such a predicate's facts
     /// are derived anew.
     pub(super) fn ground_selection(
-        &mut self,
+        &self,
         predicate: &str,
         terms: Vec<Term>,
     ) -> Result<Vec<DataValue>, Diagnostic> {
@@ -79,33 +128,22 @@ impl Engine {
             return Err(TraceError::UnknownBlankNode { label }.diagnostic());
         }
 
-        self.lend_validator(|validator| terms.iter().map(|term| validator.evaluate(term)).collect())
+        let evaluator = self.term_evaluator();
+        terms.iter().map(|term| evaluator.evaluate(term)).collect()
     }
 
     /// Returns written ground terms in canonical term syntax,
     /// evaluated as the validator evaluates the constants of the program.
     ///
     /// A constant that fails to evaluate is left out.
-    pub(super) fn render_constants(&mut self, constants: Vec<Term>) -> HashMap<Term, String> {
-        if constants.is_empty() {
-            return HashMap::new();
-        }
-
-        let values: Vec<_> = self.lend_validator(|validator| {
-            constants
-                .into_iter()
-                .filter_map(|constant| {
-                    let value = validator.evaluate(&constant).ok()?;
-                    Some((constant, value))
-                })
-                .collect()
-        });
-
-        values
+    pub(super) fn render_constants(&self, constants: Vec<Term>) -> HashMap<Term, String> {
+        let evaluator = self.term_evaluator();
+        constants
             .into_iter()
-            .map(|(constant, value)| {
+            .filter_map(|constant| {
+                let value = evaluator.evaluate(&constant).ok()?;
                 let text = self.term_text(value.as_ref());
-                (constant, text)
+                Some((constant, text))
             })
             .collect()
     }
@@ -126,20 +164,16 @@ impl Engine {
         Ok(())
     }
 
-    /// Lends a validator over the engine's translation state to `lent`, and returns what
-    /// `lent` returns, with the state put back.
+    /// Returns an evaluator of the terms of the loaded program.
     ///
-    /// The validator evaluates in the context of the latest run, as the run's own facts were
-    /// evaluated, and reports problems as the validation of a written program does.
-    fn lend_validator<T>(&mut self, lent: impl FnOnce(&mut translation::Validator<'_>) -> T) -> T {
-        let state = std::mem::take(&mut self.translation);
-        let context = self.run.contexts.latest();
-        let (stores, setup, _) =
-            self.translation_parts(translation::ValidationPurpose::Validate, context);
-        let mut validator = translation::Validator::new(stores, setup, state, Vec::new());
-        let result = lent(&mut validator);
-        let (state, _) = validator.finish();
-        self.translation = state;
-        result
+    /// It evaluates in the context of the latest run, as the run's own facts were evaluated,
+    /// and reports problems as the validation of a written program does.
+    fn term_evaluator(&self) -> TermEvaluator<'_> {
+        TermEvaluator::new(
+            &self.translation,
+            &self.stores.dictionary,
+            &self.pipeline,
+            self.run.contexts.latest(),
+        )
     }
 }

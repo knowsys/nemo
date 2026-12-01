@@ -243,12 +243,7 @@ impl Validator<'_> {
 
     /// Returns the value of a global parameter.
     pub(super) fn global(&self, name: &str, span: Option<Span>) -> Result<DataValue, Diagnostic> {
-        self.state.globals.get(name).cloned().ok_or_else(|| {
-            TranslationError::UndefinedParameter {
-                name: name.to_owned(),
-            }
-            .at(span)
-        })
+        self.state.parameter_value(name, span)
     }
 }
 

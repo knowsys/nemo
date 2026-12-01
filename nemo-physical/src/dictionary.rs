@@ -407,9 +407,11 @@ impl Dictionary {
     /// assert_ne!(dictionary.labeled_null(other, "b0"), first);
     /// assert_eq!(dictionary.null_scope_name(first), Some("source"));
     ///
-    /// // A closed scope forgets its labels. The next scope opened with its name mints new
-    /// // nulls, and the old null can still be encoded.
+    /// // A closed scope forgets its labels, and is found no more. The next scope opened with
+    /// // its name mints new nulls, and the old null can still be encoded.
+    /// assert_eq!(dictionary.find_shared_label_scope("source"), Some(shared));
     /// dictionary.close_label_scope(shared);
+    /// assert_eq!(dictionary.find_shared_label_scope("source"), None);
     /// let reopened = dictionary.shared_label_scope("source");
     /// assert_ne!(dictionary.labeled_null(reopened, "b0"), first);
     ///
@@ -419,6 +421,14 @@ impl Dictionary {
     /// ```
     pub fn shared_label_scope(&mut self, name: &str) -> LabelScope {
         self.null_labels.shared(name)
+    }
+
+    /// Returns the open shared label scope with the given name,
+    /// or `None` if [shared_label_scope](Self::shared_label_scope) has not opened one.
+    ///
+    /// Unlike that method, it opens no scope.
+    pub fn find_shared_label_scope(&self, name: &str) -> Option<LabelScope> {
+        self.null_labels.find_shared(name)
     }
 
     /// Opens a new label scope, which no other call returns.

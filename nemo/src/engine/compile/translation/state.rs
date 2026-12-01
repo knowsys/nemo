@@ -3,14 +3,16 @@
 use std::collections::{HashMap, HashSet};
 
 use nemo_physical::{
+    diagnostics::Diagnostic,
     management::TableId,
     value::{DataValue, LabelTypes, Type},
 };
 
 use crate::{
-    analysis::{self, NameScope, PredicateDeclaration},
+    analysis::{self, NameScope, NormalizationContext, PredicateDeclaration, TermResolver},
+    diagnostics::TranslationError,
     engine::compile::import_plan::ImportPlan,
-    model::{Atom, Identifier, Term, TypeExpression},
+    model::{Atom, Identifier, Span, Term, TypeExpression},
     pipeline::ProgramNames,
 };
 
@@ -78,6 +80,69 @@ impl TranslationState {
     /// Returns `None` if the prefix is unknown or the identifier names a module.
     pub(crate) fn resolve(&self, identifier: &Identifier) -> Option<String> {
         self.scope.lookup(identifier)
+    }
+
+    /// Resolves an identifier written at `span` against the declared prefixes and base.
+    ///
+    /// Fails for a prefix that is not declared, and for a module-qualified name,
+    /// which linking resolves for a program that uses modules.
+    pub(crate) fn resolve_at(
+        &self,
+        identifier: &Identifier,
+        span: Option<Span>,
+    ) -> Result<String, Diagnostic> {
+        self.scope
+            .lookup(identifier)
+            .ok_or_else(|| match identifier {
+                Identifier::Prefixed { prefix, .. } => TranslationError::UndeclaredPrefix {
+                    prefix: prefix.clone(),
+                }
+                .at(span),
+                // A qualified name that reaches translation belongs to no module instance,
+                // since linking resolves the names of a program that uses modules.
+                Identifier::Qualified { module, name } => {
+                    TranslationError::QualifiedWithoutModules {
+                        module: module.clone(),
+                        name: name.clone(),
+                    }
+                    .at(span)
+                }
+                Identifier::Bare(_) | Identifier::Iri(_) => {
+                    unreachable!("bare and absolute names always resolve")
+                }
+            })
+    }
+
+    /// Returns the value of the parameter `$name`, used at `span`.
+    ///
+    /// Fails for a parameter that has no value.
+    pub(crate) fn parameter_value(
+        &self,
+        name: &str,
+        span: Option<Span>,
+    ) -> Result<DataValue, Diagnostic> {
+        self.globals.get(name).cloned().ok_or_else(|| {
+            TranslationError::UndefinedParameter {
+                name: name.to_owned(),
+            }
+            .at(span)
+        })
+    }
+
+    /// Returns what the normalization of a statement reads:
+    /// `resolver` for its terms, the declarations and prefixes of this state,
+    /// and `text` for the text written at a span, which a hint can quote.
+    pub(crate) fn normalization_context<'a>(
+        &'a self,
+        resolver: &'a dyn TermResolver,
+        text: &'a dyn Fn(Span) -> Option<String>,
+    ) -> NormalizationContext<'a> {
+        NormalizationContext {
+            resolver,
+            declarations: &self.declarations,
+            prefixes: self.scope.prefixes(),
+            text,
+        }
     }
 
     /// Returns the resolved name of an identifier of the loaded program,
