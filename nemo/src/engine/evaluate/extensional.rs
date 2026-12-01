@@ -68,8 +68,10 @@ impl Engine {
     ///   tables.
     ///   A rule reset only to derive a dropped head again keeps the rows of its head tables,
     ///   since deriving the same rows twice is harmless.
-    ///   A rule that calls a nondeterministic function (such as `RAND()`) is the exception.
-    ///   Running it again would add new values beside the old rows,
+    ///   A rule that calls a nondeterministic function (such as `RAND()`) is an exception,
+    ///   and so is a rule with an existential variable, whose check finds a dropped head
+    ///   empty and makes new nulls.
+    ///   Running such a rule again would add new values beside the old rows,
     ///   so the derived rows of its head tables are dropped too.
     ///
     /// A reset rule starts over, as if it had never been applied.
@@ -110,7 +112,7 @@ impl Engine {
 
                 reset[index] = true;
                 changed = true;
-                if invalidated || rule.nondeterministic {
+                if invalidated || rule.nondeterministic || rule.existential.is_some() {
                     for table in Self::head_tables(rule) {
                         dropped.insert(table);
                     }

@@ -8,7 +8,8 @@ use nemo::{
     },
     fact,
     model::{
-        Directive, DirectiveOption, Fact, Identifier, ImportDirective, Program, Statement, Term,
+        Directive, DirectiveOption, Fact, Identifier, ImportDirective, Literal, Program, Rule,
+        Statement, Term,
     },
     rule,
 };
@@ -631,4 +632,28 @@ fn a_planning_problem_quotes_a_statement_built_in_code() {
         refused.notes().iter().any(|note| note.starts_with("in `")),
         "{refused:?}"
     );
+}
+
+/// A fact or an atom built in code that names some of its arguments and not others is refused,
+/// as the parser refuses such an atom, rather than losing the arguments without a name.
+#[test]
+fn arguments_built_in_code_are_all_named_or_none_is() {
+    let mut fact = Fact::new(
+        Identifier::bare("p"),
+        vec![Term::integer(1), Term::integer(2)],
+    );
+    fact.labels = Some(vec![String::from("a")]);
+    let mut rule = Rule::parse("r(?x) :- p(a: ?x, b: ?y) .").expect("the rule parses");
+    if let Some(Literal::Positive(atom)) = rule.body.first_mut() {
+        atom.labels = Some(vec![String::from("a")]);
+    }
+
+    for statement in [Statement::Fact(fact), Statement::Rule(rule)] {
+        let mut program = parse("@declare p(a: int, b: int) . p(1, 2) .");
+        program.statements.push(statement);
+        let refused = Engine::new()
+            .load(program)
+            .expect_err("one argument has no name");
+        assert_eq!(refused.code(), codes::MIXED_ARGUMENTS, "{refused:?}");
+    }
 }

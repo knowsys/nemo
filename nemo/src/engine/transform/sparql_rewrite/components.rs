@@ -251,6 +251,20 @@ impl RewriteContext {
         &self.candidates[&atom.candidate]
     }
 
+    /// Returns whether the query of one of these atoms computes its result in full,
+    /// because it groups or nests a subquery.
+    ///
+    /// A query composed of such atoms would be computed in full again for each page of
+    /// bindings, so it goes out without the bindings of the local groups.
+    pub(super) fn computes_in_full<'a>(
+        &self,
+        atoms: impl IntoIterator<Item = &'a RemoteAtom>,
+    ) -> bool {
+        atoms
+            .into_iter()
+            .any(|atom| self.candidate(atom).query.computes_in_full())
+    }
+
     /// Returns whether two remote atoms read the same endpoint with the same `on_error` setting.
     ///
     /// Only such atoms can be merged into one query.
@@ -447,6 +461,9 @@ impl RewriteContext {
     /// Absorbs each negated atom into the first component of its endpoint that binds all its
     /// variables, through its members or the local groups that share variables with them.
     ///
+    /// A component whose query [computes in full](Self::computes_in_full) goes out without the
+    /// bindings of the local groups, so only its members bind the variables of a negated atom,
+    /// and a negated atom whose own query computes in full is absorbed by no component.
     /// A negated atom that no component absorbs becomes a component of its own,
     /// which the rule reads negatively.
     fn absorb(
@@ -459,9 +476,11 @@ impl RewriteContext {
         for component in &mut components {
             let members = component.variables(remote);
             let mut bound: HashSet<&str> = members.iter().map(String::as_str).collect();
-            for group in groups {
-                if shares(&group.variables, &members) {
-                    bound.extend(group.variables.iter().map(String::as_str));
+            if !self.computes_in_full(component.members.iter().map(|&member| &remote[member])) {
+                for group in groups {
+                    if shares(&group.variables, &members) {
+                        bound.extend(group.variables.iter().map(String::as_str));
+                    }
                 }
             }
 
@@ -470,6 +489,7 @@ impl RewriteContext {
                     || absorbed.contains(&index)
                     || !self.same_endpoint(atom, &remote[component.members[0]])
                     || self.candidate(atom).stands_alone()
+                    || self.computes_in_full([atom])
                     || !atom
                         .variables
                         .iter()

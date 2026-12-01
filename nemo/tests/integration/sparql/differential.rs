@@ -1190,3 +1190,22 @@ fn type_tests_compare_datatypes_without_same_term() {
     );
     assert!(!queries[0].contains("sameTerm"), "{queries:#?}");
 }
+
+/// A negated atom whose variable only a local atom binds keeps its meaning beside a query that
+/// computes its result in full, which goes out without the bindings of the local atom:
+/// the negation goes out in a query of its own, bound by the local atom,
+/// and not as a filter over a variable that the other query does not bind.
+#[test]
+fn a_negation_bound_by_a_local_atom_stays_with_it_beside_a_query_computed_in_full() {
+    let program = r#"
+@import knows from sparql {
+    endpoint = <http://endpoint.test/sparql>,
+    query = "PREFIX ex: <http://ex.org/> SELECT ?s ?o WHERE { { SELECT ?s ?o WHERE { ?s ex:knows ?o } } }"
+} .
+local(ex:alice, ex:carol) .
+local(ex:bob, ex:bob) .
+r(?s, ?o) :- knows(?s, ?o), local(?s, ?x), ~t(?x, ex:knows, ex:alice) .
+@output r .
+"#;
+    check(program, &["r"], ExpectedFetch::Bound);
+}

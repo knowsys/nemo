@@ -38,7 +38,7 @@ use crate::{
         hidden::Hidden,
         terms::{destructure, is_pattern, is_structured, mentions},
     },
-    diagnostics::TranslationError,
+    diagnostics::{ParseError, TranslationError},
     model::{
         Atom, Fact, Identifier, Literal, Operation, Operator, Rule, Span, Term, TermKind, Variable,
         VariableKind, Walk,
@@ -627,6 +627,8 @@ fn place_atom_arguments(
 /// A column that a body atom leaves out becomes an anonymous variable.
 /// Leaving one out anywhere else is an error, since a fact or a head gives every column a
 /// value.
+/// An atom built in code with another number of names than terms names some of its arguments
+/// and not others, which is an error as it is in the text.
 fn place_arguments(
     predicate: &Identifier,
     terms: &[Term],
@@ -635,6 +637,10 @@ fn place_arguments(
     body: bool,
     context: &NormalizationContext<'_>,
 ) -> Result<Vec<Term>, Diagnostic> {
+    if labels.len() != terms.len() {
+        return Err(ParseError::MixedArguments.at(span));
+    }
+
     let name = context.resolver.resolve(predicate, span)?;
     let Some(declaration) = context.declarations.get(&name) else {
         let problem = TranslationError::NamedArgumentsUndeclared {

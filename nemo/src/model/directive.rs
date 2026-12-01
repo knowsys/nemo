@@ -24,6 +24,8 @@ pub(crate) use self::import::OnError;
 
 use std::fmt::{self, Display, Formatter};
 
+use nemo_physical::value::IriRef;
+
 use crate::model::{Identifier, Span, Term, Variable, fmt_list, span_ignoring_eq};
 
 /// A directive, which is a statement that starts with `@`.
@@ -127,7 +129,7 @@ span_ignoring_eq!(BaseDirective: iri);
 
 impl Display for BaseDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "@base <{}> .", self.iri)
+        write!(f, "@base {} .", IriRef::new(&self.iri).bracketed())
     }
 }
 
@@ -146,7 +148,12 @@ span_ignoring_eq!(PrefixDirective: prefix, iri);
 
 impl Display for PrefixDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "@prefix {}: <{}> .", self.prefix, self.iri)
+        write!(
+            f,
+            "@prefix {}: {} .",
+            self.prefix,
+            IriRef::new(&self.iri).bracketed()
+        )
     }
 }
 

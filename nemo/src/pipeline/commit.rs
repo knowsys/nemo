@@ -206,15 +206,12 @@ impl<'a> Commit<'a> {
     pub fn is_protected(&self, predicate: &str) -> bool {
         let protected = self.protected.get_or_init(|| {
             let written = self.pipeline.written_revision(self.base);
-            let statements = self
+            let statements: Vec<&Statement> = self
                 .pipeline
                 .statements(written)
-                .map(|(_, statement)| statement);
-            let declared = self.scope().declared_outputs(statements);
-            match declared.is_empty() {
-                true => self.written_derived().clone(),
-                false => declared.into_iter().collect(),
-            }
+                .map(|(_, statement)| statement)
+                .collect();
+            self.scope().protected_predicates(&statements)
         });
 
         protected.contains(predicate)
@@ -233,17 +230,12 @@ impl<'a> Commit<'a> {
     /// Returns the resolved names of the predicates that rules of the written program derive.
     fn written_derived(&self) -> &HashSet<String> {
         self.written_derived.get_or_init(|| {
-            let scope = self.scope();
             let written = self.pipeline.written_revision(self.base);
-            self.pipeline
+            let statements = self
+                .pipeline
                 .statements(written)
-                .filter_map(|(_, statement)| match statement {
-                    Statement::Rule(rule) => Some(&rule.head),
-                    _ => None,
-                })
-                .flatten()
-                .filter_map(|atom| scope.lookup(&atom.predicate))
-                .collect()
+                .map(|(_, statement)| statement);
+            self.scope().derived_predicates(statements)
         })
     }
 

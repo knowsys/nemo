@@ -58,7 +58,7 @@ impl RewriteContext {
     ///
     /// A rule stays as written if rewriting would not reduce what it fetches,
     /// if it uses named arguments, or if it counts its body matches.
-    pub(super) fn rewrite(&mut self, rule: &Rule, commit: &mut Commit<'_>) -> Option<RuleRewrite> {
+    pub(super) fn rewrite(&self, rule: &Rule, commit: &mut Commit<'_>) -> Option<RuleRewrite> {
         // Named arguments are resolved only at translation, so the stage
         // leaves rules using them alone.
         let labeled = rule
@@ -86,7 +86,7 @@ impl RewriteContext {
 /// One rule's rewrite in progress.
 pub(super) struct RuleRewriter<'a, 'c> {
     /// What the stage knows of the program.
-    pub(super) context: &'a mut RewriteContext,
+    pub(super) context: &'a RewriteContext,
     /// The commit from which fresh names are taken.
     commit: &'a mut Commit<'c>,
     /// The rule.
@@ -111,7 +111,7 @@ pub(super) struct RuleRewriter<'a, 'c> {
 
 impl<'a, 'c> RuleRewriter<'a, 'c> {
     /// Creates the rewrite of a rule in a context.
-    fn new(context: &'a mut RewriteContext, commit: &'a mut Commit<'c>, rule: &'a Rule) -> Self {
+    fn new(context: &'a RewriteContext, commit: &'a mut Commit<'c>, rule: &'a Rule) -> Self {
         Self {
             context,
             commit,
@@ -170,12 +170,7 @@ impl<'a, 'c> RuleRewriter<'a, 'c> {
                 .context
                 .overlapping(&groups, &component, &variables, self.rule);
 
-            // A query that groups or nests a subquery would compute it in full again
-            // for each page of bindings, so it stays unbound.
-            if atoms
-                .iter()
-                .any(|atom| self.context.candidate(atom).query.computes_in_full())
-            {
+            if self.context.computes_in_full(atoms.iter().copied()) {
                 overlapping.clear();
             }
 

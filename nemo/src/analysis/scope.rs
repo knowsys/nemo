@@ -5,7 +5,7 @@
 //! A linked program has one scope,
 //! since the statements of its module instances contain resolved names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nemo_physical::diagnostics::Diagnostic;
 
@@ -157,5 +157,34 @@ impl NameScope {
         }
 
         outputs
+    }
+
+    /// Returns the resolved names of the predicates that the rules among `statements` derive.
+    pub(crate) fn derived_predicates<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s Statement>,
+    ) -> HashSet<String> {
+        statements
+            .into_iter()
+            .filter_map(|statement| match statement {
+                Statement::Rule(rule) => Some(&rule.head),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|atom| self.lookup(&atom.predicate))
+            .collect()
+    }
+
+    /// Returns the resolved names of the protected predicates of a written program,
+    /// whose facts every pipeline stage keeps:
+    /// those that its statements declare `@output` or export, or, if they declare none,
+    /// those that its rules derive.
+    pub(crate) fn protected_predicates(&self, statements: &[&Statement]) -> HashSet<String> {
+        let outputs = self.declared_outputs(statements.iter().copied());
+        if outputs.is_empty() {
+            return self.derived_predicates(statements.iter().copied());
+        }
+
+        outputs.into_iter().collect()
     }
 }

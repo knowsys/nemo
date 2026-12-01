@@ -168,7 +168,7 @@ pub(super) fn apply(
             let ApplicationRequests {
                 requests,
                 blank_bindings,
-            } = requests(rule, fetch, window, environment)?;
+            } = requests(rule, fetch, window, environment);
             if requests.is_empty() {
                 let fetched = Fetched {
                     blank_bindings,
@@ -216,12 +216,9 @@ pub(super) fn apply(
     // table at this step, and what the application derived is the batch
     // minus the stored rows.
     let fresh = subtract_stored(fetch.scratch, head.table, step, buffer, environment);
-
-    // Drop the scratch rows, whether or not the subtraction failed.
     environment
         .manager
         .drop_rows(fetch.scratch, Revision(step)..Revision(step + 1));
-    let fresh = fresh?;
     if !fresh.is_empty() {
         applied.outputs.push((head.table, fresh));
     }
@@ -298,7 +295,7 @@ fn requests(
     fetch: &CompiledFetch,
     window: DeltaWindow,
     environment: &mut PlanEnvironment<'_>,
-) -> Result<ApplicationRequests, Diagnostic> {
+) -> ApplicationRequests {
     let last = Revision(window.last);
     let now = Revision(window.now);
     let count = rule.body.len();
@@ -323,7 +320,7 @@ fn requests(
         let FamilyBindings {
             rows,
             blank_bindings: blank,
-        } = binding_rows(rule, fetch, &ranges, pivot, environment)?;
+        } = binding_rows(rule, fetch, &ranges, pivot, environment);
         blank_bindings += blank;
         if rows.iter().any(Vec::is_empty) {
             continue;
@@ -332,10 +329,10 @@ fn requests(
         requests.extend(paged_requests(fetch, &rows));
     }
 
-    Ok(ApplicationRequests {
+    ApplicationRequests {
         requests,
         blank_bindings,
-    })
+    }
 }
 
 /// Returns the solution rows of every response,
@@ -440,7 +437,7 @@ fn subtract_stored(
     step: u64,
     batch: RowBuffer,
     environment: &mut PlanEnvironment<'_>,
-) -> Result<Trie, Diagnostic> {
+) -> Trie {
     let arity = batch.arity();
     environment
         .manager
@@ -452,7 +449,7 @@ fn subtract_stored(
     let fresh = plan.subtract(batch, stored);
     let output = plan.output(fresh);
     let mut results = environment.execute(&plan);
-    Ok(std::mem::take(&mut results.outputs[output]))
+    std::mem::take(&mut results.outputs[output])
 }
 
 /// Adds the rows of one binding atom within a revision range to the plan as an output,
@@ -466,11 +463,11 @@ fn atom_rows(
     space: &BodySpace<'_>,
     atom: &BodyAtom,
     range: Range<Revision>,
-) -> Result<usize, Diagnostic> {
+) -> usize {
     let atom_markers = space.atom_markers(atom);
     let load = plan.load(atom.table, range, atom_markers.clone());
     let node = space.join(plan, vec![load], atom_markers, &[]);
-    Ok(plan.output(node))
+    plan.output(node)
 }
 
 /// Returns, per binding atom, the distinct rows of its bound columns within its revision range,
@@ -492,7 +489,7 @@ fn binding_rows(
     ranges: &[Range<Revision>],
     pivot: usize,
     environment: &mut PlanEnvironment<'_>,
-) -> Result<FamilyBindings, Diagnostic> {
+) -> FamilyBindings {
     let mut plan = OperationPlan::new();
     let space = BodySpace::new(&mut plan, rule);
     let mut outputs = Vec::with_capacity(rule.body.len());
@@ -500,14 +497,9 @@ fn binding_rows(
     // The pivot's rows before its delta, whose keys were queried already.
     let mut asked = None;
     for (index, (atom, range)) in rule.body.iter().zip(ranges).enumerate() {
-        outputs.push(atom_rows(&mut plan, &space, atom, range.clone())?);
+        outputs.push(atom_rows(&mut plan, &space, atom, range.clone()));
         if index == pivot && range.start > Revision(0) {
-            asked = Some(atom_rows(
-                &mut plan,
-                &space,
-                atom,
-                Revision(0)..range.start,
-            )?);
+            asked = Some(atom_rows(&mut plan, &space, atom, Revision(0)..range.start));
         }
     }
 
@@ -561,10 +553,10 @@ fn binding_rows(
         per_atom.push(rows);
     }
 
-    Ok(FamilyBindings {
+    FamilyBindings {
         rows: per_atom,
         blank_bindings: blank,
-    })
+    }
 }
 
 /// Returns the requests that query one family of bindings.

@@ -112,7 +112,7 @@ impl RecorderState {
                 rows: *rows,
             }),
             EngineEvent::Fetched { endpoint, rows, .. } => self.fetched(endpoint, *rows),
-            EngineEvent::StratumStarted { rules, .. } => self.strata.push(*rules),
+            EngineEvent::StratumStarted { rules, .. } => self.stratum_started(*rules),
             EngineEvent::VariantObserved {
                 rule,
                 delta_rows,
@@ -162,6 +162,20 @@ impl RecorderState {
                 rows,
             }),
         }
+    }
+
+    /// Records the start of a stratum with this many active rules.
+    ///
+    /// A stratum that starts after reasoning ended begins the engine's next run,
+    /// which has not ended, and whose strata replace those of the run before.
+    fn stratum_started(&mut self, rules: usize) {
+        if self.finished {
+            self.finished = false;
+            self.fixpoint = false;
+            self.strata.clear();
+        }
+
+        self.strata.push(rules);
     }
 
     /// Records an observed variant, for its rule and for the run.

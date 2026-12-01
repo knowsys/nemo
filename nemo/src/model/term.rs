@@ -128,7 +128,10 @@ impl From<TermKind> for Term {
     }
 }
 
-/// Writes a list of arguments, each preceded by its label if `labels` is given.
+/// Writes a list of arguments, each preceded by its label if `labels` gives one.
+///
+/// A list built in code may have fewer labels than terms,
+/// and the terms beyond the labels are written without one.
 pub(crate) fn fmt_labeled(
     f: &mut Formatter<'_>,
     terms: &[Term],
@@ -138,8 +141,8 @@ pub(crate) fn fmt_labeled(
         if index > 0 {
             f.write_str(", ")?;
         }
-        if let Some(labels) = labels {
-            write!(f, "{}: ", labels[index])?;
+        if let Some(label) = labels.and_then(|labels| labels.get(index)) {
+            write!(f, "{label}: ")?;
         }
 
         write!(f, "{term}")?;

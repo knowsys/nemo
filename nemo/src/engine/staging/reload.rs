@@ -158,17 +158,13 @@ impl Engine {
         old_statements: &[Statement],
         new_statements: &[Statement],
     ) -> RebuildScope {
-        let mut net: HashMap<String, i64> = HashMap::new();
-        for statement in old_statements {
-            *net.entry(statement.to_string()).or_default() += 1;
+        let statements: Vec<&Statement> = old_statements.iter().chain(new_statements).collect();
+        let rendered: Vec<String> = statements.iter().map(ToString::to_string).collect();
+        let mut net: HashMap<&str, i64> = HashMap::new();
+        for (index, text) in rendered.iter().enumerate() {
+            let count = if index < old_statements.len() { 1 } else { -1 };
+            *net.entry(text.as_str()).or_default() += count;
         }
-
-        for statement in new_statements {
-            *net.entry(statement.to_string()).or_default() -= 1;
-        }
-
-        let changed =
-            |statement: &Statement| net.get(&statement.to_string()).copied().unwrap_or(0) != 0;
 
         let mut rebuild = RebuildScope {
             all: false,
@@ -183,8 +179,8 @@ impl Engine {
             }
             None => rebuild.all = true,
         };
-        for statement in old_statements.iter().chain(new_statements) {
-            if !changed(statement) {
+        for (statement, text) in statements.into_iter().zip(&rendered) {
+            if net[text.as_str()] == 0 {
                 continue;
             }
 

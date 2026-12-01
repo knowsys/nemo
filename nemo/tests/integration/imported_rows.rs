@@ -12,7 +12,7 @@ use nemo_physical::{
     value::{DataValue, TupleValue},
 };
 
-use crate::common::{cells, parse};
+use crate::common::{cells, count, parse};
 
 /// One row of integers.
 fn integers(values: &[i64]) -> Vec<DataValue> {
@@ -388,4 +388,28 @@ fn imported_rows_trace_as_loaded_facts() {
             .any(|node| node.fact == "edge(b, c)" && node.derivation.is_none()),
         "{response:?}"
     );
+}
+
+/// A rule with an existential variable that runs again after an update, because another rule
+/// rebuilt one of its head tables, derives what a fresh run derives:
+/// its other head table does not keep the nulls of the earlier run beside the new ones.
+#[test]
+fn an_existential_rule_that_runs_again_writes_each_head_once() {
+    let source = "@input r .
+q(1) .
+a(?x, 5) :- q(?x), ~r(?x) .
+a(?x, !n), b(?x, !n) :- q(?x) .";
+    let mut engine = Engine::new();
+    engine.load(parse(source)).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(count(&mut engine, "b"), 1);
+
+    // The new row of `r` rebuilds `a`, which the existential rule also writes.
+    engine
+        .import_rows("r", [integers(&[2])])
+        .expect("the rows are given");
+    engine
+        .reason()
+        .expect("reasoning reaches the fixpoint again");
+    assert_eq!(count(&mut engine, "b"), 1);
 }

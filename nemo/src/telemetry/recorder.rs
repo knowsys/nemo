@@ -24,6 +24,11 @@ use crate::telemetry::{EngineEvent, EventSink};
 /// and phase totals.
 /// The recorder stamps each event with the time since its creation,
 /// and can write a JSON snapshot at any moment, also during a run.
+///
+/// For an engine that reasons several times, as after `extend`, the summary describes the
+/// latest run's progress and strata, and adds up everything else over the runs.
+/// Rules are counted by their position, so after a `reload` that changes the rules,
+/// a new recorder keeps the statistics of each rule apart.
 #[derive(Debug)]
 pub struct Recorder {
     /// The stopwatch started at the recorder's creation, against which events are stamped.
@@ -171,6 +176,26 @@ mod tests {
             "{snapshot}"
         );
         assert!(recorder.version() >= 6);
+    }
+
+    /// A stratum that starts after reasoning ended begins the engine's next run,
+    /// which has not ended, and whose strata replace those of the run before.
+    #[test]
+    fn a_later_run_is_not_finished_and_lists_its_own_strata() {
+        let recorder = Recorder::new();
+        let stratum = |rules| EngineEvent::StratumStarted { stratum: 0, rules };
+        recorder.record(&stratum(3));
+        recorder.record(&EngineEvent::Finished {
+            fixpoint: true,
+            derived: 1,
+            memory: 64,
+        });
+        recorder.record(&stratum(2));
+
+        let snapshot = recorder.snapshot_json();
+        assert!(snapshot.contains("\"finished\":false"), "{snapshot}");
+        assert!(snapshot.contains("\"fixpoint\":false"), "{snapshot}");
+        assert!(snapshot.contains("\"strata\":[2]"), "{snapshot}");
     }
 
     /// The timeline coarsens below its cap, keeps the sum of the derived rows,

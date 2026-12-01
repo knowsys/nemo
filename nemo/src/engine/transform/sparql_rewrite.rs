@@ -176,7 +176,7 @@ impl Transformation for SparqlRewrite {
             return record;
         }
 
-        let mut context = RewriteContext::new(&statements, &ids);
+        let context = RewriteContext::new(&statements, &ids);
         if context.candidates.is_empty() {
             return record;
         }

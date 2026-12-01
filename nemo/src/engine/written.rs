@@ -36,6 +36,8 @@ pub(crate) struct WrittenProgram {
     /// The predicates the written statements declare `@output` or
     /// export, in declaration order.
     outputs: Vec<String>,
+    /// The protected predicates (see [is_protected](Self::is_protected)).
+    protected: HashSet<String>,
     /// The predicates that the pipeline stages made, each with the written predicate that
     /// diagnostics name in its place.
     stage_made: Vec<StageMade>,
@@ -86,6 +88,7 @@ impl WrittenProgram {
         let texts = || pipeline.statements(written).map(|(_, statement)| statement);
         let scope = NameScope::of(texts());
         let outputs = scope.declared_outputs(texts());
+        let protected = scope.protected_predicates(&texts().collect::<Vec<_>>());
         let mut predicates = HashMap::new();
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
@@ -98,6 +101,7 @@ impl WrittenProgram {
             indices,
             predicates,
             outputs,
+            protected,
             stage_made,
         }
     }
@@ -143,11 +147,7 @@ impl WrittenProgram {
     /// The protected predicates are those that the written statements declare `@output` or
     /// export, or, if they declare none, those that the written rules derive.
     pub(crate) fn is_protected(&self, predicate: &str) -> bool {
-        if self.outputs.is_empty() {
-            self.derives(predicate)
-        } else {
-            self.outputs.iter().any(|output| output == predicate)
-        }
+        self.protected.contains(predicate)
     }
 
     /// Returns whether a written rule derives into a predicate.

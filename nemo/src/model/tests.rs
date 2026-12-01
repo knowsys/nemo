@@ -413,3 +413,30 @@ fn doubles_canonicalize_nan() {
     assert_eq!(Term::double(f64::NAN), Term::double(-f64::NAN));
     assert_ne!(Term::double(0.0), Term::double(-0.0));
 }
+
+/// An atom built in code with fewer labels than terms is displayed without a panic,
+/// with its terms beyond the labels written without a name.
+#[test]
+fn an_atom_with_fewer_labels_than_terms_is_displayed() {
+    let mut atom = atom("p", vec![Term::integer(1), Term::integer(2)]);
+    atom.labels = Some(vec![String::from("a")]);
+    assert_eq!(atom.to_string(), "p(a: 1, 2)");
+}
+
+/// A base or prefix IRI with a character that the text must escape prints in a form that parses
+/// back to the same directive.
+#[test]
+fn base_and_prefix_iris_print_as_they_parse() {
+    for source in [
+        "@base <http://example.org/a\\u0020b/> .",
+        "@prefix ex: <http://example.org/a\\u003Eb/> .",
+    ] {
+        let directive = Statement::parse(source).expect("the directive parses");
+        let printed = directive.to_string();
+        assert_eq!(
+            Statement::parse(&printed).ok(),
+            Some(directive),
+            "{source} printed as {printed}"
+        );
+    }
+}

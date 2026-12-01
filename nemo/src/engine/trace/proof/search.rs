@@ -128,7 +128,8 @@ impl<'a> ProofSearch<'a> {
     /// Returns a proof of the fact given by its values,
     /// or `None` if it is not stored or no candidate application derives it.
     ///
-    /// A fact with a value the dictionary cannot encode is not stored either.
+    /// A fact with a value that the dictionary does not hold is not stored either,
+    /// and the dictionary stays as it was.
     pub(super) fn prove(
         &mut self,
         table: TableId,
@@ -136,7 +137,7 @@ impl<'a> ProofSearch<'a> {
     ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let row: Option<Vec<StorageValue>> = values
             .iter()
-            .map(|value| self.dictionary.encode(value.as_ref()))
+            .map(|value| self.dictionary.probe(value.as_ref()))
             .collect();
         let Some(row) = row else {
             return Ok(None);
