@@ -309,6 +309,7 @@ impl Kind {
             ValueRef::Tuple(_) => Kind::Tuple,
             ValueRef::Map(_) => Kind::Map,
             ValueRef::Iri(_) => Kind::Term,
+            ValueRef::Triple(_) => Kind::Term,
         }
     }
 

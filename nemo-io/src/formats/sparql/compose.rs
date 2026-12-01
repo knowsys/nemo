@@ -556,6 +556,7 @@ fn rename_term(term: &mut TermPattern, map: &mut impl FnMut(&Variable) -> Replac
             Replacement::Variable(variable) => TermPattern::Variable(variable),
             Replacement::Term(GroundTerm::NamedNode(node)) => TermPattern::NamedNode(node),
             Replacement::Term(GroundTerm::Literal(literal)) => TermPattern::Literal(literal),
+            Replacement::Term(GroundTerm::Triple(_)) => todo!(),
         };
     }
 }
@@ -568,7 +569,7 @@ fn rename_node(node: &mut NamedNodePattern, map: &mut impl FnMut(&Variable) -> R
             Replacement::Term(GroundTerm::NamedNode(named)) => {
                 *node = NamedNodePattern::NamedNode(named);
             }
-
+            Replacement::Term(GroundTerm::Triple(_)) => todo!(),
             // `rebinding` rules this out, since a literal cannot be a predicate or graph name.
             Replacement::Term(GroundTerm::Literal(_)) => {}
         }
@@ -584,6 +585,7 @@ fn rename_expression(expression: &mut Expression, map: &mut impl FnMut(&Variable
                 Replacement::Variable(variable) => Expression::Variable(variable),
                 Replacement::Term(GroundTerm::NamedNode(node)) => Expression::NamedNode(node),
                 Replacement::Term(GroundTerm::Literal(literal)) => Expression::Literal(literal),
+                Replacement::Term(GroundTerm::Triple(_)) => todo!(),
             };
         }
         Expression::Bound(variable) => {

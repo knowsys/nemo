@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 
-use oxrdf::vocab::xsd;
+use oxrdf::{NamedOrBlankNode, Term, Triple, vocab::xsd};
 use oxrdfio::{RdfFormat, RdfParseError, RdfParser};
 
 use nemo_physical::{
@@ -10,7 +10,7 @@ use nemo_physical::{
     dictionary::{Dictionary, LabelScope},
     function::EvaluationContext,
     storage::StorageValue,
-    value::DataValue,
+    value::{DataValue, TupleValue},
 };
 
 use crate::{
@@ -375,7 +375,18 @@ impl RdfReader {
         match &quad.object {
             oxrdf::Term::NamedNode(node) if delivered => values.push_iri(node.as_str()),
             oxrdf::Term::BlankNode(node) if delivered => values.push_labeled(node.as_str()),
-            oxrdf::Term::NamedNode(_) | oxrdf::Term::BlankNode(_) => {}
+            oxrdf::Term::Triple(triple) if delivered => {
+                let triple = triple_to_datavalue(triple.clone());
+                tracing::debug!("triple: {triple:?}");
+                values.push_value(
+                    DataValue::typed_literal(
+                        "https://example.org/triple-term",
+                        &triple.to_string(),
+                    )
+                    .expect("is valid"),
+                )
+            }
+            oxrdf::Term::NamedNode(_) | oxrdf::Term::BlankNode(_) | oxrdf::Term::Triple(_) => {}
 
             // A plain string is its text, and needs no owned value.
             oxrdf::Term::Literal(literal) if literal.datatype() == xsd::STRING => {
@@ -446,4 +457,20 @@ fn literal_value(literal: &oxrdf::Literal) -> Option<DataValue> {
     }
 
     DataValue::typed_literal(literal.datatype().as_str(), literal.value())
+}
+
+fn triple_to_datavalue(triple: Box<Triple>) -> DataValue {
+    DataValue::triple(TupleValue::new([
+        match triple.subject {
+            NamedOrBlankNode::NamedNode(named_node) => DataValue::iri(named_node.as_str()),
+            NamedOrBlankNode::BlankNode(blank_node) => DataValue::null(0),
+        },
+        DataValue::iri(triple.predicate.as_str()),
+        match triple.object {
+            Term::NamedNode(named_node) => DataValue::iri(named_node.as_str()),
+            Term::BlankNode(blank_node) => DataValue::null(1),
+            Term::Literal(literal) => literal_value(&literal).expect("is a valid literal"),
+            Term::Triple(triple) => triple_to_datavalue(triple.clone()),
+        },
+    ]))
 }

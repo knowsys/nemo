@@ -402,6 +402,7 @@ fn write_term(value: ValueRef<'_>, tags: bool, out: &mut String) -> bool {
             }
             out.push('}');
         }
+        ValueRef::Triple(_) => todo!(),
     }
 
     true

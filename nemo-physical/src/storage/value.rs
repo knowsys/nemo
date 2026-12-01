@@ -110,7 +110,8 @@ impl StorageValue {
             | ValueRef::String(_)
             | ValueRef::LanguageString(_)
             | ValueRef::Null(_)
-            | ValueRef::Tuple(_)
+                | ValueRef::Tuple(_)
+            | ValueRef::Triple(_)
             | ValueRef::Map(_)
             | ValueRef::Other(_) => None,
         }
