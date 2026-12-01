@@ -2,7 +2,7 @@ use super::*;
 
 use std::collections::BTreeSet;
 
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
     function::{OpCode, StackProgram},
@@ -51,8 +51,8 @@ fn joined(
 
 /// Returns random rows over a small integer domain.
 fn random_rows(rng: &mut StdRng, arity: usize) -> Vec<Vec<i64>> {
-    (0..rng.gen_range(0..15))
-        .map(|_| (0..arity).map(|_| rng.gen_range(0..5)).collect())
+    (0..rng.random_range(0..15))
+        .map(|_| (0..arity).map(|_| rng.random_range(0..5)).collect())
         .collect()
 }
 
@@ -1640,16 +1640,17 @@ fn layouts_are_reused_across_load_ranges() {
 fn random_block_splits_match_consolidated_joins() {
     let mut rng = StdRng::seed_from_u64(23);
     for round in 0..60 {
-        let row_count = rng.gen_range(0..12);
+        let row_count = rng.random_range(0..12);
         let rows: Vec<Vec<i64>> = (0..row_count)
-            .map(|_| vec![rng.gen_range(0..4), rng.gen_range(0..4)])
+            .map(|_| vec![rng.random_range(0..4), rng.random_range(0..4)])
             .collect();
 
         // Split the rows into up to three revision blocks.
-        let mut blocks: Vec<Vec<Vec<i64>>> = (0..rng.gen_range(1..4)).map(|_| Vec::new()).collect();
+        let mut blocks: Vec<Vec<Vec<i64>>> =
+            (0..rng.random_range(1..4)).map(|_| Vec::new()).collect();
         let block_count = blocks.len();
         for row in &rows {
-            blocks[rng.gen_range(0..block_count)].push(row.clone());
+            blocks[rng.random_range(0..block_count)].push(row.clone());
         }
 
         let mut manager = TableManager::new();
@@ -1762,13 +1763,13 @@ fn random_operator(
     relation: &mut Relation,
 ) -> NodeId {
     let pick = |rng: &mut StdRng, relation: &Relation| {
-        relation.markers[rng.gen_range(0..relation.markers.len())]
+        relation.markers[rng.random_range(0..relation.markers.len())]
     };
-    match rng.gen_range(0..5) {
+    match rng.random_range(0..5) {
         // A filter keeping the rows where a column differs from a constant.
         0 => {
             let marker = pick(rng, relation);
-            let excluded = rng.gen_range(0..5);
+            let excluded = rng.random_range(0..5);
             let column = relation.column(marker);
             relation.rows.retain(|row| row[column] != excluded);
             let spec = condition(
@@ -1799,7 +1800,7 @@ fn random_operator(
         // A computed column: a column plus one, or a constant.
         2 => {
             let result = plan.marker();
-            let spec = if rng.gen_bool(0.7) {
+            let spec = if rng.random_bool(0.7) {
                 let marker = pick(rng, relation);
                 let column = relation.column(marker);
                 relation.rows = relation
@@ -1840,13 +1841,13 @@ fn random_operator(
         // A subtraction of a stored relation over some columns, and possibly a column of its own.
         3 => {
             let mut shared: Vec<Marker> = Vec::new();
-            for _ in 0..rng.gen_range(1..3) {
+            for _ in 0..rng.random_range(1..3) {
                 let marker = pick(rng, relation);
                 if !shared.contains(&marker) {
                     shared.push(marker);
                 }
             }
-            let private = rng.gen_bool(0.3);
+            let private = rng.random_bool(0.3);
             let arity = shared.len() + usize::from(private);
             let stored = random_rows(rng, arity);
             let stored_refs: Vec<&[i64]> = stored.iter().map(Vec::as_slice).collect();
@@ -1875,9 +1876,9 @@ fn random_operator(
         _ => {
             let mut kept = relation.markers.clone();
             for index in (1..kept.len()).rev() {
-                kept.swap(index, rng.gen_range(0..=index));
+                kept.swap(index, rng.random_range(0..=index));
             }
-            kept.truncate(rng.gen_range(1..=kept.len()));
+            kept.truncate(rng.random_range(1..=kept.len()));
             relation.rows = relation.in_order(&kept).into_iter().collect();
             relation.markers = kept.clone();
             plan.project(node, kept)
@@ -1921,9 +1922,9 @@ fn random_chain(rng: &mut StdRng) -> RandomChain {
     let [x, y, z] = plan.markers();
     let mut layers = vec![x, y, z];
     for index in (1..layers.len()).rev() {
-        layers.swap(index, rng.gen_range(0..=index));
+        layers.swap(index, rng.random_range(0..=index));
     }
-    let united = rng.gen_bool(0.5);
+    let united = rng.random_bool(0.5);
     let ranges = if united {
         vec![Revision(0)..Revision(2), Revision(2)..Revision(100)]
     } else {
@@ -1950,7 +1951,7 @@ fn random_chain(rng: &mut StdRng) -> RandomChain {
         markers: layers.clone(),
     };
 
-    let operators = rng.gen_range(1..6);
+    let operators = rng.random_range(1..6);
     for _ in 0..operators {
         node = random_operator(rng, &mut plan, &mut manager, node, &mut relation);
     }
@@ -2568,8 +2569,8 @@ fn rows_found_in_random_chains_are_rows_of_their_outputs() {
 
         // A row fits if its first value is not the barred one,
         // and its values add up to a given remainder.
-        let barred = rng.gen_range(0..5);
-        let remainder = rng.gen_range(0..3);
+        let barred = rng.random_range(0..5);
+        let remainder = rng.random_range(0..3);
         let fits = |row: &[i64]| row[0] != barred && row.iter().sum::<i64>() % 3 == remainder;
         let fitting: Vec<&Vec<i64>> = expected.iter().filter(|row| fits(row)).collect();
 

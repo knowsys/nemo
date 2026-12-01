@@ -104,7 +104,6 @@
 
             nativeBuildInputs = lib.attrValues {
               inherit python3;
-              inherit (pkgs) pkg-config;
             };
 
             env = {
@@ -113,14 +112,12 @@
               PYO3_PYTHON = lib.getExe python3;
             };
 
-            buildInputs =
-              (lib.attrValues { inherit (pkgs) openssl; })
-              ++ lib.optionals pkgs.stdenv.isDarwin (
-                lib.attrValues {
-                  inherit (pkgs) libiconv;
-                  inherit (pkgs.darwin.apple_sdk.frameworks) Security SystemConfiguration;
-                }
-              );
+            buildInputs = lib.optionals pkgs.stdenv.isDarwin (
+              lib.attrValues {
+                inherit (pkgs) libiconv;
+                inherit (pkgs.darwin.apple_sdk.frameworks) Security SystemConfiguration;
+              }
+            );
           };
 
           # build all dependencies in a single derivation, so that they can be cached
@@ -307,7 +304,6 @@
                 name = "image-root";
                 paths = [
                   pkgs.cacert
-                  pkgs.openssl
                   self.packages.${system}.nemo
                 ];
               };

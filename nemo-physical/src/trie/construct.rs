@@ -200,7 +200,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use crate::{
         testing::rows,
@@ -211,7 +211,7 @@ mod tests {
     /// Returns a random row of the arity, with values below `span` so that rows repeat.
     fn random_row(rng: &mut StdRng, arity: usize, span: i64) -> Vec<StorageValue> {
         (0..arity)
-            .map(|_| StorageValue::integer(rng.gen_range(0..span)))
+            .map(|_| StorageValue::integer(rng.random_range(0..span)))
             .collect()
     }
 
@@ -227,7 +227,7 @@ mod tests {
         let buffers = (0..runs)
             .map(|_| {
                 let mut buffer = RowBuffer::new(arity);
-                for _ in 0..rng.gen_range(0..=rows) {
+                for _ in 0..rng.random_range(0..=rows) {
                     let row = random_row(rng, arity, span);
                     expected.insert(row.clone());
                     buffer.push_row(&row);
@@ -261,8 +261,8 @@ mod tests {
     fn overlapping_runs_with_repeats_build_the_distinct_rows() {
         let mut rng = StdRng::seed_from_u64(3);
         for _ in 0..40 {
-            let arity = rng.gen_range(1..=4);
-            let runs = rng.gen_range(0..6);
+            let arity = rng.random_range(1..=4);
+            let runs = rng.random_range(0..6);
             let (buffers, expected) = random_runs(&mut rng, arity, runs, 40, 4);
             assert_eq!(built(arity, &buffers), expected);
         }
@@ -303,8 +303,8 @@ mod tests {
             let mut buffer = RowBuffer::new(2);
             for _ in 0..10_000 {
                 let row = [
-                    StorageValue::integer(run * 1000 + rng.gen_range(0..1000)),
-                    StorageValue::integer(rng.gen_range(0..50)),
+                    StorageValue::integer(run * 1000 + rng.random_range(0..1000)),
+                    StorageValue::integer(rng.random_range(0..50)),
                 ];
                 buffer.push_row(&row);
                 all.push_row(&row);

@@ -198,7 +198,7 @@ fn sort_by_permutation(values: &mut [StorageValue], arity: usize) {
 mod tests {
     use super::*;
 
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use crate::testing::{assert_panics, int, int_buffer};
 
@@ -265,12 +265,12 @@ mod tests {
         // The arities lie on both sides of the largest arity that is sorted as arrays.
         let mut rng = StdRng::seed_from_u64(5);
         for arity in 1..=10 {
-            let rows: Vec<Vec<StorageValue>> = (0..rng.gen_range(0..60))
+            let rows: Vec<Vec<StorageValue>> = (0..rng.random_range(0..60))
                 .map(|_| {
                     (0..arity)
-                        .map(|_| match rng.gen_range(0..2) {
-                            0 => StorageValue::term(rng.gen_range(0..3)),
-                            _ => int(rng.gen_range(0..3)),
+                        .map(|_| match rng.random_range(0..2) {
+                            0 => StorageValue::term(rng.random_range(0..3)),
+                            _ => int(rng.random_range(0..3)),
                         })
                         .collect()
                 })

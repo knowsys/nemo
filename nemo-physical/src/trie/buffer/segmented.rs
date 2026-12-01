@@ -137,7 +137,7 @@ impl SegmentedRowBuffer {
 mod tests {
     use super::*;
 
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use crate::{storage::StorageValue, testing::int};
 
@@ -162,18 +162,18 @@ mod tests {
         // They follow a segment that must stay as it is.
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..40 {
-            let arity = rng.gen_range(2..=4);
-            let head: Vec<Vec<i64>> = (0..rng.gen_range(0..4))
-                .map(|_| (0..arity).map(|_| rng.gen_range(0..3)).collect())
+            let arity = rng.random_range(2..=4);
+            let head: Vec<Vec<i64>> = (0..rng.random_range(0..4))
+                .map(|_| (0..arity).map(|_| rng.random_range(0..3)).collect())
                 .collect();
             let mut tail: Vec<Vec<i64>> = Vec::new();
             let mut group = 0;
-            for _ in 0..rng.gen_range(0..60) {
-                if rng.gen_bool(0.3) {
+            for _ in 0..rng.random_range(0..60) {
+                if rng.random_bool(0.3) {
                     group += 1;
                 }
                 let mut row = vec![group];
-                row.extend((1..arity).map(|_| rng.gen_range(0..5)));
+                row.extend((1..arity).map(|_| rng.random_range(0..5)));
                 tail.push(row);
             }
 
@@ -198,7 +198,7 @@ mod tests {
     fn large_groups_sort_like_the_whole_segment() {
         let mut rng = StdRng::seed_from_u64(11);
         let rows: Vec<Vec<i64>> = (0..200)
-            .map(|_| vec![0, rng.gen_range(0..1000), rng.gen_range(0..2)])
+            .map(|_| vec![0, rng.random_range(0..1000), rng.random_range(0..2)])
             .collect();
         let mut actual = SegmentedRowBuffer::new(3);
         push_rows(actual.begin_segment(), &rows);

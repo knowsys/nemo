@@ -2,7 +2,7 @@ use super::*;
 
 use std::collections::BTreeSet;
 
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
     dictionary::Dictionary,
@@ -188,12 +188,12 @@ fn inputs_without_rows_leave_no_rows() {
 /// Splits rows into one to three blocks at random, putting some rows into two of them,
 /// and returns the tries of the blocks.
 fn random_blocks(rng: &mut StdRng, arity: usize, rows: &[Vec<StorageValue>]) -> Vec<Trie> {
-    let count = rng.gen_range(1..=3);
+    let count = rng.random_range(1..=3);
     let mut blocks = vec![Vec::new(); count];
     for row in rows {
-        blocks[rng.gen_range(0..count)].push(row.clone());
-        if rng.gen_ratio(1, 4) {
-            blocks[rng.gen_range(0..count)].push(row.clone());
+        blocks[rng.random_range(0..count)].push(row.clone());
+        if rng.random_ratio(1, 4) {
+            blocks[rng.random_range(0..count)].push(row.clone());
         }
     }
 
@@ -269,11 +269,11 @@ fn triangles_over_blocks_match_triangles_over_their_union() {
     let mut rng = StdRng::seed_from_u64(41);
     let shape = triangle_shape();
     for round in 0..200 {
-        let edges: Vec<Vec<StorageValue>> = (0..rng.gen_range(0..30))
+        let edges: Vec<Vec<StorageValue>> = (0..rng.random_range(0..30))
             .map(|_| {
                 vec![
-                    StorageValue::term(rng.gen_range(0..6)),
-                    StorageValue::term(rng.gen_range(0..6)),
+                    StorageValue::term(rng.random_range(0..6)),
+                    StorageValue::term(rng.random_range(0..6)),
                 ]
             })
             .collect();
@@ -546,16 +546,16 @@ fn shapes_must_fit_the_tries() {
 /// and mode 2 draws integers only (64-bit columns).
 fn random_value(rng: &mut StdRng, mode: u8) -> StorageValue {
     match mode {
-        0 if rng.r#gen::<bool>() => StorageValue::term(rng.gen_range(0..4)),
-        0 => StorageValue::integer(rng.gen_range(-2..2)),
-        1 => StorageValue::term(rng.gen_range(0..6)),
-        _ => StorageValue::integer(rng.gen_range(-3..3)),
+        0 if rng.random::<bool>() => StorageValue::term(rng.random_range(0..4)),
+        0 => StorageValue::integer(rng.random_range(-2..2)),
+        1 => StorageValue::term(rng.random_range(0..6)),
+        _ => StorageValue::integer(rng.random_range(-3..3)),
     }
 }
 
 /// Returns fewer than 20 random rows of values drawn in the given mode.
 fn random_rows(rng: &mut StdRng, arity: usize, mode: u8) -> Vec<Vec<StorageValue>> {
-    let count = rng.gen_range(0..20);
+    let count = rng.random_range(0..20);
     (0..count)
         .map(|_| (0..arity).map(|_| random_value(rng, mode)).collect())
         .collect()
@@ -999,8 +999,8 @@ fn identity_filters_agree_with_the_interpreter() {
     let mut rng = StdRng::seed_from_u64(29);
     for round in 0..50 {
         let mut random_rows = || -> Vec<Vec<StorageValue>> {
-            (0..rng.gen_range(1..16))
-                .map(|_| (0..2).map(|_| terms[rng.gen_range(0..4)]).collect())
+            (0..rng.random_range(1..16))
+                .map(|_| (0..2).map(|_| terms[rng.random_range(0..4)]).collect())
                 .collect()
         };
         let left = trie(2, &random_rows());

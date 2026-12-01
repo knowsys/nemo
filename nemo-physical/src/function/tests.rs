@@ -1,6 +1,6 @@
 use super::*;
 
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
     testing::assert_panics,
@@ -1422,7 +1422,7 @@ fn integer_specialization_matches_the_generic_interpreter() {
     let mut integer_stack = Vec::new();
     let mut rng = StdRng::seed_from_u64(13);
     for _ in 0..500 {
-        let row: Vec<i64> = (0..3).map(|_| rng.gen_range(-100..100)).collect();
+        let row: Vec<i64> = (0..3).map(|_| rng.random_range(-100..100)).collect();
         let values: Vec<ValueRef<'_>> = row
             .iter()
             .map(|&value| ValueRef::Number(NumberRef::Decimal(value.into())))

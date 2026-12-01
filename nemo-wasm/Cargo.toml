@@ -28,9 +28,10 @@ console_error_panic_hook = "0.1"
 # The async methods and the language server await JavaScript promises.
 futures = { version = "0.3", default-features = false, features = ["std"] }
 wasm-bindgen-futures = "0.4"
-# oxrdf (via nemo-io) uses randomness, which on wasm needs the JS
-# entropy source.
+# oxrdf (via nemo-io) and rand (via nemo-physical) use randomness, which on
+# wasm needs the JS entropy source, in the getrandom version of each.
 getrandom = { version = "0.2", features = ["js"] }
+getrandom-rand = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 # The language server runs inside the browser too; it is a wasm-only
 # dependency because the protocol crate's browser runtime and the native

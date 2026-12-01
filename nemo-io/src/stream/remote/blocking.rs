@@ -162,7 +162,14 @@ impl Client for BlockingClient {
 }
 
 /// Builds the `reqwest` client, which pools the connections of its requests.
+///
+/// Its TLS connections use the process's default cryptography provider,
+/// which is ring unless the host program installed another one first.
+/// Their root certificates are those of the operating system.
 fn http_client() -> Result<reqwest::blocking::Client, Failure> {
+    // Installing fails only if a provider is already installed, which is then used instead.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     reqwest::blocking::Client::builder()
         .user_agent(concat!("nemo/", env!("CARGO_PKG_VERSION")))
         .timeout(REQUEST_TIMEOUT)

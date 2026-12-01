@@ -162,8 +162,8 @@ fn compile(pattern: &str, flags: &Flags) -> Result<Rc<Regex>, EvaluationError> {
         }
         let regex = Rc::new(Regex::new(&source).map_err(|error| match error {
             Error::ParseError(_, ParseError::RecursionExceeded) => EvaluationError::Overflow,
-            Error::CompileError(CompileError::InnerError(inner))
-                if inner.size_limit().is_some() =>
+            Error::CompileError(compile)
+                if matches!(&*compile, CompileError::InnerError(inner) if inner.size_limit().is_some()) =>
             {
                 EvaluationError::Overflow
             }
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn an_invalid_pattern_is_malformed() {
         assert_eq!(holds("a", "(", ""), Err(EvaluationError::Malformed));
-        assert_eq!(holds("a", "a{2,1}", ""), Err(EvaluationError::Malformed));
+        assert_eq!(holds("a", "[a", ""), Err(EvaluationError::Malformed));
 
         // A pattern with a language tag is not a plain string.
         let tagged = DataValue::language_string("a", "en").expect("the tag is valid");
@@ -389,15 +389,16 @@ mod tests {
     /// A subject on which `fancy-regex` gives up is an overflow, for matching and for replacing.
     #[test]
     fn a_subject_the_engine_gives_up_on_overflows() {
-        // The backreference makes the backtracking explode,
+        // The backreference keeps the matching in the backtracking engine,
+        // and the two equal alternatives make it try exponentially many ways,
         // which `fancy-regex` reports instead of matching.
         let subject = format!("{}!", "a".repeat(42));
         assert_eq!(
-            replaced(&subject, r"^(a+)+\1$", "x"),
+            replaced(&subject, r"^(a|a)+\1$", "x"),
             Err(EvaluationError::Overflow)
         );
         assert_eq!(
-            holds(&subject, r"^(a+)+\1$", ""),
+            holds(&subject, r"^(a|a)+\1$", ""),
             Err(EvaluationError::Overflow)
         );
     }

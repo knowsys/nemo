@@ -79,7 +79,7 @@ impl PayloadEncoding for decimal::Compact {
 mod tests {
     use super::*;
 
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     /// The number of random samples that each randomized test draws.
     const SAMPLES: usize = 100_000;
@@ -88,8 +88,8 @@ mod tests {
     fn random_input(rng: &mut StdRng) -> decimal::Compact {
         loop {
             if let Some(value) = decimal::Compact::new(
-                rng.gen_range(-9_999_999_999_999_999..=9_999_999_999_999_999),
-                rng.gen_range(-9..=-1),
+                rng.random_range(-9_999_999_999_999_999..=9_999_999_999_999_999),
+                rng.random_range(-9..=-1),
             ) {
                 return value;
             }

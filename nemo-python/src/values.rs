@@ -69,7 +69,7 @@ fn stdlib_type<'py>(
 }
 
 /// An IRI, which is a term different from the string with the same characters.
-#[pyclass(frozen, eq, hash, str, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, eq, hash, str, module = "nmo")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Iri {
     /// The IRI text, without angle brackets.
@@ -98,7 +98,7 @@ impl std::fmt::Display for Iri {
 }
 
 /// A language-tagged string like `"hallo"@de`.
-#[pyclass(frozen, eq, hash, str, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, eq, hash, str, module = "nmo")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LanguageString {
     /// The text.
@@ -147,7 +147,7 @@ impl std::fmt::Display for LanguageString {
 ///
 /// It is a term different from the 64-bit double with the same value,
 /// which is converted to a plain Python `float`.
-#[pyclass(name = "Float", frozen, str, skip_from_py_object, module = "nmo")]
+#[pyclass(name = "Float", frozen, str, module = "nmo")]
 #[derive(Debug, Clone)]
 pub struct Float32 {
     /// The value.
@@ -201,7 +201,7 @@ impl std::fmt::Display for Float32 {
 ///
 /// It can be read from the engine but not passed to it, since no term denotes it.
 /// Passing one to the engine raises `ValueError`.
-#[pyclass(frozen, eq, hash, str, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, eq, hash, str, module = "nmo")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Null {
     /// The null's number, which identifies it within one engine.
@@ -231,7 +231,7 @@ impl std::fmt::Display for Null {
 
 /// A typed literal whose value no Python type holds, given by its lexical form and its
 /// datatype IRI.
-#[pyclass(frozen, eq, hash, str, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, eq, hash, str, module = "nmo")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Literal {
     /// The lexical form.

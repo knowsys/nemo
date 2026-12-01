@@ -325,7 +325,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use crate::{
         parallel::Tasks,
@@ -503,15 +503,15 @@ mod tests {
     fn merged_tries_match_concatenate_sort_dedup() {
         let mut rng = StdRng::seed_from_u64(31);
         for _ in 0..60 {
-            let arity = rng.gen_range(1..=3);
-            let sources: Vec<Trie> = (0..rng.gen_range(1..=4))
+            let arity = rng.random_range(1..=3);
+            let sources: Vec<Trie> = (0..rng.random_range(1..=4))
                 .map(|_| {
                     let mut buffer = RowBuffer::new(arity);
-                    for _ in 0..rng.gen_range(0..40) {
+                    for _ in 0..rng.random_range(0..40) {
                         let row: Vec<StorageValue> = (0..arity)
-                            .map(|_| match rng.gen_range(0..2) {
-                                0 => StorageValue::term(rng.gen_range(0..4)),
-                                _ => StorageValue::integer(rng.gen_range(-2..2)),
+                            .map(|_| match rng.random_range(0..2) {
+                                0 => StorageValue::term(rng.random_range(0..4)),
+                                _ => StorageValue::integer(rng.random_range(-2..2)),
                             })
                             .collect();
                         buffer.push_row(&row);
@@ -550,17 +550,17 @@ mod tests {
     fn random_tries_enumerate_back_to_their_input() {
         let mut rng = StdRng::seed_from_u64(9);
         for _ in 0..50 {
-            let arity = rng.gen_range(1..=4);
-            let count = rng.gen_range(0..200);
+            let arity = rng.random_range(1..=4);
+            let count = rng.random_range(0..200);
 
             let mut buffer = RowBuffer::new(arity);
             let mut expected: BTreeSet<Vec<StorageValue>> = BTreeSet::new();
             for _ in 0..count {
                 let row: Vec<StorageValue> = (0..arity)
-                    .map(|_| match rng.gen_range(0..3) {
-                        0 => StorageValue::term(rng.gen_range(0..5)),
-                        1 => StorageValue::integer(rng.gen_range(-3..3)),
-                        _ => StorageValue::double(f64::from(rng.gen_range(-2..2))),
+                    .map(|_| match rng.random_range(0..3) {
+                        0 => StorageValue::term(rng.random_range(0..5)),
+                        1 => StorageValue::integer(rng.random_range(-3..3)),
+                        _ => StorageValue::double(f64::from(rng.random_range(-2..2))),
                     })
                     .collect();
                 buffer.push_row(&row);

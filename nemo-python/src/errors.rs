@@ -32,7 +32,7 @@ pub(crate) fn value_error(message: impl Into<String>) -> PyErr {
 }
 
 /// A label of a diagnostic: its message, and the place it points at if that is known.
-#[pyclass(frozen, get_all, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, get_all, module = "nmo")]
 #[derive(Debug, Clone)]
 pub struct Label {
     /// The label's message.
@@ -62,7 +62,7 @@ impl Label {
 /// A diagnostic as plain data.
 ///
 /// Its string form is its full rendering, as a terminal shows it.
-#[pyclass(frozen, get_all, skip_from_py_object, module = "nmo")]
+#[pyclass(frozen, get_all, module = "nmo")]
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
     /// The stable code, like `"N2101"`.

@@ -1,7 +1,6 @@
 # Nemo
 
 [![Build and Test main](https://img.shields.io/github/actions/workflow/status/knowsys/nemo/ci.yml?branch=main&label=build)](https://github.com/knowsys/nemo/actions/workflows/ci.yml)
-[![Documentations](https://img.shields.io/github/actions/workflow/status/knowsys/nemo/ci.yml?branch=main&label=documentation)](https://knowsys.github.io/nemo-doc)
 [![dependency status](https://deps.rs/repo/github/knowsys/nemo/status.svg)](https://deps.rs/repo/github/knowsys/nemo)
 [![built with nix](https://img.shields.io/static/v1?logo=nixos&logoColor=white&label=&message=Built%20with%20Nix&color=41439a)](https://builtwithnix.org)
 [![Gitter](https://badges.gitter.im/nemo/community.svg)](https://gitter.im/nemo/community)
@@ -50,8 +49,6 @@ The fastest way to run Nemo is to use system-specific binaries of our [command-l
 Archives with pre-compiled binaries for various platforms are available from the
 [Nemo releases page](https://github.com/knowsys/nemo/releases).
 To build your own version from source, you need to have an up-to-date installation of Rust.
-Moreover, Nemo requires the following dependency on Linux/Unix systems:
-- OpenSSL development packages (e.g., `libssl-dev` on Ubuntu or `openssl-devel` on Fedora; you may also need to install `pkg-config`)
 
 Download the source code (from a release or this repository) and run
 

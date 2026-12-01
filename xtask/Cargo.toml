@@ -11,7 +11,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-cargo-util-schemas = "0.14"
+cargo-util-schemas = "0.15"
 cargo_metadata = "0.23.0"
 clap = { version = "4.5.38", features = ["derive", "env", "cargo", "string"] }
 clap_complete = "4.5.50"
