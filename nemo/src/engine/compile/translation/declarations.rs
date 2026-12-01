@@ -340,7 +340,7 @@ impl Validator<'_> {
         name: &str,
         span: Option<Span>,
     ) -> Result<(), Diagnostic> {
-        let Some(&Registered { table, arity }) = self.stores.predicates.get(name) else {
+        let Some(&Registered { table, width }) = self.stores.predicates.get(name) else {
             return Ok(());
         };
         let Some(seeds) = self.state.seeds.get(&table) else {
@@ -350,18 +350,18 @@ impl Validator<'_> {
             return Ok(());
         };
 
-        let layout = self.state.plan.stored_layout(name, arity);
-        for (column, declared) in declaration.types.iter().enumerate() {
+        let layout = self.state.plan.stored_layout(name, width);
+        for (kept, declared) in layout.kept_columns().zip(&declaration.types) {
             let Some(seed) = layout
-                .delivered_position(column)
-                .and_then(|position| seeds.get(position))
+                .delivered_position(kept)
+                .and_then(|delivered| seeds.get(delivered.index()))
             else {
                 continue;
             };
             if !seed.is_subset(declared, &self.state.label_types) {
                 return Err(TypeError::StoredValuesExcluded {
                     name: name.to_owned(),
-                    column: column + 1,
+                    column: kept.index() + 1,
                     stored: TypeSyntax::of(seed).to_string(),
                 }
                 .at(span));

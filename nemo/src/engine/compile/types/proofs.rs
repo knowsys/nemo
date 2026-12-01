@@ -15,7 +15,8 @@ use crate::{
     engine::compile::{
         compiled::{CompiledRule, FilterOrigin, RuleFilter, VariableId},
         import_plan::ImportPlan,
-        types::{RuleSourceInfo, TableNames, written_column},
+        layout::DeliveredColumn,
+        types::{RuleSourceInfo, TableNames},
     },
     model::{AggregateKind, Operator, Span},
     values::TypeSyntax,
@@ -288,11 +289,9 @@ fn atom_column<'a>(
 ) -> Option<(&'a str, usize)> {
     rule.body.iter().find_map(|atom| {
         let position = atom.variables.iter().position(|&bound| bound == variable)?;
-        let &(predicate, arity) = context.table_names.get(&atom.table)?;
-        Some((
-            predicate,
-            written_column(context.plan, predicate, arity, position),
-        ))
+        let table = context.table_names.get(&atom.table)?;
+        let column = table.written_column(context.plan, DeliveredColumn::new(position));
+        Some((table.predicate, column.index()))
     })
 }
 
@@ -312,7 +311,7 @@ fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usi
             }
 
             let column = &context.types[&atom.table][position];
-            let (predicate, _) = context.table_names[&atom.table];
+            let predicate = context.table_names[&atom.table].predicate;
             if column.is_empty() {
                 let text = match &name {
                     Some(name) => {

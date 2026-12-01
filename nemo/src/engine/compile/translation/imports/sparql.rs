@@ -211,7 +211,7 @@ impl Validator<'_> {
         // match the query's projection, for a bound import too.
         let selection = self.import_selection(import, &spec.layout)?;
         let table =
-            self.register_import(import, vec![Type::ANY; spec.layout.kept()], &spec.layout)?;
+            self.register_import(import, vec![Type::ANY; spec.layout.arity()], &spec.layout)?;
 
         // A bound import fetches during reasoning, like a rule.
         if !import.bindings.is_empty() {
@@ -301,16 +301,15 @@ impl Validator<'_> {
             return query;
         }
 
-        let delivered = layout.delivered_columns();
         let mut conjuncts = Vec::new();
         condition.conjuncts(&mut conjuncts);
         let mut blocks = Vec::new();
         let mut expressions = Vec::new();
         for conjunct in conjuncts {
-            if let Some(block) = self.sparql_values(conjunct, &delivered) {
+            if let Some(block) = self.sparql_values(conjunct, layout) {
                 blocks.push(block);
             } else if let Some(expression) =
-                self.sparql_condition(conjunct, query.variables(), &delivered)
+                self.sparql_condition(conjunct, query.variables(), layout)
             {
                 expressions.push(expression);
             }
@@ -363,7 +362,7 @@ impl InputReader<'_> {
             )?;
         self.absorb(
             self.validator.import_table(import),
-            spec.layout.delivered(),
+            spec.layout.delivered_width(),
             loaded,
             &spec.endpoint,
             false,

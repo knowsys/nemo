@@ -297,10 +297,15 @@ impl Engine {
             arity,
             rows,
         } = input;
+        // An input predicate is stored whole, with a table column for each argument.
         let table = self.stores.manager.register(predicate.clone(), arity);
-        self.stores
-            .predicates
-            .insert(predicate, Registered { table, arity });
+        self.stores.predicates.insert(
+            predicate,
+            Registered {
+                table,
+                width: arity,
+            },
+        );
 
         let mut seeds = vec![Type::EMPTY; arity];
         let mut buffer = RowBuffer::new(arity);
@@ -354,7 +359,7 @@ impl Engine {
             .get(predicate)
             .expect("the query program registers the predicates it is read for");
         let range = Revision(0)..Revision(self.run.step);
-        let identity = ColumnOrder::identity(registered.arity);
+        let identity = ColumnOrder::identity(registered.width);
         let total = self
             .stores
             .manager

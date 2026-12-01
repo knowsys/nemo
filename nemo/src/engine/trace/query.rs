@@ -167,7 +167,7 @@ fn arrange_for_entry_ids(engine: &mut Engine, tree: &QueryTree) {
             engine.stores.manager.ensure_order(
                 registered.table,
                 Revision(0)..now,
-                &ColumnOrder::identity(registered.arity),
+                &ColumnOrder::identity(registered.width),
             );
         }
     }

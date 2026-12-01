@@ -585,7 +585,7 @@ fn paged_requests(
             columns
                 .iter()
                 .filter_map(|column| match column {
-                    FetchColumn::Bound(position) => Some(*position),
+                    FetchColumn::Bound(source) => Some(source.index()),
                     _ => None,
                 })
                 .collect()

@@ -320,7 +320,7 @@ impl Engine {
             !self
                 .translation
                 .plan
-                .stored_layout(name, registered.arity)
+                .stored_layout(name, registered.width)
                 .prunes()
         };
         let types = self

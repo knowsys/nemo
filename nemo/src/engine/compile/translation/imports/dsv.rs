@@ -26,7 +26,7 @@ pub(crate) struct DsvReading {
     /// The resource that the import reads.
     resource: String,
     /// The number of columns that the import delivers to its table.
-    arity: usize,
+    width: usize,
 }
 
 /// One DSV import with its source opened, awaiting the batched load.
@@ -35,8 +35,8 @@ pub(super) struct PreparedDsv {
     source: DsvResource,
     /// The table that receives the rows.
     table: TableId,
-    /// The table's arity.
-    arity: usize,
+    /// The table's width.
+    width: usize,
     /// The resource name, for reporting.
     resource: String,
 }
@@ -106,21 +106,21 @@ impl Validator<'_> {
             return self.formatted_dsv(import, shape);
         }
 
-        match self.registered_width(&import.predicate) {
-            Some(width) => self.sized_dsv(import, shape, width),
+        match self.registered_arity(&import.predicate) {
+            Some(arity) => self.sized_dsv(import, shape, arity),
             None => Ok(ImportReading::Unsized(UnsizedImport::Dsv(shape))),
         }
     }
 
-    /// Resolves a DSV import whose shape gives no formats, with `width` kept columns,
+    /// Resolves a DSV import whose shape gives no formats, with `arity` columns,
     /// each of which is read as `term`.
     pub(super) fn sized_dsv(
         &mut self,
         import: &PendingImport,
         mut shape: DsvShape,
-        width: usize,
+        arity: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); width]);
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); arity]);
         self.formatted_dsv(import, shape)
     }
 
@@ -147,9 +147,9 @@ impl Validator<'_> {
             .map(|format| format.value != ValueFormat::Skip)
             .collect();
         let layout = self.state.plan.layout(&import.predicate, kept);
-        let checked_only: Vec<bool> = formats
-            .iter()
-            .enumerate()
+        let checked_only: Vec<bool> = layout
+            .source_columns()
+            .zip(&formats)
             .map(|(column, format)| format.value != ValueFormat::Skip && !layout.delivers(column))
             .collect();
 
@@ -180,7 +180,7 @@ impl Validator<'_> {
         Ok(ImportReading::Dsv(DsvReading {
             options,
             resource,
-            arity: layout.delivered(),
+            width: layout.delivered_width(),
         }))
     }
 }
@@ -199,7 +199,7 @@ impl InputReader<'_> {
             resource,
             ..
         } = shape;
-        let sniffed = match self.source_stream(resource, directive.compression, fetched.cloned()) {
+        match self.source_stream(resource, directive.compression, fetched.cloned()) {
             Some(source) => DsvReaderOptions::sniff_width_from(
                 source,
                 directive.delimiter,
@@ -214,17 +214,7 @@ impl InputReader<'_> {
                 directive.ignore_headers,
                 directive.compression,
             ),
-        }?;
-
-        // The table of a pruned predicate has only the delivered columns,
-        // but the file still has every kept column.
-        Ok(sniffed.map(|arity| {
-            self.validator
-                .state
-                .plan
-                .stored_layout(&import.predicate, arity)
-                .kept()
-        }))
+        }
     }
 
     /// Returns a resolved DSV import with its source opened, for the
@@ -238,14 +228,14 @@ impl InputReader<'_> {
         let DsvReading {
             options,
             resource,
-            arity,
+            width,
         } = reading;
         let input = self.import_input(import, &resource, fetched);
 
         PreparedDsv {
             source: DsvResource { input, options },
             table: self.validator.import_table(import),
-            arity,
+            width,
             resource,
         }
     }
@@ -269,7 +259,7 @@ impl InputReader<'_> {
         for (prepared, loaded) in batch.into_iter().zip(loaded) {
             self.absorb(
                 prepared.table,
-                prepared.arity,
+                prepared.width,
                 loaded,
                 &prepared.resource,
                 true,

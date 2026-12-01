@@ -28,7 +28,10 @@ use nemo_io::sparql::{
 use nemo_physical::value::DataValue;
 
 use crate::{
-    engine::compile::translation::{Validator, imports::column_position},
+    engine::compile::{
+        layout::{ColumnLayout, DeliveredColumn},
+        translation::{Validator, imports::column_position},
+    },
     model::{Operation, Operator, Term, TermKind, VariableKind},
 };
 
@@ -68,11 +71,11 @@ impl Validator<'_> {
     /// ([ground_terms](SparqlQuery::ground_terms)),
     /// as [with_values](SparqlQuery::with_values) does for bindings,
     /// and the endpoint matches them as terms, through its indexes.
-    /// `delivered` has one flag per projected variable, which says whether it is delivered.
+    /// `layout` maps the import's projected variables to its delivered columns.
     pub(super) fn sparql_values(
         &self,
         condition: &Operation,
-        delivered: &[bool],
+        layout: &ColumnLayout,
     ) -> Option<ValuesBlock> {
         if condition.operator != Operator::Equal {
             return None;
@@ -91,14 +94,10 @@ impl Validator<'_> {
             return None;
         }
 
-        let (position, _) = delivered
-            .iter()
-            .enumerate()
-            .filter(|(_, delivered)| **delivered)
-            .nth(column)?;
+        let source = layout.delivered_sources().nth(column.index())?;
 
         Some(ValuesBlock {
-            positions: vec![position],
+            positions: vec![source.index()],
             rows: vec![vec![value]],
         })
     }
@@ -112,19 +111,17 @@ impl Validator<'_> {
     ///
     /// The variable `column N` refers to delivered column `N`.
     /// `variables` are the projected variables,
-    /// and `delivered` has one flag per projected variable, which says whether it is delivered.
+    /// and `layout` maps them to the import's delivered columns.
     pub(super) fn sparql_condition(
         &self,
         condition: &Operation,
         variables: &[String],
-        delivered: &[bool],
+        layout: &ColumnLayout,
     ) -> Option<Expression> {
         // The projected variable of each delivered column.
-        let delivered: Vec<&String> = variables
-            .iter()
-            .zip(delivered)
-            .filter(|(_, delivered)| **delivered)
-            .map(|(variable, _)| variable)
+        let delivered: Vec<&String> = layout
+            .delivered_sources()
+            .filter_map(|source| variables.get(source.index()))
             .collect();
         let mut lexical_reads = Vec::new();
         let expression = self.sparql_expression(
@@ -307,8 +304,8 @@ impl Validator<'_> {
         lexical_reads: &mut Vec<Expression>,
         polarity: Polarity,
     ) -> Option<Expression> {
-        if let Some(position) = column_number(term) {
-            let name = delivered.get(position)?;
+        if let Some(column) = column_number(term) {
+            let name = delivered.get(column.index())?;
             return Variable::new(name.as_str()).ok().map(Expression::Variable);
         }
 
@@ -333,9 +330,9 @@ impl Validator<'_> {
     }
 }
 
-/// Returns the position of the delivered column that a term stands for,
+/// Returns the delivered column that a term stands for,
 /// or `None` for a term that is no [column variable](column_position).
-fn column_number(term: &Term) -> Option<usize> {
+fn column_number(term: &Term) -> Option<DeliveredColumn> {
     match &term.kind {
         TermKind::Variable(variable) => column_position(variable),
         _ => None,

@@ -44,7 +44,7 @@ fn count(engine: &mut Engine, predicate: &str) -> usize {
 /// Returns the numbers of rows and of columns of a predicate's table,
 /// whether or not it is stored whole, which shows what the engine left of an import.
 fn stored(engine: &Engine, predicate: &str) -> (usize, usize) {
-    let &Registered { table, arity } = engine
+    let &Registered { table, width } = engine
         .stores
         .predicates
         .get(predicate)
@@ -53,7 +53,7 @@ fn stored(engine: &Engine, predicate: &str) -> (usize, usize) {
         .stores
         .manager
         .row_count(table, Revision(0)..Revision(engine.run.step.max(1)));
-    (rows, arity)
+    (rows, width)
 }
 
 /// Loads a program over in-memory resources, given by name and content, and reasons to the

@@ -15,11 +15,11 @@ use crate::{
     diagnostics::{AboutPredicate, TypeError},
     engine::compile::{
         compiled::CompiledRule,
+        layout::DeliveredColumn,
         types::{
             AnalysisInputs, RuleSourceInfo, TableNames,
             columns::{each_write, read},
             proofs::{builtin_hint, variable_name},
-            written_column,
         },
     },
     model::{Identifier, Span},
@@ -59,7 +59,7 @@ pub(super) fn declaration_violations(
             return;
         }
 
-        let (name, _) = table_names[&table];
+        let name = table_names[&table].predicate;
         let column = declared
             .predicates
             .get(name)
@@ -285,11 +285,13 @@ impl WriteContext<'_> {
                         return None;
                     }
 
-                    let (predicate, arity) = table_names[&atom.table];
+                    let table = table_names[&atom.table];
+                    let written = table.written_column(inputs.plan, DeliveredColumn::new(position));
                     let mut note = format!(
-                        "{} is read from column {} of `{predicate}`, which holds {}",
+                        "{} is read from column {} of `{}`, which holds {}",
                         variable_name(source, column),
-                        written_column(inputs.plan, predicate, arity, position) + 1,
+                        written.index() + 1,
+                        table.predicate,
                         TypeSyntax::of(held)
                     );
                     let before = inputs

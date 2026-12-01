@@ -3,7 +3,10 @@
 
 use nemo_physical::{management::TableId, value::DataValue};
 
-use crate::model::{OnError, Span};
+use crate::{
+    engine::compile::layout::{ColumnLayout, SourceColumn},
+    model::{OnError, Span},
+};
 use nemo_io::{selection::RowSelection, sparql::SparqlQuery};
 
 /// The fetch of a SPARQL import with a `where` clause.
@@ -22,11 +25,14 @@ pub(crate) struct CompiledFetch {
     pub(crate) page_size: usize,
     /// Which columns of a response are delivered, and the condition that a row must satisfy.
     pub(crate) selection: RowSelection,
+    /// How the columns of a response, the query's projected variables,
+    /// map to the columns of the head table.
+    pub(crate) layout: ColumnLayout,
     /// The name of the head predicate, for the fetch's diagnostics.
     pub(crate) predicate: String,
     /// Per body atom, how the fetch reads each of the atom's stored columns.
     pub(crate) atoms: Vec<Vec<FetchColumn>>,
-    /// A scratch table of the head's arity,
+    /// A scratch table of the head table's width,
     /// in which a response's rows are deduplicated against the head before they are stored.
     pub(crate) scratch: TableId,
     /// The source position of the import directive, for the fetch's diagnostics.
@@ -41,8 +47,8 @@ pub(crate) enum FetchColumn {
     /// The column binds a projected variable of the query, which a request sends as a column
     /// of a `VALUES` block.
     ///
-    /// The number is the variable's position in the query's projection.
-    Bound(usize),
+    /// The column is the variable's position in the query's projection.
+    Bound(SourceColumn),
     /// The column must have this value.
     Constant(DataValue),
     /// The column binds nothing in the query.

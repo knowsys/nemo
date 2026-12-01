@@ -14,6 +14,7 @@ use crate::{
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{CompiledFetch, CompiledRule, FetchColumn, HeadAtom},
+        compile::layout::SourceColumn,
         compile::translation::{
             Validator,
             compiler::RuleCompiler,
@@ -33,7 +34,7 @@ use crate::{
 fn column_positions(
     import: &PendingImport,
     source_width: usize,
-) -> Result<HashMap<&str, usize>, Diagnostic> {
+) -> Result<HashMap<&str, SourceColumn>, Diagnostic> {
     if import.variables.is_empty() {
         return Err(TranslationError::ImportColumnCount {
             declared: Count(0),
@@ -47,7 +48,7 @@ fn column_positions(
         .variables
         .iter()
         .enumerate()
-        .map(|(position, variable)| (variable.as_str(), position))
+        .map(|(index, variable)| (variable.as_str(), SourceColumn::new(index)))
         .collect())
 }
 
@@ -75,7 +76,7 @@ impl<'a> Validator<'a> {
             return Err(TranslationError::OpaqueQueryBound { reason }.at(import.span));
         }
 
-        let scratch = self.fetch_scratch(&import.predicate, spec.layout.delivered())?;
+        let scratch = self.fetch_scratch(&import.predicate, spec.layout.delivered_width())?;
 
         let mut atoms = Vec::with_capacity(import.bindings.len());
         for atom in &import.bindings {
@@ -94,8 +95,8 @@ impl<'a> Validator<'a> {
 
         // The head has the delivered columns, each the id of its column's variable,
         // which an atom binds, or which is fresh if no atom binds it.
-        let mut columns = Vec::with_capacity(spec.layout.delivered());
-        for (column, variable) in import.variables.iter().enumerate() {
+        let mut columns = Vec::with_capacity(spec.layout.delivered_width());
+        for (column, variable) in spec.layout.source_columns().zip(&import.variables) {
             if spec.layout.delivers(column) {
                 columns.push(compiler.variable(variable));
             }
@@ -127,6 +128,7 @@ impl<'a> Validator<'a> {
                 headers: spec.headers.clone(),
                 page_size: spec.page_size,
                 selection,
+                layout: spec.layout.clone(),
                 predicate: import.predicate.clone(),
                 atoms,
                 scratch,
@@ -138,14 +140,14 @@ impl<'a> Validator<'a> {
         Ok((compiled, names))
     }
 
-    /// Returns the scratch table with `arity` columns,
+    /// Returns the scratch table with `width` columns,
     /// through which a bound import's fetches deduplicate their rows.
     ///
-    /// It persists across translations, and one of another arity is replaced,
+    /// It persists across translations, and one of another width is replaced,
     /// as after a [reload](crate::engine::Engine::reload) that projects the import differently.
-    fn fetch_scratch(&mut self, predicate: &str, arity: usize) -> Result<TableId, Diagnostic> {
+    fn fetch_scratch(&mut self, predicate: &str, width: usize) -> Result<TableId, Diagnostic> {
         let kept = match self.state.scratch.get(predicate) {
-            Some(&scratch) if self.stores.manager.arity(scratch) == arity => Some(scratch),
+            Some(&scratch) if self.stores.manager.arity(scratch) == width => Some(scratch),
             Some(&scratch) => {
                 self.stores.manager.drop_table(scratch);
                 None
@@ -159,7 +161,7 @@ impl<'a> Validator<'a> {
                 let scratch = self
                     .stores
                     .manager
-                    .register(format!("{predicate}#fetch"), arity);
+                    .register(format!("{predicate}#fetch"), width);
                 self.state.scratch.insert(predicate.to_owned(), scratch);
                 scratch
             }
@@ -179,7 +181,7 @@ impl<'a> Validator<'a> {
         &self,
         atom: &Atom,
         predicate: &str,
-        positions: &HashMap<&str, usize>,
+        positions: &HashMap<&str, SourceColumn>,
     ) -> Result<Vec<FetchColumn>, Diagnostic> {
         if atom.labels.is_some() {
             return Err(unsupported("a named argument in a binding atom", atom.span));
@@ -192,14 +194,12 @@ impl<'a> Validator<'a> {
 
         let layout = self.state.plan.layout_of(&name, atom.terms.len());
         let mut columns = Vec::with_capacity(atom.terms.len());
-        let mut bound_here: HashSet<usize> = HashSet::new();
-        for (position, term) in atom.terms.iter().enumerate() {
+        let mut bound_here: HashSet<SourceColumn> = HashSet::new();
+        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
             let column = match &term.kind {
                 TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
                     match positions.get(variable.name.as_str()) {
-                        Some(&position) if bound_here.insert(position) => {
-                            FetchColumn::Bound(position)
-                        }
+                        Some(&source) if bound_here.insert(source) => FetchColumn::Bound(source),
                         Some(_) => FetchColumn::Free,
                         None => {
                             return Err(TranslationError::BindingVariableUnknown {
@@ -229,7 +229,7 @@ impl<'a> Validator<'a> {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }
             };
-            if !layout.is_pruned(position) {
+            if !layout.is_pruned(kept) {
                 columns.push(column);
             }
         }

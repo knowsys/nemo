@@ -22,14 +22,16 @@ pub(crate) fn decode_stored(dictionary: &Dictionary, value: StorageValue) -> Val
         .expect("stored values decode against their dictionary")
 }
 
-/// A registered predicate: the table that stores it, and the table's number of columns.
+/// A registered predicate: the table that stores it, and the table's width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registered {
     /// The table that stores the predicate's rows.
     pub(crate) table: TableId,
-    /// The table's number of columns,
-    /// which are the columns that the predicate's loader delivers.
-    pub(crate) arity: usize,
+    /// The table's number of columns, which are the delivered columns of the predicate
+    /// (see [ColumnLayout](crate::engine::compile::layout::ColumnLayout)).
+    ///
+    /// It is less than the predicate's arity if the load prunes columns.
+    pub(crate) width: usize,
 }
 
 /// The stores of an engine.

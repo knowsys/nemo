@@ -41,7 +41,7 @@ pub(crate) struct JsonReading {
     /// The resource that the import reads.
     resource: String,
     /// The number of columns that the import delivers to its table.
-    arity: usize,
+    width: usize,
 }
 
 impl Validator<'_> {
@@ -96,21 +96,21 @@ impl Validator<'_> {
             return self.formatted_json(import, shape);
         }
 
-        match self.registered_width(&import.predicate) {
-            Some(width) => self.sized_json(import, shape, width),
+        match self.registered_arity(&import.predicate) {
+            Some(arity) => self.sized_json(import, shape, arity),
             None => Ok(ImportReading::Unsized(UnsizedImport::Json(shape))),
         }
     }
 
-    /// Resolves a JSON import whose shape gives no formats, with `width` kept columns,
+    /// Resolves a JSON import whose shape gives no formats, with `arity` columns,
     /// each of which is read as `term`.
     pub(super) fn sized_json(
         &mut self,
         import: &PendingImport,
         mut shape: PlainShape,
-        width: usize,
+        arity: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); width]);
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); arity]);
         self.formatted_json(import, shape)
     }
 
@@ -157,7 +157,7 @@ impl Validator<'_> {
         Ok(ImportReading::Json(JsonReading {
             options,
             resource,
-            arity: layout.delivered(),
+            width: layout.delivered_width(),
         }))
     }
 }
@@ -173,7 +173,7 @@ impl InputReader<'_> {
         let JsonReading {
             options,
             resource,
-            arity,
+            width,
         } = reading;
         let compression = options.compression;
         let reader = JsonReader::new(options);
@@ -193,7 +193,7 @@ impl InputReader<'_> {
         }?;
         self.absorb(
             self.validator.import_table(import),
-            arity,
+            width,
             loaded,
             &resource,
             true,

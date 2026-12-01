@@ -278,7 +278,7 @@ impl<'a> ResponseAssembly<'a> {
         };
         let table: TableId = registered.table;
         let now = Revision(self.engine.run.step.max(1));
-        let identity = &ColumnOrder::identity(registered.arity);
+        let identity = &ColumnOrder::identity(registered.width);
         let mut ids: HashMap<Vec<StorageValue>, usize> = HashMap::new();
         let wanted: HashSet<Vec<StorageValue>> = rows.iter().cloned().collect();
         let mut position = 0usize;

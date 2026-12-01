@@ -16,7 +16,7 @@ use nemo_physical::{
 use crate::{
     diagnostics::EngineError,
     engine::{
-        Engine, loaded::LoadedProgram, stores::Registered,
+        Engine, compile::layout::KeptColumn, loaded::LoadedProgram, stores::Registered,
         transform::filter_pushdown::FilterPushdown,
     },
 };
@@ -82,8 +82,8 @@ enum StoredExtent {
     Whole(TableId),
     /// The table leaves out the columns or rows that no rule can use.
     Partial {
-        /// The columns left out, by position.
-        pruned: Vec<usize>,
+        /// The columns left out.
+        pruned: Vec<KeptColumn>,
         /// Whether the rows that no rule can use were left out.
         filtered: bool,
     },
@@ -95,7 +95,7 @@ enum StoredExtent {
 }
 
 impl Engine {
-    /// Returns the number of columns of a predicate of the program,
+    /// Returns the arity of a predicate of the program,
     /// or `None` for a name the program never used.
     pub(crate) fn arity_of(&self, predicate: &str) -> Option<usize> {
         if !self.names(predicate) {
@@ -103,13 +103,11 @@ impl Engine {
         }
 
         match self.stores.predicates.get(predicate) {
-            Some(&Registered {
-                arity: delivered, ..
-            }) => Some(
+            Some(&Registered { width, .. }) => Some(
                 self.translation
                     .plan
-                    .stored_layout(predicate, delivered)
-                    .kept(),
+                    .stored_layout(predicate, width)
+                    .arity(),
             ),
             None => self.loaded.as_ref()?.written.arity(predicate).or_else(|| {
                 self.translation
@@ -237,8 +235,12 @@ impl Engine {
             .diagnostic());
         };
 
+        // A predicate stored whole has a table column for each argument.
         match self.stored_extent(predicate) {
-            StoredExtent::Whole(table) => Ok(Registered { table, arity }),
+            StoredExtent::Whole(table) => Ok(Registered {
+                table,
+                width: arity,
+            }),
             extent => Err(not_stored_whole(predicate, extent)),
         }
     }
@@ -252,10 +254,13 @@ impl Engine {
     pub(crate) fn entry_id_table(&self, predicate: &str) -> Option<Registered> {
         self.loaded.as_ref()?;
         let arity = self.arity_of(predicate)?;
+
+        // These tables have a column for each argument.
         match self.stored_extent(predicate) {
-            StoredExtent::Whole(table) | StoredExtent::Narrowed(table) => {
-                Some(Registered { table, arity })
-            }
+            StoredExtent::Whole(table) | StoredExtent::Narrowed(table) => Some(Registered {
+                table,
+                width: arity,
+            }),
             StoredExtent::Partial { .. } | StoredExtent::Absent => None,
         }
     }
@@ -283,16 +288,13 @@ impl Engine {
     /// Returns how much the engine stores of the facts that the written program gives a
     /// predicate.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
-        let Some(&Registered {
-            table,
-            arity: delivered,
-        }) = self.stores.predicates.get(predicate)
-        else {
+        let Some(&Registered { table, width }) = self.stores.predicates.get(predicate) else {
             return StoredExtent::Absent;
         };
 
-        let layout = self.translation.plan.stored_layout(predicate, delivered);
-        let pruned: Vec<usize> = (0..layout.kept())
+        let layout = self.translation.plan.stored_layout(predicate, width);
+        let pruned: Vec<KeptColumn> = layout
+            .kept_columns()
             .filter(|&column| layout.is_pruned(column))
             .collect();
         let narrowing = self.narrowing_stages(predicate);
@@ -315,7 +317,7 @@ fn not_stored_whole(predicate: &str, extent: StoredExtent) -> Diagnostic {
         StoredExtent::Partial { pruned, filtered } => {
             let columns: Vec<String> = pruned
                 .iter()
-                .map(|column| (column + 1).to_string())
+                .map(|column| (column.index() + 1).to_string())
                 .collect();
             let columns = match columns.split_last() {
                 None => None,

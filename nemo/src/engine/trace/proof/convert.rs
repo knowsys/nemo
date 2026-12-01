@@ -212,11 +212,11 @@ impl<'a> Converter<'a> {
 
         let layout = self.state.plan.layout_of(predicate, written.len());
 
-        written
-            .iter()
-            .enumerate()
+        layout
+            .kept_columns()
+            .zip(written)
             .map(|(kept, term)| match layout.delivered_position(kept) {
-                Some(delivered) => cells[delivered].clone(),
+                Some(delivered) => cells[delivered.index()].clone(),
                 None => ProofCell::written(term.clone()),
             })
             .collect()

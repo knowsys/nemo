@@ -50,10 +50,10 @@ impl ImportPlan {
         self.pruned.len()
     }
 
-    /// Returns the layout of a predicate with `kept` columns and no `skip` format,
-    /// pruned as the plan records for that number of columns.
-    pub(crate) fn layout_of(&self, name: &str, kept: usize) -> ColumnLayout {
-        ColumnLayout::whole(kept, self.pruned.get(name).map(Vec::as_slice))
+    /// Returns the layout of a predicate of arity `arity` and without a `skip` format,
+    /// pruned as the plan records for that arity.
+    pub(crate) fn layout_of(&self, name: &str, arity: usize) -> ColumnLayout {
+        ColumnLayout::whole(arity, self.pruned.get(name).map(Vec::as_slice))
     }
 
     /// Returns the layout of an import, pruned as the plan records.
@@ -63,19 +63,19 @@ impl ImportPlan {
         ColumnLayout::new(kept, self.pruned.get(name).map(Vec::as_slice))
     }
 
-    /// Returns the layout of a predicate whose table has `delivered` columns.
+    /// Returns the layout of a predicate whose table has `width` columns.
     ///
-    /// The layout has the plan's pruning if that pruning delivers `delivered` columns,
+    /// The layout has the plan's pruning if that pruning delivers `width` columns,
     /// and no pruning otherwise.
-    /// It gives the kept columns of a predicate when only its table's arity is known.
-    pub(crate) fn stored_layout(&self, name: &str, delivered: usize) -> ColumnLayout {
+    /// It gives the kept columns of a predicate when only its table's width is known.
+    pub(crate) fn stored_layout(&self, name: &str, width: usize) -> ColumnLayout {
         match self
             .pruned
             .get(name)
-            .filter(|pruned| pruned.iter().filter(|&&pruned| !pruned).count() == delivered)
+            .filter(|pruned| pruned.iter().filter(|&&pruned| !pruned).count() == width)
         {
             Some(pruned) => ColumnLayout::whole(pruned.len(), Some(pruned)),
-            None => ColumnLayout::whole(delivered, None),
+            None => ColumnLayout::whole(width, None),
         }
     }
 
@@ -83,7 +83,7 @@ impl ImportPlan {
     /// or `None` for them if every source column is delivered.
     pub(crate) fn selection(layout: &ColumnLayout) -> RowSelection {
         RowSelection {
-            columns: (layout.delivered() != layout.source_width())
+            columns: (layout.delivered_width() != layout.source_width())
                 .then(|| layout.delivered_columns()),
             condition: None,
         }

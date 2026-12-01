@@ -690,18 +690,19 @@ impl<'a> Validator<'a> {
                 !self
                     .state
                     .plan
-                    .stored_layout(name, registered.arity)
+                    .stored_layout(name, registered.width)
                     .prunes()
             })
             .filter_map(|(name, registered)| {
                 let types = previous.get(name)?;
-                (types.len() == registered.arity).then(|| (registered.table, types.clone()))
+                (types.len() == registered.width).then(|| (registered.table, types.clone()))
             })
             .collect()
     }
 
     /// Resolves a fact for tracing into its predicate's table and its values.
     ///
+    /// The fact's predicate is one that the engine stores whole.
     /// Nothing is stored, no column type is recorded, and an unknown predicate is not
     /// registered.
     pub(crate) fn trace_fact(
@@ -711,14 +712,16 @@ impl<'a> Validator<'a> {
         let positional = self.positional_fact(fact)?;
         let fact = positional.as_ref().unwrap_or(fact);
         let name = self.resolve(&fact.predicate, fact.span)?;
-        let Some(&Registered { table, arity }) = self.stores.predicates.get(&name) else {
+        let Some(&Registered { table, width }) = self.stores.predicates.get(&name) else {
             return Err(EngineError::UnknownPredicate { predicate: name }.diagnostic());
         };
-        if fact.terms.len() != arity {
+
+        // A predicate stored whole has a table column for each argument.
+        if fact.terms.len() != width {
             let written = fact.to_string();
             return Err(TraceError::FactArity {
                 predicate: name,
-                arity: arity.into(),
+                arity: width.into(),
                 fact: written.strip_suffix(" .").unwrap_or(&written).to_owned(),
                 found: fact.terms.len().into(),
             }
@@ -843,7 +846,10 @@ impl<'a> Validator<'a> {
         let names: HashMap<String, VariableId> = operation
             .variables()
             .into_iter()
-            .filter_map(|variable| Some((variable.name.clone(), column_position(variable)?)))
+            .filter_map(|variable| {
+                let column = column_position(variable)?;
+                Some((variable.name.clone(), column.index()))
+            })
             .collect();
 
         let mut builder = StackProgramBuilder::default();
@@ -928,11 +934,11 @@ impl<'a> Validator<'a> {
     pub(super) fn table(
         &mut self,
         predicate: &Identifier,
-        arity: usize,
+        width: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
         let name = self.resolve(predicate, span)?;
-        self.register_table(name, arity, span, |_| predicate.to_string())
+        self.register_table(name, width, span, |_| predicate.to_string())
     }
 
     /// Returns the table of a resolved predicate name, and registers it on first use,
@@ -940,33 +946,33 @@ impl<'a> Validator<'a> {
     pub(super) fn table_named(
         &mut self,
         name: String,
-        arity: usize,
+        width: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
-        self.register_table(name, arity, span, |name| Identifier::bare(name).to_string())
+        self.register_table(name, width, span, |name| Identifier::bare(name).to_string())
     }
 
-    /// Returns the table of a resolved predicate name, and registers it on first use.
+    /// Returns the table of a resolved predicate name, a table of `width` columns,
+    /// and registers it on first use.
     ///
-    /// A name is one predicate, so a use with another number of columns than an earlier one
-    /// is an error.
+    /// A name is one predicate, so a use with another width than an earlier one is an error.
     /// `shown` returns the name that this error shows.
     fn register_table(
         &mut self,
         name: String,
-        arity: usize,
+        width: usize,
         span: Option<Span>,
         shown: impl FnOnce(&str) -> String,
     ) -> Result<TableId, Diagnostic> {
         if let Some(&Registered {
             table,
-            arity: registered,
+            width: registered,
         }) = self.stores.predicates.get(&name)
         {
-            if registered != arity {
+            if registered != width {
                 return Err(TranslationError::ArityMismatch {
                     name: shown(name.as_str()),
-                    arity: arity.into(),
+                    arity: width.into(),
                     registered: registered.into(),
                 }
                 .at(span));
@@ -975,10 +981,10 @@ impl<'a> Validator<'a> {
             return Ok(table);
         }
 
-        let table = self.stores.manager.register(name.clone(), arity);
+        let table = self.stores.manager.register(name.clone(), width);
         self.stores
             .predicates
-            .insert(name, Registered { table, arity });
+            .insert(name, Registered { table, width });
         Ok(table)
     }
 }
@@ -1024,10 +1030,10 @@ impl RuleCompilation for Validator<'_> {
     fn table(
         &mut self,
         predicate: &Identifier,
-        arity: usize,
+        width: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
-        Validator::table(self, predicate, arity, span)
+        Validator::table(self, predicate, width, span)
     }
 
     fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout {

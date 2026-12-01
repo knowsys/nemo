@@ -52,7 +52,7 @@ use crate::{
     engine::{
         compile::compiled::CompiledProgram,
         compile::import_plan::ImportPlan,
-        compile::layout::ColumnLayout,
+        compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
         compile::translation::{
             InputReader, Validator,
             exports::export_arity_problems,
@@ -208,14 +208,16 @@ impl DroppedRows<'_> {
 const COLUMN_PREFIX: &str = "column ";
 
 /// Returns the variable that stands for a delivered column in an import's condition.
-pub(crate) fn column_variable(position: usize) -> Term {
-    Term::variable(Variable::universal(format!("{COLUMN_PREFIX}{position}")))
+pub(crate) fn column_variable(column: DeliveredColumn) -> Term {
+    let index = column.index();
+    Term::variable(Variable::universal(format!("{COLUMN_PREFIX}{index}")))
 }
 
-/// Returns the position of the delivered column that a [column variable](column_variable)
-/// stands for, or `None` for any other variable.
-pub(crate) fn column_position(variable: &Variable) -> Option<usize> {
-    variable.name.strip_prefix(COLUMN_PREFIX)?.parse().ok()
+/// Returns the delivered column that a [column variable](column_variable) stands for,
+/// or `None` for any other variable.
+pub(crate) fn column_position(variable: &Variable) -> Option<DeliveredColumn> {
+    let index = variable.name.strip_prefix(COLUMN_PREFIX)?.parse().ok()?;
+    Some(DeliveredColumn::new(index))
 }
 
 /// Returns the conjunction of the conditions, or `None` if there are none.
@@ -397,14 +399,14 @@ impl<'a> Validator<'a> {
         opened
     }
 
-    /// Returns the number of kept columns of an import's predicate if it is registered,
+    /// Returns the arity of an import's predicate if it is registered,
     /// by a fact, a rule or another import.
     ///
     /// The table of a pruned predicate has only the delivered columns,
     /// but its resource still has every kept column.
-    pub(super) fn registered_width(&self, predicate: &str) -> Option<usize> {
-        let &Registered { arity, .. } = self.stores.predicates.get(predicate)?;
-        Some(self.state.plan.stored_layout(predicate, arity).kept())
+    pub(super) fn registered_arity(&self, predicate: &str) -> Option<usize> {
+        let &Registered { width, .. } = self.stores.predicates.get(predicate)?;
+        Some(self.state.plan.stored_layout(predicate, width).arity())
     }
 
     /// Returns the table that resolving an import registered for its predicate.
@@ -451,16 +453,21 @@ impl<'a> Validator<'a> {
         kept_types: Vec<Type>,
         layout: &ColumnLayout,
     ) -> Result<TableId, Diagnostic> {
-        let table = self.table_named(import.predicate.clone(), layout.delivered(), import.span)?;
+        let table = self.table_named(
+            import.predicate.clone(),
+            layout.delivered_width(),
+            import.span,
+        )?;
         let delivered =
             self.narrowed_by_conditions(import, layout, layout.deliver(kept_types.clone()))?;
 
         // The declaration covers every kept column, the pruned ones included,
         // so that pruning never changes what is checked.
-        let checked: Vec<Type> = (0..layout.kept())
+        let checked: Vec<Type> = layout
+            .kept_columns()
             .map(|kept| match layout.delivered_position(kept) {
-                Some(position) => delivered[position].clone(),
-                None => kept_types[kept].clone(),
+                Some(position) => delivered[position.index()].clone(),
+                None => kept_types[kept.index()].clone(),
             })
             .collect();
         self.check_import_declaration(import, &checked)?;
@@ -531,7 +538,7 @@ impl<'a> Validator<'a> {
         }
 
         let mut columns: Vec<(Variable, Term)> = Vec::new();
-        for (source, name) in import.variables.iter().enumerate() {
+        for (source, name) in layout.source_columns().zip(&import.variables) {
             if let Some(delivered) = layout.delivered_source(source) {
                 columns.push((Variable::universal(name), column_variable(delivered)));
             }
@@ -550,6 +557,7 @@ impl<'a> Validator<'a> {
                     .variables
                     .iter()
                     .position(|name| *name == variable.name)
+                    .map(SourceColumn::new)
                     .expect("a pending import's conditions read the columns that it names");
                 if layout.delivered_source(source).is_none() {
                     assert!(
@@ -769,11 +777,12 @@ impl InputReader<'_> {
         sized: &[String],
     ) -> Result<(), Diagnostic> {
         let predicates = &*self.validator.stores.predicates;
+        // An exported predicate is never pruned, so its table's width is its arity.
         let arity_of = |predicate: &str| {
             sized
                 .iter()
                 .any(|name| name == predicate)
-                .then(|| predicates[predicate].arity)
+                .then(|| predicates[predicate].width)
         };
         let problems = export_arity_problems(&self.validator.exports, &arity_of);
         if let Some(problem) = problems.into_iter().next() {
@@ -803,29 +812,29 @@ impl InputReader<'_> {
         shape: UnsizedImport,
         fetched: Option<&Arc<[u8]>>,
     ) -> Result<SizedImport, Diagnostic> {
-        let registered = self.validator.registered_width(&import.predicate);
+        let registered = self.validator.registered_arity(&import.predicate);
         let reading = match shape {
             UnsizedImport::Dsv(shape) => match registered {
-                Some(width) => Some(self.validator.sized_dsv(import, shape, width)?),
+                Some(arity) => Some(self.validator.sized_dsv(import, shape, arity)?),
                 None => match self.sniff_dsv(import, &shape, fetched)? {
-                    Some(width) => Some(self.validator.sized_dsv(import, shape, width)?),
+                    Some(arity) => Some(self.validator.sized_dsv(import, shape, arity)?),
                     None => None,
                 },
             },
             UnsizedImport::Json(shape) => match registered {
-                Some(width) => Some(self.validator.sized_json(import, shape, width)?),
+                Some(arity) => Some(self.validator.sized_json(import, shape, arity)?),
                 None => match self.sniff_json(import, &shape, fetched)? {
-                    Some(width) => Some(self.validator.sized_json(import, shape, width)?),
+                    Some(arity) => Some(self.validator.sized_json(import, shape, arity)?),
                     None => None,
                 },
             },
             #[cfg(feature = "parquet")]
             UnsizedImport::Parquet(shape) => {
-                let width = match registered {
-                    Some(width) => width,
+                let arity = match registered {
+                    Some(arity) => arity,
                     None => self.sniff_parquet(import, &shape)?,
                 };
-                Some(self.validator.sized_parquet(import, shape, width)?)
+                Some(self.validator.sized_parquet(import, shape, arity)?)
             }
         };
 
@@ -920,7 +929,7 @@ impl InputReader<'_> {
     fn absorb(
         &mut self,
         table: TableId,
-        arity: usize,
+        width: usize,
         loaded: Loaded,
         resource: &str,
         marker: bool,
@@ -942,7 +951,7 @@ impl InputReader<'_> {
 
         debug_assert_eq!(
             loaded.rows.arity(),
-            arity,
+            width,
             "a load has as many columns as its table"
         );
 

@@ -33,7 +33,10 @@ use crate::{
     analysis::PredicateDeclaration,
     diagnostics::TypeError,
     engine::{
-        compile::compiled::CompiledRule, compile::import_plan::ImportPlan, stores::Registered,
+        compile::compiled::CompiledRule,
+        compile::import_plan::ImportPlan,
+        compile::layout::{DeliveredColumn, KeptColumn},
+        stores::Registered,
     },
     model::Span,
 };
@@ -106,7 +109,7 @@ impl AnalysisInputs<'_> {
     ///
     /// An open predicate may hold anything that its declaration allows,
     /// and any other predicate what its seeds say.
-    fn initial_columns(&self, name: &str, Registered { table, arity }: Registered) -> Vec<Type> {
+    fn initial_columns(&self, name: &str, Registered { table, width }: Registered) -> Vec<Type> {
         if self.open.contains(name) {
             // A declaration refers to the kept columns, and a pruned
             // import stores only the delivered ones.
@@ -116,13 +119,13 @@ impl AnalysisInputs<'_> {
                     .deliver(declaration.types.clone())
             });
             return match declared {
-                Some(declared) if declared.len() == arity => declared,
-                _ => vec![Type::ANY; arity],
+                Some(declared) if declared.len() == width => declared,
+                _ => vec![Type::ANY; width],
             };
         }
 
         self.seeds.get(&table).map_or_else(
-            || vec![Type::EMPTY; arity],
+            || vec![Type::EMPTY; width],
             |seeds| {
                 seeds
                     .iter()
@@ -155,19 +158,17 @@ impl AnalysisInputs<'_> {
         });
         let mut problems = Vec::new();
         for (name, declaration) in declared {
-            // A registered predicate's arity counts its delivered columns,
-            // and a declaration its kept ones (see `ColumnLayout`).
-            let Some(&Registered { arity, .. }) = self.predicates.get(name) else {
+            let Some(&Registered { width, .. }) = self.predicates.get(name) else {
                 continue;
             };
 
-            let kept = self.plan.stored_layout(name, arity).kept();
-            if kept != declaration.types.len() {
+            let arity = self.plan.stored_layout(name, width).arity();
+            if arity != declaration.types.len() {
                 problems.push(
                     TypeError::DeclaredArity {
                         name: name.clone(),
                         declared: declaration.types.len().into(),
-                        arity: kept.into(),
+                        arity: arity.into(),
                     }
                     .at(declaration.span),
                 );
@@ -178,18 +179,28 @@ impl AnalysisInputs<'_> {
     }
 }
 
-/// The name and the arity of each table, for messages and for looking up declarations.
-type TableNames<'a> = HashMap<TableId, (&'a str, usize)>;
-
-/// Returns the position among the kept columns of a predicate, counted from 0,
-/// of the column of its table at `position`.
-///
-/// It is the same position, unless the load prunes columns.
-fn written_column(plan: &ImportPlan, predicate: &str, arity: usize, position: usize) -> usize {
-    plan.stored_layout(predicate, arity)
-        .kept_position(position)
-        .unwrap_or(position)
+/// The predicate of a table and the table's width.
+#[derive(Clone, Copy)]
+struct TableName<'a> {
+    /// The predicate's resolved name.
+    predicate: &'a str,
+    /// The table's number of columns.
+    width: usize,
 }
+
+impl TableName<'_> {
+    /// Returns the kept column of the predicate that a column of its table holds.
+    ///
+    /// It is the same position, unless the load prunes columns.
+    fn written_column(self, plan: &ImportPlan, column: DeliveredColumn) -> KeptColumn {
+        plan.stored_layout(self.predicate, self.width)
+            .kept_position(column)
+            .expect("a column of a predicate's table is one of its delivered columns")
+    }
+}
+
+/// The predicate of each table, for messages and for looking up declarations.
+type TableNames<'a> = HashMap<TableId, TableName<'a>>;
 
 /// What the analysis found.
 pub(crate) struct Analysis {
@@ -231,7 +242,10 @@ pub(crate) fn analyze(
     } = *inputs;
     let table_names: TableNames<'_> = predicates
         .iter()
-        .map(|(name, &Registered { table, arity })| (table, (name.as_str(), arity)))
+        .map(|(name, &Registered { table, width })| {
+            let predicate = name.as_str();
+            (table, TableName { predicate, width })
+        })
         .collect();
     let labels = declared.labels;
     let mut types = inputs.initial_types();

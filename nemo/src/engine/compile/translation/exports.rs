@@ -154,11 +154,12 @@ impl<'a> Validator<'a> {
     /// Runs the export checks that need every predicate's arity,
     /// as [export_arity_problems] does, and handles their problems.
     pub(super) fn validate_exports(&mut self) -> Result<(), Diagnostic> {
+        // An exported predicate is never pruned, so its table's width is its arity.
         let predicates = &*self.stores.predicates;
         let problems = export_arity_problems(&self.exports, &|predicate| {
             predicates
                 .get(predicate)
-                .map(|&Registered { arity, .. }| arity)
+                .map(|&Registered { width, .. }| width)
         });
         for problem in problems {
             self.report_or_fail(problem)?;

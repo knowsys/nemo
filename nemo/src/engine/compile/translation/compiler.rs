@@ -51,20 +51,22 @@ pub(crate) trait RuleCompilation {
     /// Returns what the terms of the program stand for.
     fn resolver(&self) -> &dyn TermResolver;
 
-    /// Returns the table of a predicate that an atom reads or writes with `arity` stored
+    /// Returns the table of a predicate that an atom reads or writes, a table of `width`
     /// columns, and registers it on first use.
     ///
+    /// The width is the atom's arity, unless the load prunes columns of the predicate,
+    /// which it does only for a predicate that no fact or rule head gives facts to.
     /// Fails for a name that does not resolve,
-    /// and for another number of columns than an earlier use of the predicate.
+    /// and for another width than an earlier use of the predicate.
     fn table(
         &mut self,
         predicate: &Identifier,
-        arity: usize,
+        width: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic>;
 
-    /// Returns which of the `arity` columns of a predicate, given by its resolved name,
-    /// are stored.
+    /// Returns the layout of a predicate, given by its resolved name and its arity,
+    /// which tells which of its columns are stored.
     fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout;
 
     /// Returns the table of the [unit predicate](crate::analysis::hidden::Hidden::Unit) with its one row,
@@ -188,13 +190,13 @@ impl RuleCompiler<'_> {
         let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
-            .table(&atom.predicate, layout.delivered(), atom.span)?;
+            .table(&atom.predicate, layout.delivered_width(), atom.span)?;
 
-        let mut variables = Vec::with_capacity(layout.delivered());
-        for (position, term) in atom.terms.iter().enumerate() {
+        let mut variables = Vec::with_capacity(layout.delivered_width());
+        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
             // A pruned column is not stored, and no rule reads its term,
             // so there is nothing to bind.
-            if layout.is_pruned(position) {
+            if layout.is_pruned(kept) {
                 continue;
             }
 
@@ -312,13 +314,13 @@ impl RuleCompiler<'_> {
         let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
-            .table(&atom.predicate, layout.delivered(), atom.span)?;
+            .table(&atom.predicate, layout.delivered_width(), atom.span)?;
 
         let mut negated = NegatedColumns::default();
-        for (position, term) in atom.terms.iter().enumerate() {
+        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
             // A pruned column is not stored, and no rule reads its term,
             // so there is nothing to bind.
-            if layout.is_pruned(position) {
+            if layout.is_pruned(kept) {
                 continue;
             }
 

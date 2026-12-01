@@ -16,31 +16,16 @@ use nemo_physical::{
 };
 
 use crate::engine::{
-    compile::compiled::{CompiledFetch, FetchColumn, same_constant},
+    compile::{
+        compiled::{FetchColumn, same_constant},
+        layout::ColumnLayout,
+    },
     evaluate::body::filtered,
     trace::proof::{
         ProvenRow,
         search::{CandidateApplication, ProofSearch, added_before},
     },
 };
-
-/// Returns the position in the stored row of each column of the query,
-/// or `None` for a column the selection drops.
-fn delivered_positions(fetch: &CompiledFetch) -> Vec<Option<usize>> {
-    let written = fetch.query.width();
-    let mut delivered: Vec<Option<usize>> = Vec::with_capacity(written);
-    let mut next = 0;
-    for position in 0..written {
-        if fetch.selection.keeps(position) {
-            delivered.push(Some(next));
-            next += 1;
-        } else {
-            delivered.push(None);
-        }
-    }
-
-    delivered
-}
 
 impl ProofSearch<'_> {
     /// Attempts to explain a fact by a fetch rule, as the module describes.
@@ -62,8 +47,6 @@ impl ProofSearch<'_> {
             return Ok(None);
         };
 
-        let delivered = delivered_positions(fetch);
-
         // The witness has every variable's value, from the fact and the binding rows,
         // in the order of the variables.
         let mut witness = vec![candidate.row[0]; rule.variables];
@@ -76,7 +59,7 @@ impl ProofSearch<'_> {
             let Some(premise) = self.binding_premise(
                 atom.table,
                 columns,
-                &delivered,
+                &fetch.layout,
                 candidate.row,
                 candidate.step,
             )?
@@ -99,7 +82,8 @@ impl ProofSearch<'_> {
 
     /// Returns the binding row of one binding atom behind the fact.
     ///
-    /// The bound columns come from the fact, and the constants from the dictionary.
+    /// The bound columns come from the fact, at the columns of its table that `layout` maps
+    /// them to, and the constants from the dictionary.
     /// The free columns come from a row added before the step that agrees with the other
     /// columns.
     /// Returns `None` if no row added before the step agrees,
@@ -108,14 +92,16 @@ impl ProofSearch<'_> {
         &mut self,
         table: TableId,
         columns: &[FetchColumn],
-        delivered: &[Option<usize>],
+        layout: &ColumnLayout,
         row: &[StorageValue],
         step: u64,
     ) -> Result<Option<Vec<StorageValue>>, Diagnostic> {
         let mut known: Vec<Option<StorageValue>> = Vec::with_capacity(columns.len());
         for column in columns {
             known.push(match column {
-                FetchColumn::Bound(position) => delivered[*position].map(|at| row[at]),
+                FetchColumn::Bound(source) => layout
+                    .delivered_source(*source)
+                    .map(|delivered| row[delivered.index()]),
                 FetchColumn::Constant(value) => match self.dictionary.probe(value.as_ref()) {
                     Some(value) => Some(value),
                     // A constant that is not in the dictionary is in no row,

@@ -22,14 +22,14 @@ use crate::engine::compile::{
     },
 };
 
-/// Returns the types of the columns of an RDF import with `arity` columns.
+/// Returns the types of the `width` source columns of an RDF import.
 ///
 /// The graph, which comes first in quads, and the subject are IRIs or the nulls of blank
 /// nodes.
 /// The predicate is an IRI, and the object can be anything.
-fn column_types(arity: usize) -> Vec<Type> {
+fn column_types(width: usize) -> Vec<Type> {
     let node = Type::of_domains(DomainSet::IRI.with(ValueDomain::Null));
-    let mut types = vec![node; arity.saturating_sub(2)];
+    let mut types = vec![node; width.saturating_sub(2)];
     types.push(Type::of(ValueDomain::Iri));
     types.push(Type::ANY);
     types
@@ -42,7 +42,7 @@ pub(crate) struct RdfReading {
     /// The resource that the import reads.
     resource: String,
     /// The number of columns that the import delivers to its table.
-    arity: usize,
+    width: usize,
 }
 
 /// What the program fixes of an RDF import, before anything is read.
@@ -60,9 +60,9 @@ pub(crate) struct RdfShape {
 impl RdfShape {
     /// Returns the types of the source columns that a layout of the import keeps.
     fn kept_types(&self, layout: &ColumnLayout) -> Vec<Type> {
-        column_types(self.variant.width())
-            .into_iter()
-            .enumerate()
+        layout
+            .source_columns()
+            .zip(column_types(self.variant.width()))
             .filter(|&(column, _)| !layout.skips(column))
             .map(|(_, column_type)| column_type)
             .collect()
@@ -127,7 +127,7 @@ impl Validator<'_> {
         Ok(ImportReading::Rdf(RdfReading {
             options,
             resource,
-            arity: layout.delivered(),
+            width: layout.delivered_width(),
         }))
     }
 }
@@ -163,7 +163,7 @@ impl InputReader<'_> {
         let RdfReading {
             options,
             resource,
-            arity,
+            width,
         } = reading;
         let reader = RdfReader::new(options).with_blank_node_scope(self.document_scope(&resource));
         let input = self.import_input(import, &resource, fetched);
@@ -179,7 +179,7 @@ impl InputReader<'_> {
             .expect("a batch gives one load per resource");
         self.absorb(
             self.validator.import_table(import),
-            arity,
+            width,
             loaded,
             &resource,
             false,
