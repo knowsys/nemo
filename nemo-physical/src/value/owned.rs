@@ -79,6 +79,8 @@ enum Repr {
     Map(Arc<MapValue>),
     /// A literal of a datatype without native support.
     Other(OtherLiteral),
+    /// A Triple.
+    Triple(Arc<TupleValue>),
 }
 
 /// Checks at compile time that an owned value occupies at most 24 bytes.
@@ -245,6 +247,11 @@ impl DataValue {
         Self(Repr::Tuple(Arc::new(tuple)))
     }
 
+    /// Creates a triple value.
+    pub fn triple(triple: TupleValue) -> Self {
+        Self(Repr::Tuple(Arc::new(triple)))
+    }
+
     /// Creates a map value.
     pub fn map(map: MapValue) -> Self {
         Self(Repr::Map(Arc::new(map)))
@@ -298,6 +305,7 @@ impl DataValue {
             Repr::WideDuration(value) => ValueRef::Duration(**value),
             Repr::Null(id) => ValueRef::Null(*id),
             Repr::Tuple(tuple) => ValueRef::Tuple(TupleValue::as_ref(tuple)),
+            Repr::Triple(tuple) => ValueRef::Triple(TupleValue::as_ref(tuple)),
             Repr::Map(map) => ValueRef::Map(MapValue::as_ref(map)),
             Repr::Other(value) => ValueRef::Other(value.as_ref()),
         }
@@ -332,6 +340,7 @@ impl DataValue {
             ValueRef::Tuple(tuple) => Self::tuple(tuple.to_owned()),
             ValueRef::Map(map) => Self::map(map.to_owned()),
             ValueRef::Other(value) => Self::from(value.to_owned()),
+            ValueRef::Triple(tuple) => Self::tuple(tuple.to_owned()),
         }
     }
 }

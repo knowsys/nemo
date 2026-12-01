@@ -22,8 +22,8 @@ parquet = ["arrow", "dep:parquet"]
 csv = "1.4"
 flate2 = "1.1"
 memchr = "2.7"
-oxrdf = "0.3"
-oxrdfio = "0.2"
+oxrdf = { version = "0.3", features = [ "rdf-12" ] }
+oxrdfio = { version = "0.2", features = [ "rdf-12" ] }
 nemo-physical = { path = "../nemo-physical" }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", optional = true, default-features = false, features = [
@@ -40,7 +40,7 @@ rustls = { version = "0.23", optional = true, default-features = false, features
     "std",
     "tls12",
 ] }
-spargebra = "0.4"
+spargebra = { version = "0.4", features = [ "sparql-12" ] }
 arrow = { version = "60", optional = true, default-features = false }
 parquet = { version = "60", optional = true, default-features = false, features = [
     "arrow",

@@ -56,6 +56,8 @@ pub enum ValueRef<'a> {
     /// A [literal](https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal)
     /// of a datatype without native support in this crate.
     Other(OtherLiteralRef<'a>),
+    /// A triple.
+    Triple(TupleRef<'a>),
 }
 
 impl<'a> ValueRef<'a> {
@@ -74,6 +76,7 @@ impl<'a> ValueRef<'a> {
             ValueRef::Null(_) => ValueDomain::Null,
             ValueRef::Tuple(_) => ValueDomain::Tuple,
             ValueRef::Map(_) => ValueDomain::Map,
+            ValueRef::Triple(_) => ValueDomain::Tuple,
             ValueRef::Other { .. } => ValueDomain::Other,
         }
     }
@@ -421,7 +424,9 @@ impl ValueRef<'_> {
             ValueRef::Time(value) => value.to_string(),
             ValueRef::Duration(value) => value.to_string(),
             ValueRef::Other(literal) => literal.lexical().to_owned(),
-            ValueRef::Null(_) | ValueRef::Tuple(_) | ValueRef::Map(_) => return None,
+            ValueRef::Null(_) | ValueRef::Tuple(_) | ValueRef::Map(_) | ValueRef::Triple(_) => {
+                return None;
+            }
         })
     }
 }
@@ -502,6 +507,7 @@ impl ValueRef<'_> {
             ValueRef::Tuple(tuple) => tuple.write_term(f, bare),
             ValueRef::Map(map) => map.write_term(f, bare),
             ValueRef::Other(literal) => write!(f, "{literal}"),
+            ValueRef::Triple(triple) => triple.write_term(f, bare),
         }
     }
 
@@ -638,6 +644,7 @@ impl Hash for ValueRef<'_> {
             ValueRef::Tuple(tuple) => tuple.hash(state),
             ValueRef::Map(map) => map.hash(state),
             ValueRef::Other(literal) => literal.hash(state),
+            ValueRef::Triple(value) => value.hash(state),
         }
     }
 }

@@ -242,6 +242,7 @@ pub(crate) fn object_term(value: ValueRef<'_>) -> Option<oxrdf::Term> {
         ValueRef::Time(lexical) => typed(lexical.to_string(), native_datatype(value)),
         ValueRef::Duration(lexical) => typed(lexical.to_string(), native_datatype(value)),
         ValueRef::Other(literal) => typed(literal.lexical().to_owned(), literal.datatype()),
+        ValueRef::Triple(triple) => Some(todo!()),
         ValueRef::Tuple(_) | ValueRef::Map(_) => None,
     }
 }

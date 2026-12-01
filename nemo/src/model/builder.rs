@@ -132,7 +132,7 @@ impl Term {
             ValueRef::Boolean(value) => TermKind::Boolean(value),
             ValueRef::Number(number) => TermKind::Number(number.to_owned()),
             ValueRef::Null(_) => return None,
-            ValueRef::Tuple(tuple) => {
+            ValueRef::Tuple(tuple) | ValueRef::Triple(tuple) => {
                 let elements = tuple
                     .elements()
                     .map(Self::of_value)

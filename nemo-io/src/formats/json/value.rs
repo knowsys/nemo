@@ -388,6 +388,7 @@ fn write_term(value: ValueRef<'_>, out: &mut String) {
             }
             out.push('}');
         }
+        ValueRef::Triple(_) => todo!(),
     }
 }
 

@@ -214,7 +214,7 @@ impl Dictionary {
             ValueRef::Duration(value) => {
                 StorageValue::new(Tag::WideDuration, self.wide_durations.intern(value)?)
             }
-            ValueRef::Tuple(tuple) => {
+            ValueRef::Tuple(tuple) | ValueRef::Triple(tuple) => {
                 let Blobs { type_blob, content } =
                     Self::blobs(tuple.label(), tuple.elements(), |element| {
                         self.encode(element)
@@ -280,7 +280,7 @@ impl Dictionary {
             ValueRef::Duration(value) => {
                 StorageValue::new(Tag::WideDuration, self.wide_durations.find(value)?)
             }
-            ValueRef::Tuple(tuple) => {
+            ValueRef::Tuple(tuple) | ValueRef::Triple(tuple) => {
                 let Blobs { type_blob, content } =
                     Self::blobs(tuple.label(), tuple.elements(), |element| {
                         self.probe(element)
