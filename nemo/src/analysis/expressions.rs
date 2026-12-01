@@ -15,7 +15,10 @@ use nemo_physical::{
 use crate::{
     analysis::{check_map_construction, check_tuple_construction, check_value_types},
     diagnostics::TranslationError,
-    model::{Identifier, Operation, Operator, Span, Term, TermKind, Variable, VariableKind, Walk},
+    model::{
+        Aggregate, Identifier, Operation, Operator, Span, Term, TermKind, Variable, VariableKind,
+        Walk,
+    },
 };
 
 use self::BuiltinForm::{Counted, Fixed, Folded, Optional};
@@ -39,12 +42,15 @@ pub(crate) fn position_or_append(columns: &mut Vec<VariableId>, column: Variable
     }
 }
 
-/// The column that stands for an aggregate's result while the head expression around the
-/// aggregate is compiled.
+/// Returns the column that stands for the result of the `index`-th aggregate of a head
+/// expression while the expression is compiled.
 ///
 /// The compilation of the rule replaces it by the result's position in a row of the
 /// aggregation's output.
-pub(crate) const AGGREGATE_RESULT: VariableId = usize::MAX;
+/// These columns count down from the largest id, so they never meet a rule column.
+pub(crate) fn aggregate_result(index: usize) -> VariableId {
+    VariableId::MAX - index
+}
 
 /// What the terms of a program stand for, beyond their own text:
 /// the absolute names of its identifiers, the values of its parameters and blank nodes,
@@ -279,9 +285,10 @@ pub(crate) enum VariableScope<'s> {
     Rule(&'s HashMap<String, VariableId>),
     /// A ground context, such as a fact, where no variable may appear.
     Ground,
-    /// An expression around an aggregate in the head, like [Rule](Self::Rule),
-    /// where the aggregate itself is read as [AGGREGATE_RESULT].
-    AggregateHead(&'s HashMap<String, VariableId>),
+    /// An expression around aggregates in the head, like [Rule](Self::Rule),
+    /// where an aggregate equal to the `k`-th listed one is read as the column
+    /// [aggregate_result]`(k)`.
+    AggregateHead(&'s HashMap<String, VariableId>, &'s [&'s Aggregate]),
     /// The value of a directive's option,
     /// where variables read the values of the guard bindings as constants.
     Bindings(&'s HashMap<String, DataValue>),
@@ -519,10 +526,12 @@ impl StackProgramBuilder {
             TermKind::Variable(variable) => self.variable(resolver, scope, variable, term.span),
             TermKind::Operation(operation) => self.operation(resolver, scope, operation),
             TermKind::Aggregate(aggregate) => match scope {
-                // The result of the expression's single aggregate is read as the
-                // placeholder input `AGGREGATE_RESULT`.
-                VariableScope::AggregateHead(_) => {
-                    self.input(AGGREGATE_RESULT);
+                VariableScope::AggregateHead(_, aggregates) => {
+                    let index = aggregates
+                        .iter()
+                        .position(|&listed| listed == aggregate)
+                        .expect("the scope lists every aggregate of the head expression");
+                    self.input(aggregate_result(index));
                     Ok(())
                 }
                 _ => Err(TranslationError::AggregateOutsideHead.at(aggregate.span)),
@@ -569,7 +578,7 @@ impl StackProgramBuilder {
                     self.push(value.clone());
                     Ok(())
                 }
-                VariableScope::Rule(names) | VariableScope::AggregateHead(names) => {
+                VariableScope::Rule(names) | VariableScope::AggregateHead(names, _) => {
                     // The operation fixpoint ran first,
                     // so a variable that is still unbound here cannot be bound at all.
                     let Some(&id) = names.get(&variable.name) else {

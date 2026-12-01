@@ -14,8 +14,8 @@ use nemo_physical::{
 
 use crate::{
     analysis::{
-        AGGREGATE_RESULT, Condition, FilterOrigin, StackProgramBuilder, TermResolver,
-        VariableScope, constant_value, evaluate, hidden::is_hidden, position_or_append,
+        Condition, FilterOrigin, StackProgramBuilder, TermResolver, VariableScope,
+        aggregate_result, constant_value, evaluate, hidden::is_hidden, position_or_append,
         terms::collect_aggregates,
     },
     diagnostics::TranslationError,
@@ -114,15 +114,27 @@ impl<'c> RuleCompiler<'c> {
     }
 }
 
-/// The post program of one head expression around an aggregate, as the head is compiled:
+/// The post program of one head expression around aggregates, as the head is compiled:
 /// its inputs are still rule columns.
 struct RawPost {
-    /// The index of the expression's aggregate among the head's aggregate functions.
-    aggregate: usize,
-    /// The inputs as rule columns, or [AGGREGATE_RESULT] for the aggregate's result.
+    /// The indices among the head's aggregate functions of the expression's distinct
+    /// aggregates, the `k`-th of which is read as the input [aggregate_result]`(k)`.
+    results: Vec<usize>,
+    /// The inputs as rule columns, or as placeholders of the aggregates' results.
     inputs: Vec<VariableId>,
     /// The program.
     program: StackProgram,
+}
+
+impl RawPost {
+    /// Returns the index among the head's aggregate functions of the result that an input
+    /// stands for, or `None` if the input is a rule column.
+    fn result_of(&self, input: VariableId) -> Option<usize> {
+        self.results
+            .iter()
+            .enumerate()
+            .find_map(|(index, &function)| (aggregate_result(index) == input).then_some(function))
+    }
 }
 
 /// Returns the post programs of an aggregate head,
@@ -130,25 +142,20 @@ struct RawPost {
 ///
 /// Such a row has the group columns followed by the aggregates' results.
 /// An input that is a rule column is mapped to its position in the group,
-/// and [AGGREGATE_RESULT] to the position of the result of the expression's own aggregate.
+/// and the placeholder of an aggregate's result to the position of that result.
 fn post_columns(raw_posts: Vec<RawPost>, group: &[usize]) -> Vec<ComputedColumn> {
     raw_posts
         .into_iter()
         .map(|post| ComputedColumn {
             inputs: post
                 .inputs
-                .into_iter()
-                .map(|id| {
-                    if id == AGGREGATE_RESULT {
-                        // The placeholder stands for the result of this expression's own
-                        // aggregate.
-                        group.len() + post.aggregate
-                    } else {
-                        group
-                            .iter()
-                            .position(|&existing| existing == id)
-                            .expect("post inputs joined the group above")
-                    }
+                .iter()
+                .map(|&id| match post.result_of(id) {
+                    Some(function) => group.len() + function,
+                    None => group
+                        .iter()
+                        .position(|&existing| existing == id)
+                        .expect("post inputs joined the group above"),
                 })
                 .collect(),
             program: post.program,
@@ -475,7 +482,7 @@ impl RuleCompiler<'_> {
     /// The positions without an aggregate form the group,
     /// and an expression there becomes a computed group column.
     /// The input, value and scope variables of each aggregate resolve to rule columns,
-    /// and an expression around an aggregate becomes a post program over the aggregation's
+    /// and an expression around aggregates becomes a post program over the aggregation's
     /// output.
     pub(super) fn aggregate_head(&mut self, atom: &Atom) -> Result<CompiledAggregate, Diagnostic> {
         let table = self
@@ -508,19 +515,29 @@ impl RuleCompiler<'_> {
                     positions.push(id);
                     AggregateColumn::Group(position_or_append(&mut group, id))
                 }
-                (_, 1) => {
-                    functions.push(self.aggregate_parts(found[0])?);
-                    let (inputs, program) =
-                        self.compile_term(term, VariableScope::AggregateHead(&self.names))?;
+                _ => {
+                    // Equal aggregates of the expression share one result.
+                    let mut distinct: Vec<&Aggregate> = Vec::new();
+                    for aggregate in found {
+                        if !distinct.contains(&aggregate) {
+                            distinct.push(aggregate);
+                        }
+                    }
+
+                    let mut results = Vec::with_capacity(distinct.len());
+                    for aggregate in &distinct {
+                        functions.push(self.aggregate_parts(aggregate)?);
+                        results.push(functions.len() - 1);
+                    }
+
+                    let (inputs, program) = self
+                        .compile_term(term, VariableScope::AggregateHead(&self.names, &distinct))?;
                     raw_posts.push(RawPost {
-                        aggregate: functions.len() - 1,
+                        results,
                         inputs,
                         program,
                     });
                     AggregateColumn::Post(raw_posts.len() - 1)
-                }
-                _ => {
-                    return Err(TranslationError::CombinedAggregates.at(term.span));
                 }
             };
             columns.push(reference);
@@ -529,7 +546,7 @@ impl RuleCompiler<'_> {
         // Variables combined with an aggregate result join the group.
         for post in &raw_posts {
             for &id in &post.inputs {
-                if id != AGGREGATE_RESULT && !group.contains(&id) {
+                if post.result_of(id).is_none() && !group.contains(&id) {
                     group.push(id);
                 }
             }
@@ -609,6 +626,15 @@ impl RuleCompiler<'_> {
         &mut self,
         aggregate: &Aggregate,
     ) -> Result<CompiledAggregateFunction, Diagnostic> {
+        // A rule aggregates once, so the terms of an aggregate cannot hold another one.
+        let mut nested = Vec::new();
+        for term in aggregate.input.iter().chain(&aggregate.value) {
+            collect_aggregates(term, &mut nested);
+        }
+        if let Some(inner) = nested.first() {
+            return Err(TranslationError::NestedAggregate.at(inner.span));
+        }
+
         let kind = aggregate.kind;
         let input = match &aggregate.input {
             None => None,

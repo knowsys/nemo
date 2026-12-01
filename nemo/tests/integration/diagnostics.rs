@@ -104,6 +104,23 @@ fn an_aggregate_outside_a_head_is_reported_as_such() {
     }
 }
 
+/// An aggregate inside the term of another aggregate is refused as a nested aggregate.
+#[test]
+fn an_aggregate_inside_an_aggregate_is_reported_as_nested() {
+    for source in [
+        "q(1, 2) . p(?x, #sum(#count(?y))) :- q(?x, ?y) .",
+        "q(1, 2) . p(?x, #max(?y + #count()) * 2) :- q(?x, ?y) .",
+        "q(1, 2) . p(#map(?x = #sum(?y))) :- q(?x, ?y) .",
+    ] {
+        let problem = refusal(source);
+        assert_eq!(
+            problem.code(),
+            codes::NESTED_AGGREGATE,
+            "{source}: {problem:?}"
+        );
+    }
+}
+
 /// An existential variable in an aggregate's scope is refused as a scope variable of the
 /// wrong kind.
 #[test]

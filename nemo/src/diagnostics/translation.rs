@@ -80,11 +80,14 @@ diagnostic_kinds! {
                "aggregates appear in more than one head atom",
                explain "Aggregates appear in more than one head atom of a rule. All \
                         aggregates of a rule must be in the same head atom.";
-        CombinedAggregates
-            => COMBINED_AGGREGATES = 2203, error,
-               "head expression contains more than one aggregate",
-               explain "A head expression contains more than one aggregate. Each head \
-                        expression may contain at most one.";
+        NestedAggregate
+            => NESTED_AGGREGATE = 2203, error,
+               "an aggregate cannot contain another aggregate",
+               explain "An aggregate appears inside the term of another aggregate, as in \
+                        `#sum(#count(?x))`. A rule aggregates the matches of its body once, \
+                        so it cannot aggregate the results of an aggregate.",
+               hint "derive the inner aggregate with one rule, and aggregate its results in \
+                     another";
         AggregatedVariableOutside { variable: String }
             => AGGREGATED_VARIABLE_OUTSIDE = 2204, error,
                "`?{variable}` is aggregated, but also occurs outside the aggregate",

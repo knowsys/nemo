@@ -1,0 +1,14 @@
+mean(north, 25) .
+mean(south, 5) .
+
+mean_per_sale(north, 20) .
+mean_per_sale(south, 5) .
+
+spread(north, 30, 4, 3) .
+spread(south, 0, 2, 1) .
+
+scaled(north, 180) .
+scaled(south, 20) .
+
+range(north, (10, 40)) .
+range(south, (5, 5)) .
