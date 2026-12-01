@@ -18,7 +18,7 @@ use crate::engine::compile::{
     translation::{
         InputReader, Validator,
         imports::{ImportReading, PendingImport, required_resource},
-        options::{PlainDirectiveOptions, term_columns},
+        options::{DirectiveOptions, PlainDirectiveOptions, plain_directive, term_columns},
     },
 };
 
@@ -47,7 +47,7 @@ pub(crate) struct RdfReading {
 
 /// What the program fixes of an RDF import, before anything is read.
 pub(crate) struct RdfShape {
-    /// The directive's evaluated options.
+    /// The directive's options.
     pub(crate) directive: PlainDirectiveOptions,
     /// The resource that the import reads.
     pub(crate) resource: String,
@@ -70,11 +70,14 @@ impl RdfShape {
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of an RDF import:
+    /// Returns what the program fixes of an RDF import, whose directive gives `options`:
     /// its options, its resource, its RDF format, and the columns that it keeps.
-    fn rdf_shape(&self, import: &PendingImport) -> Result<RdfShape, Diagnostic> {
-        let bindings = self.guard_bindings(&import.guards)?;
-        let directive = self.plain_directive(import.format, &import.options, &bindings, true)?;
+    fn rdf_shape(
+        &self,
+        import: &PendingImport,
+        options: &DirectiveOptions,
+    ) -> Result<RdfShape, Diagnostic> {
+        let directive = plain_directive(options, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
         let variant = self.rdf_variant(import.format, Some(&resource), import.span)?;
 
@@ -95,12 +98,14 @@ impl Validator<'_> {
         })
     }
 
-    /// Resolves one RDF import: its evaluated options, its kept columns and its table.
+    /// Resolves one RDF import, whose directive gives `options`:
+    /// its options, its kept columns and its table.
     pub(super) fn resolve_rdf(
         &mut self,
         import: &PendingImport,
+        options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
-        let shape = self.rdf_shape(import)?;
+        let shape = self.rdf_shape(import, options)?;
         let layout = self
             .state
             .plan

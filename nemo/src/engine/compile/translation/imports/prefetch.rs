@@ -7,7 +7,7 @@
 use std::{io::Read, sync::Arc};
 
 use nemo_io::{codes, file_format::FileFormat, remote::Request};
-use nemo_physical::{diagnostics::Diagnostic, value::ValueRef};
+use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     diagnostics::{AboutResource, TranslationError},
@@ -15,16 +15,16 @@ use crate::{
         compile::translation::{
             InputReader, Validator,
             imports::{ImportReading, PendingImport, ResolvedImport},
-            options::on_error,
+            options::DirectiveOptions,
         },
         remote::{Failure, FetchedResource, ResourceRequest},
     },
-    model::{OnError, OptionValue, find_option},
+    model::OnError,
 };
 
-impl<'a> Validator<'a> {
+impl Validator<'_> {
     /// Returns the request for the resource of an import that was resolved to `reading`,
-    /// or `None` for an import that needs none.
+    /// whose directive gives `options`, or `None` for an import that needs none.
     ///
     /// An import needs no request if its data is already stored, if its resource is local or
     /// registered through [add_resource](crate::engine::Engine::add_resource),
@@ -32,89 +32,47 @@ impl<'a> Validator<'a> {
     pub(super) fn import_request(
         &self,
         import: &PendingImport,
+        options: &DirectiveOptions,
         reading: &ImportReading,
-    ) -> Result<Option<ResourceRequest>, Diagnostic> {
+    ) -> Option<ResourceRequest> {
         if import.reads_nothing {
-            return Ok(None);
+            return None;
         }
 
         if import.format == FileFormat::Sparql {
             // A bound import sends its requests during reasoning, never at load.
             let ImportReading::Sparql(reading) = reading else {
-                return Ok(None);
+                return None;
             };
 
             let spec = reading.spec();
             let resource = spec.resource();
             if self.setup.resources.contains_key(&resource) {
-                return Ok(None);
+                return None;
             }
 
-            return Ok(Some(ResourceRequest {
+            return Some(ResourceRequest {
                 statement: import.statement,
                 resource,
                 request: spec.request(),
-            }));
+            });
         }
-        let Some(resource) = self.remote_resource(import)? else {
-            return Ok(None);
-        };
 
-        let mut request = Request::get(&resource);
+        // Bytes registered under the resource name take precedence over the network,
+        // so data added through add_resource is not fetched again.
+        let resource = options.resource().filter(|resource| {
+            Request::is_remote(resource) && !self.setup.resources.contains_key(*resource)
+        })?;
+        let mut request = Request::get(resource);
         request.accept = import.format.media_type();
-        let bindings = self.guard_bindings(&import.guards)?;
-        if let Some(headers) =
-            find_option(&import.options, "http_headers").and_then(OptionValue::term)
-        {
-            request.headers = self.header_option(headers, &bindings)?;
-        }
+        request.headers = options.headers().to_vec();
 
-        Ok(Some(ResourceRequest {
+        Some(ResourceRequest {
             statement: import.statement,
-            resource,
+            resource: resource.to_owned(),
             request,
-        }))
-    }
-
-    /// Returns the remote, unregistered resource of an import, if it has one.
-    ///
-    /// Bytes registered under the resource name take precedence over the network,
-    /// so data added through [add_resource](crate::engine::Engine::add_resource) is not fetched
-    /// again.
-    fn remote_resource(&self, import: &PendingImport) -> Result<Option<String>, Diagnostic> {
-        if matches!(import.format, FileFormat::Sparql | FileFormat::Parquet) {
-            // SPARQL builds its own request, and Parquet does not accept
-            // remote resources.
-            return Ok(None);
-        }
-
-        Ok(self.resource_name(import)?.filter(|resource| {
-            Request::is_remote(resource) && !self.setup.resources.contains_key(resource)
-        }))
-    }
-
-    /// Returns the evaluated resource that an import names,
-    /// or `None` if it names none, or names it by a value that is neither a string nor an IRI.
-    fn resource_name(&self, import: &PendingImport) -> Result<Option<String>, Diagnostic> {
-        let bindings = self.guard_bindings(&import.guards)?;
-        let Some(resource) = find_option(&import.options, "resource").and_then(OptionValue::term)
-        else {
-            return Ok(None);
-        };
-
-        let evaluated = self.option_value(resource, &bindings)?;
-        Ok(match evaluated.as_ref() {
-            ValueRef::String(path) => Some(path.to_owned()),
-            ValueRef::Iri(iri) => Some(iri.to_string()),
-            _ => None,
         })
     }
-}
-
-/// Returns what a failed fetch of an import does, as its `on_error` option sets it,
-/// which is [OnError::Fail] by default.
-fn import_on_error(import: &PendingImport) -> Result<OnError, Diagnostic> {
-    find_option(&import.options, "on_error").map_or(Ok(OnError::Fail), on_error)
 }
 
 /// Returns the bytes of standard input, read to its end.
@@ -152,17 +110,16 @@ impl InputReader<'_> {
         let mut piped = Vec::new();
         for (index, resolved) in imports.iter_mut().enumerate() {
             let ResolvedImport {
-                import, request, ..
+                import,
+                options,
+                request,
+                ..
             } = resolved;
             if import.reads_nothing {
                 continue;
             }
 
-            if self
-                .validator
-                .resource_name(import)?
-                .is_some_and(|resource| resource.is_empty())
-            {
+            if options.resource().is_some_and(str::is_empty) {
                 piped.push(index);
             }
 
@@ -171,7 +128,9 @@ impl InputReader<'_> {
             {
                 fetched[index] = match response {
                     Ok(bytes) => Some(bytes),
-                    Err(failure) => self.failed_fetch(import, &request, &failure)?,
+                    Err(failure) => {
+                        self.failed_fetch(import, options.on_error(), &request, &failure)?
+                    }
                 };
                 continue;
             }
@@ -196,11 +155,12 @@ impl InputReader<'_> {
 
     /// Handles the failed fetch of an import's remote resource.
     ///
-    /// It fails the import, or, with `on_error = warn`, reports a warning and returns empty
-    /// bytes, so that the import reads nothing.
+    /// It fails the import, or, if `on_error` is [OnError::Warn], reports a warning and returns
+    /// empty bytes, so that the import reads nothing.
     fn failed_fetch(
         &mut self,
         import: &mut PendingImport,
+        on_error: OnError,
         request: &ResourceRequest,
         failure: &Failure,
     ) -> Result<Option<Arc<[u8]>>, Diagnostic> {
@@ -208,7 +168,7 @@ impl InputReader<'_> {
         if let Some(span) = import.span {
             problem = problem.with_label(span, "requested by this import");
         }
-        if import_on_error(import)? == OnError::Fail {
+        if on_error == OnError::Fail {
             return Err(problem);
         }
 

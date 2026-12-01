@@ -1,14 +1,17 @@
-//! The evaluation of the options of import and export directives:
-//! the options that every format shares, the column formats, and the RDF variant.
+//! The options of import and export directives.
 //!
-//! A directive's option list is parsed in one of two ways,
-//! one for the DSV formats and one for the other formats.
+//! [directive_options](Validator::directive_options) reads the options of a directive in any
+//! format: it checks that the format accepts each option, and reads each value on its own.
+//! [dsv_directive] and [plain_directive] then check the options of their formats against
+//! each other, and fill in the defaults.
+//! [DirectiveOptions] has the defaults of the options for remote resources,
+//! `http_headers` and `on_error`.
 
 use std::collections::{HashMap, HashSet};
 
 use nemo_io::{
     compression::Compression,
-    file_format::{AcceptedOptions, FileFormat, RdfVariant},
+    file_format::{FileFormat, RdfVariant},
     remote,
     value_format::{ColumnFormat, ValueFormat},
 };
@@ -37,6 +40,52 @@ fn row_limit(value: ValueRef<'_>, span: Option<Span>) -> Result<u64, Diagnostic>
             value: other.to_string(),
         }
         .at(span)),
+    }
+}
+
+/// Returns the value of a `page` option as a number of rows.
+///
+/// Fails for a value that is not a positive integer.
+fn page_size(value: ValueRef<'_>, span: Option<Span>) -> Result<usize, Diagnostic> {
+    match value {
+        ValueRef::Number(count)
+            if count.is_integral() && !count.is_negative() && !count.is_zero() =>
+        {
+            Ok(count
+                .to_i64()
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(usize::MAX))
+        }
+        other => Err(TranslationError::PageNotACount {
+            value: other.to_string(),
+        }
+        .at(span)),
+    }
+}
+
+/// Returns the value of a `compression` option, which names a compression.
+fn compression(value: ValueRef<'_>, span: Option<Span>) -> Result<Compression, Diagnostic> {
+    let ValueRef::String(kind) = value else {
+        return Err(TranslationError::option_type("compression", "a string").at(span));
+    };
+
+    Compression::from_name(kind).ok_or_else(|| {
+        TranslationError::UnknownOptionValue {
+            option: String::from("`compression` value"),
+            value: kind.to_owned(),
+            accepted: String::from("gzip, none"),
+        }
+        .at(span)
+    })
+}
+
+/// Returns the value of a `delimiter` option, which is one ASCII character.
+fn delimiter(value: ValueRef<'_>, span: Option<Span>) -> Result<u8, Diagnostic> {
+    match value {
+        ValueRef::String(text) if text.len() == 1 => Ok(text.as_bytes()[0]),
+        _ => Err(
+            TranslationError::option_type("delimiter", "a string of one ASCII character").at(span),
+        ),
     }
 }
 
@@ -74,9 +123,66 @@ pub(super) fn distinct_options(options: &[DirectiveOption]) -> Result<(), Diagno
     Ok(())
 }
 
+/// Returns whether a directive in `format` accepts the option `name`,
+/// a directive that imports if `reading` is set and one that exports otherwise.
+fn accepts(format: FileFormat, name: &str, reading: bool) -> bool {
+    let shared = format.options(reading);
+    match name {
+        "resource" => format != FileFormat::Sparql,
+        "base" => shared.base,
+        "compression" => shared.compression,
+        "http_headers" | "on_error" => shared.http_headers,
+        "limit" => shared.limit,
+        "format" => shared.format,
+        "columns" => shared.columns,
+        "path" => shared.path,
+        "delimiter" => format == FileFormat::Dsv,
+        "quoting" | "ignore_headers" => format.is_dsv() && reading,
+        "endpoint" | "query" | "page" => format == FileFormat::Sparql,
+        _ => false,
+    }
+}
+
+/// Fails for an option that a directive in `format` does not accept,
+/// a directive that imports if `reading` is set and one that exports otherwise.
+fn check_accepted(
+    format: FileFormat,
+    option: &DirectiveOption,
+    reading: bool,
+) -> Result<(), Diagnostic> {
+    let name = option.name.as_str();
+    if accepts(format, name, reading) {
+        return Ok(());
+    }
+
+    // An option about reading, which the format's imports accept, has an error of its own in
+    // an export.
+    if !reading
+        && matches!(
+            name,
+            "http_headers" | "on_error" | "ignore_headers" | "quoting"
+        )
+        && accepts(format, name, true)
+    {
+        return Err(TranslationError::ReadOptionOnExport {
+            option: name.to_owned(),
+        }
+        .at(option.span));
+    }
+
+    let unknown = TranslationError::unknown_option(name, format.name()).at(option.span);
+
+    // The format names `csv` and `tsv` fix their delimiters.
+    if name == "delimiter" && format.is_dsv() {
+        return Err(unknown.with_hint("read or write another delimiter with `dsv`"));
+    }
+
+    Err(unknown)
+}
+
 /// Returns an IRI or string option value as text (for resources, bases, and endpoints),
 /// or `None` for a value of another kind.
-pub(super) fn iri_or_string(value: ValueRef<'_>) -> Option<String> {
+fn iri_or_string(value: ValueRef<'_>) -> Option<String> {
     match value {
         ValueRef::Iri(iri) => Some(iri.to_string()),
         ValueRef::String(text) => Some(text.to_owned()),
@@ -85,7 +191,7 @@ pub(super) fn iri_or_string(value: ValueRef<'_>) -> Option<String> {
 }
 
 /// Returns the value of an `on_error` option, which is one of its keywords.
-pub(super) fn on_error(value: &OptionValue) -> Result<OnError, Diagnostic> {
+fn on_error(value: &OptionValue) -> Result<OnError, Diagnostic> {
     OnError::from_value(value).ok_or_else(|| {
         TranslationError::UnknownOptionValue {
             option: String::from("`on_error` value"),
@@ -101,7 +207,7 @@ pub(super) fn on_error(value: &OptionValue) -> Result<OnError, Diagnostic> {
 ///
 /// A keyword with the marker `?`, as in `int?`,
 /// is the format of a column that admits a missing value.
-pub(super) fn column_formats(value: &OptionValue) -> Result<Vec<ColumnFormat>, Diagnostic> {
+fn column_formats(value: &OptionValue) -> Result<Vec<ColumnFormat>, Diagnostic> {
     let Some(keywords) = value.keywords() else {
         return Err(TranslationError::ColumnFormatNotName.at(value.span()));
     };
@@ -181,34 +287,29 @@ fn column_names(value: ValueRef<'_>) -> Option<Vec<String>> {
 
 /// Checks the `columns` and `format` options of a directive against each other:
 /// there is one name per format, and an import has no format that only writes.
-fn check_columns(
-    columns: Option<&[String]>,
-    columns_span: Option<Span>,
-    formats: Option<&[ColumnFormat]>,
-    formats_span: Option<Span>,
-    reading: bool,
-) -> Result<(), Diagnostic> {
-    if let (Some(names), Some(formats)) = (columns, formats)
-        && names.len() != formats.len()
+fn check_columns(options: &DirectiveOptions, reading: bool) -> Result<(), Diagnostic> {
+    if let (Some(names), Some(formats)) = (&options.columns, &options.formats)
+        && names.value.len() != formats.value.len()
     {
         return Err(TranslationError::ColumnNameCount {
-            names: names.len().into(),
-            columns: formats.len().into(),
+            names: names.value.len().into(),
+            columns: formats.value.len().into(),
         }
-        .at(columns_span));
+        .at(names.value_span));
     }
 
     // A format that only writes reads no cell of an import.
     if reading
+        && let Some(formats) = &options.formats
         && let Some(written) = formats
-            .into_iter()
-            .flatten()
+            .value
+            .iter()
             .find(|column| column.value == ValueFormat::Text)
     {
         return Err(TranslationError::WriteOnlyFormat {
             format: written.to_string(),
         }
-        .at(formats_span));
+        .at(formats.value_span));
     }
 
     Ok(())
@@ -252,113 +353,111 @@ pub(super) fn term_columns(
         .collect()
 }
 
-/// The options that every format's directive may have, as far as the format accepts them.
-///
-/// These are the data's resource, the compression of the stream, the HTTP headers,
-/// what a failed fetch does, and the row limit.
-struct ResourceDirectiveOptions {
-    /// The resource, if given.
-    resource: Option<String>,
-    /// The stream compression.
-    compression: Compression,
-    /// The HTTP headers for a remote resource.
-    headers: Vec<(String, String)>,
-    /// The position of the `http_headers` option, if given.
-    headers_span: Option<Span>,
-    /// What a failed fetch of a remote resource does, if given.
-    on_error: Option<OnError>,
-    /// The position of the `on_error` option, if given.
-    on_error_span: Option<Span>,
-    /// The largest number of rows, if given.
-    limit: Option<u64>,
+/// An option that a directive gives, with its value read and checked on its own.
+pub(crate) struct GivenOption<T> {
+    /// The value.
+    pub(super) value: T,
+    /// The position of the option's name.
+    pub(super) name_span: Option<Span>,
+    /// The position of the option's value.
+    pub(super) value_span: Option<Span>,
 }
 
-impl ResourceDirectiveOptions {
-    /// Creates options with nothing given, which means automatic compression and every row.
-    fn new() -> Self {
+impl<T> GivenOption<T> {
+    /// Returns the value read from `option`, with the option's positions.
+    fn new(option: &DirectiveOption, value: T) -> Self {
         Self {
-            resource: None,
-            compression: Compression::Auto,
-            headers: Vec::new(),
-            headers_span: None,
-            on_error: None,
-            on_error_span: None,
-            limit: None,
+            value,
+            name_span: option.span,
+            value_span: option.value.span(),
         }
     }
+}
 
-    /// Records an option whose value is keywords, matched without evaluation,
-    /// if it is one of these options and the format accepts it.
-    ///
-    /// Returns `Ok(false)` for any other option.
-    fn take_keyword(
-        &mut self,
-        option: &DirectiveOption,
-        accepts: AcceptedOptions,
-    ) -> Result<bool, Diagnostic> {
-        if option.name != "on_error" || !accepts.http_headers {
-            return Ok(false);
-        }
+/// Returns the value of an option, if the directive gives it.
+pub(super) fn given<T>(option: &Option<GivenOption<T>>) -> Option<&T> {
+    option.as_ref().map(|given| &given.value)
+}
 
-        self.on_error = Some(on_error(&option.value)?);
-        self.on_error_span = option.span;
-        Ok(true)
+/// Returns the position of an option's value, if the directive gives the option.
+pub(super) fn value_span<T>(option: &Option<GivenOption<T>>) -> Option<Span> {
+    option.as_ref().and_then(|given| given.value_span)
+}
+
+/// The options that an import or export directive gives, each one read and checked on its own.
+///
+/// A field is `None` if the directive does not give the option.
+#[derive(Default)]
+pub(crate) struct DirectiveOptions {
+    /// `resource`: the file or URL of the data.
+    pub(super) resource: Option<GivenOption<String>>,
+    /// `compression`: the compression of the stream.
+    pub(super) compression: Option<GivenOption<Compression>>,
+    /// `http_headers`: the headers of a request for a remote resource.
+    pub(super) headers: Option<GivenOption<Vec<(String, String)>>>,
+    /// `on_error`: what a failed fetch of a remote resource does.
+    pub(super) on_error: Option<GivenOption<OnError>>,
+    /// `limit`: the largest number of rows.
+    pub(super) limit: Option<GivenOption<u64>>,
+    /// `base`: the IRI that relative IRIs are resolved against.
+    pub(super) base: Option<GivenOption<String>>,
+    /// `format`: the format of each column.
+    pub(super) formats: Option<GivenOption<Vec<ColumnFormat>>>,
+    /// `columns`: the names of the columns in the resource.
+    pub(super) columns: Option<GivenOption<Vec<String>>>,
+    /// `path`: the place of the records inside a JSON document.
+    pub(super) path: Option<GivenOption<String>>,
+    /// `delimiter`: the column delimiter of a DSV resource.
+    pub(super) delimiter: Option<GivenOption<u8>>,
+    /// `quoting`: whether `"` quotes the fields of a DSV resource.
+    pub(super) quoting: Option<GivenOption<bool>>,
+    /// `ignore_headers`: whether the first record of a DSV resource is skipped.
+    pub(super) ignore_headers: Option<GivenOption<bool>>,
+    /// `endpoint`: the URL of a SPARQL endpoint.
+    pub(super) endpoint: Option<GivenOption<String>>,
+    /// `query`: the text of a SPARQL query.
+    pub(super) query: Option<GivenOption<String>>,
+    /// `page`: the largest number of rows of one atom that a request of a bound SPARQL import
+    /// sends.
+    pub(super) page: Option<GivenOption<usize>>,
+}
+
+impl DirectiveOptions {
+    /// Returns the resource, if the directive gives one.
+    pub(super) fn resource(&self) -> Option<&str> {
+        given(&self.resource).map(String::as_str)
     }
 
-    /// Records an evaluated option if it is one of these options and the format accepts it.
-    ///
-    /// Returns `Ok(false)` for any other option.
-    fn take(
-        &mut self,
-        name: &str,
-        value: ValueRef<'_>,
-        span: Option<Span>,
-        accepts: AcceptedOptions,
-    ) -> Result<bool, Diagnostic> {
-        match (name, value) {
-            ("limit", value) if accepts.limit => self.limit = Some(row_limit(value, span)?),
-            ("resource", value) => {
-                self.resource = Some(iri_or_string(value).ok_or_else(|| {
-                    TranslationError::option_type("resource", "a string or an IRI").at(span)
-                })?);
-            }
-            ("compression", ValueRef::String(kind)) if accepts.compression => {
-                self.compression = Compression::from_name(kind).ok_or_else(|| {
-                    TranslationError::UnknownOptionValue {
-                        option: String::from("`compression` value"),
-                        value: kind.to_owned(),
-                        accepted: String::from("gzip, none"),
-                    }
-                    .at(span)
-                })?;
-            }
-            ("compression", _) if accepts.compression => {
-                return Err(TranslationError::option_type("compression", "a string").at(span));
-            }
-            _ => return Ok(false),
-        }
+    /// Returns the HTTP headers of a request for the resource, which are none by default.
+    pub(super) fn headers(&self) -> &[(String, String)] {
+        given(&self.headers).map_or(&[], Vec::as_slice)
+    }
 
-        Ok(true)
+    /// Returns what a failed fetch of the resource does, which is [OnError::Fail] by default.
+    pub(super) fn on_error(&self) -> OnError {
+        given(&self.on_error).copied().unwrap_or_default()
     }
 
     /// Checks that the HTTP headers and `on_error` are given only for a remote resource.
     fn check_remote(&self) -> Result<(), Diagnostic> {
-        let remote = self
-            .resource
-            .as_deref()
-            .is_some_and(remote::Request::is_remote);
-        if !self.headers.is_empty() && !remote {
-            return Err(TranslationError::HeadersNotRemote.at(self.headers_span));
+        let remote = self.resource().is_some_and(remote::Request::is_remote);
+        if let Some(headers) = &self.headers
+            && !headers.value.is_empty()
+            && !remote
+        {
+            return Err(TranslationError::HeadersNotRemote.at(headers.name_span));
         }
-        if self.on_error.is_some() && !remote {
-            return Err(TranslationError::OnErrorNotRemote.at(self.on_error_span));
+        if let Some(on_error) = &self.on_error
+            && !remote
+        {
+            return Err(TranslationError::OnErrorNotRemote.at(on_error.name_span));
         }
 
         Ok(())
     }
 }
 
-/// The evaluated options of a DSV directive, for imports and exports alike.
+/// The options of a DSV directive, for imports and exports alike.
 pub(crate) struct DsvDirectiveOptions {
     /// The column delimiter.
     pub(super) delimiter: u8,
@@ -380,24 +479,98 @@ pub(crate) struct DsvDirectiveOptions {
     pub(super) limit: Option<u64>,
 }
 
-/// The evaluated options of a JSON, RDF, or Parquet directive.
+/// Returns the options of a DSV directive in `format` from the options that it gives,
+/// of an import if `reading` is set and of an export otherwise.
+///
+/// The options are checked against each other.
+/// `span` is the directive's position, for a missing delimiter.
+pub(super) fn dsv_directive(
+    format: FileFormat,
+    options: &DirectiveOptions,
+    span: Option<Span>,
+    reading: bool,
+) -> Result<DsvDirectiveOptions, Diagnostic> {
+    assert!(
+        format.is_dsv(),
+        "`{format}` is not a delimiter-separated format"
+    );
+    options.check_remote()?;
+
+    // The header that names the columns is read, so it is not skipped as well.
+    if options.columns.is_some()
+        && let Some(ignore_headers) = &options.ignore_headers
+    {
+        return Err(TranslationError::HeaderOptions.at(ignore_headers.name_span));
+    }
+
+    check_columns(options, reading)?;
+
+    let delimiter = match format {
+        FileFormat::Csv => b',',
+        FileFormat::Tsv => b'\t',
+        _ => given(&options.delimiter).copied().ok_or_else(|| {
+            TranslationError::OptionMissing {
+                format: String::from("dsv"),
+                option: String::from("delimiter"),
+            }
+            .at(span)
+        })?,
+    };
+
+    Ok(DsvDirectiveOptions {
+        delimiter,
+        extension: format.name().to_owned(),
+        resource: options.resource().map(str::to_owned),
+        formats: given(&options.formats).cloned(),
+        columns: given(&options.columns).cloned(),
+        quoting: given(&options.quoting).copied().unwrap_or(true),
+        ignore_headers: given(&options.ignore_headers).copied().unwrap_or(false),
+        compression: given(&options.compression).copied().unwrap_or_default(),
+        limit: given(&options.limit).copied(),
+    })
+}
+
+/// The options of a JSON, RDF, or Parquet directive.
 pub(crate) struct PlainDirectiveOptions {
     /// The resource, if given.
     pub(super) resource: Option<String>,
-    /// The base IRI, if given and the format accepts one.
+    /// The base IRI, if given.
     pub(super) base: Option<String>,
     /// The stream compression.
     pub(super) compression: Compression,
-    /// The largest number of rows, if given and the format accepts a limit.
+    /// The largest number of rows, if given.
     pub(super) limit: Option<u64>,
-    /// The column formats of the `format` option, if given and the format accepts them.
+    /// The column formats of the `format` option, if given.
     pub(super) formats: Option<Vec<ColumnFormat>>,
     /// The position of the `format` option's value, if given.
     pub(super) formats_span: Option<Span>,
-    /// The column names of the `columns` option, if given and the format accepts them.
+    /// The column names of the `columns` option, if given.
     pub(super) columns: Option<Vec<String>>,
-    /// The place of the records inside a document, if given and the format accepts it.
+    /// The place of the records inside a document, if given.
     pub(super) path: Option<String>,
+}
+
+/// Returns the options of a JSON, RDF, or Parquet directive from the options that it gives,
+/// of an import if `reading` is set and of an export otherwise.
+///
+/// The options are checked against each other.
+pub(super) fn plain_directive(
+    options: &DirectiveOptions,
+    reading: bool,
+) -> Result<PlainDirectiveOptions, Diagnostic> {
+    options.check_remote()?;
+    check_columns(options, reading)?;
+
+    Ok(PlainDirectiveOptions {
+        resource: options.resource().map(str::to_owned),
+        base: given(&options.base).cloned(),
+        compression: given(&options.compression).copied().unwrap_or_default(),
+        limit: given(&options.limit).copied(),
+        formats: given(&options.formats).cloned(),
+        formats_span: value_span(&options.formats),
+        columns: given(&options.columns).cloned(),
+        path: given(&options.path).cloned(),
+    })
 }
 
 impl Validator<'_> {
@@ -420,9 +593,126 @@ impl Validator<'_> {
         Ok(bindings)
     }
 
+    /// Reads the options that a directive in `format` gives,
+    /// of an import if `reading` is set and of an export otherwise.
+    ///
+    /// The options are taken in the order that the directive gives them.
+    /// Each one is checked to be one that the format accepts,
+    /// and its value is read and checked on its own,
+    /// with the guard `bindings` in scope.
+    pub(super) fn directive_options(
+        &self,
+        format: FileFormat,
+        options: &[DirectiveOption],
+        bindings: &HashMap<String, DataValue>,
+        reading: bool,
+    ) -> Result<DirectiveOptions, Diagnostic> {
+        let mut read = DirectiveOptions::default();
+        for option in options {
+            check_accepted(format, option, reading)?;
+            self.read_option(option, bindings, &mut read)?;
+        }
+
+        Ok(read)
+    }
+
+    /// Reads the value of one option, which the directive's format accepts, into `read`.
+    ///
+    /// The value of a term is evaluated with the guard `bindings` in scope.
+    fn read_option(
+        &self,
+        option: &DirectiveOption,
+        bindings: &HashMap<String, DataValue>,
+        read: &mut DirectiveOptions,
+    ) -> Result<(), Diagnostic> {
+        let name = option.name.as_str();
+        match name {
+            "format" => {
+                read.formats = Some(GivenOption::new(option, column_formats(&option.value)?));
+                return Ok(());
+            }
+            "on_error" => {
+                read.on_error = Some(GivenOption::new(option, on_error(&option.value)?));
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        // Only `format` and `on_error` take keywords.
+        let Some(term) = option.value.term() else {
+            return Err(TranslationError::option_type(name, "a term").at(option.value.span()));
+        };
+        if name == "http_headers" {
+            read.headers = Some(GivenOption::new(
+                option,
+                self.header_option(term, bindings)?,
+            ));
+            return Ok(());
+        }
+
+        let evaluated = self.option_value(term, bindings)?;
+        let value = evaluated.as_ref();
+        let span = term.span;
+        let wrong_type = |expected: &str| TranslationError::option_type(name, expected).at(span);
+        let string_or_iri =
+            |expected: &str| iri_or_string(value).ok_or_else(|| wrong_type(expected));
+        let string = |expected: &str| match value {
+            ValueRef::String(text) => Ok(text.to_owned()),
+            _ => Err(wrong_type(expected)),
+        };
+        let boolean = || match value {
+            ValueRef::Boolean(flag) => Ok(flag),
+            _ => Err(wrong_type("a boolean")),
+        };
+
+        match name {
+            "resource" => {
+                read.resource = Some(GivenOption::new(
+                    option,
+                    string_or_iri("a string or an IRI")?,
+                ));
+            }
+            "endpoint" => {
+                read.endpoint = Some(GivenOption::new(
+                    option,
+                    string_or_iri("a string or an IRI")?,
+                ));
+            }
+            "base" => {
+                read.base = Some(GivenOption::new(
+                    option,
+                    string_or_iri("an IRI or a string")?,
+                ))
+            }
+            "query" => read.query = Some(GivenOption::new(option, string("a string")?)),
+            "path" => {
+                let pointer =
+                    string("a string that holds a JSON Pointer, such as \"/message/items\"")?;
+                read.path = Some(GivenOption::new(option, pointer));
+            }
+            "columns" => {
+                let names = column_names(value).ok_or_else(|| {
+                    wrong_type("a string or a tuple of strings, each of them once")
+                })?;
+                read.columns = Some(GivenOption::new(option, names));
+            }
+            "quoting" => read.quoting = Some(GivenOption::new(option, boolean()?)),
+            "ignore_headers" => read.ignore_headers = Some(GivenOption::new(option, boolean()?)),
+            "delimiter" => read.delimiter = Some(GivenOption::new(option, delimiter(value, span)?)),
+            "compression" => {
+                read.compression = Some(GivenOption::new(option, compression(value, span)?));
+            }
+            "limit" => read.limit = Some(GivenOption::new(option, row_limit(value, span)?)),
+            "page" => read.page = Some(GivenOption::new(option, page_size(value, span)?)),
+            _ => unreachable!("`{name}` is checked to be an option that the format accepts"),
+        }
+
+        Ok(())
+    }
+
     /// Evaluates the value of a directive's option to one ground value,
     /// with the guard bindings in scope.
-    pub(super) fn option_value(
+    fn option_value(
         &self,
         term: &Term,
         bindings: &HashMap<String, DataValue>,
@@ -439,279 +729,13 @@ impl Validator<'_> {
             .map_err(|_| TranslationError::OptionUnevaluable.at(term.span))
     }
 
-    /// Parses the format name and options of a DSV directive,
-    /// of an import if `reading` is set and of an export otherwise.
-    ///
-    /// The option values are evaluated with the guard `bindings` in scope.
-    /// `span` is the directive's position, for a missing delimiter.
-    pub(super) fn dsv_directive(
-        &self,
-        format: FileFormat,
-        options: &[DirectiveOption],
-        bindings: &HashMap<String, DataValue>,
-        span: Option<Span>,
-        reading: bool,
-    ) -> Result<DsvDirectiveOptions, Diagnostic> {
-        assert!(
-            format.is_dsv(),
-            "`{format}` is not a delimiter-separated format"
-        );
-        let accepts = format.options(reading);
-        let mut common = ResourceDirectiveOptions::new();
-        let mut delimiter_option = None;
-        let mut formats = None;
-        let mut formats_span = None;
-        let mut columns = None;
-        let mut columns_span = None;
-        let mut quoting = true;
-        let mut ignore_headers = None;
-        for option in options {
-            let name = option.name.as_str();
-            if !reading
-                && matches!(
-                    name,
-                    "ignore_headers" | "quoting" | "http_headers" | "on_error"
-                )
-            {
-                return Err(TranslationError::ReadOptionOnExport {
-                    option: name.to_owned(),
-                }
-                .at(option.span));
-            }
-
-            if name == "format" {
-                formats = Some(column_formats(&option.value)?);
-                formats_span = option.value.span();
-                continue;
-            }
-            if common.take_keyword(option, accepts)? {
-                continue;
-            }
-
-            // Only `format` and `on_error` take keywords,
-            // so a value of keywords here belongs to an option that the format does not accept.
-            let Some(value) = option.value.term() else {
-                return Err(TranslationError::unknown_option(name, format.name()).at(option.span));
-            };
-            if name == "http_headers" && accepts.http_headers {
-                common.headers = self.header_option(value, bindings)?;
-                common.headers_span = option.span;
-                continue;
-            }
-
-            let evaluated = self.option_value(value, bindings)?;
-            if common.take(name, evaluated.as_ref(), value.span, accepts)? {
-                continue;
-            }
-
-            match (name, evaluated.as_ref()) {
-                ("columns", names) => {
-                    columns = Some(column_names(names).ok_or_else(|| {
-                        TranslationError::option_type(
-                            "columns",
-                            "a string or a tuple of strings, each of them once",
-                        )
-                        .at(value.span)
-                    })?);
-                    columns_span = value.span;
-                }
-
-                // The format names `csv` and `tsv` fix their delimiters.
-                ("delimiter", _) if format != FileFormat::Dsv => {
-                    return Err(TranslationError::unknown_option(name, format.name())
-                        .at(option.span)
-                        .with_hint("read or write another delimiter with `dsv`"));
-                }
-                ("delimiter", ValueRef::String(text)) if text.len() == 1 => {
-                    delimiter_option = Some(text.as_bytes()[0]);
-                }
-                ("delimiter", _) => {
-                    return Err(TranslationError::option_type(
-                        "delimiter",
-                        "a string of one ASCII character",
-                    )
-                    .at(value.span));
-                }
-                ("ignore_headers", ValueRef::Boolean(flag)) => {
-                    ignore_headers = Some((flag, option.span))
-                }
-                ("quoting", ValueRef::Boolean(flag)) => quoting = flag,
-                ("ignore_headers" | "quoting", _) => {
-                    return Err(TranslationError::option_type(name, "a boolean").at(value.span));
-                }
-                _ => {
-                    return Err(
-                        TranslationError::unknown_option(name, format.name()).at(option.span)
-                    );
-                }
-            }
-        }
-
-        common.check_remote()?;
-
-        // The header that names the columns is read, so it is not skipped as well.
-        if let (Some(_), Some((_, span))) = (&columns, ignore_headers) {
-            return Err(TranslationError::HeaderOptions.at(span));
-        }
-
-        check_columns(
-            columns.as_deref(),
-            columns_span,
-            formats.as_deref(),
-            formats_span,
-            reading,
-        )?;
-
-        let delimiter = match format {
-            FileFormat::Csv => b',',
-            FileFormat::Tsv => b'\t',
-            _ => delimiter_option.ok_or_else(|| {
-                TranslationError::OptionMissing {
-                    format: String::from("dsv"),
-                    option: String::from("delimiter"),
-                }
-                .at(span)
-            })?,
-        };
-
-        Ok(DsvDirectiveOptions {
-            delimiter,
-            extension: format.name().to_owned(),
-            resource: common.resource,
-            formats,
-            columns,
-            quoting,
-            ignore_headers: ignore_headers.is_some_and(|(flag, _)| flag),
-            compression: common.compression,
-            limit: common.limit,
-        })
-    }
-
-    /// Parses the options of a JSON, RDF, or Parquet directive, of an import if `reading` is
-    /// set and of an export otherwise.
-    ///
-    /// The option values are evaluated with the guard `bindings` in scope,
-    /// and an option that the format does not accept is an error.
-    pub(super) fn plain_directive(
-        &self,
-        format: FileFormat,
-        options: &[DirectiveOption],
-        bindings: &HashMap<String, DataValue>,
-        reading: bool,
-    ) -> Result<PlainDirectiveOptions, Diagnostic> {
-        let accepts = format.options(reading);
-        let mut common = ResourceDirectiveOptions::new();
-        let mut base = None;
-        let mut formats = None;
-        let mut formats_span = None;
-        let mut columns = None;
-        let mut columns_span = None;
-        let mut path = None;
-        for option in options {
-            let name = option.name.as_str();
-
-            // An option about fetching, which this format's imports accept,
-            // is an error in an export.
-            if !reading
-                && format.options(true).http_headers
-                && matches!(name, "http_headers" | "on_error")
-            {
-                return Err(TranslationError::ReadOptionOnExport {
-                    option: name.to_owned(),
-                }
-                .at(option.span));
-            }
-
-            if name == "format" && accepts.format {
-                formats = Some(column_formats(&option.value)?);
-                formats_span = option.value.span();
-                continue;
-            }
-            if common.take_keyword(option, accepts)? {
-                continue;
-            }
-
-            // Only `format` and `on_error` take keywords,
-            // so a value of keywords here belongs to an option that the format does not accept.
-            let Some(value) = option.value.term() else {
-                return Err(TranslationError::unknown_option(name, format.name()).at(option.span));
-            };
-            if name == "http_headers" && accepts.http_headers {
-                common.headers = self.header_option(value, bindings)?;
-                common.headers_span = option.span;
-                continue;
-            }
-
-            let evaluated = self.option_value(value, bindings)?;
-            if common.take(name, evaluated.as_ref(), value.span, accepts)? {
-                continue;
-            }
-
-            match (name, evaluated.as_ref()) {
-                ("base", ValueRef::Iri(_) | ValueRef::String(_)) if accepts.base => {
-                    base = iri_or_string(evaluated.as_ref());
-                }
-                ("base", _) if accepts.base => {
-                    return Err(
-                        TranslationError::option_type("base", "an IRI or a string").at(value.span)
-                    );
-                }
-                ("columns", names) if accepts.columns => {
-                    columns = Some(column_names(names).ok_or_else(|| {
-                        TranslationError::option_type(
-                            "columns",
-                            "a string or a tuple of strings, each of them once",
-                        )
-                        .at(value.span)
-                    })?);
-                    columns_span = value.span;
-                }
-                ("path", ValueRef::String(pointer)) if accepts.path => {
-                    path = Some(pointer.to_owned());
-                }
-                ("path", _) if accepts.path => {
-                    return Err(TranslationError::option_type(
-                        "path",
-                        "a string that holds a JSON Pointer, such as \"/message/items\"",
-                    )
-                    .at(value.span));
-                }
-                _ => {
-                    return Err(
-                        TranslationError::unknown_option(name, format.name()).at(option.span)
-                    );
-                }
-            }
-        }
-
-        common.check_remote()?;
-        check_columns(
-            columns.as_deref(),
-            columns_span,
-            formats.as_deref(),
-            formats_span,
-            reading,
-        )?;
-
-        Ok(PlainDirectiveOptions {
-            resource: common.resource,
-            base,
-            compression: common.compression,
-            limit: common.limit,
-            formats,
-            formats_span,
-            columns,
-            path,
-        })
-    }
-
     /// Returns the name–value pairs of an `http_headers` option,
     /// whose value is a map of header names to strings.
     ///
     /// A header name is a string or an IRI.
     /// A map written in the option is evaluated pair by pair,
     /// so that a problem points at its pair.
-    pub(super) fn header_option(
+    fn header_option(
         &self,
         value: &Term,
         bindings: &HashMap<String, DataValue>,

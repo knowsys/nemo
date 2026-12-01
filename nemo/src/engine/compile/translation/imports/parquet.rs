@@ -11,6 +11,7 @@ use crate::{
     engine::compile::translation::{
         InputReader, Validator,
         imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
+        options::{DirectiveOptions, plain_directive},
         unsupported,
     },
 };
@@ -37,7 +38,8 @@ pub(crate) struct ParquetReading {
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of a Parquet import: its resource and its width.
+    /// Returns what the program fixes of a Parquet import, whose directive gives `options`:
+    /// its resource and its width.
     ///
     /// `in_memory` tells whether bytes are registered under a resource name.
     /// The Parquet reader needs a seekable file,
@@ -45,10 +47,10 @@ impl Validator<'_> {
     fn parquet_shape(
         &self,
         import: &PendingImport,
+        options: &DirectiveOptions,
         in_memory: &dyn Fn(&str) -> bool,
     ) -> Result<ParquetShape, Diagnostic> {
-        let bindings = self.guard_bindings(&import.guards)?;
-        let directive = self.plain_directive(import.format, &import.options, &bindings, true)?;
+        let directive = plain_directive(options, true)?;
         let resource = required_resource(directive.resource, import)?;
         if Request::is_remote(&resource) || in_memory(&resource) || resource.is_empty() {
             return Err(unsupported(
@@ -66,16 +68,20 @@ impl Validator<'_> {
         Ok(ParquetShape { resource, width })
     }
 
-    /// Resolves one Parquet import: its resource, its number of columns and its table.
+    /// Resolves one Parquet import, whose directive gives `options`:
+    /// its resource, its number of columns and its table.
     ///
     /// The import is unsized if neither its shape nor its predicate's registration fixes the
     /// number of columns.
     pub(super) fn resolve_parquet(
         &mut self,
         import: &PendingImport,
+        options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
         let resources = &self.setup.resources;
-        let shape = self.parquet_shape(import, &|resource| resources.contains_key(resource))?;
+        let shape = self.parquet_shape(import, options, &|resource| {
+            resources.contains_key(resource)
+        })?;
         match self.registered_width(&import.predicate).or(shape.width) {
             Some(width) => self.sized_parquet(import, shape, width),
             None => Ok(ImportReading::Unsized(UnsizedImport::Parquet(shape))),

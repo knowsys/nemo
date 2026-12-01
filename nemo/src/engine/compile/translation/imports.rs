@@ -13,7 +13,7 @@
 //! - reporting the rows that a load dropped.
 //!
 //! [prefetch] takes out the remote resources before the imports read their data,
-//! and [options](super::options) evaluates the directive options.
+//! and [options](super::options) reads the directive options.
 
 mod dsv;
 mod json;
@@ -56,7 +56,7 @@ use crate::{
         compile::translation::{
             InputReader, Validator,
             exports::export_arity_problems,
-            options::{distinct_options, named_format},
+            options::{DirectiveOptions, distinct_options, named_format},
         },
         link::directory_of,
         remote::ResourceRequest,
@@ -106,6 +106,8 @@ pub(crate) struct PendingImport {
 pub(crate) struct ResolvedImport {
     /// The directive.
     pub(crate) import: PendingImport,
+    /// The options that the directive gives, read once.
+    pub(crate) options: DirectiveOptions,
     /// What reading the import takes.
     pub(crate) reading: ImportReading,
     /// The request for the import's resource, if it is remote and read when the program is
@@ -320,29 +322,10 @@ impl<'a> Validator<'a> {
         let imports = std::mem::take(&mut self.imports);
         let mut resolved = Vec::with_capacity(imports.len());
         for import in imports {
-            let outcome = self
-                .admissible(&import)
-                .and_then(|()| match import.format {
-                    FileFormat::Rdf(_) => self.resolve_rdf(&import),
-                    FileFormat::Json | FileFormat::Jsonl => self.resolve_json(&import),
-                    FileFormat::Sparql => self.resolve_sparql(&import),
-                    FileFormat::Parquet => self.resolve_parquet(&import),
-                    FileFormat::Csv | FileFormat::Tsv | FileFormat::Dsv => {
-                        self.resolve_dsv(&import)
-                    }
-                })
-                .and_then(|reading| {
-                    let request = self.import_request(&import, &reading)?;
-                    Ok((reading, request))
-                });
-            match outcome {
-                Ok((reading, request)) => resolved.push(ResolvedImport {
-                    import,
-                    reading,
-                    request,
-                }),
+            let directive = ids[import.statement];
+            match self.resolve_import(import) {
+                Ok(import) => resolved.push(import),
                 Err(problem) => {
-                    let directive = ids[import.statement];
                     let problem = self
                         .stores
                         .pipeline
@@ -353,6 +336,45 @@ impl<'a> Validator<'a> {
         }
 
         Ok(resolved)
+    }
+
+    /// Resolves one import: passes the checks of every import, reads the options of its
+    /// directive, passes the checks of its format,
+    /// and gets the request for its resource if that is remote.
+    fn resolve_import(&mut self, import: PendingImport) -> Result<ResolvedImport, Diagnostic> {
+        self.admissible(&import)?;
+        let options = self.import_options(&import)?;
+        let reading = match import.format {
+            FileFormat::Rdf(_) => self.resolve_rdf(&import, &options),
+            FileFormat::Json | FileFormat::Jsonl => self.resolve_json(&import, &options),
+            FileFormat::Sparql => self.resolve_sparql(&import, &options),
+            FileFormat::Parquet => self.resolve_parquet(&import, &options),
+            FileFormat::Csv | FileFormat::Tsv | FileFormat::Dsv => {
+                self.resolve_dsv(&import, &options)
+            }
+        }?;
+        let request = self.import_request(&import, &options, &reading);
+
+        Ok(ResolvedImport {
+            import,
+            options,
+            reading,
+            request,
+        })
+    }
+
+    /// Reads the options that an import's directive gives, with its guard bindings in scope.
+    ///
+    /// A build without the `parquet` feature reads no option of a Parquet import
+    /// (see [resolve_parquet](Self::resolve_parquet)).
+    fn import_options(&self, import: &PendingImport) -> Result<DirectiveOptions, Diagnostic> {
+        #[cfg(not(feature = "parquet"))]
+        if import.format == FileFormat::Parquet {
+            return Ok(DirectiveOptions::default());
+        }
+
+        let bindings = self.guard_bindings(&import.guards)?;
+        self.directive_options(import.format, &import.options, &bindings, true)
     }
 
     /// Marks the predicates of the unsized imports among `imports` as open,
@@ -397,10 +419,14 @@ impl<'a> Validator<'a> {
     /// Returns an error for a Parquet import in a build without the `parquet` feature,
     /// rather than misreading it.
     ///
-    /// A check accepts the import and marks its predicate open,
+    /// A check accepts the import and marks its predicate open, with its options unread,
     /// since the program may be meant for a build that can validate it.
     #[cfg(not(feature = "parquet"))]
-    fn resolve_parquet(&mut self, import: &PendingImport) -> Result<ImportReading, Diagnostic> {
+    fn resolve_parquet(
+        &mut self,
+        import: &PendingImport,
+        _options: &DirectiveOptions,
+    ) -> Result<ImportReading, Diagnostic> {
         if self.is_check() {
             self.state.open.insert(import.predicate.clone());
             return Ok(ImportReading::Nothing);

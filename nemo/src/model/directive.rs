@@ -20,7 +20,7 @@ pub use self::{
     using::UseDirective,
 };
 
-pub(crate) use self::import::{OnError, find_option};
+pub(crate) use self::import::OnError;
 
 use std::fmt::{self, Display, Formatter};
 

@@ -182,17 +182,6 @@ impl Display for Keyword {
     }
 }
 
-/// Returns the value of the option of the given name among a directive's options,
-/// or `None` if the directive does not give it.
-pub(crate) fn find_option<'a>(
-    options: &'a [DirectiveOption],
-    name: &str,
-) -> Option<&'a OptionValue> {
-    options
-        .iter()
-        .find_map(|option| (option.name == name).then_some(&option.value))
-}
-
 /// Writes a format specification `format { name = value, … }`,
 /// followed by the guards `, ?x = value`.
 fn fmt_specification(
@@ -295,7 +284,9 @@ impl ImportDirective {
     /// Returns the value of the option of the given name, or `None` if the directive does not
     /// give it.
     pub(crate) fn option(&self, name: &str) -> Option<&OptionValue> {
-        find_option(&self.options, name)
+        self.options
+            .iter()
+            .find_map(|option| (option.name == name).then_some(&option.value))
     }
 }
 

@@ -14,7 +14,7 @@ use crate::{
     engine::compile::translation::{
         InputReader, Validator,
         imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
-        options::DsvDirectiveOptions,
+        options::{DirectiveOptions, DsvDirectiveOptions, dsv_directive},
     },
 };
 
@@ -43,7 +43,7 @@ pub(super) struct PreparedDsv {
 
 /// What the program fixes of a DSV import, before anything is read.
 pub(crate) struct DsvShape {
-    /// The directive's evaluated options.
+    /// The directive's options.
     pub(crate) directive: DsvDirectiveOptions,
     /// The resource that the import reads.
     pub(crate) resource: String,
@@ -53,8 +53,8 @@ pub(crate) struct DsvShape {
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of a DSV import: its options, its resource,
-    /// and the formats of its columns if the program gives them.
+    /// Returns what the program fixes of a DSV import, whose directive gives `options`:
+    /// its options, its resource, and the formats of its columns if the program gives them.
     ///
     /// - The directive's `format` option fixes them.
     /// - Otherwise the `columns` option or the directive's column variables fix the number of
@@ -63,10 +63,12 @@ impl Validator<'_> {
     ///   `term`.
     ///
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
-    fn dsv_shape(&self, import: &PendingImport) -> Result<DsvShape, Diagnostic> {
-        let bindings = self.guard_bindings(&import.guards)?;
-        let directive =
-            self.dsv_directive(import.format, &import.options, &bindings, import.span, true)?;
+    fn dsv_shape(
+        &self,
+        import: &PendingImport,
+        options: &DirectiveOptions,
+    ) -> Result<DsvShape, Diagnostic> {
+        let directive = dsv_directive(import.format, options, import.span, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
         let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Term); columns];
         let formats = if let Some(formats) = &directive.formats {
@@ -89,15 +91,17 @@ impl Validator<'_> {
         })
     }
 
-    /// Resolves one DSV import: its evaluated options, its column formats and its table.
+    /// Resolves one DSV import, whose directive gives `options`:
+    /// its options, its column formats and its table.
     ///
     /// The import is unsized if neither its shape nor its predicate's registration fixes the
     /// number of columns.
     pub(super) fn resolve_dsv(
         &mut self,
         import: &PendingImport,
+        options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
-        let shape = self.dsv_shape(import)?;
+        let shape = self.dsv_shape(import, options)?;
         if shape.formats.is_some() {
             return self.formatted_dsv(import, shape);
         }

@@ -13,7 +13,7 @@ use crate::{
         ExportFormat, ExportSpec,
         compile::translation::{
             Validator,
-            options::{distinct_options, named_format},
+            options::{distinct_options, dsv_directive, named_format, plain_directive},
             unsupported,
         },
         stores::Registered,
@@ -59,10 +59,10 @@ impl<'a> Validator<'a> {
     ) -> Result<Option<ExportSpec>, Diagnostic> {
         distinct_options(&export.options)?;
         let bindings = self.guard_bindings(&export.guards)?;
+        let options = || self.directive_options(format, &export.options, &bindings, false);
         let spec = match format {
             FileFormat::Csv | FileFormat::Tsv | FileFormat::Dsv => {
-                let shape =
-                    self.dsv_directive(format, &export.options, &bindings, export.span, false)?;
+                let shape = dsv_directive(format, &options()?, export.span, false)?;
                 ExportSpec {
                     predicate,
                     resource: shape.resource,
@@ -77,7 +77,7 @@ impl<'a> Validator<'a> {
                 }
             }
             FileFormat::Rdf(_) => {
-                let shape = self.plain_directive(format, &export.options, &bindings, false)?;
+                let shape = plain_directive(&options()?, false)?;
                 let variant = self.rdf_variant(format, shape.resource.as_deref(), export.span)?;
 
                 // The program's own prefixes and base, so that the
@@ -105,7 +105,7 @@ impl<'a> Validator<'a> {
                 }
             }
             FileFormat::Json | FileFormat::Jsonl => {
-                let shape = self.plain_directive(format, &export.options, &bindings, false)?;
+                let shape = plain_directive(&options()?, false)?;
                 ExportSpec {
                     predicate,
                     resource: shape.resource,
@@ -133,7 +133,7 @@ impl<'a> Validator<'a> {
                 };
                 #[cfg(feature = "parquet")]
                 {
-                    let shape = self.plain_directive(format, &export.options, &bindings, false)?;
+                    let shape = plain_directive(&options()?, false)?;
                     ExportSpec {
                         predicate,
                         resource: shape.resource,

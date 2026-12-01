@@ -727,6 +727,31 @@ fn directive_options_are_refused_rather_than_ignored() {
     }
 }
 
+/// An option that the format does not accept is refused as such, before its value is evaluated.
+#[test]
+fn an_option_that_the_format_does_not_accept_is_refused_before_its_value_is_evaluated() {
+    for (program, code) in [
+        (
+            "@import p from dsv { resource = \"p.csv\", delimiter = 1/0 } .",
+            codes::OPTION_UNEVALUABLE,
+        ),
+        (
+            "@import p from csv { resource = \"p.csv\", delimiter = 1/0 } .",
+            codes::UNKNOWN_OPTION,
+        ),
+        (
+            "@import p from json { resource = \"p.json\", limit = 1/0 } .",
+            codes::UNKNOWN_OPTION,
+        ),
+    ] {
+        let codes: Vec<_> = check(program)
+            .iter()
+            .map(|problem| problem.code())
+            .collect();
+        assert_eq!(codes, [code], "{program}");
+    }
+}
+
 /// A header name written as a bare name is sent as written, not resolved against the base,
 /// and a header that HTTP cannot send is refused before any request is sent.
 #[test]

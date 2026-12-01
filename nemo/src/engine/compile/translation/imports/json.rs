@@ -17,14 +17,14 @@ use crate::{
     engine::compile::translation::{
         InputReader, Validator,
         imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
-        options::PlainDirectiveOptions,
+        options::{DirectiveOptions, PlainDirectiveOptions, plain_directive},
     },
 };
 
 /// What the program fixes of an import with plain options, such as a JSON import,
 /// before anything is read.
 pub(crate) struct PlainShape {
-    /// The directive's evaluated options.
+    /// The directive's options.
     pub(crate) directive: PlainDirectiveOptions,
     /// The resource that the import reads.
     pub(crate) resource: String,
@@ -45,17 +45,20 @@ pub(crate) struct JsonReading {
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of a JSON import: its options, its resource,
-    /// and the formats of its columns if the program gives them.
+    /// Returns what the program fixes of a JSON import, whose directive gives `options`:
+    /// its options, its resource, and the formats of its columns if the program gives them.
     ///
     /// - The directive's `format` option fixes them.
     /// - Otherwise the `columns` option, the directive's column variables or a `@declare` fix
     ///   the number of columns, and every column is read as `term`.
     ///
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
-    fn json_shape(&self, import: &PendingImport) -> Result<PlainShape, Diagnostic> {
-        let bindings = self.guard_bindings(&import.guards)?;
-        let directive = self.plain_directive(import.format, &import.options, &bindings, true)?;
+    fn json_shape(
+        &self,
+        import: &PendingImport,
+        options: &DirectiveOptions,
+    ) -> Result<PlainShape, Diagnostic> {
+        let directive = plain_directive(options, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
         let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Term); columns];
         let formats = if let Some(formats) = &directive.formats {
@@ -78,15 +81,17 @@ impl Validator<'_> {
         })
     }
 
-    /// Resolves one JSON import: its evaluated options, its column formats and its table.
+    /// Resolves one JSON import, whose directive gives `options`:
+    /// its options, its column formats and its table.
     ///
     /// The import is unsized if neither its shape nor its predicate's registration fixes the
     /// number of columns.
     pub(super) fn resolve_json(
         &mut self,
         import: &PendingImport,
+        options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
-        let shape = self.json_shape(import)?;
+        let shape = self.json_shape(import, options)?;
         if shape.formats.is_some() {
             return self.formatted_json(import, shape);
         }
