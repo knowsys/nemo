@@ -87,7 +87,7 @@ fn remote_imports_are_fetched_and_their_failures_reported() {
     );
     let outcome = run(&directory, &["missing.rls", "--print"]);
     assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
-    assert!(outcome.stderr.contains("N0111"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("N5401"), "{}", outcome.stderr);
 
     write(
         &directory,
@@ -100,7 +100,7 @@ fn remote_imports_are_fetched_and_their_failures_reported() {
     );
     let outcome = run(&directory, &["warned.rls", "--print"]);
     assert_eq!(outcome.status, Some(3), "{}", outcome.stderr);
-    assert!(outcome.stderr.contains("N0333"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("N5403"), "{}", outcome.stderr);
     assert_eq!(outcome.stdout, "");
 }
 

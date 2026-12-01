@@ -67,7 +67,7 @@ impl Parser<'_> {
                 .after(&TokenKind::ParenOpen, |parser| {
                     parser.list(
                         &TokenKind::ParenClose,
-                        "the closing bracket of the argument list",
+                        "`,` or `)` after the argument",
                         Self::term,
                     )
                 })?

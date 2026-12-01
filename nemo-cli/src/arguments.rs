@@ -164,7 +164,7 @@ pub struct Arguments {
     #[arg(long, value_name = "FILE", requires = "traced")]
     pub trace_output: Option<PathBuf>,
 
-    /// Explain a diagnostic code, as `--explain N0204`, and do nothing
+    /// Explain a diagnostic code, as `--explain N2101`, and do nothing
     /// else.
     #[arg(long, value_name = "CODE")]
     pub explain: Option<String>,

@@ -68,7 +68,7 @@ fn the_json_report_owns_the_standard_output() {
         let outcome = run(&directory, arguments);
         assert_eq!(outcome.status, Some(1), "{arguments:?}: {}", outcome.stdout);
         assert!(
-            outcome.stderr.contains("[N0901]"),
+            outcome.stderr.contains("[N9005]"),
             "{arguments:?}: {}",
             outcome.stderr
         );
@@ -211,7 +211,7 @@ fn verbosity_logs_the_run_to_the_error_stream() {
         &["program.rls", "-e", "none", "--log", "nemo::=[["],
     );
     assert_eq!(broken.status, Some(1), "{}", broken.stderr);
-    assert!(broken.stderr.contains("[N0912] Error"), "{}", broken.stderr);
+    assert!(broken.stderr.contains("[N9003] Error"), "{}", broken.stderr);
 }
 
 #[test]

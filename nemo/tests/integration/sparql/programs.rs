@@ -294,11 +294,11 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
         ]
     );
     let refusal = engine.rows("triple").expect_err("triple is not stored");
-    assert_eq!(refusal.code(), codes::NOT_STORED_WHOLE);
+    assert_eq!(refusal.code(), codes::NOT_KEPT_IN_FULL);
     assert_eq!(
         refusal.message(),
-        "`triple` is not stored whole: it is not stored, since the rules reading it \
-         query it at its endpoint"
+        "`triple` is not kept in full: its facts are fetched from the endpoint as the rules \
+         ask for them, and are not kept"
     );
     assert_eq!(refusal.hints(), ["declare it `@output`"]);
 

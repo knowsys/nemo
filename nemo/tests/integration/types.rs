@@ -206,7 +206,7 @@ fn a_condition_that_cannot_hold_is_warned() {
 
     assert_eq!(
         warning.labels()[0].message,
-        "this condition always fails to evaluate",
+        "this condition can never be computed",
         "{warning:?}"
     );
 }
@@ -575,7 +575,7 @@ fn a_write_not_shown_to_fit_is_an_error() {
         problem
             .notes()
             .iter()
-            .any(|note| note == "`?x` is read from column 1 of `p`, which holds string | int"),
+            .any(|note| note == "`?x` is argument 1 of `p`, which has values of type string | int"),
         "{problem:?}"
     );
     assert!(
@@ -628,7 +628,8 @@ fn a_construction_not_shown_to_fit_says_where_its_fields_come_from() {
         problem
             .notes()
             .iter()
-            .any(|note| note == "`?v` is read from column 1 of `p`, which holds string | decimal"),
+            .any(|note| note
+                == "`?v` is argument 1 of `p`, which has values of type string | decimal"),
         "{problem:?}"
     );
     assert!(
@@ -656,7 +657,8 @@ fn a_computed_value_not_shown_to_fit_says_where_its_inputs_come_from() {
         problem
             .notes()
             .iter()
-            .any(|note| note == "`?x` is read from column 1 of `p`, which holds string | decimal"),
+            .any(|note| note
+                == "`?x` is argument 1 of `p`, which has values of type string | decimal"),
         "{problem:?}"
     );
     assert!(
@@ -785,8 +787,8 @@ fn an_extension_that_breaks_a_declaration_is_refused() {
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
     assert!(
         problem.notes().iter().any(|note| note
-            == "`?x` is read from column 1 of `p`, which holds string | int, and held int \
-                before this change"),
+            == "`?x` is argument 1 of `p`, which has values of type string | int, and had \
+                values of type int before this change"),
         "{problem:?}"
     );
 
@@ -988,7 +990,7 @@ fn origin_notes_name_the_written_column_of_a_pruned_import() {
         problem
             .notes()
             .iter()
-            .any(|note| note == "`?z` is read from column 3 of `c`, which holds any"),
+            .any(|note| note == "`?z` is argument 3 of `c`, which has values of type any"),
         "{problem:?}"
     );
 }
@@ -1011,7 +1013,7 @@ fn a_write_that_cannot_fit_names_its_origin_without_a_hint() {
         problem
             .notes()
             .iter()
-            .any(|note| note == "`?x` is read from column 1 of `p`, which holds string"),
+            .any(|note| note == "`?x` is argument 1 of `p`, which has values of type string"),
         "{problem:?}"
     );
     assert!(problem.hints().is_empty(), "{problem:?}");
@@ -1033,7 +1035,7 @@ fn never_firing_rules_are_labeled_at_their_cause() {
     };
     assert_eq!(
         label("p(1, 2) .\nr(?x) :- p(?x, \"a\") ."),
-        "column 2 of `p` holds int, never this constant"
+        "argument 2 of `p` has values of type int, never this constant"
     );
     assert_eq!(
         label("p(1, \"a\") .\nr(?x) :- p(?x, ?x) ."),

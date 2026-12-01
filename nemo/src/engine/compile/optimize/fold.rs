@@ -42,14 +42,15 @@ pub(crate) fn fold_constants(
                     reports.push(match (filter.origin.span(), span) {
                         (Some(condition), _) => warning.with_label(
                             condition,
-                            format!("this condition always fails to evaluate: {error}"),
+                            format!("this condition can never be computed: {error}"),
                         ),
                         (None, Some(rule)) => warning.with_label(
                             rule,
-                            format!("a condition always fails to evaluate: {error}"),
+                            format!("a condition can never be computed: {error}"),
                         ),
-                        (None, None) => warning
-                            .with_note(format!("a condition always fails to evaluate: {error}")),
+                        (None, None) => {
+                            warning.with_note(format!("a condition can never be computed: {error}"))
+                        }
                     });
                 }
             }

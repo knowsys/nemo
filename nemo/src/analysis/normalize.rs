@@ -647,16 +647,16 @@ fn place_arguments(
     let mut placed: Vec<Option<Term>> = vec![None; declaration.names.len()];
     for (label, term) in labels.iter().zip(terms) {
         let Some(position) = declaration.position(label) else {
-            let problem = TranslationError::UnknownColumn {
+            let problem = TranslationError::UnknownArgument {
                 predicate: predicate.to_string(),
-                column: label.clone(),
+                argument: label.clone(),
             }
             .at(term.span.or(span));
             return Err(hint_prefixed_name(problem, labels, terms, context));
         };
         if placed[position].is_some() {
-            return Err(TranslationError::ColumnGivenTwice {
-                column: label.clone(),
+            return Err(TranslationError::ArgumentGivenTwice {
+                argument: label.clone(),
             }
             .at(term.span.or(span)));
         }
@@ -677,12 +677,12 @@ fn place_arguments(
                 span,
             }),
             None => {
-                let column = declaration.names[position].as_deref().map_or_else(
-                    || format!("column {}", position + 1),
-                    |name| format!("column `{name}`"),
+                let argument = declaration.names[position].as_deref().map_or_else(
+                    || format!("argument {}", position + 1),
+                    |name| format!("argument `{name}`"),
                 );
-                Err(TranslationError::ColumnNotGiven {
-                    column,
+                Err(TranslationError::ArgumentNotGiven {
+                    argument,
                     predicate: predicate.to_string(),
                 }
                 .at(span))

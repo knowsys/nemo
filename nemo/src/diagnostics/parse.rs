@@ -6,128 +6,126 @@ diagnostic_kinds! {
     /// A problem in the text of a program that keeps the lexer or the parser from reading it.
     pub enum ParseError {
         Expected { expected: String, found: String }
-            => EXPECTED = 202, error, "expected {expected}, found {found}",
-               explain "The parser found a token that cannot be used at its position, or a \
-                        statement of another kind than the one asked for. The message names \
-                        what was expected there and what was found, and the label points at \
-                        the token found.";
+            => EXPECTED = 1001, error, "expected {expected}, found {found}",
+               explain "The parser found a word or symbol that cannot be used at its \
+                        position, or a statement of another kind than the one asked for. The \
+                        message names what was expected there and what was found, and the \
+                        label points at what was found.";
         UnexpectedCharacter { character: char }
-            => UNEXPECTED_CHARACTER = 210, error, "unexpected character `{character}`",
-               explain "The text contains a character that does not start any token of \
-                        the language.";
+            => UNEXPECTED_CHARACTER = 1002, error, "unexpected character `{character}`",
+               explain "The text contains a character that does not start any word or \
+                        symbol of the language.";
+        TooDeep { limit: usize }
+            => TOO_DEEP = 1003, error, "terms are nested more than {limit} levels deep",
+               explain "Terms or type expressions are nested deeper than the parser allows. \
+                        A format string inside the expression of a format string counts as \
+                        a level too.";
+        TextTooLarge
+            => TEXT_TOO_LARGE = 1004, error, "source is too large: the limit is 4 GiB",
+               explain "A program text can be at most 4 GiB long.";
+        UnterminatedComment
+            => UNTERMINATED_COMMENT = 1005, error, "unterminated block comment",
+               explain "A block comment begins with `/*` and is not closed by `*/` before \
+                        the end of the text, so it would hide all the text after it.";
+        UnterminatedString
+            => UNTERMINATED_STRING = 1101, error, "unterminated string",
+               explain "A string is not closed before the end of the text.";
+        UnterminatedFormatString
+            => UNTERMINATED_FORMAT_STRING = 1102, error, "unterminated format string",
+               explain "A format string (`f\"…\"`) is not closed before the end of the \
+                        text.";
+        StrayBrace
+            => STRAY_BRACE = 1103, error, "unmatched `}}` in format string",
+               explain "A closing brace in a format string does not close an embedded \
+                        expression. A literal brace is written twice.",
+               hint "write `}}` for a literal `}`";
+        MalformedNumber
+            => MALFORMED_NUMBER = 1104, error, "number is too large",
+               explain "A binary, octal or hexadecimal number is larger than 2^128 − 1, or a \
+                        decimal number has more digits than Nemo reads.";
         LoneCaret
-            => LONE_CARET = 211, error, "unexpected `^`",
+            => LONE_CARET = 1105, error, "unexpected `^`",
                explain "A single `^` appears. The datatype of a literal is introduced by \
                         two carets, as in \
                         `\"1\"^^<http://www.w3.org/2001/XMLSchema#integer>`, and a power is \
                         written with the builtin `POW`, as in `POW(?x, 2)`.";
         MarkerWithoutName
-            => MARKER_WITHOUT_NAME = 212, error, "expected a name after this character",
+            => MARKER_WITHOUT_NAME = 1106, error, "expected a name after this character",
                explain "A marker character such as `?`, `!`, `$`, `#`, or `@` must be \
                         directly followed by the name it marks.";
-        UnterminatedString
-            => UNTERMINATED_STRING = 213, error, "unterminated string literal",
-               explain "A string literal is not closed before the end of the text.";
-        UnterminatedFormatString
-            => UNTERMINATED_FORMAT_STRING = 214, error, "unterminated format string",
-               explain "A format string (`f\"…\"`) is not closed before the end of the \
-                        text.";
-        StrayBrace
-            => STRAY_BRACE = 215, error, "unmatched `}}` in format string",
-               explain "A closing brace in a format string does not close an embedded \
-                        expression. A literal brace is written twice.",
-               hint "write `}}` for a literal `}`";
-        TooDeep { limit: usize }
-            => TOO_DEEP = 216, error, "terms are nested more than {limit} levels deep",
-               explain "Terms or type expressions are nested deeper than the parser allows. \
-                        A format string inside the expression of a format string counts as \
-                        a level too.";
-        MalformedNumber
-            => MALFORMED_NUMBER = 217, error, "number literal is out of range",
-               explain "A number literal in a radix form (`0b`, `0o`, or `0x`) exceeds the \
-                        128-bit range, or a decimal literal is longer than the length limit \
-                        of numbers.";
+        NulInIri
+            => NUL_IN_IRI = 1107, error, "an IRI cannot contain the character `U+0000`",
+               explain "An IRI written between angle brackets contains the character U+0000, \
+                        as written or as the character escape `\\u0000`. No IRI contains it.",
+               hint "percent-encode it as `%00`";
+        ExpectedAtom
+            => EXPECTED_ATOM = 1201, error, "expected an atom",
+               explain "Something other than an atom appears where a head or body atom is \
+                        expected. An atom is a predicate applied to terms, as in \
+                        `edge(?x, ?y)`.";
+        FactWithSeveralHeads
+            => FACT_WITH_SEVERAL_HEADS = 1202, error, "fact has more than one atom",
+               explain "A statement without a body lists several atoms. A fact states \
+                        exactly one atom.",
+               hint "write one fact per atom";
+        MixedArguments
+            => MIXED_ARGUMENTS = 1203, error, "cannot mix named and positional arguments",
+               explain "An atom has both named and positional arguments. Either all \
+                        arguments are named, or none is.";
+        BuiltinNamedArguments { name: String }
+            => BUILTIN_NAMED_ARGUMENTS = 1204, error,
+               "builtin `{name}` does not take named arguments",
+               explain "A builtin function is called with named arguments. Only atoms of \
+                        predicates whose arguments are named by a `@declare` or an `@input` \
+                        take named arguments.",
+               hint "pass the arguments by position";
         BuiltinLabel { name: String }
-            => BUILTIN_LABEL = 218, error,
+            => BUILTIN_LABEL = 1205, error,
                "`{name}` is a builtin and cannot be used as a map label",
                explain "A map is labeled with the name of a builtin function. A builtin \
                         name always calls the builtin, so no value can carry it as a \
                         label.";
-        BuiltinNamedArguments { name: String }
-            => BUILTIN_NAMED_ARGUMENTS = 219, error,
-               "builtin `{name}` does not take named arguments",
-               explain "A builtin function is called with named arguments. Only atoms of \
-                        predicates whose columns are named by a `@declare` or an `@input` \
-                        take named arguments.",
-               hint "pass the arguments by position";
-        MixedArguments
-            => MIXED_ARGUMENTS = 220, error, "cannot mix named and positional arguments",
-               explain "An atom has both named and positional arguments. Either all \
-                        arguments are named, or none is.";
+        MisplacedAttribute
+            => MISPLACED_ATTRIBUTE = 1206, error, "attributes are only allowed before rules",
+               explain "An attribute (`#[…]`) is placed before a statement that is not a \
+                        rule.";
         UnknownAggregate { name: String, known: String }
-            => UNKNOWN_AGGREGATE = 221, error,
+            => UNKNOWN_AGGREGATE = 1301, error,
                "unknown aggregate `#{name}`, expected one of {known}",
                explain "The name after `#` is not an aggregate function.";
         EmptyAggregate { kind: String }
-            => EMPTY_AGGREGATE = 222, error, "`{kind}` needs a value to aggregate",
+            => EMPTY_AGGREGATE = 1302, error, "`{kind}` needs a value to aggregate",
                explain "An aggregate other than `#count` has no aggregated term. Only \
                         `#count()` may be empty.";
         ScopeWithoutValue { kind: String }
-            => SCOPE_WITHOUT_VALUE = 223, error, "`{kind}` needs a value before `per`",
+            => SCOPE_WITHOUT_VALUE = 1303, error, "`{kind}` needs a value before `per`",
                explain "An aggregate has a `per` scope but no aggregated term. Only \
                         `#count` can be scoped without one.",
                hint "write the aggregated term before `per`";
-        MisplacedAttribute
-            => MISPLACED_ATTRIBUTE = 225, error, "attributes are only allowed before rules",
-               explain "An attribute (`#[…]`) is placed before a statement that is not a \
-                        rule.";
-        FactWithSeveralHeads
-            => FACT_WITH_SEVERAL_HEADS = 226, error, "fact has more than one atom",
-               explain "A statement without a body lists several atoms. A fact states \
-                        exactly one atom.",
-               hint "write one fact per atom";
-        ExpectedAtom
-            => EXPECTED_ATOM = 227, error, "expected an atom",
-               explain "Something other than an atom appears where a head or body atom is \
-                        expected. An atom is a predicate applied to terms, as in \
-                        `edge(?x, ?y)`.";
-        ExpectedAlias
-            => EXPECTED_ALIAS = 228, error, "expected `as` before the module alias",
-               explain "A `@use` directive lacks the `as` keyword before its alias.";
         UnknownDirective { name: String }
-            => UNKNOWN_DIRECTIVE = 229, error, "unknown directive `@{name}`",
+            => UNKNOWN_DIRECTIVE = 1401, error, "unknown directive `@{name}`",
                explain "The name after `@` is not a directive.",
                hint "use one of `@base`, `@prefix`, `@import`, `@export`, `@input`, \
                      `@output`, `@declare`, `@type`, `@parameter`, `@use`, `@define`, or \
                      `@extern`";
         ExpectedConnective { connective: String }
-            => EXPECTED_CONNECTIVE = 230, error, "expected `{connective}` before the format",
+            => EXPECTED_CONNECTIVE = 1402, error, "expected `{connective}` before the format",
                explain "An import or export directive lacks the keyword (`from` or `to`) \
                         before its format.";
-        TextTooLarge
-            => TEXT_TOO_LARGE = 231, error, "source is too large: the limit is 4 GiB",
-               explain "The text is longer than 4 GiB, more than source positions can \
-                        address.";
+        NegationInWhere
+            => NEGATION_IN_WHERE = 1403, error, "a `where` clause cannot negate an atom",
+               explain "The `where` clause of an import holds atoms and conditions over the \
+                        import's columns. A negated atom would ask for the values that no \
+                        fact of its predicate has, which no import can fetch.";
+        ExpectedAlias
+            => EXPECTED_ALIAS = 1404, error, "expected `as` before the module alias",
+               explain "A `@use` directive lacks the `as` keyword before its alias.";
         SuperInsideModuleName
-            => SUPER_INSIDE_MODULE_NAME = 232, error, "`super` can only begin a module name",
+            => SUPER_INSIDE_MODULE_NAME = 1405, error, "`super` can only begin a module name",
                explain "A module name begins with any number of `super` steps, each going \
                         one directory up, followed by directories and the module's file \
                         name, as in `super::util::pairs`. A `super` after a name would go \
                         back up a directory the name just went into.",
                hint "remove `super` together with the name before it";
-        NegationInWhere
-            => NEGATION_IN_WHERE = 233, error, "a `where` clause cannot negate an atom",
-               explain "The `where` clause of an import holds binding atoms and conditions \
-                        over the import's columns. A negated atom would ask for the rows \
-                        that something does not bind, which no import can fetch.";
-        NulInIri
-            => NUL_IN_IRI = 234, error, "an IRI cannot contain the character `U+0000`",
-               explain "An IRI written between angle brackets contains the character U+0000, \
-                        as written or as the character escape `\\u0000`. No IRI contains it.",
-               hint "percent-encode it as `%00`";
-        UnterminatedComment
-            => UNTERMINATED_COMMENT = 235, error, "unterminated block comment",
-               explain "A block comment begins with `/*` and is not closed by `*/` before \
-                        the end of the text, so it would hide all the text after it.";
     }
 }

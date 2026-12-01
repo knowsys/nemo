@@ -92,7 +92,11 @@ q(?a) :- p(?a, ?b) .
     let refusal = engine
         .extend(parse("r(?a, ?b) :- p(?a, ?b) ."))
         .expect_err("the second column was never stored");
-    assert_eq!(refusal.code(), codes::PRUNING_INSTABILITY, "{refusal:?}");
+    assert_eq!(
+        refusal.code(),
+        codes::LEFT_OUT_ARGUMENTS_USED,
+        "{refusal:?}"
+    );
 }
 
 /// An import read by more readers than one condition can test is loaded without the
@@ -205,10 +209,10 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
     assert!(arities(&engine).contains(&(String::from("p"), 2)));
     assert_eq!(engine.predicate("p").map(|info| info.arity), Some(2));
     let refusal = engine.rows("p").expect_err("p is stored partially");
-    assert_eq!(refusal.code(), codes::NOT_STORED_WHOLE);
+    assert_eq!(refusal.code(), codes::NOT_KEPT_IN_FULL);
     assert_eq!(
         refusal.message(),
-        "`p` is not stored whole: column 2 is not stored, since no rule reads it"
+        "`p` is not kept in full: argument 2 is left out, since no rule uses it"
     );
     assert_eq!(
         refusal.hints(),
@@ -216,7 +220,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
     );
     assert_eq!(
         engine.count("p").map_err(|refusal| refusal.code()),
-        Err(codes::NOT_STORED_WHOLE)
+        Err(codes::NOT_KEPT_IN_FULL)
     );
     assert_eq!(engine.column_types("p"), None);
     let fact = Fact::parse("p(1, x) .").expect("the fact parses");
@@ -225,7 +229,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
             .trace(&[fact])
             .map(|_| ())
             .map_err(|refusal| refusal.code()),
-        Err(codes::NOT_STORED_WHOLE)
+        Err(codes::NOT_KEPT_IN_FULL)
     );
 
     // With a filter pushed into the import, the rows it rejects are left out too.
@@ -236,7 +240,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
     let refusal = engine.rows("p").expect_err("p is stored partially");
     assert_eq!(
         refusal.message(),
-        "`p` is not stored whole: only the rows the rules reading it can use are stored"
+        "`p` is not kept in full: only the facts that the rules can use are kept"
     );
 
     // Declared `@output`, the import is stored whole.

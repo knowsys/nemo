@@ -13,7 +13,7 @@ fn a_parse_error_points_at_its_source_and_fails() {
     let outcome = run(&directory, &["broken.rls", "-D", "out"]);
     assert_eq!(outcome.status, Some(1));
     assert!(
-        outcome.stderr.contains("[N0202] Error"),
+        outcome.stderr.contains("[N1001] Error"),
         "{}",
         outcome.stderr
     );
@@ -61,9 +61,9 @@ fn formats_drop_rows_that_do_not_fit() {
 fn codes_explain_themselves() {
     let directory = workspace("explain");
 
-    let outcome = run(&directory, &["--explain", "N0204"]);
+    let outcome = run(&directory, &["--explain", "N2101"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
-    assert!(outcome.stdout.contains("N0204"), "{}", outcome.stdout);
+    assert!(outcome.stdout.contains("N2101"), "{}", outcome.stdout);
     assert!(
         outcome.stdout.contains("UnsafeVariable"),
         "{}",
@@ -72,7 +72,7 @@ fn codes_explain_themselves() {
     assert!(outcome.stdout.contains("not bound"), "{}", outcome.stdout);
 
     // The command line's own codes explain themselves as well.
-    let outcome = run(&directory, &["--explain", "N0909"]);
+    let outcome = run(&directory, &["--explain", "N9102"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     assert!(
         outcome.stdout.contains("ExportExists"),
@@ -89,7 +89,7 @@ fn codes_explain_themselves() {
     // codes are written.
     let outcome = run(&directory, &["--explain", "N9999"]);
     assert_eq!(outcome.status, Some(1), "{}", outcome.stdout);
-    assert!(outcome.stderr.contains("[N0914]"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("[N9004]"), "{}", outcome.stderr);
     assert!(!outcome.stderr.contains("Help:"), "{}", outcome.stderr);
     let outcome = run(&directory, &["--explain", "foo"]);
     assert_eq!(outcome.status, Some(1), "{}", outcome.stdout);
@@ -156,7 +156,7 @@ fn an_input_of_the_run_file_is_warned_about() {
     assert!(
         outcome
             .stderr
-            .contains("[N0918] Warning: input `edge` gets no rows in this run"),
+            .contains("[N9203] Warning: input `edge` gets no facts in this run"),
         "{}",
         outcome.stderr
     );
@@ -192,7 +192,7 @@ fn an_error_after_the_summary_is_set_apart_from_it() {
         outcome.stderr
     );
     assert!(
-        outcome.stderr.contains("\n\n[N0906] Error"),
+        outcome.stderr.contains("\n\n[N9106] Error"),
         "{}",
         outcome.stderr
     );

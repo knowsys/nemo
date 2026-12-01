@@ -42,7 +42,7 @@ impl Engine {
         }
 
         if !self.translation.inputs.contains(predicate) {
-            return Err(EngineError::RowsWithoutInput {
+            return Err(EngineError::FactsWithoutInput {
                 predicate: predicate.to_owned(),
             }
             .diagnostic());

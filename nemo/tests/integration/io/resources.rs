@@ -28,7 +28,7 @@ fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
     );
     let mut engine = Engine::new();
     let problem = engine.load(program).expect_err("the query has no columns");
-    assert_eq!(problem.code(), codes::SPARQL_NO_PROJECTION, "{problem:?}");
+    assert_eq!(problem.code(), codes::SPARQL_SELECTS_NOTHING, "{problem:?}");
     assert!(engine.pending().is_empty(), "{:?}", engine.pending());
 }
 

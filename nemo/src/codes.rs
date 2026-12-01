@@ -6,16 +6,26 @@
 //! Each kind has one constant, named after the kind.
 //! Where two stages have kinds of the same name, the constant of one of them also names its
 //! stage, as in `MODULES_TOO_DEEP`.
-//! The numbers are grouped by stage:
-//! - parsing: from `N0210`, and `N0202`;
-//! - translation: from `N0250`, and `N0203` and `N0204`;
-//! - modules: from `N0400`;
-//! - types: from `N0450`, and `N0205`;
-//! - the engine: from `N0480`, and `N0206` to `N0208`;
-//! - tracing: from `N0500`, and `N0209`.
+//! The first digit of a number says what the reader is working on,
+//! the second the topic, and the last two count from 01 within the topic:
+//! - `N1…`: the text of a program (`N10` the text, `N11` strings, numbers and names,
+//!   `N12` atoms, rules and facts, `N13` aggregates, `N14` directives);
+//! - `N2…`: rules (`N20` names, `N21` safe and stratified rules, `N22` aggregates,
+//!   `N23` expressions and values, `N24` parameters, `N25` rules that never fire);
+//! - `N3…`: declarations and types (`N30` `@declare` and named arguments, `N31` `@type`,
+//!   `N32` values against `@declare`, `N33` values against `@type`);
+//! - `N4…`: modules (`N40` finding a module, `N41` `@use`, `N42` the names of a module,
+//!   `N43` inputs and parameters);
+//! - `N5…`: imports and exports (`N50` the directive and its options, `N51` columns and
+//!   formats, `N52` the `where` clause, `N53` SPARQL, `N54` remote resources,
+//!   `N55` reading and writing data);
+//! - `N6…`: the engine (`N60` loading, `N61` extending and reloading, `N62` facts given and
+//!   read, `N63` running and remote requests);
+//! - `N7…`: tracing (`N70` tracing a fact, `N71` trace queries).
 //!
-//! The lower numbers belong to the IO layer (`N01xx`) and the physical layer (`N0001` and
-//! `N0002`), and `N09xx` is left to the front ends.
+//! The IO layer's codes are among those of imports and exports.
+//! `N0001` and `N0002` belong to the physical layer, and `N9…` is left to the front ends.
+//! Severity is not part of a number, since one condition can be an error or a warning.
 
 use std::sync::LazyLock;
 

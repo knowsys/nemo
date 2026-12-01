@@ -89,7 +89,7 @@ impl Engine {
                 .any(|block| block.origin == ExtensionalOrigin::ImportRows)
             {
                 self.pipeline
-                    .report(EngineError::ImportedRowsDropped { predicate }.diagnostic());
+                    .report(EngineError::GivenFactsRemoved { predicate }.diagnostic());
             }
 
             self.run.forget_table(table);

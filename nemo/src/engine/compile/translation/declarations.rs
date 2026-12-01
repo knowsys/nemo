@@ -359,7 +359,7 @@ impl Validator<'_> {
                 continue;
             };
             if !seed.is_subset(declared, &self.state.label_types) {
-                return Err(TypeError::StoredValuesExcluded {
+                return Err(TypeError::ExistingValuesExcluded {
                     name: name.to_owned(),
                     column: kept.index() + 1,
                     stored: TypeSyntax::of(seed).to_string(),

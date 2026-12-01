@@ -93,8 +93,11 @@ impl Parser<'_> {
     /// Parses `@declare predicate(column, …)`.
     fn declare_directive(&mut self) -> Result<DeclareDirective, Diagnostic> {
         let predicate = self.identifier()?;
-        self.expect(&TokenKind::ParenOpen, "`(` opening the column declarations")?;
-        let columns = self.columns("`)` closing the column declarations")?;
+        self.expect(
+            &TokenKind::ParenOpen,
+            "`(` opening the argument declarations",
+        )?;
+        let columns = self.columns("`)` closing the argument declarations")?;
 
         Ok(DeclareDirective {
             predicate,
@@ -114,8 +117,7 @@ impl Parser<'_> {
 
     /// Parses `@parameter $name`, with an optional `: type` and an optional `= value`.
     fn parameter_directive(&mut self) -> Result<ParameterDirective, Diagnostic> {
-        let name =
-            self.expect_variable(VariableKind::Global, "a global variable like `$threshold`")?;
+        let name = self.expect_variable(VariableKind::Global, "a parameter like `$threshold`")?;
         let datatype = self.after(&TokenKind::Colon, Self::type_expression)?;
         let value = self.after(&TokenKind::Equal, Self::term)?;
 
@@ -131,7 +133,7 @@ impl Parser<'_> {
     fn input_directive(&mut self) -> Result<InputDirective, Diagnostic> {
         let predicate = self.identifier()?;
         let columns = self.after(&TokenKind::ParenOpen, |parser| {
-            parser.columns("`)` closing the input's columns")
+            parser.columns("`)` closing the input's arguments")
         })?;
 
         Ok(InputDirective {

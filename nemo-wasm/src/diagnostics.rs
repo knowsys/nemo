@@ -22,7 +22,7 @@ pub(crate) struct Label {
 /// JavaScript.
 #[derive(Debug, Serialize)]
 pub(crate) struct Diagnostic {
-    /// The stable code, like `"N0204"`.
+    /// The stable code, like `"N2101"`.
     pub code: String,
     /// The severity, `"error"` or `"warning"`.
     pub severity: String,

@@ -18,7 +18,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
 ///
 /// The entry consists of the code's name, its message template, its explanation,
 /// and the note and hint of its diagnostics.
-/// The code is written as `N0204`, and a lowercase `n` is accepted too.
+/// The code is written as `N2101`, and a lowercase `n` is accepted too.
 /// Fails for an unknown code, or if standard output cannot be written.
 pub(crate) fn print(code: &str) -> Result<(), Diagnostic> {
     let unknown = || {
@@ -33,7 +33,7 @@ pub(crate) fn print(code: &str) -> Result<(), Diagnostic> {
         .or_else(|| code.trim().strip_prefix('n'))
         .and_then(|digits| digits.parse::<u16>().ok())
         .ok_or_else(|| {
-            unknown().with_hint("write a code as `N` followed by four digits, as `N0204`")
+            unknown().with_hint("write a code as `N` followed by four digits, as `N2101`")
         })?;
     let entry = REGISTRY.explain(Code::new(number)).ok_or_else(unknown)?;
     let TerminalStyle {
@@ -95,7 +95,7 @@ mod tests {
             Some("UnknownCode")
         );
         assert_eq!(
-            REGISTRY.explain(Code::new(204)).map(|entry| entry.name),
+            REGISTRY.explain(Code::new(2101)).map(|entry| entry.name),
             Some("UnsafeVariable")
         );
         assert_eq!(REGISTRY.explain(Code::new(9999)), None);

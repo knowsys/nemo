@@ -185,8 +185,8 @@ impl Engine {
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
-    /// with code N0495 for a predicate without `@input`,
-    /// or with code N0493 while a run is suspended (see `discard_pending`).
+    /// with code N6202 for a predicate without `@input`,
+    /// or with code N6304 while a run is suspended (see `discard_pending`).
     fn import_rows(
         &self,
         py: Python<'_>,
@@ -214,7 +214,7 @@ impl Engine {
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` stored stay.
-    /// Raises `DiagnosticsError` with code N0493 while a run is suspended
+    /// Raises `DiagnosticsError` with code N6304 while a run is suspended
     /// (see `discard_pending`).
     fn discard_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
@@ -273,7 +273,7 @@ impl Engine {
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `ValueError` for a null.
     /// While a value is set for a parameter that a program does not declare,
-    /// loading the program raises `DiagnosticsError` with code N0494,
+    /// loading the program raises `DiagnosticsError` with code N6006,
     /// until `unset_parameter` removes the value.
     fn set_parameter(&self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let value = to_value(value)?;
@@ -312,7 +312,7 @@ impl Engine {
     /// (see `set_import_directory`), and remote ones are fetched, with retries.
     /// Ctrl-C cancels the load, which then changes nothing, and raises `KeyboardInterrupt`.
     /// Raises `DiagnosticsError` if the program does not parse or load,
-    /// and with code N0493 while a run is suspended (see `discard_pending`).
+    /// and with code N6304 while a run is suspended (see `discard_pending`).
     fn load(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.load(model))
     }
@@ -325,7 +325,7 @@ impl Engine {
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
     /// raises `DiagnosticsError`, since these need a `reload`.
     /// Ctrl-C cancels it as it cancels `load`.
-    /// It also raises `DiagnosticsError` with code N0493 while a run is suspended
+    /// It also raises `DiagnosticsError` with code N6304 while a run is suspended
     /// (see `discard_pending`).
     fn extend(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.extend(model))
@@ -341,7 +341,7 @@ impl Engine {
     /// dropped, with a warning.
     /// Ctrl-C cancels it as it cancels `load`.
     /// Raises `DiagnosticsError` if the program does not parse or load,
-    /// and with code N0493 while a run is suspended (see `discard_pending`).
+    /// and with code N6304 while a run is suspended (see `discard_pending`).
     fn reload(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.reload(model))
     }
@@ -397,7 +397,7 @@ impl Engine {
     /// A run that is cancelled while it waits for data from the network stays suspended,
     /// and `reason()` continues it.
     /// While it is suspended, `load`, `extend`, `reload` and `import_rows` raise
-    /// `DiagnosticsError` with code N0493.
+    /// `DiagnosticsError` with code N6304.
     /// Discarding the run stops it as a cancellation between rule applications does,
     /// and the next `reason()` continues toward the fixpoint.
     fn discard_pending(&self) -> PyResult<bool> {

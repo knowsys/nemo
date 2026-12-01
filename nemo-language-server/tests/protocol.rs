@@ -209,7 +209,7 @@ fn a_parse_error_is_published_with_its_code_and_place() {
     let mut session = Session::start();
     let diagnostics = session.open(URI, "p(1) .\nq(?x :- p(?x) .\n");
     let report = diagnostics.first().expect("the tail does not parse");
-    assert_eq!(report["code"], "N0202", "{report}");
+    assert_eq!(report["code"], "N1001", "{report}");
     assert_eq!(report["source"], "nemo", "{report}");
     assert_eq!(report["severity"], 1, "an error, not a warning: {report}");
     assert_eq!(

@@ -74,8 +74,8 @@ big(?n) :- q(?id, ?name, ?n), ?n > 15 .
             .rows("q")
             .map_err(|refusal| refusal.message().to_owned()),
         Err(String::from(
-            "`q` is not stored whole: columns 1 and 2 are not stored, and only the rows \
-             the rules reading it can use are kept"
+            "`q` is not kept in full: arguments 1 and 2 are left out, and only the facts \
+             that the rules can use are kept"
         ))
     );
     assert_eq!(

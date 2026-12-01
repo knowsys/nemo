@@ -95,12 +95,12 @@ impl EvaluationError {
 impl fmt::Display for EvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            EvaluationError::TypeMismatch => "an operand has the wrong type",
-            EvaluationError::Incomparable => "the operands cannot be compared",
+            EvaluationError::TypeMismatch => "a value has the wrong type for the operation",
+            EvaluationError::Incomparable => "the two values cannot be compared",
             EvaluationError::DivisionByZero => "division by zero",
-            EvaluationError::Overflow => "the computation exceeds a limit",
-            EvaluationError::Unsupported => "the result cannot be stored",
-            EvaluationError::Malformed => "an operand has an invalid value",
+            EvaluationError::Overflow => "the result is out of range",
+            EvaluationError::Unsupported => "the result is too large",
+            EvaluationError::Malformed => "a value is not valid for the operation",
             EvaluationError::Missing => "the value has no such component",
         })
     }

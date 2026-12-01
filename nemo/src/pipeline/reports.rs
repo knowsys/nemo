@@ -157,10 +157,7 @@ impl Pipeline {
         self.instances(span.file)
             .into_iter()
             .filter_map(|directive| {
-                Some((
-                    directive.span?,
-                    format!("in module instance `{}`", directive.alias),
-                ))
+                Some((directive.span?, format!("in module `{}`", directive.alias)))
             })
             .collect()
     }

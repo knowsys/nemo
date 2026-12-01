@@ -1,6 +1,7 @@
 //! The diagnostic codes of the IO layer, and the registry of every code it reports.
 //!
-//! There is one constant per kind of IO error, in the `N01xx` range.
+//! There is one constant per kind of IO error.
+//! Their numbers are among those of imports and exports, from `N51` to `N55`.
 
 use std::sync::LazyLock;
 

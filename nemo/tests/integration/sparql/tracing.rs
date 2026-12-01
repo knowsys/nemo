@@ -431,7 +431,7 @@ fn remote_premises_take_no_entry_selectors() {
             }),
         })
         .expect_err("a remote premise is not stored");
-    assert_eq!(problem.code(), codes::UNSTORED_ENTRIES, "{problem:?}");
+    assert_eq!(problem.code(), codes::ENTRIES_NOT_KEPT, "{problem:?}");
     assert_eq!(problem.field("predicate"), Some("triple"));
 }
 

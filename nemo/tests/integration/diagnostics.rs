@@ -118,7 +118,7 @@ fn an_aggregated_group_column_names_its_variable() {
     let problem = refusal("q(1, 2) . p(#sum(?y) + ?y) :- q(?x, ?y) .");
     assert_eq!(
         problem.code(),
-        codes::AGGREGATED_GROUP_COLUMN,
+        codes::AGGREGATED_VARIABLE_OUTSIDE,
         "{problem:?}"
     );
     assert_eq!(problem.field("variable"), Some("y"), "{problem:?}");
@@ -209,7 +209,7 @@ fn a_failing_constant_expression_says_why() {
     let report = warning("q(1) . p(?x) :- q(?x), 1/0 > 0 .", codes::NEVER_FIRES);
     assert_eq!(
         report.labels()[0].message,
-        "this condition always fails to evaluate: division by zero",
+        "this condition can never be computed: division by zero",
         "{report:?}"
     );
 }
@@ -241,7 +241,7 @@ fn a_named_argument_and_a_prefixed_name_point_to_each_other() {
         (
             "@prefix wd: <http://www.wikidata.org/entity/> .
              @declare in(item: any) . in(wd: 42) .",
-            codes::UNKNOWN_COLUMN,
+            codes::UNKNOWN_ARGUMENT,
         ),
     ] {
         let problem = refusal(source);

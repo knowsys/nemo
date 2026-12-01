@@ -163,7 +163,7 @@ impl Validator<'_> {
         // This is checked before anything is fetched,
         // since the solutions of a query without a projection have no columns to import.
         if query.width() == 0 {
-            return Err(TranslationError::SparqlNoProjection.at(query_span));
+            return Err(TranslationError::SparqlSelectsNothing.at(query_span));
         }
 
         Ok(query)

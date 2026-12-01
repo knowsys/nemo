@@ -245,7 +245,7 @@ fn may_hold_nulls(metadata: &parquet::file::metadata::ParquetMetaData, position:
 
 /// Returns the error for a column of an unsupported type.
 fn unsupported_type(path: &Path, data_type: &DataType) -> Diagnostic {
-    IoError::UnsupportedArrowType {
+    IoError::UnsupportedColumnType {
         resource: path.display().to_string(),
         data_type: data_type.to_string(),
     }

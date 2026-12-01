@@ -119,9 +119,14 @@ pub(crate) fn evaluate(resolver: &dyn TermResolver, term: &Term) -> Result<DataV
         TermKind::Boolean(value) => Ok(DataValue::boolean(*value)),
         TermKind::Number(value) => Ok(DataValue::from(value.clone())),
         TermKind::RdfLiteral { lexical, datatype } => {
-            let datatype = resolver.resolve(datatype, term.span)?;
-            DataValue::typed_literal(&datatype, lexical)
-                .ok_or_else(|| TranslationError::InvalidLiteral.at(term.span))
+            let resolved = resolver.resolve(datatype, term.span)?;
+            DataValue::typed_literal(&resolved, lexical).ok_or_else(|| {
+                TranslationError::InvalidLiteral {
+                    literal: lexical.clone(),
+                    datatype: datatype.to_string(),
+                }
+                .at(term.span)
+            })
         }
         TermKind::Variable(variable) if variable.kind == VariableKind::Global => {
             resolver.parameter(&variable.name, term.span)
@@ -556,7 +561,7 @@ impl StackProgramBuilder {
                         }
                         .at(span)
                         .with_hint(format!(
-                            "bind it after the options, as `, ?{} = \"…\"`",
+                            "assign it after the options, as `, ?{} = \"…\"`",
                             variable.name
                         )));
                     };

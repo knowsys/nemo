@@ -58,7 +58,7 @@ impl RowBlock {
         let mut count = 0;
         for row in rows {
             if row.iter().any(|value| contains_null(value.as_ref())) {
-                return Err(EngineError::NullInRow {
+                return Err(EngineError::NullInFact {
                     predicate: predicate.to_owned(),
                 }
                 .diagnostic());
@@ -242,7 +242,7 @@ impl UnloadedRows {
     }
 }
 
-/// Returns the note that names a row given to [import_rows](crate::engine::Engine::import_rows),
+/// Returns the note that names a fact given to [import_rows](crate::engine::Engine::import_rows),
 /// which has no source position to point at.
 pub(in crate::engine) fn row_note(predicate: &str, row: &[DataValue]) -> String {
     let terms: Vec<String> = row
@@ -251,7 +251,7 @@ pub(in crate::engine) fn row_note(predicate: &str, row: &[DataValue]) -> String 
         .collect();
 
     format!(
-        "the row given to `import_rows` is `{}({})`",
+        "the fact given to `import_rows` is `{}({})`",
         Identifier::Bare(predicate.to_owned()),
         terms.join(", ")
     )

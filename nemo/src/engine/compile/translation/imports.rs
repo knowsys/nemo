@@ -603,7 +603,7 @@ impl<'a> Validator<'a> {
                         )
                     } else {
                         format!(
-                            "declare the column as {kind}, or import into an undeclared \
+                            "declare the argument as {kind}, or import into an undeclared \
                              predicate and narrow its values with a rule"
                         )
                     };

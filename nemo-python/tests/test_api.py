@@ -39,7 +39,7 @@ def test_parse_is_total_and_reports():
     assert not program.ok
     report = program.diagnostics[0]
     assert report.severity == "error"
-    assert report.code == "N0202"
+    assert report.code == "N1001"
     # The rendering quotes the source.
     assert "p(?x :- q(?x) ." in report.rendered
 
@@ -67,7 +67,7 @@ def test_loading_a_broken_program_raises_diagnostics():
     with pytest.raises(nmo.DiagnosticsError) as raised:
         engine.load(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
     report = raised.value.diagnostics[0]
-    assert report.code == "N0204"
+    assert report.code == "N2101"
     assert "not bound" in report.message
     label = report.labels[0]
     assert (label.line, label.column) == (1, 7)
@@ -76,7 +76,7 @@ def test_loading_a_broken_program_raises_diagnostics():
 def test_check_collects_without_loading():
     engine = nmo.Engine()
     reports = engine.check(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
-    assert any(report.code == "N0204" for report in reports)
+    assert any(report.code == "N2101" for report in reports)
 
 
 VALUES = [
@@ -164,7 +164,7 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
     engine = nmo.Engine()
     with pytest.raises(nmo.DiagnosticsError) as refused:
         engine.load(program)
-    assert refused.value.diagnostics[0].code == "N0279"
+    assert refused.value.diagnostics[0].code == "N2402"
     assert refused.value.diagnostics[0].hints == ["give it a value with `set_parameter`"]
 
     engine.set_parameter("limit", 3)
@@ -176,7 +176,7 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
     engine.set_parameter("limt", 4)
     with pytest.raises(nmo.DiagnosticsError) as refused:
         engine.reload(program)
-    assert refused.value.diagnostics[0].code == "N0494"
+    assert refused.value.diagnostics[0].code == "N6006"
     assert engine.unset_parameter("limt")
 
     # The loaded program keeps its value until a reload.
@@ -274,7 +274,7 @@ def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
     program = nmo.Program.parse(f"@import p from csv {{ {missing} }} . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError) as raised:
         nmo.Engine().load(program)
-    assert raised.value.diagnostics[0].code == "N0111"
+    assert raised.value.diagnostics[0].code == "N5401"
 
     engine = nmo.Engine()
     engine.load(
@@ -419,10 +419,10 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
         threading.Timer(0.2, engine.cancel).start()
         with pytest.raises(nmo.DiagnosticsError) as raised:
             engine.reason()
-        assert raised.value.diagnostics[0].code == "N0492"
+        assert raised.value.diagnostics[0].code == "N6303"
         with pytest.raises(nmo.DiagnosticsError) as refused:
             engine.load(program)
-        assert refused.value.diagnostics[0].code == "N0493"
+        assert refused.value.diagnostics[0].code == "N6304"
         return engine
 
     try:
@@ -449,12 +449,12 @@ def test_cancel_from_another_thread():
     engine = nmo.Engine()
     engine.load(nmo.Program.parse(source))
     threading.Timer(0.01, engine.cancel).start()
-    # Either the cancellation landed mid-run (N0207) or the run finished
+    # Either the cancellation landed mid-run (N6301) or the run finished
     # first; resuming reaches the same fixpoint either way.
     try:
         engine.reason()
     except nmo.DiagnosticsError as raised:
-        assert raised.diagnostics[0].code == "N0207"
+        assert raised.diagnostics[0].code == "N6301"
         engine.reason()
     assert engine.count("path") == 121 * 120 // 2
 

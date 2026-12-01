@@ -22,7 +22,7 @@ pub(crate) struct Instability {
 impl Instability {
     /// Returns the error for a translation that cannot read the import again.
     pub(crate) fn diagnostic(&self) -> Diagnostic {
-        TranslationError::PruningInstability {
+        TranslationError::LeftOutArgumentsUsed {
             name: self.predicate.clone(),
         }
         .diagnostic()

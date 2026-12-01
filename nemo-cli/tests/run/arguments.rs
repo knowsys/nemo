@@ -45,7 +45,7 @@ fn a_setting_for_an_undeclared_parameter_fails_the_run() {
     let outcome = run(&directory, &["program.rls", "-p", "limt=3"]);
     assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
     assert!(
-        outcome.stderr.contains("[N0494] Error"),
+        outcome.stderr.contains("[N6006] Error"),
         "{}",
         outcome.stderr
     );
@@ -77,7 +77,7 @@ fn a_malformed_parameter_setting_is_reported_rather_than_fatal() {
             outcome.stderr
         );
         assert!(
-            outcome.stderr.contains("[N0900] Error"),
+            outcome.stderr.contains("[N9001] Error"),
             "`{setting}`: {}",
             outcome.stderr
         );
@@ -213,16 +213,16 @@ fn a_module_root_names_modules_in_its_directory() {
     let unrooted = run(&directory, &["program.rls", "-P"]);
     assert_eq!(unrooted.status, Some(1));
     assert!(
-        unrooted.stderr.contains("[N0411] Error"),
+        unrooted.stderr.contains("[N4001] Error"),
         "{}",
         unrooted.stderr
     );
 
     for (setting, code) in [
-        ("shared", "[N0917] Error"),
-        ("=lib", "[N0917] Error"),
-        (" =lib", "[N0917] Error"),
-        ("a::b=lib", "[N0422] Error"),
+        ("shared", "[N9002] Error"),
+        ("=lib", "[N9002] Error"),
+        (" =lib", "[N9002] Error"),
+        ("a::b=lib", "[N4005] Error"),
     ] {
         let outcome = run(&directory, &["program.rls", "--module-root", setting]);
         assert_eq!(outcome.status, Some(1), "`{setting}`: {}", outcome.stderr);

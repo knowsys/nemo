@@ -496,8 +496,8 @@ fn a_check_collects_what_parsing_and_the_engine_report() {
         .iter()
         .map(|diagnostic| diagnostic.code().to_string())
         .collect();
-    assert!(codes.contains(&String::from("N0202")), "{codes:?}");
-    assert!(codes.contains(&String::from("N0204")), "{codes:?}");
+    assert!(codes.contains(&String::from("N1001")), "{codes:?}");
+    assert!(codes.contains(&String::from("N2101")), "{codes:?}");
     assert!(engine.predicates().is_empty(), "nothing loaded");
 }
 

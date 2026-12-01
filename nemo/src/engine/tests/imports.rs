@@ -71,8 +71,8 @@ q(?a) :- p(?a, ?label, ?b), ?b > 5 .
             .rows("p")
             .map_err(|refusal| refusal.message().to_owned()),
         Err(String::from(
-            "`p` is not stored whole: column 2 is not stored, and only the rows the rules \
-             reading it can use are kept"
+            "`p` is not kept in full: argument 2 is left out, and only the facts that the \
+             rules can use are kept"
         ))
     );
 }

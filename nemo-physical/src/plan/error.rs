@@ -6,12 +6,12 @@ diagnostic_kinds! {
     /// An error from a limit of the plan's representation, which large input can reach.
     pub enum PlanError {
         ExpressionTooLarge {
-            /// The largest number of distinct columns, and of constants, an expression can read.
+            /// The largest number of distinct variables, and of constants, an expression can
+            /// use.
             limit: usize,
         } => EXPRESSION_TOO_LARGE = 2, error,
-               "expression reads more than {limit} distinct columns or constants",
-               explain "An expression reads more distinct columns, or more constants, \
-                        than a compiled expression can address. \
-                        Its instructions refer to columns and constants by 16-bit operands.";
+               "expression uses more than {limit} variables or constants",
+               explain "An expression uses more distinct variables, or more constants, than \
+                        Nemo allows in one expression.";
     }
 }

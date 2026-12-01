@@ -172,7 +172,7 @@ fn imported_rows_pass_the_fact_gate() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the row given to `import_rows` is `p(\"no\")`"),
+            .any(|note| note == "the fact given to `import_rows` is `p(\"no\")`"),
         "{refusal:?}"
     );
 
@@ -408,7 +408,11 @@ fn late_declarations_check_the_store() {
     let refusal = engine
         .extend(parse("@declare p(v: int) ."))
         .expect_err("the store already violates the declaration");
-    assert_eq!(refusal.code(), codes::STORED_VALUES_EXCLUDED, "{refusal:?}");
+    assert_eq!(
+        refusal.code(),
+        codes::EXISTING_VALUES_EXCLUDED,
+        "{refusal:?}"
+    );
     assert_eq!(refusal.field("stored"), Some("string"));
     engine
         .extend(parse("@declare q(v: int) . q(1) ."))
@@ -501,7 +505,7 @@ fn reload_keeps_imported_rows_of_unchanged_predicates() {
         engine
             .reports()
             .iter()
-            .any(|report| report.code() == codes::IMPORTED_ROWS_DROPPED),
+            .any(|report| report.code() == codes::GIVEN_FACTS_REMOVED),
         "{:?}",
         engine.reports()
     );

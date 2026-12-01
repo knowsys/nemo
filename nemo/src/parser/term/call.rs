@@ -101,7 +101,7 @@ impl Parser<'_> {
         let mut labels = Vec::new();
         let terms = self.list(
             &TokenKind::ParenClose,
-            "the closing bracket of the argument list",
+            "`,` or `)` after the argument",
             |parser| {
                 labels.push(parser.argument_label());
                 parser.term()

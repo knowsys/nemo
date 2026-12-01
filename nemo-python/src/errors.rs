@@ -65,7 +65,7 @@ impl Label {
 #[pyclass(frozen, get_all, skip_from_py_object, module = "nmo")]
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
-    /// The stable code, like `"N0204"`.
+    /// The stable code, like `"N2101"`.
     pub code: String,
     /// The severity, `"error"` or `"warning"`.
     pub severity: String,

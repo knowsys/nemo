@@ -35,7 +35,7 @@ remote data is asynchronous.
 
 The synchronous methods do not fetch. A method that needs data from
 the network (`load`, `extend` or `reload` with remote imports, `reason`
-with a bound SPARQL import) throws code N0491 and changes nothing.
+with a bound SPARQL import) throws code N6302 and changes nothing.
 
 The async methods `loadAsync`, `extendAsync`, `reloadAsync` and
 `reasonAsync` fetch it: they send the requests through the global
@@ -65,7 +65,7 @@ that no partial result is imported. The built-in fetch does this itself.
 In a browser, Virtuoso's headers are visible only if the endpoint
 exposes them to scripts (CORS).
 While a method is suspended, the methods that would change the program
-or the data throw code N0493, until it completes or `discardPending()`
+or the data throw code N6304, until it completes or `discardPending()`
 drops it. A resource registered with `addResource` is read without a request.
 
 ## The explanation viewer

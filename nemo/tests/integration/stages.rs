@@ -834,15 +834,15 @@ fn the_facts_of_a_narrowed_predicate_are_not_read() {
 
     // The engine stores `r(a, b)` alone, and the written program derives `r(c, d)` too.
     let refused = engine.count("r").expect_err("a part of `r` is missing");
-    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
     let refused = engine.cursor("r").expect_err("a part of `r` is missing");
-    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
     assert!(engine.column_types("r").is_none());
 
     // A fact of `r` that the engine does not store is not said to be underivable.
     let fact = Fact::parse("r(c, d) .").expect("the fact parses");
     let refused = engine.trace(&[fact]).expect_err("a part of `r` is missing");
-    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
 }
 
 /// A stage defining a predicate by a rule that translation refuses:
@@ -925,5 +925,5 @@ fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let refused = engine.rows("r").expect_err("a part of `r` is missing");
-    assert_eq!(refused.code(), codes::NOT_STORED_WHOLE, "{refused:?}");
+    assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
 }

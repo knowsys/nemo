@@ -22,7 +22,7 @@ impl Engine {
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate the program does not
-    /// have, and [NOT_STORED_WHOLE](crate::codes::NOT_STORED_WHOLE) for one the engine does not
+    /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one the engine does not
     /// store whole, naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
         // A predicate stored whole has a table column for each argument.

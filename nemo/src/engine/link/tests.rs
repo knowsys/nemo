@@ -135,7 +135,7 @@ dead(?x) :- w(?x), v(?x) .",
         .collect();
     assert_eq!(
         instances,
-        ["in module instance `one`", "in module instance `two`"],
+        ["in module `one`", "in module `two`"],
         "{:?}",
         engine.reports()
     );
@@ -813,13 +813,9 @@ dead(?x) :- w(?x), v(?x) .",
         .labels()
         .iter()
         .map(|label| label.message.as_str())
-        .filter(|message| message.starts_with("in module instance"))
+        .filter(|message| message.starts_with("in module"))
         .collect();
-    assert_eq!(
-        labels,
-        ["in module instance `one`", "in module instance `two`"],
-        "{report:?}"
-    );
+    assert_eq!(labels, ["in module `one`", "in module `two`"], "{report:?}");
 }
 
 /// The error for a missing module with a hyphen in its name notes the file looked for.

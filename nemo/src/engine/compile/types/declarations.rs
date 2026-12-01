@@ -288,7 +288,7 @@ impl WriteContext<'_> {
                     let table = table_names[&atom.table];
                     let written = table.written_column(inputs.plan, DeliveredColumn::new(position));
                     let mut note = format!(
-                        "{} is read from column {} of `{}`, which holds {}",
+                        "{} is argument {} of `{}`, which has values of type {}",
                         variable_name(source, column),
                         written.index() + 1,
                         table.predicate,
@@ -301,7 +301,7 @@ impl WriteContext<'_> {
                         .filter(|before| before.is_subset(declared, labels));
                     if let Some(before) = before {
                         note.push_str(&format!(
-                            ", and held {} before this change",
+                            ", and had values of type {} before this change",
                             TypeSyntax::of(before)
                         ));
                     }

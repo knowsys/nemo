@@ -72,7 +72,7 @@ async function main() {
   });
   const published = await receive((message) => message.method === "textDocument/publishDiagnostics");
   const codes = published.params.diagnostics.map((diagnostic) => diagnostic.code);
-  if (!codes.includes("N0202")) {
+  if (!codes.includes("N1001")) {
     throw new Error(`unexpected diagnostics: ${JSON.stringify(published)}`);
   }
   console.log(`the worker responded: capabilities, and diagnostics ${codes.join(", ")}`);

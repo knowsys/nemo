@@ -172,7 +172,7 @@ fn a_text_that_is_not_a_fact_says_how_to_separate_facts() {
     );
     assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
     assert!(
-        outcome.stderr.contains("[N0905] Error"),
+        outcome.stderr.contains("[N9006] Error"),
         "{}",
         outcome.stderr
     );
@@ -209,7 +209,7 @@ fn a_text_that_is_not_a_fact_fails_the_run_before_it_starts() {
         let outcome = run(&directory, &arguments);
         assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
         assert!(
-            outcome.stderr.contains("[N0905] Error"),
+            outcome.stderr.contains("[N9006] Error"),
             "{}",
             outcome.stderr
         );
@@ -228,8 +228,8 @@ fn a_fact_that_does_not_fit_the_program_fails_the_run_before_reasoning() {
     // The predicates are known once the program is loaded,
     // so neither fact is left for after the run, whose exports would then be written.
     for (fact, code) in [
-        ("nowhere(1)", "[N0486] Error"),
-        ("reach(1)", "[N0501] Error"),
+        ("nowhere(1)", "[N6201] Error"),
+        ("reach(1)", "[N7003] Error"),
     ] {
         let outcome = run(&directory, &["program.rls", "-e", "idb", "--trace", fact]);
         assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
@@ -276,7 +276,7 @@ fn a_trace_file_is_written_like_an_export() {
     let again = traced(&["--trace-output", "traces/first/trace.json"]);
     assert_eq!(again.status, Some(1), "{}", again.stderr);
     assert!(
-        again.stderr.starts_with("[N0909] Error"),
+        again.stderr.starts_with("[N9102] Error"),
         "{}",
         again.stderr
     );
@@ -405,7 +405,7 @@ fn trace_queries_follow_the_explanation_views_protocol() {
         &["program.rls", "-e", "none", "--trace-tree", "program.rls"],
     );
     assert_eq!(outcome.status, Some(1), "{}", outcome.stdout);
-    assert!(outcome.stderr.contains("[N0915]"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("[N9105]"), "{}", outcome.stderr);
 
     // Inline JSON is read as JSON, an array too, not as a file name.
     let outcome = run(
@@ -413,7 +413,7 @@ fn trace_queries_follow_the_explanation_views_protocol() {
         &["program.rls", "-e", "none", "--trace-tree", "[1]"],
     );
     assert_eq!(outcome.status, Some(1), "{}", outcome.stdout);
-    assert!(outcome.stderr.contains("[N0915]"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("[N9105]"), "{}", outcome.stderr);
     assert!(!outcome.stderr.contains("os error"), "{}", outcome.stderr);
 
     // The query cannot be combined with another trace, since both

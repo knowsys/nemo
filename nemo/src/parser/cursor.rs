@@ -337,7 +337,7 @@ impl<'a> Parser<'a> {
         let token = &self.tokens[self.position];
         let found = match &token.kind {
             TokenKind::End => String::from(self.end),
-            TokenKind::String(_) => String::from("a string literal"),
+            TokenKind::String(_) => String::from("a string"),
             TokenKind::FString(_) => String::from("a format string"),
             _ => format!("`{}`", excerpt(self.text(token))),
         };

@@ -122,6 +122,6 @@ impl Parser<'_> {
 
     /// Parses the variables of an aggregate's scope, separated by commas.
     fn scope_variables(&mut self) -> Result<Vec<Variable>, Diagnostic> {
-        self.separated(|parser| parser.variable("a scope variable"))
+        self.separated(|parser| parser.variable("a variable like `?x` after `per`"))
     }
 }

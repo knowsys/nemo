@@ -692,7 +692,7 @@ fn a_misplaced_token_is_quoted_only_as_far_as_a_message_shows() {
     let (_, diagnostics) = Program::parse("@prefix \"\"\"a\nb\"\"\" .");
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     let message = diagnostics[0].message();
-    assert!(message.contains("a string literal"), "{message}");
+    assert!(message.contains("a string"), "{message}");
     assert!(!message.contains('\n'), "{message}");
 
     // Any other token is cut to an excerpt.
@@ -783,7 +783,7 @@ fn a_radix_literal_beyond_128_bits_is_out_of_range() {
     let source = format!("0x1{}", "0".repeat(32));
     let problem = Term::parse(&source).expect_err("the value needs 129 bits");
     assert_eq!(problem.code(), codes::MALFORMED_NUMBER, "{problem:?}");
-    assert_eq!(problem.message(), "number literal is out of range");
+    assert_eq!(problem.message(), "number is too large");
 }
 
 /// A lone `^` gets a hint about datatypes after a string, and about powers elsewhere.

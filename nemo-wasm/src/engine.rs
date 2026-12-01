@@ -389,8 +389,8 @@ impl NemoEngine {
     /// and stores them with these.
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
     /// Throws for a value that does not convert, for a row that the predicate does not accept,
-    /// with code N0495 for a predicate without `@input`,
-    /// and with code N0493 while a method is suspended.
+    /// with code N6202 for a predicate without `@input`,
+    /// and with code N6304 while a method is suspended.
     #[wasm_bindgen(js_name = "importRows")]
     pub fn import_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {
         let rows = rows
@@ -420,7 +420,7 @@ impl NemoEngine {
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` stored stay.
-    /// Throws with code N0493 while a method is suspended.
+    /// Throws with code N6304 while a method is suspended.
     #[wasm_bindgen(js_name = "discardRows")]
     pub fn discard_rows(&mut self, predicate: &str) -> Result<bool, JsValue> {
         let mut inner = self.state_mut()?;
@@ -452,7 +452,7 @@ impl NemoEngine {
     /// and `value` is converted as a value of `importRows` is.
     /// Throws for a value that does not convert, and for a null.
     /// While a value is set for a parameter that a program does not declare,
-    /// loading the program throws with code N0494, until `unsetParameter` removes the value.
+    /// loading the program throws with code N6006, until `unsetParameter` removes the value.
     #[wasm_bindgen(js_name = "setParameter")]
     pub fn set_parameter(&mut self, name: &str, value: &JsValue) -> Result<(), JsValue> {
         let value = to_value(value)?;
@@ -554,7 +554,7 @@ impl NemoEngine {
     /// Loads a program: it stores the facts, reads the imports and compiles the rules.
     ///
     /// Throws for a program that does not parse or load,
-    /// and with code N0491 if it needs data from the network.
+    /// and with code N6302 if it needs data from the network.
     /// `loadAsync` fetches that data, and `startLoad` returns the requests for it.
     pub fn load(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
         let text = program.text.clone();
@@ -569,7 +569,7 @@ impl NemoEngine {
     /// Returns `null` once the program is loaded, or the requests that the load is suspended
     /// for, in the form that `pendingRequests` returns, with nothing stored yet.
     /// Pass their responses to `resume`.
-    /// Throws with code N0493 while another method is suspended.
+    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startLoad")]
     pub fn start_load(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -612,7 +612,7 @@ impl NemoEngine {
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
     /// The loaded program is unchanged until the extension completes.
-    /// Throws with code N0493 while another method is suspended.
+    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startExtend")]
     pub fn start_extend(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -650,7 +650,7 @@ impl NemoEngine {
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
     /// The loaded program is unchanged until the reload completes.
-    /// Throws with code N0493 while another method is suspended.
+    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startReload")]
     pub fn start_reload(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -692,7 +692,7 @@ impl NemoEngine {
     ///
     /// The call is synchronous and returns when the fixpoint is reached,
     /// so it should run in a worker.
-    /// If a bound import needs data from the network, it throws with code N0491.
+    /// If a bound import needs data from the network, it throws with code N6302.
     /// `reasonAsync` fetches that data, and `startReason` returns the requests for it.
     pub fn reason(&mut self) -> Result<(), JsValue> {
         let mut inner = self.state_mut()?;
@@ -708,7 +708,7 @@ impl NemoEngine {
     /// Returns `null` at the fixpoint, or the requests that the run is suspended for,
     /// as `startLoad` does.
     /// Passing their responses to `resume` continues the run where it stopped.
-    /// Throws with code N0493 while a `load`, `extend` or `reload` is suspended.
+    /// Throws with code N6304 while a `load`, `extend` or `reload` is suspended.
     #[wasm_bindgen(js_name = "startReason")]
     pub fn start_reason(&mut self) -> Result<JsValue, JsValue> {
         let mut inner = self.state_mut()?;

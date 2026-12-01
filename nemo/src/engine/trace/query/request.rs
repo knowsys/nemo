@@ -373,7 +373,7 @@ fn select(
             }
             EntryQuery::Entry(id) => {
                 let Some(registered) = engine.entry_id_table(predicate) else {
-                    return Err(TraceError::UnstoredEntries {
+                    return Err(TraceError::EntriesNotKept {
                         predicate: predicate.to_owned(),
                     }
                     .diagnostic());

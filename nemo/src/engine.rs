@@ -753,10 +753,10 @@ impl Engine {
     /// A row that the program refuses gets the diagnostic that a fact with its values would
     /// get, with a note that names the row; before a load, the load returns it.
     ///
-    /// - Returns [ROWS_WITHOUT_INPUT](crate::codes::ROWS_WITHOUT_INPUT) for a predicate that the
+    /// - Returns [FACTS_WITHOUT_INPUT](crate::codes::FACTS_WITHOUT_INPUT) for a predicate that the
     ///   program does not declare with `@input`: after a load at once,
     ///   and before one from the load.
-    /// - Returns [NULL_IN_ROW](crate::codes::NULL_IN_ROW) for a row that contains a null,
+    /// - Returns [NULL_IN_FACT](crate::codes::NULL_IN_FACT) for a row that contains a null,
     ///   since nulls are only created by reasoning.
     /// - Returns [ARITY_MISMATCH](crate::codes::ARITY_MISMATCH) for a row with another number of
     ///   values than the predicate's other rows or than the program uses it with,

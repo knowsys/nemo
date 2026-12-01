@@ -4,7 +4,7 @@
 to the fixpoint, writes what they export, and reports what happened.
 Everything it says about a program — parse errors, unsafe rules, dropped
 rows — is a diagnostic with a code, rendered against the source it came
-from; `nmo --explain N0204` tells what a code means.
+from; `nmo --explain N2101` tells what a code means.
 
 ```
 nmo program.rls                  # run; exports land in results/

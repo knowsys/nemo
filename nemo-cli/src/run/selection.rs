@@ -1,7 +1,7 @@
 //! Selecting the predicates that a run writes or prints.
 
 use nemo::{
-    codes::NOT_STORED_WHOLE,
+    codes::NOT_KEPT_IN_FULL,
     engine::{Engine, PredicateRole},
 };
 use nemo_physical::diagnostics::Diagnostic;
@@ -39,7 +39,7 @@ impl Reached {
         let mut reached = Self::default();
         for predicate in predicates {
             match engine.count(&predicate) {
-                Err(error) if error.code() == NOT_STORED_WHOLE => reached.skipped.push(predicate),
+                Err(error) if error.code() == NOT_KEPT_IN_FULL => reached.skipped.push(predicate),
                 _ => reached.predicates.push(predicate),
             }
         }

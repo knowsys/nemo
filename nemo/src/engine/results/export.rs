@@ -125,15 +125,15 @@ impl ExportFormat {
 
 /// Returns the error for an RDF export whose predicate's arity does not fit the serialization.
 ///
-/// A serialization of triples needs three columns, and one of quads needs four,
+/// A serialization of triples needs three arguments, and one of quads needs four,
 /// with the graph first.
 fn rdf_export_arity(variant: RdfVariant, predicate: &str, arity: usize) -> TranslationError {
     TranslationError::RdfExportArity {
         columns: variant.width().into(),
         layout: String::from(if variant.quads() {
-            " (graph, subject, predicate, object)"
+            "quads (graph, subject, predicate, object)"
         } else {
-            " (subject, predicate, object)"
+            "triples (subject, predicate, object)"
         }),
         predicate: predicate.to_owned(),
         arity: arity.into(),
@@ -325,7 +325,7 @@ impl Engine {
     ///   also for an empty list of specifications.
     /// - Returns [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate that the
     ///   program neither uses nor declares as an output, and
-    ///   [NOT_STORED_WHOLE](crate::codes::NOT_STORED_WHOLE) for one that the engine does not store
+    ///   [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that the engine does not store
     ///   whole.
     /// - Otherwise, returns the failure to write a file.
     pub fn export_specs(
@@ -375,7 +375,7 @@ impl Engine {
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM),
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) or
-    /// [NOT_STORED_WHOLE](crate::codes::NOT_STORED_WHOLE) as [export_specs](Self::export_specs)
+    /// [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) as [export_specs](Self::export_specs)
     /// does, and the failure to serialize the rows.
     pub fn export_bytes(&mut self, spec: &ExportSpec) -> Result<Vec<u8>, Diagnostic> {
         let name = spec.file_name();

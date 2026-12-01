@@ -42,7 +42,7 @@ fn parse_is_total_and_reports() {
     let diagnostics: Array = program.diagnostics().into();
     let first = diagnostics.get(0);
     let code = Reflect::get(&first, &JsValue::from_str("code")).expect("a code");
-    assert_eq!(code.as_string().as_deref(), Some("N0202"));
+    assert_eq!(code.as_string().as_deref(), Some("N1001"));
 }
 
 #[wasm_bindgen_test]
@@ -367,7 +367,7 @@ fn a_started_load_is_suspended_until_resume_has_the_responses() {
     );
     // A wasm build has no client: the synchronous load throws and changes nothing.
     let thrown = engine.load(&program).expect_err("nothing fetches");
-    assert_eq!(thrown_code(&thrown).as_deref(), Some("N0491"));
+    assert_eq!(thrown_code(&thrown).as_deref(), Some("N6302"));
     assert_eq!(engine.pending_requests().expect("the list").length(), 0);
 
     let requests: Array = engine
@@ -425,7 +425,7 @@ fn a_failed_response_fails_the_load() {
         ],
     ));
     let failed = engine.resume(&responses).expect_err("the import fails");
-    assert_eq!(thrown_code(&failed).as_deref(), Some("N0111"));
+    assert_eq!(thrown_code(&failed).as_deref(), Some("N5401"));
     assert_eq!(engine.pending_requests().expect("the list").length(), 0);
 }
 
@@ -590,7 +590,7 @@ fn load_failures_throw_structured_diagnostics() {
         .expect("the error carries diagnostics")
         .into();
     let code = Reflect::get(&diagnostics.get(0), &JsValue::from_str("code")).expect("a code");
-    assert_eq!(code.as_string().as_deref(), Some("N0204"));
+    assert_eq!(code.as_string().as_deref(), Some("N2101"));
 }
 
 #[wasm_bindgen_test]
@@ -842,7 +842,7 @@ async fn async_methods_retry_an_overloaded_server_and_reject_a_missing_resource(
     let failed = JsFuture::from(engine.load_async(&program).expect("not busy"))
         .await
         .expect_err("a 404 is final");
-    assert_eq!(thrown_code(&failed).as_deref(), Some("N0111"));
+    assert_eq!(thrown_code(&failed).as_deref(), Some("N5401"));
 }
 
 /// The language server runs in the browser: an editor opens a
@@ -893,5 +893,5 @@ async fn the_language_server_responds_over_messages() {
         .map(|diagnostics| Array::from(&diagnostics).get(0))
         .and_then(|first| Reflect::get(&first, &JsValue::from_str("code")))
         .expect("the first diagnostic carries a code");
-    assert_eq!(code.as_string().as_deref(), Some("N0202"));
+    assert_eq!(code.as_string().as_deref(), Some("N1001"));
 }

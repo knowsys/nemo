@@ -107,9 +107,11 @@ impl Parser<'_> {
         // Guards `, ?x = term` follow the options.
         let mut guards = Vec::new();
         while self.eat(&TokenKind::Comma).is_some() {
-            let variable =
-                self.expect_variable(VariableKind::Universal, "a guard variable like `?x`")?;
-            self.expect(&TokenKind::Equal, "`=` after the guard variable")?;
+            let variable = self.expect_variable(
+                VariableKind::Universal,
+                "a variable like `?x` to assign after the options",
+            )?;
+            self.expect(&TokenKind::Equal, "`=` after the variable")?;
             guards.push((variable, self.term()?));
         }
 

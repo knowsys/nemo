@@ -53,7 +53,7 @@ fn imported_rows_are_refused_as_facts_are() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the row given to `import_rows` is `p(3, \"x\")`"),
+            .any(|note| note == "the fact given to `import_rows` is `p(3, \"x\")`"),
         "{refusal:?}"
     );
 }
@@ -74,7 +74,7 @@ fn imported_structures_are_checked_against_their_types() {
         refusal
             .notes()
             .iter()
-            .any(|note| note.starts_with("the row given to `import_rows` is `p(")),
+            .any(|note| note.starts_with("the fact given to `import_rows` is `p(")),
         "{refusal:?}"
     );
 }
@@ -127,7 +127,7 @@ fn imported_rows_keep_one_arity() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the row given to `import_rows` is `p(1, 2)`"),
+            .any(|note| note == "the fact given to `import_rows` is `p(1, 2)`"),
         "{refusal:?}"
     );
     engine
@@ -159,7 +159,7 @@ fn the_row_without_the_predicates_arity_is_refused() {
             refusal
                 .notes()
                 .iter()
-                .any(|note| note == &format!("the row given to `import_rows` is `{row}`")),
+                .any(|note| note == &format!("the fact given to `import_rows` is `{row}`")),
             "{refusal:?}"
         );
     };
@@ -232,7 +232,7 @@ fn a_null_inside_a_structure_does_not_import() {
     let refusal = engine
         .import_rows("p", [vec![DataValue::tuple(pair)]])
         .expect_err("no term denotes a null");
-    assert_eq!(refusal.code(), codes::NULL_IN_ROW, "{refusal:?}");
+    assert_eq!(refusal.code(), codes::NULL_IN_FACT, "{refusal:?}");
 }
 
 /// A load that fails keeps the rows, so that a corrected program loads with them.
@@ -307,7 +307,7 @@ fn imported_rows_need_an_input() {
     let refusal = engine
         .load(parse("q(?x) :- given(?x) ."))
         .expect_err("`given` is no input");
-    assert_eq!(refusal.code(), codes::ROWS_WITHOUT_INPUT, "{refusal:?}");
+    assert_eq!(refusal.code(), codes::FACTS_WITHOUT_INPUT, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("given"), "{refusal:?}");
 
     engine
@@ -324,7 +324,7 @@ fn imported_rows_need_an_input() {
         let refusal = engine
             .import_rows(predicate, [integers(&[3])])
             .expect_err("only an input takes rows");
-        assert_eq!(refusal.code(), codes::ROWS_WITHOUT_INPUT, "{refusal:?}");
+        assert_eq!(refusal.code(), codes::FACTS_WITHOUT_INPUT, "{refusal:?}");
     }
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "q"), [["1"], ["2"]]);
@@ -357,7 +357,7 @@ fn a_reload_keeps_the_rows_given_before_the_load() {
         engine
             .reports()
             .iter()
-            .any(|report| report.code() == codes::IMPORTED_ROWS_DROPPED),
+            .any(|report| report.code() == codes::GIVEN_FACTS_REMOVED),
         "{:?}",
         engine.reports()
     );

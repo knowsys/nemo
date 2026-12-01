@@ -70,7 +70,7 @@ fn an_export_is_kept_until_the_run_is_told_to_replace_it() {
 
     let again = run(&directory, &["program.rls", "-D", "out"]);
     assert_eq!(again.status, Some(1));
-    assert!(again.stderr.contains("[N0909] Error"), "{}", again.stderr);
+    assert!(again.stderr.contains("[N9102] Error"), "{}", again.stderr);
 
     let forced = run(&directory, &["program.rls", "-D", "out", "--overwrite"]);
     assert_eq!(forced.status, Some(0), "{}", forced.stderr);
@@ -92,7 +92,7 @@ fn two_exports_cannot_be_written_to_one_file() {
     assert!(
         outcome
             .stderr
-            .contains("[N0908] Error: `p` and `q` would both be written to `same.csv`"),
+            .contains("[N9101] Error: `p` and `q` would both be written to `same.csv`"),
         "{}",
         outcome.stderr
     );
@@ -111,7 +111,7 @@ fn two_exports_cannot_be_written_to_one_file() {
     );
     let outcome = run(&directory, &["spelled.rls", "-D", "out"]);
     assert!(
-        outcome.stderr.contains("[N0908] Error"),
+        outcome.stderr.contains("[N9101] Error"),
         "{}",
         outcome.stderr
     );
@@ -128,7 +128,7 @@ fn two_exports_cannot_be_written_to_one_file() {
     assert!(
         outcome
             .stderr
-            .contains("[N0908] Error: two exports of `p` would both be written to `same.csv`"),
+            .contains("[N9101] Error: two exports of `p` would both be written to `same.csv`"),
         "{}",
         outcome.stderr
     );
@@ -138,7 +138,7 @@ fn two_exports_cannot_be_written_to_one_file() {
         write(&directory, "cased.rls", "a(1) . A(2) .\n");
         let outcome = run(&directory, &["cased.rls", "-D", "out", "-e", "all"]);
         assert!(
-            outcome.stderr.contains("[N0908] Error"),
+            outcome.stderr.contains("[N9101] Error"),
             "{}",
             outcome.stderr
         );
@@ -217,7 +217,7 @@ fn the_overwrite_guard_runs_before_reasoning_in_every_mode() {
         // The second run fails before it reasons.
         let again = run(&directory, &arguments);
         assert_eq!(again.status, Some(1), "{mode}: {}", again.stderr);
-        assert!(again.stderr.contains("[N0909]"), "{mode}: {}", again.stderr);
+        assert!(again.stderr.contains("[N9102]"), "{mode}: {}", again.stderr);
         assert!(
             !again.stderr.contains("reasoning"),
             "{mode}: {}",
@@ -244,7 +244,7 @@ fn the_html_report_is_guarded_like_an_export() {
     assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
     assert!(
         outcome.stderr.contains(
-            "[N0908] Error: `p` and the HTML report would both be written to `report.html`"
+            "[N9101] Error: `p` and the HTML report would both be written to `report.html`"
         ),
         "{}",
         outcome.stderr
@@ -258,7 +258,7 @@ fn the_html_report_is_guarded_like_an_export() {
     assert!(directory.join("out").join("report.html").exists());
     let again = run(&directory, &arguments);
     assert_eq!(again.status, Some(1), "{}", again.stderr);
-    assert!(again.stderr.contains("[N0909] Error"), "{}", again.stderr);
+    assert!(again.stderr.contains("[N9102] Error"), "{}", again.stderr);
     let mut overwriting = arguments.to_vec();
     overwriting.push("--overwrite");
     let forced = run(&directory, &overwriting);
@@ -290,5 +290,5 @@ fn an_export_to_a_closed_standard_output_ends_quietly() {
     let output = child.wait_with_output().expect("the binary finishes");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
-    assert!(!stderr.contains("N0104"), "{stderr}");
+    assert!(!stderr.contains("N5504"), "{stderr}");
 }

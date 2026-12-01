@@ -13,7 +13,7 @@ grammar and the language configuration and need nothing built.
 
 | | |
 |---|---|
-| Diagnostics | Parse and check errors and warnings as you type, with their codes (`N0202`, …) and the label the engine attaches |
+| Diagnostics | Parse and check errors and warnings as you type, with their codes (`N1001`, …) and the label the engine attaches |
 | Hover | A predicate's columns, how many places derive it, how many read it, and the atom as written |
 | Go to definition | Where a predicate gets its rows: the facts, the rule heads, and the `@import` that reads it |
 | Find references | Everywhere a predicate is named, including directives |

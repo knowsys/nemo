@@ -500,7 +500,7 @@ impl RuleCompiler<'_> {
                     let id = self.aggregate_head_column(term, "head variable")?;
                     if positions.contains(&id) {
                         return Err(unsupported(
-                            "a repeated column in an aggregate head",
+                            "a variable repeated in a head with an aggregate",
                             term.span,
                         ));
                     }
@@ -564,7 +564,7 @@ impl RuleCompiler<'_> {
                 .filter(|column| group.contains(column))
                 .find_map(|&column| self.written_name(column))
             {
-                return Err(TranslationError::AggregatedGroupColumn { variable }.at(span));
+                return Err(TranslationError::AggregatedVariableOutside { variable }.at(span));
             }
         }
 
@@ -636,7 +636,7 @@ impl RuleCompiler<'_> {
             }
             let Some(&id) = self.names.get(&variable.name) else {
                 return Err(unsafe_variable(
-                    "scope variable",
+                    "variable after `per`",
                     &variable.name,
                     aggregate.span,
                 ));

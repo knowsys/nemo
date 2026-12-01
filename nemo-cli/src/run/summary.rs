@@ -4,7 +4,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use nemo::{
-    codes::NOT_STORED_WHOLE,
+    codes::NOT_KEPT_IN_FULL,
     diagnostics::render::TerminalStyle,
     engine::{Engine, ExportSpec},
     telemetry::{PhaseTable, Recorder},
@@ -156,7 +156,7 @@ impl Run<'_> {
             // whole has no count, and is left out.
             match engine.count(predicate) {
                 Ok(count) => eprintln!("{predicate:<width$}{:>12}", separated(count as u64)),
-                Err(problem) if problem.code() == NOT_STORED_WHOLE => {}
+                Err(problem) if problem.code() == NOT_KEPT_IN_FULL => {}
                 Err(problem) => self.show(&problem),
             }
         }

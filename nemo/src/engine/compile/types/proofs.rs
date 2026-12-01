@@ -233,7 +233,7 @@ fn filter_proof(
 ) -> Proof {
     let fails = |what: &str| match failure {
         FilterFailure::False => format!("{what} is always false"),
-        FilterFailure::Fails => format!("{what} always fails to evaluate"),
+        FilterFailure::Fails => format!("{what} can never be computed"),
         FilterFailure::Never(result) => format!(
             "{what} always evaluates to {}, which is never true",
             TypeSyntax::of(result)
@@ -251,12 +251,12 @@ fn filter_proof(
         FilterOrigin::Constant(_) if is_false && inputs.len() == 1 => {
             match atom_column(rule, context, filter.inputs[0]) {
                 Some((predicate, column)) => format!(
-                    "column {} of `{predicate}` holds {}, never this constant",
+                    "argument {} of `{predicate}` has values of type {}, never this constant",
                     column + 1,
                     TypeSyntax::of(&inputs[0])
                 ),
                 None => format!(
-                    "this column holds {}, never this constant",
+                    "this argument has values of type {}, never this constant",
                     TypeSyntax::of(&inputs[0])
                 ),
             }
@@ -271,7 +271,7 @@ fn filter_proof(
         ),
         FilterOrigin::Repeated(_) => fails("this repeated variable"),
         FilterOrigin::Expression(_) if is_false => {
-            String::from("this argument never equals a value of its column")
+            String::from("this argument never equals a value at its position")
         }
         FilterOrigin::Expression(_) => fails("this argument"),
         FilterOrigin::Condition(_) => fails("this condition"),
@@ -364,9 +364,9 @@ fn source_name(source: RuleSourceInfo<'_>, variable: usize) -> Option<String> {
 }
 
 /// Returns how messages name a rule column:
-/// by its written name, or as a joined value if it has none.
+/// by its written name, or as a shared value if it has none.
 pub(super) fn variable_name(source: RuleSourceInfo<'_>, variable: usize) -> String {
-    source_name(source, variable).unwrap_or_else(|| String::from("a joined value"))
+    source_name(source, variable).unwrap_or_else(|| String::from("a shared value"))
 }
 
 /// Returns a hint if a type conflict involves a labeled tuple whose label is one edit away

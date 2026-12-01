@@ -241,7 +241,7 @@ impl Engine {
                 table,
                 width: arity,
             }),
-            extent => Err(not_stored_whole(predicate, extent)),
+            extent => Err(not_kept_in_full(predicate, extent)),
         }
     }
 
@@ -309,33 +309,32 @@ impl Engine {
     }
 }
 
-/// Returns the error for a predicate that the engine does not store whole, which names
+/// Returns the error for a predicate that the engine does not keep in full, which names
 /// what it leaves out in the program's terms.
-fn not_stored_whole(predicate: &str, extent: StoredExtent) -> Diagnostic {
+fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
     let (missing, hint) = match extent {
         StoredExtent::Whole(_) => unreachable!("a predicate stored whole is delivered"),
         StoredExtent::Partial { pruned, filtered } => {
-            let columns: Vec<String> = pruned
+            let arguments: Vec<String> = pruned
                 .iter()
                 .map(|column| (column.index() + 1).to_string())
                 .collect();
-            let columns = match columns.split_last() {
+            let arguments = match arguments.split_last() {
                 None => None,
-                Some((last, [])) => Some((format!("column {last} is"), "it")),
+                Some((last, [])) => Some((format!("argument {last} is"), "it")),
                 Some((last, rest)) => Some((
-                    format!("columns {} and {last} are", rest.join(", ")),
+                    format!("arguments {} and {last} are", rest.join(", ")),
                     "them",
                 )),
             };
-            let missing = match (columns, filtered) {
-                (Some((columns, them)), false) => {
-                    format!("{columns} not stored, since no rule reads {them}")
+            let missing = match (arguments, filtered) {
+                (Some((arguments, them)), false) => {
+                    format!("{arguments} left out, since no rule uses {them}")
                 }
-                (Some((columns, _)), true) => format!(
-                    "{columns} not stored, and only the rows the rules reading it can use are \
-                     kept"
+                (Some((arguments, _)), true) => format!(
+                    "{arguments} left out, and only the facts that the rules can use are kept"
                 ),
-                (None, _) => String::from("only the rows the rules reading it can use are stored"),
+                (None, _) => String::from("only the facts that the rules can use are kept"),
             };
             (
                 missing,
@@ -350,12 +349,15 @@ fn not_stored_whole(predicate: &str, extent: StoredExtent) -> Diagnostic {
             "declare it `@output`",
         ),
         StoredExtent::Absent => (
-            String::from("it is not stored, since the rules reading it query it at its endpoint"),
+            String::from(
+                "its facts are fetched from the endpoint as the rules ask for them, and are not \
+                 kept",
+            ),
             "declare it `@output`",
         ),
     };
 
-    EngineError::NotStoredWhole {
+    EngineError::NotKeptInFull {
         predicate: predicate.to_owned(),
         missing,
     }

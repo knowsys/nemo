@@ -339,11 +339,11 @@ mod tests {
             end: 27,
         };
         let rendered = render(
-            &Diagnostic::error(Code::new(204), "the predicate `p` is unknown")
+            &Diagnostic::error(Code::new(2101), "the predicate `p` is unknown")
                 .with_label(span, "not declared anywhere"),
         );
         assert!(
-            rendered.starts_with("[N0204] Error: the predicate `p` is unknown"),
+            rendered.starts_with("[N2101] Error: the predicate `p` is unknown"),
             "the header names the code and the message:\n{rendered}"
         );
         assert!(
@@ -371,9 +371,12 @@ mod tests {
             end,
         };
         let rendered = render(
-            &Diagnostic::error(Code::new(401), "alias `p` is used by two `@use` directives")
-                .with_label(span(10, 29), "here")
-                .with_label(span(0, 9), "first used here"),
+            &Diagnostic::error(
+                Code::new(4101),
+                "alias `p` is used by two `@use` directives",
+            )
+            .with_label(span(10, 29), "here")
+            .with_label(span(0, 9), "first used here"),
         );
         assert!(
             !rendered.contains("├─["),
@@ -395,11 +398,11 @@ mod tests {
             end: 1,
         };
         let rendered = render(
-            &Diagnostic::error(Code::new(204), "something is wrong")
+            &Diagnostic::error(Code::new(2101), "something is wrong")
                 .with_label(span, "the offending name"),
         );
         let expected = [
-            "[N0204] Error: something is wrong",
+            "[N2101] Error: something is wrong",
             "Note: the offending name (source not available)",
             "",
         ]
@@ -411,12 +414,12 @@ mod tests {
     #[test]
     fn a_diagnostic_without_labels_still_shows_its_context() {
         let rendered = render(
-            &Diagnostic::warning(Code::new(101), "3 rows were dropped")
+            &Diagnostic::warning(Code::new(5501), "3 rows were dropped")
                 .with_resource("data.csv")
                 .with_hint("check the column formats"),
         );
         let expected = [
-            "[N0101] Warning: 3 rows were dropped",
+            "[N5501] Warning: 3 rows were dropped",
             "Note: in `data.csv`",
             "Help: check the column formats",
             "",
@@ -430,12 +433,12 @@ mod tests {
     #[test]
     fn a_message_naming_its_resource_has_no_note_repeating_it() {
         let rendered = render(
-            &Diagnostic::error(Code::new(101), "could not read `data.csv`: not found")
+            &Diagnostic::error(Code::new(5501), "could not read `data.csv`: not found")
                 .with_resource("data.csv")
                 .with_field("predicate", "p"),
         );
         let expected = [
-            "[N0101] Error: could not read `data.csv`: not found",
+            "[N5501] Error: could not read `data.csv`: not found",
             "Note: predicate `p`",
             "",
         ]

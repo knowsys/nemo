@@ -184,7 +184,10 @@ impl<'a> Validator<'a> {
         positions: &HashMap<&str, SourceColumn>,
     ) -> Result<Vec<FetchColumn>, Diagnostic> {
         if atom.labels.is_some() {
-            return Err(unsupported("a named argument in a binding atom", atom.span));
+            return Err(unsupported(
+                "a named argument in an atom of a `where` clause",
+                atom.span,
+            ));
         }
 
         let name = self.resolve(&atom.predicate, atom.span)?;
