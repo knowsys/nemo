@@ -7,7 +7,9 @@ use nemo::{
         remote::{Client, Failure, Progress, Request, Response},
     },
     fact,
-    model::{Directive, Fact, Identifier, ImportDirective, Program, Statement, Term},
+    model::{
+        Directive, DirectiveOption, Fact, Identifier, ImportDirective, Program, Statement, Term,
+    },
     rule,
 };
 use nemo_physical::diagnostics::{Code, Diagnostic, Location};
@@ -212,8 +214,8 @@ fn a_failing_constant_expression_says_why() {
     );
 }
 
-/// An import directive with a missing option, an unknown format, or an option key that is
-/// not a name is refused with an error for that problem.
+/// An import directive with a missing option or an unknown format is refused with an error
+/// for that problem.
 #[test]
 fn import_directives_written_wrongly_are_reported_by_what_is_wrong() {
     let problem = refusal("@import p from csv {} .");
@@ -222,9 +224,6 @@ fn import_directives_written_wrongly_are_reported_by_what_is_wrong() {
 
     let problem = refusal("@import p from <http://example.org/csv> { resource = \"p.csv\" } .");
     assert_eq!(problem.code(), codes::UNKNOWN_FORMAT, "{problem:?}");
-
-    let problem = refusal("@import p from csv { \"resource\" = \"p.csv\" } .");
-    assert_eq!(problem.code(), codes::UNKNOWN_OPTION, "{problem:?}");
 }
 
 /// The errors for a named argument and a prefixed name that are easily confused
@@ -559,8 +558,8 @@ fn a_problem_with_a_statement_built_in_code_quotes_the_statement() {
             "p",
             "csv",
             vec![
-                (Term::constant("resource"), Term::string("p.csv")),
-                (Term::constant("bogus"), Term::integer(1)),
+                DirectiveOption::term("resource", Term::string("p.csv")),
+                DirectiveOption::term("bogus", Term::integer(1)),
             ],
         ),
     ))]);

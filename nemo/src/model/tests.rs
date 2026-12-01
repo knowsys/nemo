@@ -270,7 +270,7 @@ fn directives_display_as_nemo_syntax() {
             Directive::Import(ImportDirective::new(
                 "edge",
                 "csv",
-                vec![(Term::constant("resource"), Term::string("edge.csv"))],
+                vec![DirectiveOption::term("resource", Term::string("edge.csv"))],
             )),
             "@import edge from csv { resource = \"edge.csv\" } .",
         ),
@@ -281,7 +281,10 @@ fn directives_display_as_nemo_syntax() {
                 ..ImportDirective::new(
                     "q",
                     "sparql",
-                    vec![(Term::constant("endpoint"), Term::string("https://e/sparql"))],
+                    vec![DirectiveOption::term(
+                        "endpoint",
+                        Term::string("https://e/sparql"),
+                    )],
                 )
             }),
             "@import q(?x, ?y) from sparql { endpoint = \"https://e/sparql\" } where b(?x), c(?y) .",

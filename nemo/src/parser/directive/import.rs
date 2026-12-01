@@ -6,10 +6,13 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{
-        Atom, ExportDirective, Identifier, ImportDirective, Literal, Operation, Term, VariableKind,
-        option_key,
+        Atom, DirectiveOption, ExportDirective, Identifier, ImportDirective, Keyword, Literal,
+        Operation, OptionValue, Span, Term, TermKind, VariableKind,
     },
-    parser::{cursor::Parser, lexer::TokenKind},
+    parser::{
+        cursor::{Parser, excerpt},
+        lexer::{Token, TokenKind},
+    },
 };
 
 /// The parsed parts of an import or export specification.
@@ -20,8 +23,8 @@ struct Specification {
     variables: Vec<String>,
     /// The format.
     format: Identifier,
-    /// The options, as key-value pairs.
-    options: Vec<(Term, Term)>,
+    /// The options.
+    options: Vec<DirectiveOption>,
     /// The guards, which bind variables that the option values may use.
     guards: Vec<(String, Term)>,
     /// An import's binding atoms, if it has a `where` clause.
@@ -96,18 +99,7 @@ impl Parser<'_> {
                 parser.list(
                     &TokenKind::BraceClose,
                     "`}` closing the format options",
-                    |parser| {
-                        let key = parser.plain_term()?;
-                        parser.expect(&TokenKind::Equal, "`=` between option key and value")?;
-
-                        // Only the names of column formats carry the marker `?`,
-                        // as in `format = (int?, string)`.
-                        parser.markers = option_key(&key) == Some("format");
-                        let value = parser.plain_term();
-                        parser.markers = false;
-
-                        Ok((key, value?))
-                    },
+                    Self::directive_option,
                 )
             })?
             .unwrap_or_default();
@@ -146,6 +138,161 @@ impl Parser<'_> {
             guards,
             bindings,
             conditions,
+        })
+    }
+
+    /// Parses one option of a directive, as `resource = "p.csv"`.
+    ///
+    /// The option's name decides how its value is read:
+    /// - The value of `format` and of `on_error` is keywords
+    ///   if it is a keyword or keywords in parentheses, and a term otherwise.
+    ///   Only the column formats of `format` carry the marker `?`, as in `(int?, string)`.
+    /// - A bare key of a map that `http_headers` gives is the header's name, as a string.
+    /// - Any other value is a term.
+    fn directive_option(&mut self) -> Result<DirectiveOption, Diagnostic> {
+        let (name, span) = self.option_name()?;
+        self.expect(&TokenKind::Equal, "`=` between option key and value")?;
+
+        let keywords = match name.as_str() {
+            "format" => self.keywords(true),
+            "on_error" => self.keywords(false),
+            _ => None,
+        };
+        let value = match keywords {
+            Some(keywords) => keywords,
+            None if name == "http_headers" => OptionValue::Term(self.headers()?),
+            None => OptionValue::Term(self.plain_term()?),
+        };
+
+        Ok(DirectiveOption { name, value, span })
+    }
+
+    /// Parses the name of an option, which is a bare name, and returns it with its position.
+    ///
+    /// Any other key is read as a term, so that the error points at all of it.
+    fn option_name(&mut self) -> Result<(String, Option<Span>), Diagnostic> {
+        let key = self.plain_term()?;
+        if let TermKind::Constant(Identifier::Bare(name)) = &key.kind {
+            return Ok((name.clone(), key.span));
+        }
+
+        Err(ParseError::Expected {
+            expected: String::from("a bare option name"),
+            found: format!("`{}`", excerpt(&key.to_string())),
+        }
+        .at(key.span)
+        .with_hint("write the option name bare, as `resource = …`"))
+    }
+
+    /// Parses a value of keywords if the next tokens are one,
+    /// and returns `None` without consuming anything otherwise.
+    ///
+    /// A value of keywords is a keyword, as in `int`, or keywords in parentheses,
+    /// as in `(int, string)`, and it ends the option.
+    /// `markers` says whether a keyword may carry the marker `?`, as in `int?`.
+    fn keywords(&mut self, markers: bool) -> Option<OptionValue> {
+        let start = self.peek_span();
+        let (keywords, length) = if self.at(&TokenKind::ParenOpen) {
+            self.parenthesized_keywords(markers)?
+        } else {
+            let (keyword, length) = self.keyword_at(0, markers)?;
+            (vec![keyword], length)
+        };
+        if !matches!(
+            self.lookahead(length).kind,
+            TokenKind::Comma | TokenKind::BraceClose
+        ) {
+            return None;
+        }
+
+        for _ in 0..length {
+            self.advance();
+        }
+
+        Some(OptionValue::Keywords {
+            keywords,
+            span: Some(self.span_from(start)),
+        })
+    }
+
+    /// Returns the keywords in parentheses that the next tokens are, as in `(int, string)`,
+    /// with the number of these tokens, or `None` if the next tokens are no such keywords.
+    ///
+    /// As after the element of a tuple, a comma may follow a single keyword, as in `(int,)`.
+    fn parenthesized_keywords(&self, markers: bool) -> Option<(Vec<Keyword>, usize)> {
+        let mut keywords = Vec::new();
+        let mut ahead = 1;
+        if self.lookahead(ahead).kind != TokenKind::ParenClose {
+            loop {
+                let (keyword, length) = self.keyword_at(ahead, markers)?;
+                keywords.push(keyword);
+                ahead += length;
+                if self.lookahead(ahead).kind != TokenKind::Comma {
+                    break;
+                }
+
+                ahead += 1;
+                if keywords.len() == 1 && self.lookahead(ahead).kind == TokenKind::ParenClose {
+                    break;
+                }
+            }
+        }
+
+        (self.lookahead(ahead).kind == TokenKind::ParenClose).then_some((keywords, ahead + 1))
+    }
+
+    /// Returns the keyword that starts `ahead` tokens after the next one,
+    /// with its number of tokens, or `None` if no keyword starts there.
+    ///
+    /// If `markers` is set, a marker `?` directly after the keyword belongs to it.
+    fn keyword_at(&self, ahead: usize, markers: bool) -> Option<(Keyword, usize)> {
+        let token = self.lookahead(ahead);
+        if !self.is_bare_constant(token) {
+            return None;
+        }
+
+        let marker = self.lookahead(ahead + 1);
+        let marked = markers && marker.kind == TokenKind::MissingMarker;
+        let end = if marked { marker.span } else { token.span }.end;
+        let keyword = Keyword {
+            name: self.text(token).to_owned(),
+            marked,
+            span: Some(Span { end, ..token.span }),
+        };
+
+        Some((keyword, 1 + usize::from(marked)))
+    }
+
+    /// Returns whether a token is a bare name that the term parser reads as a constant.
+    ///
+    /// The other bare names are `_`, the anonymous variable, and the booleans `true` and
+    /// `false`.
+    fn is_bare_constant(&self, token: &Token) -> bool {
+        token.kind == TokenKind::Ident && !matches!(self.text(token), "_" | "true" | "false")
+    }
+
+    /// Parses the value of an `http_headers` option.
+    ///
+    /// A bare key of a map written there, as in `{ Accept = "text/csv" }`,
+    /// is the header's name as written, so it is read as a string and not as a name.
+    fn headers(&mut self) -> Result<Term, Diagnostic> {
+        let start = self.peek_span();
+        if self.eat(&TokenKind::BraceOpen).is_none() {
+            return self.plain_term();
+        }
+
+        self.map(start, None, |parser| {
+            if parser.is_bare_constant(parser.lookahead(0))
+                && parser.peek_second() == &TokenKind::Equal
+            {
+                let token = parser.advance();
+                return Ok(Term {
+                    kind: TermKind::String(parser.text(&token).to_owned()),
+                    span: Some(token.span),
+                });
+            }
+
+            parser.plain_term()
         })
     }
 }

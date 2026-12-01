@@ -3,27 +3,211 @@
 //! Both specify a predicate, a format and its options, and *guards*,
 //! which are bindings `, ?x = value` after the options that the option values may use.
 
-use std::fmt::{self, Display, Formatter};
-
-use crate::model::{
-    Atom, Identifier, Operation, Span, Term, TermKind, find_option, fmt_list, span_ignoring_eq,
+use std::{
+    fmt::{self, Display, Formatter},
+    hash::{Hash, Hasher},
 };
 
-/// Writes a format specification `format { key = value, … }`,
+use crate::model::{Atom, Identifier, Operation, Span, Term, fmt_list, span_ignoring_eq};
+
+/// One option of an import or export directive, as in `resource = "p.csv"`.
+#[derive(Debug, Clone)]
+pub struct DirectiveOption {
+    /// The option's name, such as `resource`.
+    pub name: String,
+    /// The option's value.
+    pub value: OptionValue,
+    /// The position of the name, or `None` for an option built programmatically.
+    pub span: Option<Span>,
+}
+
+span_ignoring_eq!(DirectiveOption: name, value);
+
+impl DirectiveOption {
+    /// Creates an option whose value is a term, without a source position.
+    pub fn term(name: impl Into<String>, value: Term) -> Self {
+        Self {
+            name: name.into(),
+            value: OptionValue::Term(value),
+            span: None,
+        }
+    }
+
+    /// Creates an option whose value is keywords, without a source position.
+    pub fn keywords(name: impl Into<String>, keywords: Vec<Keyword>) -> Self {
+        Self {
+            name: name.into(),
+            value: OptionValue::Keywords {
+                keywords,
+                span: None,
+            },
+            span: None,
+        }
+    }
+}
+
+impl Display for DirectiveOption {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{} = {}", self.name, self.value)
+    }
+}
+
+/// The value of a directive's option.
+#[derive(Debug, Clone)]
+pub enum OptionValue {
+    /// A term, which is evaluated with the directive's guards and the program's parameters.
+    Term(Term),
+    /// Keywords, which are matched by their spelling:
+    /// the column formats of `format`, as in `(int?, string)`, and the mode of `on_error`.
+    Keywords {
+        /// The keywords in order.
+        keywords: Vec<Keyword>,
+        /// The position of the value, with its parentheses,
+        /// or `None` for a value built programmatically.
+        span: Option<Span>,
+    },
+}
+
+impl OptionValue {
+    /// Returns the value's source position.
+    pub fn span(&self) -> Option<Span> {
+        match self {
+            OptionValue::Term(term) => term.span,
+            OptionValue::Keywords { span, .. } => *span,
+        }
+    }
+
+    /// Returns the value's term, or `None` if the value is keywords.
+    pub(crate) fn term(&self) -> Option<&Term> {
+        match self {
+            OptionValue::Term(term) => Some(term),
+            OptionValue::Keywords { .. } => None,
+        }
+    }
+
+    /// Returns the value's keywords, or `None` if the value is a term.
+    pub(crate) fn keywords(&self) -> Option<&[Keyword]> {
+        match self {
+            OptionValue::Term(_) => None,
+            OptionValue::Keywords { keywords, .. } => Some(keywords),
+        }
+    }
+}
+
+// Equality and hashing ignore the position, as for every component.
+impl PartialEq for OptionValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (OptionValue::Term(term), OptionValue::Term(other)) => term == other,
+            (
+                OptionValue::Keywords { keywords, .. },
+                OptionValue::Keywords {
+                    keywords: other, ..
+                },
+            ) => keywords == other,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for OptionValue {}
+
+impl Hash for OptionValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            OptionValue::Term(term) => term.hash(state),
+            OptionValue::Keywords { keywords, .. } => keywords.hash(state),
+        }
+    }
+}
+
+impl Display for OptionValue {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            OptionValue::Term(term) => write!(f, "{term}"),
+
+            // One keyword is written alone, and any other number of them in parentheses.
+            OptionValue::Keywords { keywords, .. } => match keywords.as_slice() {
+                [keyword] => write!(f, "{keyword}"),
+                _ => {
+                    f.write_str("(")?;
+                    fmt_list(f, keywords)?;
+                    f.write_str(")")
+                }
+            },
+        }
+    }
+}
+
+/// A keyword in the value of a directive's option, such as `int`, or `int?` with the marker.
+#[derive(Debug, Clone)]
+pub struct Keyword {
+    /// The keyword without its marker.
+    pub name: String,
+    /// Whether the keyword carries the marker `?`,
+    /// with which a column format admits a missing value.
+    pub marked: bool,
+    /// The position of the keyword and its marker,
+    /// or `None` for a keyword built programmatically.
+    pub span: Option<Span>,
+}
+
+span_ignoring_eq!(Keyword: name, marked);
+
+impl Keyword {
+    /// Creates a keyword without the marker and without a source position.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            marked: false,
+            span: None,
+        }
+    }
+
+    /// Returns whether this is the keyword `name` without the marker.
+    pub(crate) fn is(&self, name: &str) -> bool {
+        !self.marked && self.name == name
+    }
+}
+
+impl Display for Keyword {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)?;
+        if self.marked {
+            f.write_str("?")?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Returns the value of the option of the given name among a directive's options,
+/// or `None` if the directive does not give it.
+pub(crate) fn find_option<'a>(
+    options: &'a [DirectiveOption],
+    name: &str,
+) -> Option<&'a OptionValue> {
+    options
+        .iter()
+        .find_map(|option| (option.name == name).then_some(&option.value))
+}
+
+/// Writes a format specification `format { name = value, … }`,
 /// followed by the guards `, ?x = value`.
 fn fmt_specification(
     f: &mut Formatter<'_>,
     format: &Identifier,
-    options: &[(Term, Term)],
+    options: &[DirectiveOption],
     guards: &[(String, Term)],
 ) -> fmt::Result {
     write!(f, "{format} {{")?;
-    for (index, (key, value)) in options.iter().enumerate() {
+    for (index, option) in options.iter().enumerate() {
         if index > 0 {
             f.write_str(",")?;
         }
 
-        write!(f, " {key} = {value}")?;
+        write!(f, " {option}")?;
     }
 
     f.write_str(" }")?;
@@ -54,8 +238,8 @@ pub struct ImportDirective {
     pub variables: Vec<String>,
     /// The format's name, like `csv`.
     pub format: Identifier,
-    /// The format options, as key-value pairs.
-    pub options: Vec<(Term, Term)>,
+    /// The format options.
+    pub options: Vec<DirectiveOption>,
     /// The guards, which bind variables that the option values may use,
     /// each to one ground value.
     pub guards: Vec<(String, Term)>,
@@ -89,7 +273,7 @@ impl ImportDirective {
     pub fn new(
         predicate: impl Into<Identifier>,
         format: impl Into<Identifier>,
-        options: Vec<(Term, Term)>,
+        options: Vec<DirectiveOption>,
     ) -> Self {
         Self {
             predicate: predicate.into(),
@@ -110,7 +294,7 @@ impl ImportDirective {
 
     /// Returns the value of the option of the given name, or `None` if the directive does not
     /// give it.
-    pub(crate) fn option(&self, name: &str) -> Option<&Term> {
+    pub(crate) fn option(&self, name: &str) -> Option<&OptionValue> {
         find_option(&self.options, name)
     }
 }
@@ -130,14 +314,11 @@ impl OnError {
     pub(crate) const NAMES: &'static str = "fail, warn";
 
     /// Returns the behavior that an option value names,
-    /// or `None` if the value is not one of the bare names `fail` and `warn`.
-    pub(crate) fn from_term(term: &Term) -> Option<Self> {
-        match &term.kind {
-            TermKind::Constant(Identifier::Bare(name)) => match name.as_str() {
-                "fail" => Some(Self::Fail),
-                "warn" => Some(Self::Warn),
-                _ => None,
-            },
+    /// or `None` if the value is not one of the keywords `fail` and `warn`.
+    pub(crate) fn from_value(value: &OptionValue) -> Option<Self> {
+        match value.keywords()? {
+            [keyword] if keyword.is("fail") => Some(Self::Fail),
+            [keyword] if keyword.is("warn") => Some(Self::Warn),
             _ => None,
         }
     }
@@ -181,8 +362,8 @@ pub struct ExportDirective {
     pub predicate: Identifier,
     /// The format's name, like `csv`.
     pub format: Identifier,
-    /// The format options, as key-value pairs.
-    pub options: Vec<(Term, Term)>,
+    /// The format options.
+    pub options: Vec<DirectiveOption>,
     /// The guards, which bind variables that the option values may use,
     /// each to one ground value.
     pub guards: Vec<(String, Term)>,

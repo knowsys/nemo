@@ -690,6 +690,34 @@ fn directive_options_are_refused_rather_than_ignored() {
             "@export p to csv { format = (int) } . p(?x, ?y) :- q(?x, ?y) .",
             codes::EXPORT_FORMAT_ARITY,
         ),
+        // A column format is a keyword, never a value.
+        (
+            "@import p from csv { resource = \"p.csv\", format = \"int\" } .",
+            codes::COLUMN_FORMAT_NOT_NAME,
+        ),
+        (
+            "@import p from csv { resource = \"p.csv\", format = (int, \"int\") } .",
+            codes::COLUMN_FORMAT_NOT_NAME,
+        ),
+        (
+            "@import p from csv { resource = \"p.csv\", format = in } .",
+            codes::UNKNOWN_OPTION_VALUE,
+        ),
+        // `on_error` takes one of its keywords.
+        (
+            "@import p from csv { resource = \"https://e/p.csv\", on_error = (warn, fail) } .",
+            codes::UNKNOWN_OPTION_VALUE,
+        ),
+        (
+            "@import p from csv { resource = \"https://e/p.csv\", on_error = \"warn\" } .",
+            codes::UNKNOWN_OPTION_VALUE,
+        ),
+        // An RDF export takes no column formats.
+        (
+            "@export p to turtle { resource = \"p.ttl\", format = (iri, iri, iri) } . \
+             p(<a>, <b>, <c>) .",
+            codes::UNKNOWN_OPTION,
+        ),
     ] {
         let problems = check(program);
         assert!(
@@ -744,6 +772,34 @@ fn request_headers_are_sent_as_written_or_refused() {
             "{program}: {problems:?}"
         );
     }
+}
+
+/// A map of headers that a parameter gives has its bare keys sent as written too.
+#[test]
+fn request_headers_given_by_a_parameter_are_sent_as_written() {
+    let mut engine = Engine::new();
+    let progress = engine
+        .start_load(parse(
+            "@parameter $headers = { Accept = \"text/csv\" } .
+@import p from csv {
+    resource = \"http://example.org/p.csv\",
+    http_headers = $headers
+} .
+",
+        ))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let Progress::Suspended(pending) = progress else {
+        panic!("the import is suspended for its resource");
+    };
+
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(
+        pending[0]
+            .request
+            .headers
+            .contains(&(String::from("Accept"), String::from("text/csv"))),
+        "{pending:?}"
+    );
 }
 
 /// An import reads a resource registered with [add_resource](Engine::add_resource) instead

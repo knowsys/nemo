@@ -32,7 +32,7 @@ use crate::{
         translation::{
             InputReader, Validator,
             imports::{ImportReading, PendingImport},
-            options::{iri_or_string, on_error, option_name, term_columns},
+            options::{column_formats, iri_or_string, on_error, term_columns},
             validator::FetchRule,
         },
     },
@@ -235,17 +235,22 @@ impl Validator<'_> {
             page_size: DEFAULT_PAGE_SIZE,
             on_error: Default::default(),
         };
-        for (key, value) in &import.options {
-            let name = option_name(key, "sparql")?;
+        for option in &import.options {
+            let name = option.name.as_str();
             if name == "format" {
-                options.formats = Some(self.column_formats(value)?);
-                options.formats_span = value.span;
+                options.formats = Some(column_formats(&option.value)?);
+                options.formats_span = option.value.span();
                 continue;
             }
             if name == "on_error" {
-                options.on_error = on_error(value)?;
+                options.on_error = on_error(&option.value)?;
                 continue;
             }
+
+            // Only `format` and `on_error` take keywords.
+            let Some(value) = option.value.term() else {
+                return Err(TranslationError::unknown_option(name, "sparql").at(option.span));
+            };
             if name == "http_headers" {
                 options.headers = self.header_option(value, &bindings)?;
                 continue;
@@ -294,7 +299,7 @@ impl Validator<'_> {
                     return Err(TranslationError::option_type("query", "a string").at(value.span));
                 }
                 _ => {
-                    return Err(TranslationError::unknown_option(name, "sparql").at(key.span));
+                    return Err(TranslationError::unknown_option(name, "sparql").at(option.span));
                 }
             }
         }

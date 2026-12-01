@@ -12,8 +12,8 @@ use crate::{
         variables::variable_terms,
     },
     model::{
-        Atom, ColumnDeclaration, DeclareDirective, Identifier, ImportDirective, Literal, Operation,
-        Operator, Rule, Term, TermKind, Variable, VariableKind, option_key,
+        Atom, ColumnDeclaration, DeclareDirective, DirectiveOption, Identifier, ImportDirective,
+        Literal, Operation, Operator, Rule, Term, TermKind, Variable, VariableKind,
     },
 };
 
@@ -81,10 +81,10 @@ impl RuleRewriter<'_, '_> {
         directive.variables = projected.to_vec();
         directive
             .options
-            .retain(|(key, _)| !matches!(option_key(key), Some("query" | "format" | "base")));
+            .retain(|option| !matches!(option.name.as_str(), "query" | "format" | "base"));
         directive
             .options
-            .push((Term::constant("query"), Term::string(query.text())));
+            .push(DirectiveOption::term("query", Term::string(query.text())));
         directive.bindings = bindings;
         directive
     }

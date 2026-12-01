@@ -11,8 +11,8 @@ use crate::{
     analysis::NameScope,
     engine::transform::sparql_rewrite::is_sparql,
     model::{
-        DeclareDirective, Directive, Identifier, ImportDirective, Literal, OnError, Rule,
-        Statement, Term, TermKind,
+        DeclareDirective, Directive, Identifier, ImportDirective, Literal, OnError, OptionValue,
+        Rule, Statement, Term, TermKind,
     },
     pipeline::StatementId,
 };
@@ -32,14 +32,16 @@ pub(super) struct CandidateImport {
 impl CandidateImport {
     /// Returns the import's `endpoint` option.
     pub(super) fn endpoint(&self) -> Option<&Term> {
-        self.directive.option("endpoint")
+        self.directive
+            .option("endpoint")
+            .and_then(OptionValue::term)
     }
 
     /// Returns what a failed fetch of the import does.
     pub(super) fn on_error(&self) -> OnError {
         self.directive
             .option("on_error")
-            .and_then(OnError::from_term)
+            .and_then(OnError::from_value)
             .unwrap_or_default()
     }
 
@@ -301,22 +303,22 @@ impl<'a> RewriteContextBuilder<'a> {
 fn query_of(directive: &ImportDirective, scope: &NameScope) -> Option<SparqlQuery> {
     let text = match directive.option("query") {
         None => DEFAULT_QUERY.to_owned(),
-        Some(Term {
+        Some(OptionValue::Term(Term {
             kind: TermKind::String(text),
             ..
-        }) => text.clone(),
+        })) => text.clone(),
         Some(_) => return None,
     };
     let base = match directive.option("base") {
         None => scope.base().map(str::to_owned),
-        Some(Term {
+        Some(OptionValue::Term(Term {
             kind: TermKind::Constant(name),
             ..
-        }) => scope.resolve(name, None).ok(),
-        Some(Term {
+        })) => scope.resolve(name, None).ok(),
+        Some(OptionValue::Term(Term {
             kind: TermKind::String(iri),
             ..
-        }) => Some(iri.clone()),
+        })) => Some(iri.clone()),
         Some(_) => return None,
     };
 

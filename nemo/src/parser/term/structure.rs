@@ -30,14 +30,16 @@ impl Parser<'_> {
 
     /// Parses the rest of a map `{key = value, …}`, after its `{` at `start`.
     ///
-    /// `label` is the name directly before the `{`, if there is one.
-    pub(super) fn map(
+    /// `label` is the name directly before the `{`, if there is one,
+    /// and `key` parses each key.
+    pub(in crate::parser) fn map(
         &mut self,
         start: Span,
         label: Option<Identifier>,
+        mut key: impl FnMut(&mut Self) -> Result<Term, Diagnostic>,
     ) -> Result<Term, Diagnostic> {
         let pairs = self.list(&TokenKind::BraceClose, "`}` closing the map", |parser| {
-            let key = parser.plain_term()?;
+            let key = key(parser)?;
             parser.expect(&TokenKind::Equal, "`=` between the map key and its value")?;
             let value = parser.plain_term()?;
             Ok((key, value))

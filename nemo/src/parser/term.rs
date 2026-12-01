@@ -175,7 +175,7 @@ impl Parser<'_> {
             }
             TokenKind::BraceOpen => {
                 self.advance();
-                self.map(start, None)
+                self.map(start, None, Self::plain_term)
             }
             _ => Err(self.unexpected("a term")),
         }

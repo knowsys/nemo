@@ -34,9 +34,9 @@ pub use self::{
     builder::{ProgramBuilder, RuleBuilder},
     directive::{
         BaseDirective, BaseType, ColumnDeclaration, DeclareDirective, DefineDirective, Directive,
-        ExportDirective, ExternDirective, ImportDirective, InputDirective, ModuleName,
-        OutputDirective, ParameterDirective, PrefixDirective, TypeDirective, TypeExpression,
-        TypeLabel, UseDirective,
+        DirectiveOption, ExportDirective, ExternDirective, ImportDirective, InputDirective,
+        Keyword, ModuleName, OptionValue, OutputDirective, ParameterDirective, PrefixDirective,
+        TypeDirective, TypeExpression, TypeLabel, UseDirective,
     },
     fact::Fact,
     identifier::Identifier,
@@ -53,7 +53,7 @@ pub use self::{
 };
 
 pub(crate) use self::{
-    directive::{OnError, find_option, option_key},
+    directive::{OnError, find_option},
     identifier::{IdentifierRenaming, IdentifierRole},
 };
 

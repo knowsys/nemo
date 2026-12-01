@@ -63,8 +63,8 @@ use crate::{
         stores::Registered,
     },
     model::{
-        Atom, ImportDirective, Operation, Operator, Span, Substitution, Term, TermKind, Variable,
-        VariableKind, Walk,
+        Atom, DirectiveOption, ImportDirective, Operation, Operator, Span, Substitution, Term,
+        TermKind, Variable, VariableKind, Walk,
     },
     pipeline::{Pipeline, StatementId},
     telemetry::EngineEvent,
@@ -80,7 +80,7 @@ pub(crate) struct PendingImport {
     /// The format.
     pub(crate) format: FileFormat,
     /// The format options.
-    pub(crate) options: Vec<(Term, Term)>,
+    pub(crate) options: Vec<DirectiveOption>,
     /// The guard bindings.
     pub(crate) guards: Vec<(String, Term)>,
     /// The atoms of the `where` clause, or empty for an import without them.
@@ -274,7 +274,7 @@ impl<'a> Validator<'a> {
         let predicate = self.resolve(&import.predicate, import.span)?;
 
         let format = named_format(&import.format, import.span)?;
-        distinct_options(&import.options, format.name())?;
+        distinct_options(&import.options)?;
 
         // The conditions read the columns that the import names, which needs no width,
         // so a check finds a condition on a column without a name, too.

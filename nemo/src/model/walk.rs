@@ -2,13 +2,14 @@
 //!
 //! The *subterms* of a term are an operation's arguments, the arguments of a function term,
 //! a tuple's elements, a map's keys and values, and an aggregate's input and value.
-//! An option key of an import or an export names the option, not a value of the program,
-//! so walks leave it out.
+//! The name of an import's or an export's option names the option, not a value of the program,
+//! and the keywords of an option's value are matched by their spelling,
+//! so walks leave both out.
 
 use crate::model::{
     Aggregate, Atom, Attribute, DefineDirective, Directive, ExportDirective, Fact, ImportDirective,
-    Literal, Operation, ParameterDirective, Program, Rule, Statement, Term, TermKind, UseDirective,
-    Variable, VariableKind,
+    Literal, Operation, OptionValue, ParameterDirective, Program, Rule, Statement, Term, TermKind,
+    UseDirective, Variable, VariableKind,
 };
 
 /// A component whose terms can be visited in place, nested terms included.
@@ -244,8 +245,10 @@ impl Walk for Directive {
                 conditions,
                 span: _,
             }) => {
-                for (_, value) in options {
-                    value.walk(visit);
+                for option in options {
+                    if let OptionValue::Term(value) = &option.value {
+                        value.walk(visit);
+                    }
                 }
 
                 for (_, value) in guards {
@@ -267,8 +270,10 @@ impl Walk for Directive {
                 guards,
                 span: _,
             }) => {
-                for (_, value) in options {
-                    value.walk(visit);
+                for option in options {
+                    if let OptionValue::Term(value) = &option.value {
+                        value.walk(visit);
+                    }
                 }
 
                 for (_, value) in guards {
@@ -324,8 +329,10 @@ impl Walk for Directive {
                 conditions,
                 span: _,
             }) => {
-                for (_, value) in options {
-                    value.walk_mut(visit);
+                for option in options {
+                    if let OptionValue::Term(value) = &mut option.value {
+                        value.walk_mut(visit);
+                    }
                 }
 
                 for (_, value) in guards {
@@ -347,8 +354,10 @@ impl Walk for Directive {
                 guards,
                 span: _,
             }) => {
-                for (_, value) in options {
-                    value.walk_mut(visit);
+                for option in options {
+                    if let OptionValue::Term(value) = &mut option.value {
+                        value.walk_mut(visit);
+                    }
                 }
 
                 for (_, value) in guards {
@@ -449,12 +458,16 @@ mod tests {
         assert_eq!(order, ["?x", "?y", "g(?y)", "f(?x, g(?y))"]);
     }
 
-    /// The walk of a directive visits its option values but not its option keys.
+    /// The walk of a directive visits the terms of its option values,
+    /// but neither the option names nor keywords.
     #[test]
-    fn directives_walk_their_values_but_not_their_option_keys() {
-        let program = Program::parse("@import p from csv { resource = \"p.csv\" } .").0;
+    fn directives_walk_the_terms_of_their_options_only() {
+        let program = Program::parse(
+            "@import p from csv { resource = \"p.csv\", format = (int, skip), limit = $n } .",
+        )
+        .0;
         let mut seen = Vec::new();
         program.walk(&mut |term| seen.push(term.to_string()));
-        assert_eq!(seen, ["\"p.csv\""]);
+        assert_eq!(seen, ["\"p.csv\"", "$n"]);
     }
 }

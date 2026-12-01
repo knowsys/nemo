@@ -10,8 +10,8 @@ use nemo::{
     codes,
     engine::{Engine, PredicateRole},
     model::{
-        Atom, Directive, Fact, Identifier, ImportDirective, Literal, Rule, Statement, Term,
-        TermKind, Variable, Walk,
+        Atom, Directive, DirectiveOption, Fact, Identifier, ImportDirective, Literal, Rule,
+        Statement, Term, TermKind, Variable, Walk,
     },
     pipeline::{
         Commit, Justification, ProofDag, ProofNode, RecoveryContext, StatementId, Transformation,
@@ -491,7 +491,10 @@ impl Transformation for Precomputed {
                 let import = ImportDirective::new(
                     event.clone(),
                     Identifier::bare("csv"),
-                    vec![(Term::constant("resource"), Term::string("events.csv"))],
+                    vec![DirectiveOption::term(
+                        "resource",
+                        Term::string("events.csv"),
+                    )],
                 );
                 commit.replace(id, Statement::Directive(Directive::Import(import)));
                 replaced = Some(id);

@@ -22,10 +22,10 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::model::{
     Aggregate, Atom, Attribute, BaseDirective, ColumnDeclaration, DeclareDirective,
-    DefineDirective, Directive, ExportDirective, ExternDirective, Fact, Identifier,
-    ImportDirective, InputDirective, Literal, Operation, OutputDirective, ParameterDirective,
-    PrefixDirective, Rule, Span, Statement, Term, TermKind, TypeDirective, TypeExpression,
-    TypeLabel, UseDirective, VariableKind, option_key,
+    DefineDirective, Directive, DirectiveOption, ExportDirective, ExternDirective, Fact,
+    Identifier, ImportDirective, InputDirective, Literal, Operation, OptionValue, OutputDirective,
+    ParameterDirective, PrefixDirective, Rule, Span, Statement, Term, TermKind, TypeDirective,
+    TypeExpression, TypeLabel, UseDirective, VariableKind,
 };
 
 /// The role of a name in a statement, which says what the name means.
@@ -355,11 +355,10 @@ fn aggregate(
 
 /// Renames the names of a directive.
 ///
-/// A directive's format name and option keys are matched by their spelling,
-/// and are not resolved as program names.
+/// A directive's format name, its option names and the keywords of its option values
+/// are matched by their spelling, and are not resolved as program names.
 /// So the format is visited as [reserved](IdentifierRole::Reserved),
-/// and the keys are not visited at all.
-/// The keywords in an option's value are reserved too (see [option]).
+/// and option names and keywords are not visited at all.
 fn directive(
     directive: &mut Directive,
     rename: &mut impl IdentifierRenaming,
@@ -378,10 +377,8 @@ fn directive(
             set(predicate, rename, IdentifierRole::Predicate, *span)?;
             set(format, rename, IdentifierRole::Reserved, *span)?;
 
-            // An option's key is matched by its spelling and is not a program name.
-            // Only its value can contain one.
-            for (key, value) in options {
-                option(key, value, rename)?;
+            for option in options {
+                self::option(option, rename)?;
             }
 
             for (_, value) in guards {
@@ -405,8 +402,8 @@ fn directive(
         }) => {
             set(predicate, rename, IdentifierRole::Predicate, *span)?;
             set(format, rename, IdentifierRole::Reserved, *span)?;
-            for (key, value) in options {
-                option(key, value, rename)?;
+            for option in options {
+                self::option(option, rename)?;
             }
 
             for (_, value) in guards {
@@ -519,46 +516,19 @@ fn column(
     self::datatype(datatype, rename)
 }
 
-/// Renames the names inside the value of a directive's option.
-///
-/// The column formats of `format`, the mode of `on_error`, and the header names written bare
-/// as the keys of `http_headers` are matched by their spelling,
-/// so they are visited as [reserved](IdentifierRole::Reserved).
+/// Renames the names inside the value of a directive's option, if the value is a term.
 fn option(
-    key: &Term,
-    value: &mut Term,
+    option: &mut DirectiveOption,
     rename: &mut impl IdentifierRenaming,
 ) -> Result<(), Diagnostic> {
-    let Some(name) = option_key(key) else {
-        return term(value, rename);
-    };
-
-    match (name, &mut value.kind) {
-        ("format" | "on_error", TermKind::Constant(keyword)) => {
-            set(keyword, rename, IdentifierRole::Reserved, value.span)
-        }
-        ("format", TermKind::Tuple(elements)) => {
-            for element in elements {
-                option(key, element, rename)?;
-            }
-
-            Ok(())
-        }
-        ("http_headers", TermKind::Map { label: None, pairs }) => {
-            for (header, entry) in pairs {
-                match &mut header.kind {
-                    TermKind::Constant(header_name) => {
-                        set(header_name, rename, IdentifierRole::Reserved, header.span)?
-                    }
-                    _ => term(header, rename)?,
-                }
-
-                term(entry, rename)?;
-            }
-
-            Ok(())
-        }
-        _ => term(value, rename),
+    let DirectiveOption {
+        name: _,
+        value,
+        span: _,
+    } = option;
+    match value {
+        OptionValue::Term(value) => term(value, rename),
+        OptionValue::Keywords { .. } => Ok(()),
     }
 }
 

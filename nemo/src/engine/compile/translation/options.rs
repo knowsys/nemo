@@ -21,7 +21,7 @@ use crate::{
     analysis::{StackProgramBuilder, VariableScope},
     diagnostics::TranslationError,
     engine::compile::translation::Validator,
-    model::{Identifier, OnError, Span, Term, TermKind, option_key},
+    model::{DirectiveOption, Identifier, OnError, OptionValue, Span, Term, TermKind},
 };
 
 /// Returns the value of a `limit` option as a row count.
@@ -59,29 +59,15 @@ pub(super) fn named_format(
         .ok_or_else(|| TranslationError::UnknownFormat { name: name.clone() }.at(span))
 }
 
-/// Returns the name of a directive's option, which must be a bare keyword.
-///
-/// `format` names the directive's format, for the error.
-pub(super) fn option_name<'k>(key: &'k Term, format: &str) -> Result<&'k str, Diagnostic> {
-    option_key(key).ok_or_else(|| {
-        TranslationError::unknown_option(&key.to_string(), format)
-            .at(key.span)
-            .with_hint("write the option name bare, as `resource = …`")
-    })
-}
-
 /// Fails for an option that a directive gives twice, at its second occurrence.
-///
-/// `format` names the directive's format, for an option name that is no bare keyword.
-pub(super) fn distinct_options(options: &[(Term, Term)], format: &str) -> Result<(), Diagnostic> {
+pub(super) fn distinct_options(options: &[DirectiveOption]) -> Result<(), Diagnostic> {
     let mut seen = HashSet::new();
-    for (key, _) in options {
-        let name = option_name(key, format)?;
-        if !seen.insert(name) {
+    for option in options {
+        if !seen.insert(option.name.as_str()) {
             return Err(TranslationError::DuplicateOption {
-                option: name.to_owned(),
+                option: option.name.clone(),
             }
-            .at(key.span));
+            .at(option.span));
         }
     }
 
@@ -98,17 +84,41 @@ pub(super) fn iri_or_string(value: ValueRef<'_>) -> Option<String> {
     }
 }
 
-/// Returns the value of an `on_error` option, which is a bare keyword, matched without
-/// evaluation.
-pub(super) fn on_error(value: &Term) -> Result<OnError, Diagnostic> {
-    OnError::from_term(value).ok_or_else(|| {
+/// Returns the value of an `on_error` option, which is one of its keywords.
+pub(super) fn on_error(value: &OptionValue) -> Result<OnError, Diagnostic> {
+    OnError::from_value(value).ok_or_else(|| {
         TranslationError::UnknownOptionValue {
             option: String::from("`on_error` value"),
             value: value.to_string(),
             accepted: OnError::NAMES.to_owned(),
         }
-        .at(value.span)
+        .at(value.span())
     })
+}
+
+/// Returns the column formats of a `format` option,
+/// whose value is the keyword of a column format or a tuple of such keywords.
+///
+/// A keyword with the marker `?`, as in `int?`,
+/// is the format of a column that admits a missing value.
+pub(super) fn column_formats(value: &OptionValue) -> Result<Vec<ColumnFormat>, Diagnostic> {
+    let Some(keywords) = value.keywords() else {
+        return Err(TranslationError::ColumnFormatNotName.at(value.span()));
+    };
+
+    keywords
+        .iter()
+        .map(|keyword| {
+            ColumnFormat::from_name(&keyword.to_string()).ok_or_else(|| {
+                TranslationError::UnknownOptionValue {
+                    option: String::from("column format"),
+                    value: keyword.to_string(),
+                    accepted: ValueFormat::NAMES.to_owned(),
+                }
+                .at(keyword.span)
+            })
+        })
+        .collect()
 }
 
 /// Returns whether a text is a valid HTTP header name,
@@ -277,23 +287,21 @@ impl ResourceDirectiveOptions {
         }
     }
 
-    /// Records an option whose value is a keyword, matched without evaluation,
+    /// Records an option whose value is keywords, matched without evaluation,
     /// if it is one of these options and the format accepts it.
     ///
     /// Returns `Ok(false)` for any other option.
     fn take_keyword(
         &mut self,
-        key: &Term,
-        name: &str,
-        value: &Term,
+        option: &DirectiveOption,
         accepts: AcceptedOptions,
     ) -> Result<bool, Diagnostic> {
-        if name != "on_error" || !accepts.http_headers {
+        if option.name != "on_error" || !accepts.http_headers {
             return Ok(false);
         }
 
-        self.on_error = Some(on_error(value)?);
-        self.on_error_span = key.span;
+        self.on_error = Some(on_error(&option.value)?);
+        self.on_error_span = option.span;
         Ok(true)
     }
 
@@ -439,7 +447,7 @@ impl Validator<'_> {
     pub(super) fn dsv_directive(
         &self,
         format: FileFormat,
-        options: &[(Term, Term)],
+        options: &[DirectiveOption],
         bindings: &HashMap<String, DataValue>,
         span: Option<Span>,
         reading: bool,
@@ -457,8 +465,8 @@ impl Validator<'_> {
         let mut columns_span = None;
         let mut quoting = true;
         let mut ignore_headers = None;
-        for (key, value) in options {
-            let name = option_name(key, format.name())?;
+        for option in options {
+            let name = option.name.as_str();
             if !reading
                 && matches!(
                     name,
@@ -468,21 +476,26 @@ impl Validator<'_> {
                 return Err(TranslationError::ReadOptionOnExport {
                     option: name.to_owned(),
                 }
-                .at(key.span));
+                .at(option.span));
             }
 
-            // The column formats are keywords, matched without evaluation.
             if name == "format" {
-                formats = Some(self.column_formats(value)?);
-                formats_span = value.span;
+                formats = Some(column_formats(&option.value)?);
+                formats_span = option.value.span();
                 continue;
             }
+            if common.take_keyword(option, accepts)? {
+                continue;
+            }
+
+            // Only `format` and `on_error` take keywords,
+            // so a value of keywords here belongs to an option that the format does not accept.
+            let Some(value) = option.value.term() else {
+                return Err(TranslationError::unknown_option(name, format.name()).at(option.span));
+            };
             if name == "http_headers" && accepts.http_headers {
                 common.headers = self.header_option(value, bindings)?;
-                common.headers_span = key.span;
-                continue;
-            }
-            if common.take_keyword(key, name, value, accepts)? {
+                common.headers_span = option.span;
                 continue;
             }
 
@@ -506,7 +519,7 @@ impl Validator<'_> {
                 // The format names `csv` and `tsv` fix their delimiters.
                 ("delimiter", _) if format != FileFormat::Dsv => {
                     return Err(TranslationError::unknown_option(name, format.name())
-                        .at(key.span)
+                        .at(option.span)
                         .with_hint("read or write another delimiter with `dsv`"));
                 }
                 ("delimiter", ValueRef::String(text)) if text.len() == 1 => {
@@ -520,14 +533,16 @@ impl Validator<'_> {
                     .at(value.span));
                 }
                 ("ignore_headers", ValueRef::Boolean(flag)) => {
-                    ignore_headers = Some((flag, key.span))
+                    ignore_headers = Some((flag, option.span))
                 }
                 ("quoting", ValueRef::Boolean(flag)) => quoting = flag,
                 ("ignore_headers" | "quoting", _) => {
                     return Err(TranslationError::option_type(name, "a boolean").at(value.span));
                 }
                 _ => {
-                    return Err(TranslationError::unknown_option(name, format.name()).at(key.span));
+                    return Err(
+                        TranslationError::unknown_option(name, format.name()).at(option.span)
+                    );
                 }
             }
         }
@@ -580,7 +595,7 @@ impl Validator<'_> {
     pub(super) fn plain_directive(
         &self,
         format: FileFormat,
-        options: &[(Term, Term)],
+        options: &[DirectiveOption],
         bindings: &HashMap<String, DataValue>,
         reading: bool,
     ) -> Result<PlainDirectiveOptions, Diagnostic> {
@@ -592,8 +607,8 @@ impl Validator<'_> {
         let mut columns = None;
         let mut columns_span = None;
         let mut path = None;
-        for (key, value) in options {
-            let name = option_name(key, format.name())?;
+        for option in options {
+            let name = option.name.as_str();
 
             // An option about fetching, which this format's imports accept,
             // is an error in an export.
@@ -604,21 +619,26 @@ impl Validator<'_> {
                 return Err(TranslationError::ReadOptionOnExport {
                     option: name.to_owned(),
                 }
-                .at(key.span));
+                .at(option.span));
             }
 
-            // The column formats are keywords, matched without evaluation.
             if name == "format" && accepts.format {
-                formats = Some(self.column_formats(value)?);
-                formats_span = value.span;
+                formats = Some(column_formats(&option.value)?);
+                formats_span = option.value.span();
                 continue;
             }
+            if common.take_keyword(option, accepts)? {
+                continue;
+            }
+
+            // Only `format` and `on_error` take keywords,
+            // so a value of keywords here belongs to an option that the format does not accept.
+            let Some(value) = option.value.term() else {
+                return Err(TranslationError::unknown_option(name, format.name()).at(option.span));
+            };
             if name == "http_headers" && accepts.http_headers {
                 common.headers = self.header_option(value, bindings)?;
-                common.headers_span = key.span;
-                continue;
-            }
-            if common.take_keyword(key, name, value, accepts)? {
+                common.headers_span = option.span;
                 continue;
             }
 
@@ -657,7 +677,9 @@ impl Validator<'_> {
                     .at(value.span));
                 }
                 _ => {
-                    return Err(TranslationError::unknown_option(name, format.name()).at(key.span));
+                    return Err(
+                        TranslationError::unknown_option(name, format.name()).at(option.span)
+                    );
                 }
             }
         }
@@ -683,12 +705,12 @@ impl Validator<'_> {
         })
     }
 
-    /// Returns the name–value pairs of an `http_headers` option.
+    /// Returns the name–value pairs of an `http_headers` option,
+    /// whose value is a map of header names to strings.
     ///
-    /// A key written as a bare name is the header name as written,
-    /// since the program's base and prefixes apply to the names of values, not to headers.
-    /// A value given in another way, such as a parameter whose value is a map,
-    /// is evaluated first.
+    /// A header name is a string or an IRI.
+    /// A map written in the option is evaluated pair by pair,
+    /// so that a problem points at its pair.
     pub(super) fn header_option(
         &self,
         value: &Term,
@@ -698,21 +720,12 @@ impl Validator<'_> {
             return pairs
                 .iter()
                 .map(|(key, entry)| {
-                    let name = match &key.kind {
-                        TermKind::Constant(Identifier::Bare(name)) => name.clone(),
-                        TermKind::String(text) => text.clone(),
-                        _ => {
-                            let evaluated = self.option_value(key, bindings)?;
-                            match evaluated.as_ref() {
-                                ValueRef::String(text) => text.to_owned(),
-                                _ => {
-                                    return Err(TranslationError::HeaderName {
-                                        name: key.to_string(),
-                                    }
-                                    .at(key.span.or(value.span)));
-                                }
-                            }
+                    let Some(name) = iri_or_string(self.option_value(key, bindings)?.as_ref())
+                    else {
+                        return Err(TranslationError::HeaderName {
+                            name: key.to_string(),
                         }
+                        .at(key.span.or(value.span)));
                     };
                     let evaluated = self.option_value(entry, bindings)?;
                     header(
@@ -769,30 +782,5 @@ impl Validator<'_> {
         format
             .rdf_variant(resource)
             .ok_or_else(|| TranslationError::RdfExtensionUnknown.at(span))
-    }
-
-    /// Parses the value of a `format` option, which is a column format name or a tuple of
-    /// them.
-    ///
-    /// A name with the marker `?`, as in `int?`, is the format of a column that admits a
-    /// missing value.
-    pub(super) fn column_formats(&self, value: &Term) -> Result<Vec<ColumnFormat>, Diagnostic> {
-        let single = |term: &Term| -> Result<ColumnFormat, Diagnostic> {
-            let TermKind::Constant(Identifier::Bare(name)) = &term.kind else {
-                return Err(TranslationError::ColumnFormatNotName.at(term.span));
-            };
-            ColumnFormat::from_name(name).ok_or_else(|| {
-                TranslationError::UnknownOptionValue {
-                    option: String::from("column format"),
-                    value: name.clone(),
-                    accepted: ValueFormat::NAMES.to_owned(),
-                }
-                .at(term.span)
-            })
-        };
-        match &value.kind {
-            TermKind::Tuple(terms) => terms.iter().map(single).collect(),
-            _ => Ok(vec![single(value)?]),
-        }
     }
 }

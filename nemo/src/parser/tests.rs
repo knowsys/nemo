@@ -7,7 +7,7 @@ use nemo_physical::value::{DataValue, Number, ValueDomain};
 
 use crate::{
     codes,
-    model::{Directive, Identifier, Literal, Operator, TermKind},
+    model::{Directive, Identifier, Literal, Operator, OptionValue, Statement, TermKind},
 };
 
 /// Statements written in their canonical form,
@@ -44,6 +44,8 @@ const ROUND_TRIPS: &[&str] = &[
     "@import age from csv { resource = \"a.csv\", format = (iri, int?, skip) } .",
     "casts(int, iri, <true>) .",
     "@export age to csv { resource = \"a.csv\", format = string? } .",
+    "@import p from csv { resource = \"https://e/p.csv\", on_error = warn, http_headers = {\"Accept\" = \"text/csv\"} } .",
+    "@import p from csv { resource = \"p.csv\", format = (int, \"x\") } .",
     "@output reach .",
     "person(name: \"alice\", age: 34) .",
     "adult(?p) :- person(name: ?p, age: ?a), ?a >= 18 .",
@@ -921,6 +923,121 @@ fn a_parse_diagnostic_has_its_line_and_column() {
     // The second argument, on line 2, is missing.
     let problem = Term::parse("f(1,\n  )").expect_err("an argument is missing");
     assert_eq!(line_column(&problem), (2, 3));
+}
+
+/// An option's name is a bare name, and any other key is refused where it stands,
+/// with a hint to write it bare.
+#[test]
+fn an_option_name_is_a_bare_name() {
+    for (source, key) in [
+        (
+            "@import p from csv { \"resource\" = \"p.csv\" } .",
+            "\"resource\"",
+        ),
+        (
+            "@export p to csv { ex:resource = \"p.csv\" } .",
+            "ex:resource",
+        ),
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert!(program.statements.is_empty(), "{source}");
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+
+        let problem = &diagnostics[0];
+        assert_eq!(problem.code(), codes::EXPECTED, "{problem:?}");
+        assert_eq!(
+            problem.field("found"),
+            Some(format!("`{key}`").as_str()),
+            "{problem:?}"
+        );
+        assert_eq!(
+            problem.hints(),
+            ["write the option name bare, as `resource = …`"],
+            "{problem:?}"
+        );
+
+        let span = problem.labels()[0].span;
+        assert_eq!(&source[span.start as usize..span.end as usize], key);
+    }
+}
+
+/// A bare name as a key of the map that `http_headers` gives is the header's name as written,
+/// so it is read as a string, and the directive is written back with the string.
+/// A bare key of any other map is a name.
+#[test]
+fn a_bare_header_name_is_read_as_a_string() {
+    let source = "@import p from csv { resource = \"https://e/p.csv\", \
+                  http_headers = { Accept = \"text/csv\", \"X-Id\" = \"1\" }, \
+                  limit = {Accept = 1}[Accept] } .";
+    let (program, diagnostics) = Program::parse(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        program.to_string(),
+        "@import p from csv { resource = \"https://e/p.csv\", \
+         http_headers = {\"Accept\" = \"text/csv\", \"X-Id\" = \"1\"}, \
+         limit = {Accept = 1}[Accept] } ."
+    );
+}
+
+/// The value of `format` and of `on_error` is keywords where it is a keyword or keywords in
+/// parentheses, and a term otherwise, as is the value of every other option.
+#[test]
+fn format_and_on_error_take_keywords_where_the_value_has_their_shape() {
+    let value = |source: &str| {
+        let source = format!("@import p from csv {{ {source} }} .");
+        let (program, diagnostics) = Program::parse(&source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        let Some(Statement::Directive(Directive::Import(import))) =
+            program.statements.into_iter().next()
+        else {
+            panic!("{source}: the statement is an import");
+        };
+
+        let [option] = import.options.as_slice() else {
+            panic!("{source}: the import has one option");
+        };
+        let span = option.value.span().expect("a parsed value has a span");
+        let written = source[span.start as usize..span.end as usize].to_owned();
+        (option.value.clone(), written)
+    };
+
+    for (source, keywords, written) in [
+        ("format = int", vec!["int"], "int"),
+        (
+            "format = (int?, string)",
+            vec!["int?", "string"],
+            "(int?, string)",
+        ),
+        ("format = (int,)", vec!["int"], "(int,)"),
+        ("format = ()", vec![], "()"),
+        ("on_error = warn", vec!["warn"], "warn"),
+    ] {
+        let (value, span) = value(source);
+        let OptionValue::Keywords { keywords: read, .. } = &value else {
+            panic!("{source}: the value is keywords, not {value:?}");
+        };
+
+        let read: Vec<String> = read.iter().map(ToString::to_string).collect();
+        assert_eq!(read, keywords, "{source}");
+        assert_eq!(span, written, "{source}");
+    }
+
+    for source in [
+        "format = \"int\"",
+        "format = (int, \"x\")",
+        "format = $formats",
+        "format = true",
+        "format = ex:int",
+        "on_error = (warn, \"fail\")",
+        "limit = int",
+    ] {
+        let (value, _) = value(source);
+        assert!(matches!(value, OptionValue::Term(_)), "{source}: {value:?}");
+    }
+
+    // Only a column format carries the marker.
+    let (_, diagnostics) = Program::parse("@import p from csv { on_error = warn? } .");
+    assert_eq!(diagnostics[0].code(), codes::MARKER_WITHOUT_NAME);
 }
 
 /// The marker `?` after a name belongs to the column formats of a `format` option.

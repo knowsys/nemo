@@ -7,7 +7,7 @@ use nemo_physical::value::Type;
 
 use crate::{
     analysis::NameScope,
-    model::{Atom, Identifier, ImportDirective, Span, Term, TermKind, Variable},
+    model::{Atom, ImportDirective, Span, Term, Variable},
 };
 
 /// A predicate's declared columns:
@@ -78,19 +78,10 @@ pub(crate) fn kept_source_columns(import: &ImportDirective, unnamed: usize) -> O
         return Some(vec![true; width]);
     };
 
-    let names: Vec<&Term> = match &format.kind {
-        TermKind::Tuple(terms) => terms.iter().collect(),
-        _ => vec![format],
-    };
+    let names = format.keywords()?;
     if !import.variables.is_empty() && import.variables.len() != names.len() {
         return None;
     }
 
-    names
-        .into_iter()
-        .map(|name| match &name.kind {
-            TermKind::Constant(Identifier::Bare(name)) => Some(name != "skip"),
-            _ => None,
-        })
-        .collect()
+    Some(names.iter().map(|name| !name.is("skip")).collect())
 }

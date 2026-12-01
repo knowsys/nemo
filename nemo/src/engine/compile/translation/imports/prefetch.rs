@@ -19,7 +19,7 @@ use crate::{
         },
         remote::{Failure, FetchedResource, ResourceRequest},
     },
-    model::{OnError, find_option},
+    model::{OnError, OptionValue, find_option},
 };
 
 impl<'a> Validator<'a> {
@@ -63,7 +63,9 @@ impl<'a> Validator<'a> {
         let mut request = Request::get(&resource);
         request.accept = import.format.media_type();
         let bindings = self.guard_bindings(&import.guards)?;
-        if let Some(headers) = find_option(&import.options, "http_headers") {
+        if let Some(headers) =
+            find_option(&import.options, "http_headers").and_then(OptionValue::term)
+        {
             request.headers = self.header_option(headers, &bindings)?;
         }
 
@@ -95,7 +97,8 @@ impl<'a> Validator<'a> {
     /// or `None` if it names none, or names it by a value that is neither a string nor an IRI.
     fn resource_name(&self, import: &PendingImport) -> Result<Option<String>, Diagnostic> {
         let bindings = self.guard_bindings(&import.guards)?;
-        let Some(resource) = find_option(&import.options, "resource") else {
+        let Some(resource) = find_option(&import.options, "resource").and_then(OptionValue::term)
+        else {
             return Ok(None);
         };
 

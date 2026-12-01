@@ -18,7 +18,7 @@ use crate::{
         location::{Location, root_of},
     },
     model::{
-        Directive, FileId, Identifier, Program, Statement, TermKind, UseDirective, option_key,
+        Directive, FileId, Identifier, OptionValue, Program, Statement, TermKind, UseDirective,
     },
 };
 
@@ -38,10 +38,13 @@ pub(super) fn anchor_import_resources(statement: &mut Statement, directory: &Pat
         return;
     };
 
-    for (key, value) in &mut import.options {
-        if option_key(key) != Some("resource") {
+    for option in &mut import.options {
+        if option.name != "resource" {
             continue;
         }
+        let OptionValue::Term(value) = &mut option.value else {
+            continue;
+        };
 
         // A resource is written as a string or as an IRI, and the
         // engine accepts both.
