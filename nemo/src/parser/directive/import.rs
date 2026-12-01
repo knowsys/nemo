@@ -86,13 +86,21 @@ impl Parser<'_> {
             self.expect(&TokenKind::ParenClose, "`)` closing the column variables")?;
         }
 
+        // The rule arrow in place of the connective gets a hint with the word to write.
+        let arrow = self.at(&TokenKind::ArrowLeft);
         self.expect_word(
             connective,
             &format!("`{connective}` before the format"),
             || ParseError::ExpectedConnective {
                 connective: connective.to_owned(),
             },
-        )?;
+        )
+        .map_err(|problem| match arrow {
+            true => problem.with_hint(format!(
+                "write `{connective}` instead of `:-` before the format"
+            )),
+            false => problem,
+        })?;
         let format = self.identifier()?;
         let options = self
             .after(&TokenKind::BraceOpen, |parser| {

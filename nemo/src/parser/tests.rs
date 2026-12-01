@@ -228,6 +228,11 @@ fn imports_and_exports_take_only_their_own_connective() {
             Some(format!("`{connective}` before the format").as_str())
         );
         assert_eq!(diagnostics[0].field("found"), Some("`:-`"));
+        assert!(
+            diagnostics[0].hints()[0].starts_with(&format!("write `{connective}` instead of `:-`")),
+            "{:?}",
+            diagnostics[0]
+        );
     }
 
     // An import with `to` is an error too.

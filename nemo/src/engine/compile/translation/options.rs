@@ -216,12 +216,21 @@ fn column_formats(value: &OptionValue) -> Result<Vec<ColumnFormat>, Diagnostic> 
         .iter()
         .map(|keyword| {
             ColumnFormat::from_name(&keyword.to_string()).ok_or_else(|| {
-                TranslationError::UnknownOptionValue {
+                let problem = TranslationError::UnknownOptionValue {
                     option: String::from("column format"),
                     value: keyword.to_string(),
                     accepted: ValueFormat::NAMES.to_owned(),
                 }
-                .at(keyword.span)
+                .at(keyword.span);
+
+                // The format that reads any value is `term`.
+                match keyword.name.as_str() {
+                    "any" => {
+                        let marker = if keyword.marked { "?" } else { "" };
+                        problem.with_hint(format!("write `term{marker}`, which reads any value"))
+                    }
+                    _ => problem,
+                }
             })
         })
         .collect()

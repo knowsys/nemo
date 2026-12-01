@@ -976,3 +976,22 @@ fn json_directives_check_their_options() {
         Some(codes::UNKNOWN_OPTION)
     );
 }
+
+/// The column format `any` is written `term`, which the error about it says.
+#[test]
+fn the_column_format_any_is_pointed_to_term() {
+    for (format, hint) in [("any", "write `term`"), ("any?", "write `term?`")] {
+        let problems = check(&format!(
+            "@import p from csv {{ resource = \"p.csv\", format = (int, {format}) }} ."
+        ));
+        assert_eq!(
+            problems[0].code(),
+            codes::UNKNOWN_OPTION_VALUE,
+            "{problems:?}"
+        );
+        assert!(
+            problems[0].hints()[0].starts_with(hint),
+            "{format}: {problems:?}"
+        );
+    }
+}
