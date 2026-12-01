@@ -934,11 +934,11 @@ impl<'a> Validator<'a> {
     pub(super) fn table(
         &mut self,
         predicate: &Identifier,
-        width: usize,
+        arity: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
         let name = self.resolve(predicate, span)?;
-        self.register_table(name, width, span, |_| predicate.to_string())
+        self.register_table(name, arity, span, |_| predicate.to_string())
     }
 
     /// Returns the table of a resolved predicate name, and registers it on first use,
@@ -946,38 +946,48 @@ impl<'a> Validator<'a> {
     pub(super) fn table_named(
         &mut self,
         name: String,
-        width: usize,
+        arity: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
-        self.register_table(name, width, span, |name| Identifier::bare(name).to_string())
+        self.register_table(name, arity, span, |name| Identifier::bare(name).to_string())
     }
 
-    /// Returns the table of a resolved predicate name, a table of `width` columns,
+    /// Returns the table of a resolved predicate name, used with `arity` arguments,
     /// and registers it on first use.
     ///
-    /// A name is one predicate, so a use with another width than an earlier one is an error.
+    /// The table has a column for each argument that the load stores,
+    /// which is each one unless the import plan prunes some.
+    /// A name is one predicate, so a use with another arity than an earlier one is an error.
     /// `shown` returns the name that this error shows.
     fn register_table(
         &mut self,
         name: String,
-        width: usize,
+        arity: usize,
         span: Option<Span>,
         shown: impl FnOnce(&str) -> String,
     ) -> Result<TableId, Diagnostic> {
+        let width = self.state.plan.layout_of(&name, arity).delivered_width();
         if let Some(&Registered {
             table,
-            width: registered,
+            width: registered_width,
         }) = self.stores.predicates.get(&name)
         {
-            if registered != width {
+            let registered = self
+                .state
+                .plan
+                .stored_layout(&name, registered_width)
+                .arity();
+            if registered != arity {
                 return Err(TranslationError::ArityMismatch {
                     name: shown(name.as_str()),
-                    arity: width.into(),
+                    arity: arity.into(),
                     registered: registered.into(),
                 }
                 .at(span));
             }
 
+            // Uses of one arity have the same pruning, so their tables have the same width.
+            debug_assert_eq!(registered_width, width, "uses of one arity have one width");
             return Ok(table);
         }
 
@@ -1030,10 +1040,10 @@ impl RuleCompilation for Validator<'_> {
     fn table(
         &mut self,
         predicate: &Identifier,
-        width: usize,
+        arity: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
-        Validator::table(self, predicate, width, span)
+        Validator::table(self, predicate, arity, span)
     }
 
     fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout {

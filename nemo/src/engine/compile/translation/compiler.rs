@@ -51,17 +51,15 @@ pub(crate) trait RuleCompilation {
     /// Returns what the terms of the program stand for.
     fn resolver(&self) -> &dyn TermResolver;
 
-    /// Returns the table of a predicate that an atom reads or writes, a table of `width`
-    /// columns, and registers it on first use.
+    /// Returns the table of a predicate that an atom with `arity` arguments reads or writes,
+    /// and registers it on first use.
     ///
-    /// The width is the atom's arity, unless the load prunes columns of the predicate,
-    /// which it does only for a predicate that no fact or rule head gives facts to.
     /// Fails for a name that does not resolve,
-    /// and for another width than an earlier use of the predicate.
+    /// and for another arity than an earlier use of the predicate.
     fn table(
         &mut self,
         predicate: &Identifier,
-        width: usize,
+        arity: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic>;
 
@@ -190,7 +188,7 @@ impl RuleCompiler<'_> {
         let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
-            .table(&atom.predicate, layout.delivered_width(), atom.span)?;
+            .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
         let mut variables = Vec::with_capacity(layout.delivered_width());
         for (kept, term) in layout.kept_columns().zip(&atom.terms) {
@@ -314,7 +312,7 @@ impl RuleCompiler<'_> {
         let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
-            .table(&atom.predicate, layout.delivered_width(), atom.span)?;
+            .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
         let mut negated = NegatedColumns::default();
         for (kept, term) in layout.kept_columns().zip(&atom.terms) {

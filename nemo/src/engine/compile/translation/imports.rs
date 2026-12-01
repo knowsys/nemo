@@ -453,11 +453,7 @@ impl<'a> Validator<'a> {
         kept_types: Vec<Type>,
         layout: &ColumnLayout,
     ) -> Result<TableId, Diagnostic> {
-        let table = self.table_named(
-            import.predicate.clone(),
-            layout.delivered_width(),
-            import.span,
-        )?;
+        let table = self.table_named(import.predicate.clone(), layout.arity(), import.span)?;
         let delivered =
             self.narrowed_by_conditions(import, layout, layout.deliver(kept_types.clone()))?;
 

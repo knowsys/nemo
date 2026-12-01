@@ -882,6 +882,28 @@ fn a_predicate_has_one_arity() {
     assert_eq!(problem.field("registered"), Some("1"));
 }
 
+/// A predicate used with two numbers of arguments is an error,
+/// also where the load leaves out a column that no rule reads,
+/// and the error counts the arguments, not the stored columns.
+#[test]
+fn an_arity_mismatch_counts_the_arguments_of_a_pruned_predicate() {
+    // The rule's atom has two arguments, of which the load stores one.
+    for (formats, arity) in [("(int, int, int)", "3"), ("(int)", "1")] {
+        let program = parse(&format!(
+            "@import p from csv {{ resource = \"p.csv\", format = {formats} }} .
+q(?x) :- p(?x, _) ."
+        ));
+        let mut engine = Engine::new();
+        engine.add_resource("p.csv", b"1\n".to_vec());
+        let problem = engine
+            .load(program)
+            .expect_err("the import and the rule's atom have different arities");
+        assert_eq!(problem.code(), codes::ARITY_MISMATCH, "{problem:?}");
+        assert_eq!(problem.field("arity"), Some(arity), "{problem:?}");
+        assert_eq!(problem.field("registered"), Some("2"), "{problem:?}");
+    }
+}
+
 /// Named arguments fail the load where they cannot be resolved to columns:
 /// without a declaration, for an unknown column, for a fact that leaves a column out,
 /// and for a column given twice.
