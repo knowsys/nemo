@@ -40,3 +40,6 @@ nemo-vscode/*.vsix
 # python wheels and caches
 /dist
 __pycache__/
+
+# macOS specific files
+.DS_Store
