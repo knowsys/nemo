@@ -173,6 +173,7 @@ impl RunValues {
                 let text = match value.as_ref() {
                     ValueRef::Iri(iri) => self.text_cell([iri.namespace(), iri.local()], true),
                     ValueRef::String(text) => self.text_cell([text, ""], false),
+                    ValueRef::Triple(triple) => self.text_cell([&triple.to_string(), ""], false),
                     _ => None,
                 };
 

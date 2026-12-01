@@ -249,7 +249,7 @@ impl DataValue {
 
     /// Creates a triple value.
     pub fn triple(triple: TupleValue) -> Self {
-        Self(Repr::Tuple(Arc::new(triple)))
+        Self(Repr::Triple(Arc::new(triple)))
     }
 
     /// Creates a map value.

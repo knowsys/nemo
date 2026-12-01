@@ -1,8 +1,8 @@
 //! Reading RDF serializations into rows of three or four columns.
 
-use std::io::{BufRead, BufReader, Read};
+use std::{collections::HashMap, io::{BufRead, BufReader, Read}};
 
-use oxrdf::{NamedOrBlankNode, Term, Triple, vocab::xsd};
+use oxrdf::{BlankNode, NamedOrBlankNode, Term, Triple, vocab::xsd};
 use oxrdfio::{RdfFormat, RdfParseError, RdfParser};
 
 use nemo_physical::{
@@ -376,7 +376,7 @@ impl RdfReader {
             oxrdf::Term::NamedNode(node) if delivered => values.push_iri(node.as_str()),
             oxrdf::Term::BlankNode(node) if delivered => values.push_labeled(node.as_str()),
             oxrdf::Term::Triple(triple) if delivered => {
-                let triple = triple_to_datavalue(triple.clone());
+                let triple = triple_to_datavalue(triple.clone(), HashMap::new());
                 tracing::debug!("triple: {triple:?}");
                 values.push_value(
                     DataValue::typed_literal(
@@ -459,18 +459,24 @@ fn literal_value(literal: &oxrdf::Literal) -> Option<DataValue> {
     DataValue::typed_literal(literal.datatype().as_str(), literal.value())
 }
 
-fn triple_to_datavalue(triple: Box<Triple>) -> DataValue {
+fn triple_to_datavalue(triple: Box<Triple>, mut nulls: HashMap<BlankNode, u64>) -> DataValue {
     DataValue::triple(TupleValue::new([
         match triple.subject {
             NamedOrBlankNode::NamedNode(named_node) => DataValue::iri(named_node.as_str()),
-            NamedOrBlankNode::BlankNode(blank_node) => DataValue::null(0),
+            NamedOrBlankNode::BlankNode(blank_node) => {
+                let next = u64::try_from(nulls.len() + 1).expect("should fit");
+                DataValue::null(*nulls.entry(blank_node).or_insert(next))
+            }
         },
         DataValue::iri(triple.predicate.as_str()),
         match triple.object {
             Term::NamedNode(named_node) => DataValue::iri(named_node.as_str()),
-            Term::BlankNode(blank_node) => DataValue::null(1),
+            Term::BlankNode(blank_node) => {
+                let next = u64::try_from(nulls.len() + 1).expect("should fit");
+                DataValue::null(*nulls.entry(blank_node).or_insert(next))                
+            },
             Term::Literal(literal) => literal_value(&literal).expect("is a valid literal"),
-            Term::Triple(triple) => triple_to_datavalue(triple.clone()),
+            Term::Triple(triple) => triple_to_datavalue(triple.clone(), nulls),
         },
     ]))
 }
