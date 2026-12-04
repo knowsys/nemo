@@ -44,7 +44,7 @@ jobs:
           command: "build"
           toolchain: "stable"
           target: ${{ matrix.platform.target }}
-          args: "--locked --release --bin=nmo --bin=nemo-language-server"
+          args: "--locked --release --package nemo-cli --package nemo-language-server --bin=nmo --bin=nemo-language-server"
           strip: true
       - name: Build archive
         shell: bash
