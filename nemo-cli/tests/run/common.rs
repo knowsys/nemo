@@ -5,7 +5,7 @@ use std::{
     fs,
     ops::Deref,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 /// What one run produced.
@@ -56,6 +56,10 @@ pub(crate) fn run(directory: &Path, arguments: &[&str]) -> Outcome {
 }
 
 /// The command every run starts from.
+///
+/// The binary inherits the environment, so `NMO_LOG` selects what it logs to the error stream.
+/// The tests quote that stream where an assertion fails, so a failure shows the log.
+/// A run passes `--log warn` where a log line would break its assertions.
 pub(crate) fn command(directory: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_nmo"));
     command
@@ -81,7 +85,30 @@ pub(crate) fn run_with_stdin(directory: &Path, arguments: &[&str], stdin: &str) 
         .expect("stdin is piped")
         .write_all(stdin.as_bytes())
         .expect("stdin accepts the text");
-    let output = child.wait_with_output().expect("the binary finishes");
+    outcome(child.wait_with_output().expect("the binary finishes"))
+}
+
+/// Runs the binary with `NMO_LOG` set to the given filter, or without the variable.
+pub(crate) fn run_with_log_variable(
+    directory: &Path,
+    arguments: &[&str],
+    filter: Option<&str>,
+) -> Outcome {
+    let mut command = command(directory, arguments);
+    match filter {
+        Some(filter) => command.env("NMO_LOG", filter),
+        None => command.env_remove("NMO_LOG"),
+    };
+    outcome(
+        command
+            .stdin(Stdio::null())
+            .output()
+            .expect("the binary runs"),
+    )
+}
+
+/// Returns what a finished run produced.
+fn outcome(output: Output) -> Outcome {
     Outcome {
         status: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

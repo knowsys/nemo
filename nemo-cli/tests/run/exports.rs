@@ -1,7 +1,7 @@
 //! Exports: the files a run writes, the predicates it writes them for, and the guards against
 //! replacing an earlier run's files and colliding ones.
 
-use std::{fs, io::Read, process::Stdio};
+use std::{fs, io::Read, path::MAIN_SEPARATOR, process::Stdio};
 
 use crate::common::{ROLES, command, run, workspace, write};
 
@@ -33,9 +33,11 @@ fn a_run_writes_what_the_program_exports() {
         "a predicate the program is not about stays out of the report: {}",
         outcome.stderr
     );
-    // The report ends with where the export went.
+    // The report ends with where the export went, as a path of the platform.
     assert!(
-        outcome.stderr.ends_with("\nexports: out/\n"),
+        outcome
+            .stderr
+            .ends_with(&format!("\nexports: out{MAIN_SEPARATOR}\n")),
         "{}",
         outcome.stderr
     );

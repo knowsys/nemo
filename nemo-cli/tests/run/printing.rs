@@ -177,7 +177,15 @@ fn a_closed_pipe_ends_every_print_quietly() {
             "--trace-tree",
             r#"{"predicate": "reach"}"#,
         ],
-        &["program.rls", "-e", "none", "--report", "json"],
+        &[
+            "program.rls",
+            "-e",
+            "none",
+            "--report",
+            "json",
+            "--log",
+            "warn",
+        ],
         &["program.rls", "-q", "-P"],
     ];
     for arguments in prints {

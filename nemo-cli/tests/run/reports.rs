@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use crate::common::{ROLES, run, workspace, write};
+use crate::common::{ROLES, run, run_with_log_variable, workspace, write};
 
 #[test]
 fn the_summary_reports_the_declared_outputs() {
@@ -162,13 +162,27 @@ fn verbosity_logs_the_run_to_the_error_stream() {
         "p(1) .\nq(?x) :- p(?x) .\n@output q .\n",
     );
 
-    let quiet = run(&directory, &["program.rls", "-e", "none"]);
+    // The default level is the one of a run without the variable.
+    let arguments = ["program.rls", "-e", "none"];
+    let quiet = run_with_log_variable(&directory, &arguments, None);
     assert_eq!(quiet.status, Some(0), "{}", quiet.stderr);
     assert!(
         !quiet.stderr.contains("loading a program"),
         "the default level logs nothing: {}",
         quiet.stderr
     );
+
+    // The variable sets the default, which a flag overrides.
+    let set = run_with_log_variable(&directory, &arguments, Some("info"));
+    assert_eq!(set.status, Some(0), "{}", set.stderr);
+    assert!(set.stderr.contains("loading a program"), "{}", set.stderr);
+    let silenced = run_with_log_variable(
+        &directory,
+        &["program.rls", "-e", "none", "-q"],
+        Some("info"),
+    );
+    assert_eq!(silenced.status, Some(0), "{}", silenced.stderr);
+    assert_eq!(silenced.stderr, "");
 
     let verbose = run(&directory, &["program.rls", "-e", "none", "-vv"]);
     assert_eq!(verbose.status, Some(0), "{}", verbose.stderr);
@@ -313,7 +327,7 @@ fn the_auto_report_is_silent_where_data_is_printed() {
 
     // Printed results and a printed trace leave no summary beside them.
     for printing in [&["-P"][..], &["-e", "none", "--trace", "reach(1, 3)"]] {
-        let mut arguments = vec!["program.rls", "--report", "auto"];
+        let mut arguments = vec!["program.rls", "--report", "auto", "--log", "warn"];
         arguments.extend(printing);
         let outcome = run(&directory, &arguments);
         assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);

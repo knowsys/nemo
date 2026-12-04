@@ -132,7 +132,17 @@ fn warnings_set_the_exit_code_unless_silenced() {
         outcome.stderr
     );
 
-    let outcome = run(&directory, &["program.rls", "-e", "none", "--no-warnings"]);
+    let outcome = run(
+        &directory,
+        &[
+            "program.rls",
+            "-e",
+            "none",
+            "--no-warnings",
+            "--log",
+            "warn",
+        ],
+    );
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     assert!(!outcome.stderr.contains("Warning"), "{}", outcome.stderr);
     assert!(
@@ -179,6 +189,8 @@ fn an_error_after_the_summary_is_set_apart_from_it() {
             "program.rls",
             "-e",
             "none",
+            "--log",
+            "warn",
             "--trace",
             "q(1)",
             "--trace-output",

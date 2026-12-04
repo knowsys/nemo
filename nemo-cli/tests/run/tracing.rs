@@ -1,7 +1,7 @@
 //! Tracing: trees for named facts, inferences for all derived facts, trace input files,
 //! and the explanation view's queries.
 
-use std::fs;
+use std::{fs, path::MAIN_SEPARATOR};
 
 use crate::common::{ROLES, run, run_on_one_stream, workspace, write};
 
@@ -231,7 +231,10 @@ fn a_fact_that_does_not_fit_the_program_fails_the_run_before_reasoning() {
         ("nowhere(1)", "[N6201] Error"),
         ("reach(1)", "[N7003] Error"),
     ] {
-        let outcome = run(&directory, &["program.rls", "-e", "idb", "--trace", fact]);
+        let outcome = run(
+            &directory,
+            &["program.rls", "-e", "idb", "--log", "warn", "--trace", fact],
+        );
         assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
         assert!(outcome.stderr.starts_with(code), "{}", outcome.stderr);
         assert!(
@@ -341,7 +344,9 @@ fn a_trace_is_the_last_thing_a_run_shows() {
     );
     assert!(shown.contains("Finished in"), "{shown}");
     assert!(
-        shown.ends_with("trace: trace.json\nreport: results/report.html\n"),
+        shown.ends_with(&format!(
+            "trace: trace.json\nreport: results{MAIN_SEPARATOR}report.html\n"
+        )),
         "{shown}"
     );
 }
