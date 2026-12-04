@@ -1,5 +1,5 @@
-//! What the SPARQL rewrite knows of the program: its name scope,
-//! the candidate imports, and the declarations, writers and dependencies of its predicates.
+//! What the SPARQL rewrite knows of the program: its name scope, the candidate imports,
+//! how its statements use its predicates, and the declarations and dependencies of these.
 //!
 //! A *candidate* is a plain import over which the stage may rewrite rules.
 
@@ -9,7 +9,10 @@ use nemo_io::sparql::{DEFAULT_QUERY, QueryShape, SparqlQuery};
 
 use crate::{
     analysis::NameScope,
-    engine::transform::sparql_rewrite::is_sparql,
+    engine::transform::{
+        sparql_rewrite::is_sparql,
+        uses::{ProgramUses, ReadKind},
+    },
     model::{
         DeclareDirective, Directive, Identifier, ImportDirective, Literal, OnError, OptionValue,
         Rule, Statement, Term, TermKind,
@@ -61,8 +64,8 @@ pub(super) struct RewriteContext {
     pub(super) scope: NameScope,
     /// The candidate imports by resolved predicate name.
     pub(super) candidates: HashMap<String, CandidateImport>,
-    /// How many rule heads write each predicate.
-    pub(super) writers: HashMap<String, usize>,
+    /// How the statements use the predicates.
+    pub(super) uses: ProgramUses,
     /// The declarations by resolved predicate name.
     ///
     /// A fresh import copies its declaration from those of the candidate imports that it
@@ -72,29 +75,19 @@ pub(super) struct RewriteContext {
     ///
     /// This is the dependency graph in which a binding must not close a negative cycle.
     dependencies: HashMap<String, HashSet<String>>,
-    /// The predicates that facts, imports or an `@input` give rows.
-    ///
-    /// A rule into such a predicate is not folded into its import,
-    /// since the rows of the folded import could not be told from the other rows.
-    pub(super) given: HashSet<String>,
 }
 
 impl RewriteContext {
     /// Surveys the program: its scope, candidates, and predicates.
     ///
-    /// `protected` says whether a predicate is protected, which makes its imports no
-    /// candidates.
-    pub(super) fn new(
-        statements: &[Statement],
-        ids: &[StatementId],
-        protected: &dyn Fn(&str) -> bool,
-    ) -> Self {
+    /// `uses` is how its statements use its predicates.
+    pub(super) fn new(statements: &[Statement], ids: &[StatementId], uses: ProgramUses) -> Self {
         let mut builder = RewriteContextBuilder::new(NameScope::of(statements));
         for (&id, statement) in ids.iter().zip(statements) {
             builder.statement(id, statement);
         }
 
-        builder.finish(protected)
+        builder.finish(uses)
     }
 
     /// Returns whether the atoms at the given body positions depend on one of the rule's head
@@ -135,21 +128,12 @@ impl RewriteContext {
 struct RewriteContextBuilder<'a> {
     /// The name scope.
     scope: NameScope,
-    /// How many rule heads write each predicate.
-    writers: HashMap<String, usize>,
-    /// The predicates that cannot be candidates.
-    ///
-    /// These are the predicates of facts, rule heads and `@input`,
-    /// and those that exports, outputs, or the fetch of a bound import read.
-    sealed: HashSet<String>,
-    /// The import directives of each predicate.
-    imports: HashMap<String, Vec<(StatementId, &'a ImportDirective)>>,
+    /// The import directives, by statement.
+    imports: HashMap<StatementId, &'a ImportDirective>,
     /// The declarations by resolved predicate name.
     declarations: HashMap<String, DeclareDirective>,
     /// Per head predicate, the predicates that its rules read.
     dependencies: HashMap<String, HashSet<String>>,
-    /// The predicates of facts and `@input`.
-    given: HashSet<String>,
 }
 
 impl<'a> RewriteContextBuilder<'a> {
@@ -157,21 +141,9 @@ impl<'a> RewriteContextBuilder<'a> {
     fn new(scope: NameScope) -> Self {
         Self {
             scope,
-            writers: HashMap::new(),
-            sealed: HashSet::new(),
             imports: HashMap::new(),
             declarations: HashMap::new(),
             dependencies: HashMap::new(),
-            given: HashSet::new(),
-        }
-    }
-
-    /// Records a predicate that facts or an `@input` give rows,
-    /// which cannot be a candidate either.
-    fn give(&mut self, predicate: &Identifier) {
-        if let Some(name) = self.resolve(predicate) {
-            self.given.insert(name.clone());
-            self.sealed.insert(name);
         }
     }
 
@@ -180,46 +152,29 @@ impl<'a> RewriteContextBuilder<'a> {
         self.scope.resolve(predicate, None).ok()
     }
 
-    /// Records a predicate that cannot be a candidate.
-    fn seal(&mut self, predicate: &Identifier) {
-        if let Some(name) = self.resolve(predicate) {
-            self.sealed.insert(name);
-        }
-    }
-
     /// Records one statement.
     fn statement(&mut self, id: StatementId, statement: &'a Statement) {
         match statement {
-            Statement::Fact(fact) => self.give(&fact.predicate),
             Statement::Rule(rule) => self.rule(rule),
-            Statement::Directive(Directive::Import(import)) => self.import(id, import),
+            Statement::Directive(Directive::Import(import)) => {
+                self.imports.insert(id, import);
+            }
             Statement::Directive(Directive::Declare(declare)) => {
                 if let Some(name) = self.resolve(&declare.predicate) {
                     self.declarations.insert(name, declare.clone());
                 }
             }
-            Statement::Directive(Directive::Export(export)) => self.seal(&export.predicate),
-            Statement::Directive(Directive::Output(output)) => {
-                for predicate in &output.predicates {
-                    self.seal(predicate);
-                }
-            }
-            Statement::Directive(Directive::Input(input)) => self.give(&input.predicate),
-            Statement::Directive(_) => {}
+            _ => {}
         }
     }
 
-    /// Records a rule: its heads as writers, and what they depend on.
+    /// Records what the heads of a rule depend on.
     fn rule(&mut self, rule: &Rule) {
-        let mut heads = Vec::with_capacity(rule.head.len());
-        for atom in &rule.head {
-            if let Some(name) = self.resolve(&atom.predicate) {
-                *self.writers.entry(name.clone()).or_default() += 1;
-                self.sealed.insert(name.clone());
-                heads.push(name);
-            }
-        }
-
+        let heads: Vec<String> = rule
+            .head
+            .iter()
+            .filter_map(|atom| self.resolve(&atom.predicate))
+            .collect();
         for literal in &rule.body {
             let Some(atom) = literal.atom() else {
                 continue;
@@ -235,26 +190,14 @@ impl<'a> RewriteContextBuilder<'a> {
         }
     }
 
-    /// Records an import: its directive under its predicate,
-    /// and the predicates of the atoms of its `where` clause, which its fetch reads.
-    ///
-    /// These predicates must be stored as written, so they cannot be candidates.
-    fn import(&mut self, id: StatementId, import: &'a ImportDirective) {
-        if let Some(name) = self.resolve(&import.predicate) {
-            self.imports.entry(name).or_default().push((id, import));
-        }
-
-        for atom in &import.bindings {
-            self.seal(&atom.predicate);
-        }
-    }
-
     /// Chooses the candidates, and returns the finished context.
     ///
-    /// A candidate is a plain `sparql` import that is the only statement defining its predicate,
-    /// whose predicate only rule bodies read and is not `protected`,
+    /// A candidate is a plain `sparql` import that is the only statement giving its predicate
+    /// facts, whose predicate is not protected and only rule bodies read,
     /// and whose query is a string that parses, can be restricted,
     /// and binds every projected variable in every solution.
+    /// The fetch of a bound import reads the rows of the predicates of its `where` clause,
+    /// so these must be stored as written.
     ///
     /// An unbound value becomes a fresh null in each fetch that delivers it.
     /// So a query that may leave a variable unbound stays one import, fetched once.
@@ -262,18 +205,20 @@ impl<'a> RewriteContextBuilder<'a> {
     /// solution, and a bound fetch would lose the solutions whose bound variables are unbound.
     /// A blank node, unlike an unbound value, has a label, which names one null in every
     /// response of the endpoint, so the fetches of a rewritten import agree on it.
-    fn finish(self, protected: &dyn Fn(&str) -> bool) -> RewriteContext {
-        let mut given = self.given;
-        given.extend(self.imports.keys().cloned());
+    fn finish(self, uses: ProgramUses) -> RewriteContext {
         let mut candidates = HashMap::new();
-        for (name, directives) in self.imports {
-            let [(id, directive)] = directives.as_slice() else {
+        for (name, givers) in uses.imported() {
+            let Some(id) = givers.sole_import() else {
                 continue;
             };
+            let directive = self.imports[&id];
             if !is_sparql(directive)
                 || !directive.bindings.is_empty()
-                || self.sealed.contains(&name)
-                || protected(&name)
+                || uses.needs_every_fact(name)
+                || uses
+                    .readers(name)
+                    .iter()
+                    .any(|reader| reader.kind == ReadKind::Binding)
             {
                 continue;
             }
@@ -285,10 +230,10 @@ impl<'a> RewriteContextBuilder<'a> {
             }
 
             candidates.insert(
-                name,
+                name.clone(),
                 CandidateImport {
-                    id: *id,
-                    directive: (*directive).clone(),
+                    id,
+                    directive: directive.clone(),
                     query,
                     stem: stem(&directive.predicate),
                 },
@@ -298,10 +243,9 @@ impl<'a> RewriteContextBuilder<'a> {
         RewriteContext {
             scope: self.scope,
             candidates,
-            writers: self.writers,
+            uses,
             declarations: self.declarations,
             dependencies: self.dependencies,
-            given,
         }
     }
 }

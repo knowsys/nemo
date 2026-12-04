@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use crate::common::{ROLES, run, workspace, write};
+use crate::common::{REACH, run, workspace, write};
 
 #[test]
 fn a_parameter_takes_the_value_the_command_line_gives_it() {
@@ -17,10 +17,16 @@ fn a_parameter_takes_the_value_the_command_line_gives_it() {
          @export small to csv {} .\n",
     );
 
-    // Without a value the declaration is unfulfilled, and the run says so.
+    // Without a value the declaration is unfulfilled, and the run says so,
+    // with the option that gives the value.
     let missing = run(&directory, &["program.rls", "-D", "out"]);
     assert_eq!(missing.status, Some(1));
     assert!(missing.stderr.contains("$limit"), "{}", missing.stderr);
+    assert!(
+        missing.stderr.contains("`--param limit=value`"),
+        "{}",
+        missing.stderr
+    );
 
     let supplied = run(&directory, &["program.rls", "-D", "out", "-p", "limit=3"]);
     assert_eq!(supplied.status, Some(0), "{}", supplied.stderr);
@@ -94,7 +100,7 @@ fn a_malformed_parameter_setting_is_reported_rather_than_fatal() {
 #[test]
 fn an_option_value_read_as_a_program_says_how_to_write_it() {
     let directory = workspace("option-value");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     // `-P` takes its mode only after `=`, so `idb` is a second program.
     let outcome = run(&directory, &["program.rls", "-P", "idb"]);
@@ -118,7 +124,7 @@ fn an_option_value_read_as_a_program_says_how_to_write_it() {
 #[test]
 fn old_spellings_of_the_flags_still_work() {
     let directory = workspace("spellings");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     let outcome = run(&directory, &["program.rls", "--print-facts=idb"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);

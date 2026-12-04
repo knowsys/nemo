@@ -173,6 +173,7 @@ fn two_binding_atoms_send_one_values_block_each_and_page() {
 } where left(?x), right(?y, _) .
 left(<urn:1>) . left(<urn:2>) .
 right(<urn:3>, 0) . right(<urn:4>, 0) . right(<urn:4>, 1) .
+@output pair .
 "#,
     );
     fetcher

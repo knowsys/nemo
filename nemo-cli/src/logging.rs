@@ -32,7 +32,7 @@ pub(crate) const ENVIRONMENT: &str = "NMO_LOG";
 /// - the `NMO_LOG` environment variable;
 /// - otherwise `warn`.
 ///
-/// `--log` and `NMO_LOG` accept full filter directives, such as `nemo::io=debug`.
+/// `--log` and `NMO_LOG` accept full filter directives, such as `nemo::engine=debug`.
 /// `--events` writes the telemetry stream to a file as JSON lines, whatever the log filter.
 pub(crate) fn install(arguments: &Arguments) -> Result<(), Diagnostic> {
     let stderr = fmt::layer()

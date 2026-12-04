@@ -161,6 +161,36 @@ impl NemoEngine {
     }
 }
 
+/// Returns the predicates that the argument of `keep` selects: a role or an array of names.
+///
+/// Fails for a string that is not a role, and for anything but a string or an array of
+/// strings.
+fn selection_of(predicates: &JsValue) -> Result<PredicateSelection, JsValue> {
+    let Some(role) = predicates.as_string() else {
+        let refusal = || js_sys::Error::new("`keep` takes a role or an array of names");
+        let names = predicates
+            .clone()
+            .dyn_into::<Array>()
+            .map_err(|_| refusal())?;
+        let names = names
+            .iter()
+            .map(|name| name.as_string().ok_or_else(refusal))
+            .collect::<Result<_, _>>()?;
+        return Ok(PredicateSelection::Named(names));
+    };
+
+    match role.as_str() {
+        "intensional" => Ok(PredicateSelection::Intensional),
+        "extensional" => Ok(PredicateSelection::Extensional),
+        "all" => Ok(PredicateSelection::All),
+        _ => Err(js_sys::Error::new(&format!(
+            "`{role}` is not a role, which is `intensional`, `extensional` or `all`; \
+             give predicate names in an array, as [\"{role}\"]"
+        ))
+        .into()),
+    }
+}
+
 /// Returns the progress of a method as JavaScript data:
 /// `null` if the method is done, and otherwise the requests it is suspended for,
 /// in the form of [requests_js].
@@ -383,14 +413,13 @@ impl NemoEngine {
 
     /// Adds rows from memory to a predicate that the program declares with `@input`.
     ///
-    /// `rows` is an array of rows, each an array of values,
-    /// which are converted by the bindings' conversion table.
+    /// `rows` is an array of rows, each an array of JavaScript values,
+    /// which are converted to Nemo values.
     /// Before `load`, the rows are kept, and `load` checks them as it checks the program's facts
     /// and stores them with these.
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
     /// Throws for a value that does not convert, for a row that the predicate does not accept,
-    /// with code N6202 for a predicate without `@input`,
-    /// and with code N6304 while a method is suspended.
+    /// and with code N6202 for a predicate without `@input`.
     #[wasm_bindgen(js_name = "importRows")]
     pub fn import_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {
         let rows = rows
@@ -420,7 +449,6 @@ impl NemoEngine {
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` stored stay.
-    /// Throws with code N6304 while a method is suspended.
     #[wasm_bindgen(js_name = "discardRows")]
     pub fn discard_rows(&mut self, predicate: &str) -> Result<bool, JsValue> {
         let mut inner = self.state_mut()?;
@@ -432,8 +460,7 @@ impl NemoEngine {
 
     /// Registers a resource in memory under `name`.
     ///
-    /// An `@import` of a resource with that name reads `content`,
-    /// since the browser has no file system.
+    /// An `@import` of a resource with that name reads `content`.
     /// `content` is a `Uint8Array` or a string, and anything else throws.
     #[wasm_bindgen(js_name = "addResource")]
     pub fn add_resource(&mut self, name: &str, content: &JsValue) -> Result<(), JsValue> {
@@ -472,7 +499,7 @@ impl NemoEngine {
     /// Registers the text of a module under `name`, the name with which a `@use` refers to it,
     /// such as `lib::tc`.
     ///
-    /// A `@use` of the module then reads this text, since the browser has no files.
+    /// A `@use` of the module then reads this text.
     /// Throws if `name` is not a module name.
     #[wasm_bindgen(js_name = "addModule")]
     pub fn add_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
@@ -488,10 +515,8 @@ impl NemoEngine {
     ///
     /// Without it, loading keeps only the columns of an import that the rules read,
     /// and reading the import throws.
-    /// The rows that no rule can use are left out either way,
-    /// and if only rules read a SPARQL import, the engine may leave it unloaded,
-    /// and ask the endpoint during reasoning for just the facts that the rules look up.
-    /// `treatAsOutputs` keeps every fact of an import.
+    /// The rows that no rule can use are left out either way.
+    /// `keep` keeps every fact of an import.
     /// Call it before `load`.
     #[wasm_bindgen(js_name = "retainImportColumns")]
     pub fn retain_import_columns(&mut self) -> Result<(), JsValue> {
@@ -502,59 +527,66 @@ impl NemoEngine {
     /// Makes the engine keep every fact of the given predicates,
     /// as it does for those that the program declares `@output` or exports.
     ///
-    /// `predicates` is an array of predicate names, or a role: `"derived"` selects every
-    /// predicate that rules derive, `"extensional"` every one that facts, imports or
-    /// `importRows` give facts, and `"all"` both. A predicate with the role `"both"` is
+    /// `predicates` is an array of predicate names, or a role: `"intensional"` selects every
+    /// predicate that rules or facts define, `"extensional"` every one that gets its facts
+    /// from imports or `importRows`, and `"all"` both. A predicate with the role `"both"` is
     /// selected by either.
-    /// A selected import keeps every column and row, and a SPARQL import is fetched whole,
-    /// by its query as written. Then reading, tracing and exporting cover every fact.
-    /// Each call adds to the predicates. Call it before `load`.
+    /// A selected import keeps every column and row.
+    /// Then reading, tracing and exporting cover every fact.
+    ///
+    /// Each call adds to the predicates, for every program loaded afterwards.
+    /// If a program is loaded, the call takes effect for it too:
+    /// the facts and imports that the load left out are stored now,
+    /// an import that was stored in part is read again,
+    /// and the next `reason()` derives what is missing.
     /// Throws for a string that is not a role, and for anything but a string or an array of
     /// strings.
-    #[wasm_bindgen(js_name = "treatAsOutputs")]
-    pub fn treat_as_outputs(&mut self, predicates: &JsValue) -> Result<(), JsValue> {
-        let selection = match predicates.as_string() {
-            Some(role) => match role.as_str() {
-                "derived" => PredicateSelection::Derived,
-                "extensional" => PredicateSelection::Extensional,
-                "all" => PredicateSelection::All,
-                _ => {
-                    return Err(js_sys::Error::new(&format!(
-                        "`{role}` is not a role, which is `derived`, `extensional` or `all`; \
-                         give predicate names in an array, as [\"{role}\"]"
-                    ))
-                    .into());
-                }
-            },
-            None => {
-                let refusal =
-                    || js_sys::Error::new("`treatAsOutputs` takes a role or an array of names");
-                let names = predicates
-                    .clone()
-                    .dyn_into::<Array>()
-                    .map_err(|_| refusal())?;
-                PredicateSelection::Named(
-                    names
-                        .iter()
-                        .map(|name| name.as_string().ok_or_else(refusal))
-                        .collect::<Result<_, _>>()?,
-                )
-            }
-        };
-        self.state_mut()?.engine.treat_as_outputs(selection);
-        Ok(())
+    /// With a loaded program, it also throws if the data that it reads has a problem,
+    /// and with code N6302 if it needs data from the network.
+    /// `keepAsync` fetches that data, and `startKeep` returns the requests for it.
+    /// A call that throws selects nothing.
+    pub fn keep(&mut self, predicates: &JsValue) -> Result<(), JsValue> {
+        let selection = selection_of(predicates)?;
+        let mut inner = self.state_mut()?;
+        inner
+            .engine
+            .keep(selection)
+            .map_err(|diagnostic| inner.throw(diagnostic))
+    }
+
+    /// Selects predicates to keep as `keep` does,
+    /// but returns the requests that it is suspended for, as `startLoad` does.
+    ///
+    /// The loaded program is unchanged until the method completes,
+    /// and `discardPending` withdraws the selection.
+    /// Throws with code N6304 while another method is suspended.
+    #[wasm_bindgen(js_name = "startKeep")]
+    pub fn start_keep(&mut self, predicates: &JsValue) -> Result<JsValue, JsValue> {
+        let selection = selection_of(predicates)?;
+        let mut inner = self.state_mut()?;
+        let progress = inner
+            .engine
+            .start_keep(selection)
+            .map_err(|diagnostic| inner.throw(diagnostic))?;
+        progress_js(progress)
+    }
+
+    /// Selects predicates to keep as `keep` does,
+    /// and fetches the remote resources that a loaded program then reads as `loadAsync` does.
+    #[wasm_bindgen(js_name = "keepAsync")]
+    pub fn keep_async(&self, predicates: &JsValue) -> Result<Promise, JsValue> {
+        let selection = selection_of(predicates)?;
+        self.drive(move |inner| {
+            inner
+                .engine
+                .start_keep(selection)
+                .map_err(|diagnostic| inner.throw(diagnostic))
+        })
     }
 
     /// Returns the requests of the suspended method that have no response yet,
     /// or none if no method is suspended.
     ///
-    /// The async methods, such as `loadAsync`, fetch the data that a method needs from the
-    /// network themselves.
-    /// To fetch it another way, such as through a proxy or with credentials,
-    /// call the method's `start` form, such as `startLoad`.
-    /// It returns the requests it is suspended for, or `null` once it is done.
-    /// Fetch each request, and pass the responses to `resume`,
-    /// which returns the requests that the method is suspended for next.
     /// Each request is a plain object
     /// `{id, url, method, headers: [[name, value]…], accept, parameters: [[name, value]…],
     /// form: [[name, value]…] | null}`, where `id` is a `BigInt` and `accept` may be `null`.
@@ -596,6 +628,8 @@ impl NemoEngine {
     ///
     /// A suspended `load`, `extend` or `reload` has changed nothing,
     /// and a suspended `reason` stops as after a cancellation.
+    /// While a method is suspended, the methods that change the program or its facts,
+    /// such as `load` and `importRows`, throw with code N6304.
     /// Throws while an async method waits for responses.
     #[wasm_bindgen(js_name = "discardPending")]
     pub fn discard_pending(&mut self) -> Result<bool, JsValue> {
@@ -646,7 +680,7 @@ impl NemoEngine {
 
     /// Extends the loaded program with the statements of `program`.
     ///
-    /// The new facts and imports are stored, the whole program is compiled again,
+    /// The new facts and imports are stored,
     /// and the next `reason()` continues to the new fixpoint.
     /// An extension cannot change what the loaded statements mean,
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again throws,
@@ -683,7 +717,7 @@ impl NemoEngine {
 
     /// Replaces the loaded program with `program`.
     ///
-    /// Every derived row is dropped, every rule starts over,
+    /// Every derived row is dropped,
     /// and the next `reason()` derives everything again from the input facts.
     /// A predicate whose facts, imports and declarations are unchanged keeps its input facts,
     /// and an unchanged import is not read again.
@@ -739,11 +773,10 @@ impl NemoEngine {
         Ok(diagnostics::to_js(&resolved))
     }
 
-    /// Reasons to the fixpoint by semi-naive evaluation.
+    /// Reasons to the fixpoint: it applies the rules until they derive no new facts.
     ///
-    /// The call is synchronous and returns when the fixpoint is reached,
-    /// so it should run in a worker.
-    /// If a bound import needs data from the network, it throws with code N6302.
+    /// The call is synchronous and returns when the fixpoint is reached.
+    /// If it needs data from the network, it throws with code N6302.
     /// `reasonAsync` fetches that data, and `startReason` returns the requests for it.
     pub fn reason(&mut self) -> Result<(), JsValue> {
         let mut inner = self.state_mut()?;
@@ -753,8 +786,8 @@ impl NemoEngine {
             .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
-    /// Reasons as `reason` does, but returns the requests for the data that a bound import
-    /// needs from the network instead of throwing.
+    /// Reasons as `reason` does, but returns the requests for the data that it needs from the
+    /// network instead of throwing.
     ///
     /// Returns `null` at the fixpoint, or the requests that the run is suspended for,
     /// as `startLoad` does.
@@ -770,8 +803,8 @@ impl NemoEngine {
         progress_js(progress)
     }
 
-    /// Reasons as `reason` does, and fetches the requests of its bound imports as `loadAsync`
-    /// does.
+    /// Reasons as `reason` does, and fetches the data that it needs from the network as
+    /// `loadAsync` does.
     ///
     /// The promise resolves at the fixpoint, and otherwise rejects with what `reason` throws.
     #[wasm_bindgen(js_name = "reasonAsync")]
@@ -819,7 +852,8 @@ impl NemoEngine {
         Ok(response.ascii())
     }
 
-    /// Answers a `treeForTable` query of the explanation view, given as a plain object.
+    /// Answers a `treeForTable` query, as the explanation view of the Nemo web application
+    /// sends it, given as a plain object.
     ///
     /// The response, also a plain object, contains the facts that the query selects,
     /// with their derivations expanded.
@@ -837,8 +871,8 @@ impl NemoEngine {
         protocol_value(&response)
     }
 
-    /// Answers a `tableEntriesForTreeNodes` query of the explanation view,
-    /// given as a plain object.
+    /// Answers a `tableEntriesForTreeNodes` query, as the explanation view of the Nemo web
+    /// application sends it, given as a plain object.
     ///
     /// The response is an array of plain objects, one for each node of the tree that the
     /// query describes, with the node's facts, parents before children.
@@ -870,7 +904,7 @@ impl NemoEngine {
     ///
     /// For large results, read them in pages through `cursor` instead.
     /// Throws for a predicate that the program does not have,
-    /// or that the engine does not store whole.
+    /// or that the engine does not keep in full.
     pub fn rows(&mut self, predicate: &str) -> Result<Array, JsValue> {
         let mut inner = self.inner.borrow_mut();
         let rows = inner
@@ -908,7 +942,7 @@ impl NemoEngine {
     ///
     /// At most `budget` rows are returned, or a bounded default number without a budget.
     /// A row is a plain object `{entryId, values, terms}`, with the row's entry id,
-    /// its values as the conversion table converts them, and the same values in term syntax.
+    /// its values converted to JavaScript values, and the same values in term syntax.
     #[wasm_bindgen(js_name = "readChunk")]
     pub fn read_chunk(
         &mut self,
@@ -951,7 +985,8 @@ impl NemoEngine {
     ///
     /// They are the predicates that the program declares `@output` or exports,
     /// in declaration order.
-    /// If it declares neither, they are the predicates that its rules derive, sorted by name.
+    /// If it declares neither, they are the predicates that its rules and facts define,
+    /// sorted by name.
     #[wasm_bindgen(js_name = "outputPredicates")]
     pub fn output_predicates(&self) -> Array {
         self.state()
@@ -963,11 +998,12 @@ impl NemoEngine {
     }
 
     /// Returns every predicate of the program, sorted by name,
-    /// as `[name, columns, role]` triples.
+    /// as `[name, arguments, role]` triples, where `arguments` is the number of the
+    /// predicate's arguments.
     ///
-    /// The role is `"derived"` for a predicate that rules derive and that has no input facts,
-    /// `"both"` for one that rules derive and that also has input facts,
-    /// and `"extensional"` for any other.
+    /// The role is `"intensional"` for a predicate that only rules and facts define,
+    /// `"both"` for one that rules or facts define and that can also get facts from imports
+    /// or an `@input`, and `"extensional"` for any other.
     pub fn predicates(&self) -> Array {
         self.state()
             .engine
@@ -983,10 +1019,10 @@ impl NemoEngine {
             .collect()
     }
 
-    /// Returns the inferred column types of a predicate, in declaration syntax.
+    /// Returns the inferred types of a predicate's arguments, in declaration syntax.
     ///
     /// Returns `undefined` for a predicate that the program never used,
-    /// or that the engine does not store whole.
+    /// or that the engine does not keep in full.
     #[wasm_bindgen(js_name = "columnTypes")]
     pub fn column_types(&self, predicate: &str) -> Option<Vec<String>> {
         self.state().engine.column_types(predicate).map(|types| {
@@ -1020,9 +1056,7 @@ impl NemoEngine {
     /// Serializes one predicate, exported or not, as comma-separated values with each value in
     /// term syntax.
     ///
-    /// Returns the bytes, which the page can save to a file,
-    /// for example as a download or into a file handle that the user picked.
-    /// Throws as `rows` does.
+    /// Returns the bytes, and throws as `rows` does.
     #[wasm_bindgen(js_name = "exportPredicate")]
     pub fn export_predicate(&mut self, predicate: &str) -> Result<Uint8Array, JsValue> {
         let mut inner = self.inner.borrow_mut();
@@ -1052,15 +1086,15 @@ impl NemoEngine {
         diagnostics::to_js(&resolved)
     }
 
-    /// Returns the number of input facts: the rows of the program's facts and imports,
-    /// and the rows added through `importRows`.
+    /// Returns the number of input facts: the program's facts, the facts of its imports,
+    /// and those added through `importRows`.
     #[wasm_bindgen(getter, js_name = "loadedFacts")]
     pub fn loaded_facts(&self) -> usize {
         self.state().engine.loaded_facts()
     }
 
     /// Returns the number of facts that reasoning stored,
-    /// including the rows that bound imports fetched.
+    /// including the facts that imports fetched during reasoning.
     #[wasm_bindgen(getter, js_name = "derivedFacts")]
     pub fn derived_facts(&self) -> usize {
         self.state().engine.derived_facts()
@@ -1072,7 +1106,7 @@ impl NemoEngine {
         self.state().engine.applications()
     }
 
-    /// Returns the number of bytes that the tables and the dictionary currently use.
+    /// Returns the number of bytes of memory that the engine's facts currently use.
     #[wasm_bindgen(getter, js_name = "memoryBytes")]
     pub fn memory_bytes(&self) -> usize {
         self.state().engine.memory_bytes()
@@ -1098,8 +1132,6 @@ fn row_object(entry: usize, row: &[DataValue]) -> Result<JsValue, JsValue> {
 }
 
 /// A cursor over a predicate's rows, which the engine's `readChunk` reads.
-///
-/// It is plain data, without a reference to the engine.
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct NemoCursor {

@@ -172,6 +172,8 @@ where
 pub struct Stages {
     /// The stages, in application order.
     entries: Vec<Arc<dyn ErasedTransformation>>,
+    /// The names that no stage added from now on may have (see [reserve](Self::reserve)).
+    reserved: Vec<&'static str>,
 }
 
 impl fmt::Debug for Stages {
@@ -195,7 +197,8 @@ impl Stages {
     ///
     /// # Panics
     ///
-    /// Panics if a stage of the list has the stage's name, since a name identifies a stage.
+    /// Panics if a stage of the list has the stage's name, since a name identifies a stage,
+    /// and if the name is reserved, as the names of an engine's own stages are.
     pub fn push(&mut self, stage: impl Transformation + 'static) {
         self.assert_new_name(stage.name());
         self.entries.push(Arc::new(stage));
@@ -205,8 +208,9 @@ impl Stages {
     ///
     /// # Panics
     ///
-    /// Panics if no stage has the name, and if a stage has the new stage's name.
-    /// [names](Self::names) lists them.
+    /// Panics if no stage has the name, if a stage has the new stage's name,
+    /// and if the new stage's name is reserved.
+    /// [names](Self::names) lists the stages.
     pub fn insert_before(&mut self, name: &str, stage: impl Transformation + 'static) {
         self.assert_new_name(stage.name());
         let position = self.position(name);
@@ -217,8 +221,9 @@ impl Stages {
     ///
     /// # Panics
     ///
-    /// Panics if no stage has the name, and if a stage has the new stage's name.
-    /// [names](Self::names) lists them.
+    /// Panics if no stage has the name, if a stage has the new stage's name,
+    /// and if the new stage's name is reserved.
+    /// [names](Self::names) lists the stages.
     pub fn insert_after(&mut self, name: &str, stage: impl Transformation + 'static) {
         self.assert_new_name(stage.name());
         let position = self.position(name);
@@ -226,20 +231,35 @@ impl Stages {
     }
 
     /// Removes the stage with the given name, if the list has one.
+    ///
+    /// A reserved name stays reserved.
     pub fn remove(&mut self, name: &str) {
         self.entries.retain(|stage| stage.name() != name);
     }
 
+    /// Reserves names: no stage added from now on may have one of them.
+    ///
+    /// The owner of the list reserves the names of its own stages,
+    /// by which it tells them from the stages that others add.
+    pub(crate) fn reserve(&mut self, names: &[&'static str]) {
+        self.reserved.extend(names);
+    }
+
     /// Returns the stages with `stage` before them.
+    ///
+    /// The stage is the owner's, so it may have a reserved name.
     ///
     /// # Panics
     ///
     /// Panics if a stage of the list has the stage's name.
     pub(crate) fn preceded_by(&self, stage: impl Transformation + 'static) -> Stages {
-        self.assert_new_name(stage.name());
+        self.assert_absent(stage.name());
         let mut entries: Vec<Arc<dyn ErasedTransformation>> = vec![Arc::new(stage)];
         entries.extend(self.entries.iter().cloned());
-        Stages { entries }
+        Stages {
+            entries,
+            reserved: self.reserved.clone(),
+        }
     }
 
     /// Returns the stages, in application order.
@@ -247,8 +267,17 @@ impl Stages {
         &self.entries
     }
 
-    /// Panics if a stage of the list has the given name.
+    /// Panics if a stage of the list has the given name, or if the name is reserved.
     fn assert_new_name(&self, name: &str) {
+        self.assert_absent(name);
+        assert!(
+            !self.reserved.contains(&name),
+            "the stage name `{name}` is reserved for a stage of the list's owner"
+        );
+    }
+
+    /// Panics if a stage of the list has the given name.
+    fn assert_absent(&self, name: &str) {
         assert!(
             !self.entries.iter().any(|entry| entry.name() == name),
             "the stage list has a stage named `{name}` already"

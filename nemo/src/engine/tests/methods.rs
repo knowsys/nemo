@@ -5,10 +5,10 @@ use super::*;
 
 /// A program's outputs are the predicates it declares `@output` or exports.
 ///
-/// A program that declares neither has every derived predicate as an output,
-/// so its imports are loaded partially as in any other program.
+/// A program that declares neither has as outputs the predicates that its rules and facts
+/// give facts, so its imports are loaded partially as in any other program.
 #[test]
-fn outputs_are_declared_or_derived() {
+fn outputs_are_declared_or_intensional() {
     let data = [("p.csv", "1,x\n2,y\n")];
     let declared = load_resources(
         "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, _) .\n\
@@ -32,7 +32,7 @@ fn outputs_are_declared_or_derived() {
 /// instant to the next one, while a failure after a successful load keeps the load's instant.
 #[test]
 fn only_a_successful_loading_call_chooses_the_instant() {
-    let missing = || parse("@import p from csv { resource = \"no-such-file.csv\" } .");
+    let missing = || parse("@import p from csv { resource = \"no-such-file.csv\" } . @output p .");
     let mut engine = Engine::new();
     assert!(engine.load(missing()).is_err(), "the resource is missing");
     assert!(
@@ -42,7 +42,7 @@ fn only_a_successful_loading_call_chooses_the_instant() {
 
     let progress = engine
         .start_load(parse(
-            "@import p from csv { resource = \"http://example.org/p.csv\" } .",
+            "@import p from csv { resource = \"http://example.org/p.csv\" } . @output p .",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(
@@ -90,7 +90,7 @@ fn an_abandoned_loading_method_leaves_no_statements_behind() {
 
     let progress = engine
         .start_load(parse(
-            "@import p from csv { resource = \"http://example.org/p.csv\" } .",
+            "@import p from csv { resource = \"http://example.org/p.csv\" } . @output p .",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));

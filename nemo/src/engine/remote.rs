@@ -167,6 +167,8 @@ pub(super) enum LoadKind {
     Extend,
     /// [reload](Engine::reload).
     Reload,
+    /// [keep](Engine::keep), for a loaded program.
+    Keep,
 }
 
 impl LoadKind {
@@ -176,7 +178,24 @@ impl LoadKind {
             LoadKind::Load => "load",
             LoadKind::Extend => "extend",
             LoadKind::Reload => "reload",
+            LoadKind::Keep => "keep",
         }
+    }
+
+    /// Returns what the loading method does, in the words of a diagnostic.
+    pub(super) fn activity(self) -> &'static str {
+        match self {
+            LoadKind::Load => "loading",
+            LoadKind::Extend => "extending",
+            LoadKind::Reload => "reloading",
+            LoadKind::Keep => "keeping predicates",
+        }
+    }
+
+    /// Returns whether the method changes the loaded program and keeps its statements,
+    /// which an extension and a `keep` do.
+    pub(super) fn keeps_loaded(self) -> bool {
+        matches!(self, LoadKind::Extend | LoadKind::Keep)
     }
 }
 
@@ -214,8 +233,8 @@ pub(super) struct SuspendedLoad {
     pub(super) kind: LoadKind,
     /// The program, with the revisions the pipeline made of it.
     pub(super) staged: Staged,
-    /// For a reload, the predicates it rebuilds because a stored import no longer covers what
-    /// the new rules read.
+    /// For a reload or a `keep`, the predicates it rebuilds because a stored import does not
+    /// cover what the new program reads or keeps of it.
     pub(super) unstable: HashSet<String>,
     /// The remote resources fetched so far, by the position of the import that reads each.
     pub(super) fetched: HashMap<usize, FetchedResource>,
@@ -349,11 +368,11 @@ impl Suspension {
         }
     }
 
-    /// Returns the name of the suspended method.
-    fn method(&self) -> &'static str {
+    /// Returns what the suspended method does, in the words of a diagnostic.
+    fn activity(&self) -> &'static str {
         match self {
-            Suspension::Load(load) => load.kind.method(),
-            Suspension::Reason(_) => "reason",
+            Suspension::Load(load) => load.kind.activity(),
+            Suspension::Reason(_) => "reasoning",
         }
     }
 
@@ -401,8 +420,11 @@ impl fmt::Debug for ClientSlot {
 impl Engine {
     /// Fails if a method is suspended for data from the network.
     ///
-    /// `refused` names the method that calls this, which would change the program or the
-    /// stored data, or run a program of its own.
+    /// `refused` says what the method that calls this does, in the words of a diagnostic,
+    /// as `reloading` or `giving facts`.
+    /// The diagnostic names no method, since the frontends name their methods differently.
+    /// The calling method would change the program or the stored data, or run a program of
+    /// its own.
     pub(super) fn refuse_while_suspended(&self, refused: &str) -> Result<(), Diagnostic> {
         let Some(suspension) = &self.suspension else {
             return Ok(());
@@ -410,7 +432,7 @@ impl Engine {
 
         Err(EngineError::MethodSuspended {
             refused: refused.to_owned(),
-            suspended: suspension.method().to_owned(),
+            suspended: suspension.activity().to_owned(),
             count: suspension.pending().len().into(),
         }
         .diagnostic())
@@ -566,6 +588,7 @@ impl Engine {
     ///
     /// A suspended loading method withdraws its reports, removes the statements of its program
     /// from the pipeline, and undoes its choice of the evaluation context.
+    /// A suspended `keep` also withdraws its selection.
     /// A suspended run ends as a cancelled one does, and reports what its fetches skipped.
     pub(super) fn abandon(&mut self) {
         let load = match self.suspension.take() {
@@ -582,6 +605,7 @@ impl Engine {
 
         self.pipeline.take_reports(load.marks.reports);
         self.pipeline.rewind(load.marks.statements);
+        self.withdraw_selection(load.kind);
     }
 
     /// Records a suspended method, and returns [Progress::Suspended] with the requests it is

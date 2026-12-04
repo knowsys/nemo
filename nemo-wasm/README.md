@@ -42,21 +42,22 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   `check` reports the diagnostics of a program without loading any data.
 - Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
-- Tracing: `trace`, `traceAscii`, `rule`, and the explanation-view queries `treeForTable` and
-  `tableEntriesForTreeNodes`.
+- Tracing: `trace`, `traceAscii`, `rule`, and `treeForTable` and `tableEntriesForTreeNodes`, the
+  queries of the Nemo web application's explanation view.
 
 The engine is synchronous, so run it in a web worker to keep a page responsive. Results are plain
 data and can be sent with `postMessage`.
 
 Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
-exported predicates, or, if the program declares none, every predicate that rules or facts give
-facts. An import keeps only the columns and rows that the rules can use, and a SPARQL import that
-only rules read may not be stored at all. Reading a predicate that was skipped or not stored
-throws. To keep more, call before `load`:
+exported predicates, or, if the program declares none, every predicate that rules or facts
+define. An `@input` predicate is kept too. An import keeps only the columns and rows that the rules
+can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
+is not kept in full throws. To keep more:
 
-- `retainImportColumns()` to keep every column of the imports;
-- `treatAsOutputs(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
-  `"intensional"`, `"extensional"` or `"all"`.
+- `retainImportColumns()`, before `load`, to keep every column of the imports;
+- `keep(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
+  `"intensional"`, `"extensional"` or `"all"`. After `load`, it stores what `p` lacks, and the next
+  `reason()` derives the rest. `keepAsync` and `startKeep` are its forms for remote imports.
 
 ## Remote imports
 
@@ -75,10 +76,8 @@ returns the next requests, or `null`. A failure is final, so retry before passin
 `pendingRequests()` lists the open requests, and `discardPending()` abandons the method.
 
 A response that holds only part of the result must be passed as
-`{id, status, message, partial: true}`, without its body. Virtuoso marks such responses with
-status 206 or the headers `X-SQL-State` and `X-SPARQL-MaxRows`, which a browser can read only if
-the endpoint allows it through CORS. The engine then splits the request if it can, as it does
-after a 413 or a truncated response. The built-in fetch handles this itself.
+`{id, status, message, partial: true}`, without its body. The engine then splits the request if it
+can, as it does after a 413 or a truncated response. The built-in fetch handles this itself.
 
 Until a started method completes or is discarded, the methods that change the program or the data
 throw with code N6304.
@@ -101,8 +100,8 @@ Strings, booleans and doubles are JS strings, booleans and numbers. Integers are
 The same forms are accepted as input, except nulls. A number with an integral value is read as an
 integer, so an integral double is written `{kind: "double", value}`.
 
-A cursor row is `{entryId, values, terms}`: the entry id that explanation-view queries use, the
-values in these forms, and the values in Nemo syntax.
+A cursor row is `{entryId, values, terms}`: the entry id by which the explanation view's queries
+select the fact, the values in these forms, and the values in Nemo syntax.
 
 ## Errors
 

@@ -350,7 +350,8 @@ fn a_modules_import_does_not_take_the_using_programs_base() {
             "@output rows . @import rows from csv { resource = \"data.csv\" } .",
         )
         .expect("the text is small");
-    let source = "@use lib::loader {} as l .";
+    let source = "@use lib::loader {} as l .
+seen(?x) :- l::rows(?x) .";
     let file = engine
         .add_source("main.rls", source)
         .expect("the text is small");

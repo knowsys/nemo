@@ -33,6 +33,9 @@ pub(crate) struct SubstitutionRecord {
 }
 
 impl SubstituteParameters {
+    /// The stage's name.
+    pub(crate) const NAME: &'static str = "parameters";
+
     /// Creates the stage for the given values of the parameters, by name.
     ///
     /// `written` contains the `@parameter` directives of the program.
@@ -112,7 +115,7 @@ impl Transformation for SubstituteParameters {
     type TransformationRecord = SubstitutionRecord;
 
     fn name(&self) -> &'static str {
-        "parameters"
+        Self::NAME
     }
 
     fn apply(&self, commit: &mut Commit<'_>) -> SubstitutionRecord {

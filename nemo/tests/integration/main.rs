@@ -18,6 +18,7 @@ mod grammar;
 mod imported_rows;
 mod imports;
 mod io;
+mod keep;
 mod methods;
 mod multistage;
 mod parameters;

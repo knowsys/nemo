@@ -392,7 +392,7 @@ impl Engine {
     /// The rows that no rule can use are still discarded,
     /// and if only rules read a SPARQL import, the engine may still leave it unloaded,
     /// and ask the endpoint during reasoning for just the facts that the rules look up.
-    /// [treat_as_outputs](Self::treat_as_outputs) keeps every fact of an import.
+    /// [keep](Self::keep) keeps every fact of an import.
     ///
     /// It takes effect for programs loaded afterwards.
     pub fn retain_import_columns(&mut self) {
@@ -400,28 +400,75 @@ impl Engine {
     }
 
     /// Makes the engine keep every fact of the selected predicates,
-    /// as it does for those that the program declares `@output` or exports.
+    /// as it does for the program's [outputs](Self::outputs).
     ///
+    /// A selected predicate is loaded or derived even if no output needs it.
     /// An imported predicate that is selected keeps every column and every row,
     /// and a SPARQL import of one is fetched whole, by its query as written, and kept.
     /// So [rows](Self::rows), [count](Self::count), tracing and exports cover every fact of a
     /// selected predicate.
-    /// [outputs](Self::outputs) still returns only the declared outputs,
+    /// [outputs](Self::outputs) still returns only the program's outputs,
     /// and a name that the program does not use selects nothing.
     ///
-    /// Each call adds to the selection.
-    /// It takes effect for programs loaded afterwards,
-    /// and a selection by role selects by the roles that each program gives its predicates.
-    pub fn treat_as_outputs(&mut self, selection: PredicateSelection) {
-        self.settings.treated_as_outputs.push(selection);
+    /// Each call adds to the selection, which holds for every program loaded afterwards.
+    /// A selection by role selects by the roles that each program gives its predicates.
+    ///
+    /// If a program is loaded, the call also takes effect for it:
+    /// the facts and imports that the load left out for the selected predicates are stored
+    /// now, and an import that was stored in part is read again, whole.
+    /// The next [reason](Self::reason) derives what is missing,
+    /// as after an [extension](Self::extend) with the same statements.
+    ///
+    /// # Errors
+    ///
+    /// Without a loaded program, the call fails only with
+    /// [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED),
+    /// if another method is suspended for data from the network.
+    /// With one, it also returns the first problem of the data that it reads,
+    /// and [NO_CLIENT](crate::codes::NO_CLIENT) or
+    /// [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) as [load](Self::load) does.
+    /// A call that fails changes nothing, and selects nothing.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [extend](Self::extend) does.
+    pub fn keep(&mut self, selection: PredicateSelection) -> Result<(), Diagnostic> {
+        self.settings.cancel.clear();
+        let progress = self.start_keep(selection);
+        let kept = self.complete(progress);
+        self.located(kept)
+    }
+
+    /// Selects predicates to keep as [keep](Self::keep) does, but sends no request.
+    ///
+    /// If the imports that a loaded program must now read need data from the network,
+    /// it returns [Progress::Suspended] with their requests, with the loaded program unchanged.
+    /// [resume](Self::resume) then continues with the responses,
+    /// and [discard_pending](Self::discard_pending) withdraws the selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [keep](Self::keep) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
+    /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
+    ///
+    /// # Panics
+    ///
+    /// Panics as [keep](Self::keep) does.
+    pub fn start_keep(&mut self, selection: PredicateSelection) -> Result<Progress, Diagnostic> {
+        self.refuse_while_suspended("keeping predicates")?;
+        let progress = self.choosing_context(|engine| engine.keep_selected(selection));
+        self.located(progress)
     }
 
     /// Returns the pipeline stages that run over every loaded program,
     /// so that more stages can be added.
     ///
-    /// The list starts with the engine's own stages, `sparql` and `filter`.
-    /// The engine's stage `parameters` runs before the list,
-    /// so no stage of the list may have that name, as no two stages of the list may share one.
+    /// The list starts with the engine's own stages:
+    /// `unused`, `sparql` and `filter`.
+    /// The engine's stages `parameters` and `fold` run before the list.
+    /// The names of these five stages are reserved: the list refuses an added stage that has
+    /// one, also after the engine's stage of that name is removed,
+    /// as it refuses a second stage of any name.
     /// A stage rewrites the program through a [Commit](crate::pipeline::Commit),
     /// and maps a proof over what it wrote back onto what it read,
     /// so that results, traces and diagnostics refer to the written program.
@@ -487,6 +534,15 @@ impl Engine {
     /// [import directory](Self::set_import_directory) if one is set,
     /// and otherwise against the directory of the file that contains the import.
     ///
+    /// Only what the program's [outputs](Self::outputs) need is loaded:
+    /// a rule, a fact or an import that no output needs, directly or through rules,
+    /// is left out, and its predicate is neither stored nor derived.
+    /// A rule with a condition without variables that is false never fires,
+    /// so it needs nothing, as when a parameter switches it off.
+    /// A predicate that the program declares `@input` is kept as an output is,
+    /// so that the rows given to it are stored.
+    /// [keep](Self::keep) selects more predicates to keep, before the load or after it.
+    ///
     /// Remote imports are fetched through the engine's [client](Self::set_client)
     /// before anything is registered or stored.
     /// Facts and option values evaluate `NOW()` at the same instant as the next run
@@ -535,7 +591,7 @@ impl Engine {
     ///
     /// Panics as [load](Self::load) does.
     pub fn start_load(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("load")?;
+        self.refuse_while_suspended("loading")?;
         let progress = self.choosing_context(|engine| engine.load_program(program));
         self.located(progress)
     }
@@ -545,10 +601,16 @@ impl Engine {
     /// The new facts are stored and the new imports read.
     /// The pipeline stages run over the whole program again, and it is compiled again,
     /// since its strata and join orders depend on every rule.
-    /// Every table is kept, and every loaded rule that the stages rewrite as before continues
+    /// The tables are kept, and every loaded rule that the stages rewrite as before continues
     /// semi-naive evaluation where it left off.
     /// If the extension makes the stages rewrite a loaded rule differently,
     /// what the old rewrite derived is dropped at the next run and derived again.
+    ///
+    /// The [outputs](Self::outputs) are those of the extended program,
+    /// and only what they need is kept, as in a [load](Self::load).
+    /// So if the loaded program declares no output and the extension declares one,
+    /// the other predicates, which were outputs until then, are left out
+    /// unless the declared outputs need them.
     /// The next [reason](Self::reason) continues to the new fixpoint,
     /// and evaluates `NOW()` at the same instant as the extension's facts and option values.
     /// If a new statement adds facts to a predicate that a rule reads under negation or
@@ -601,7 +663,7 @@ impl Engine {
     ///
     /// Panics as [extend](Self::extend) does.
     pub fn start_extend(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("extend")?;
+        self.refuse_while_suspended("extending")?;
         let progress = self.choosing_context(|engine| engine.extend_program(program));
         self.located(progress)
     }
@@ -663,7 +725,7 @@ impl Engine {
     ///
     /// Panics as [reload](Self::reload) does.
     pub fn start_reload(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("reload")?;
+        self.refuse_while_suspended("reloading")?;
         let progress = self.choosing_context(|engine| engine.reload_program(program));
         self.located(progress)
     }
@@ -787,7 +849,7 @@ impl Engine {
         predicate: &str,
         rows: impl IntoIterator<Item = Vec<DataValue>>,
     ) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("import_rows")?;
+        self.refuse_while_suspended("giving facts")?;
         let admitted = self
             .choosing_context(|engine| engine.admit_rows(predicate, rows).map(|()| Progress::Done))
             .map(drop);
@@ -805,7 +867,7 @@ impl Engine {
     /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for data
     /// from the network, since a suspended load reads the kept rows when it continues.
     pub fn discard_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
-        self.refuse_while_suspended("discard_rows")?;
+        self.refuse_while_suspended("discarding given facts")?;
         Ok(self.unloaded_rows.discard(predicate))
     }
 
@@ -939,7 +1001,7 @@ impl Engine {
     pub fn start_reason(&mut self) -> Result<Progress, Diagnostic> {
         self.settings.cancel.clear();
         match &self.suspension {
-            Some(Suspension::Load(_)) => self.refuse_while_suspended("reason")?,
+            Some(Suspension::Load(_)) => self.refuse_while_suspended("reasoning")?,
             Some(suspended) if suspended.has_pending() => {
                 return Ok(Progress::Suspended(self.pending()));
             }
@@ -984,8 +1046,8 @@ impl Engine {
     /// or `None` for a name the program never used.
     ///
     /// Its [role](PredicateRole) follows the written program.
-    /// A predicate is derived if a written rule has it in a head.
-    /// It is extensional if a written fact, import or `@input` produces facts for it,
+    /// A predicate is intensional if a written rule or fact gives it facts.
+    /// It is extensional if a written import or `@input` gives it facts,
     /// or if rows were added to it through [import_rows](Self::import_rows).
     /// A predicate that is only read counts as extensional, even if it holds no facts.
     pub fn predicate(&self, name: &str) -> Option<PredicateInfo> {
@@ -1172,7 +1234,7 @@ impl Engine {
         &mut self,
         query: TreeForTableQuery,
     ) -> Result<TreeForTableResponse, Diagnostic> {
-        self.refuse_while_suspended("tree_for_table")?;
+        self.refuse_while_suspended("a trace query")?;
         self.traceable()?;
         let answered = trace::query::tree_for_table(self, query);
         self.located(answered)
@@ -1195,7 +1257,7 @@ impl Engine {
         &mut self,
         query: TableEntriesForTreeNodesQuery,
     ) -> Result<Vec<NodeResponse>, Diagnostic> {
-        self.refuse_while_suspended("table_entries_for_tree_nodes")?;
+        self.refuse_while_suspended("a trace query")?;
         self.traceable()?;
         let answered = trace::query::table_entries_for_tree_nodes(self, query);
         self.located(answered)

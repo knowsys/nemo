@@ -162,8 +162,7 @@ diagnostic_kinds! {
             => PARAMETER_WITHOUT_VALUE = 2402, error, "parameter `${name}` has no value",
                explain "A parameter is declared without a value, and no value was supplied \
                         from outside.",
-               hint "give it a value with `set_parameter`, or with `--param name=value` on \
-                     the command line";
+               hint "set its value before the program is loaded";
         ParameterCycle { name: String }
             => PARAMETER_CYCLE = 2403, error,
                "parameter `${name}` depends on itself",
@@ -243,7 +242,7 @@ diagnostic_kinds! {
                "{what} requires the `{feature}` feature, which this build does not have",
                explain "The program uses a feature that this build of Nemo does not \
                         include.",
-               hint "rebuild the `nemo` crate with the feature enabled";
+               hint "use a build of Nemo that has the feature enabled";
         RdfExtensionUnknown
             => RDF_EXTENSION_UNKNOWN = 5003, error,
                "cannot tell the RDF serialization from the resource name",
@@ -292,9 +291,10 @@ diagnostic_kinds! {
             => COLUMN_FORMAT_NOT_NAME = 5101, error,
                "expected a column format name, such as int, string, iri, term, or skip",
                explain "The `format` option contains something other than the names of \
-                        column formats: a type named like a declarable scalar type, \
-                        `term`, or `skip`. A `?` after a name, as in `int?`, makes the \
-                        column admit a missing value.";
+                        column formats. A column format is named like the type of its \
+                        values, such as `int`, `string` or `iri`, or it is `term`, `text` \
+                        or `skip`. A `?` after a name, as in `int?`, makes the column admit \
+                        a missing value.";
         ColumnFormatCount { format: String, columns: Count, found: Count }
             => COLUMN_FORMAT_COUNT = 5102, error,
                "`format` lists {found} column format{found:#}, but a `{format}` source has \
@@ -325,15 +325,15 @@ diagnostic_kinds! {
         HeaderOptions
             => HEADER_OPTIONS = 5106, error,
                "`ignore_headers` cannot be combined with `columns`",
-               explain "With the `columns` option, the first record of the resource is read \
+               explain "With the `columns` option, the first row of the resource is read \
                         as the header that names the columns, so it is not skipped as well.";
         ImportColumnCount { declared: Count, arity: Count }
             => IMPORT_COLUMN_COUNT = 5109, error,
                "import names {declared} column{declared:#}, but its source has {arity}",
                explain "An import names a different number of column variables than its \
-                        source has columns: the query's projection, or the columns of the \
-                        file, skipped ones included. An import with atoms in its `where` \
-                        clause must name its columns.";
+                        source has columns: the variables that the query selects, or the \
+                        columns of the file, skipped ones included. An import with atoms in \
+                        its `where` clause must name its columns.";
         DuplicateColumnVariable { variable: String }
             => DUPLICATE_COLUMN_VARIABLE = 5110, error,
                "column variable `?{variable}` is named twice",
@@ -390,10 +390,10 @@ diagnostic_kinds! {
         OpaqueQueryBound { reason: String }
             => OPAQUE_QUERY_BOUND = 5205, error,
                "a query using `{reason}` cannot be combined with atoms in the `where` clause",
-               explain "The query of a bound import uses `LIMIT`, `OFFSET`, `SAMPLE`, or a \
-                        nondeterministic function such as `RAND()`. These apply to the \
-                        whole result, so a request restricted to some bindings would not \
-                        return the matching part of it.",
+               explain "The query of an import with atoms in its `where` clause uses \
+                        `LIMIT`, `OFFSET`, `SAMPLE`, or a nondeterministic function such as \
+                        `RAND()`. These apply to the whole result, so a request restricted \
+                        to some bindings would not return the matching part of it.",
                hint "remove the atoms from the `where` clause to fetch the whole result once, \
                      or remove the construct from the query";
         PageNotACount { value: String }
@@ -431,12 +431,13 @@ diagnostic_kinds! {
             => BLANK_NODE_BINDINGS = 5307, warning,
                "`{resource}` was not asked about {count} binding{count:#} that contain a \
                 blank node",
-               explain "A bound import sends its bindings to the endpoint as terms. A blank \
-                        node the endpoint returned earlier has no term a SPARQL query can \
-                        name, so the bindings holding one are left out, and what the \
-                        endpoint holds for them is never fetched. This happens when rules \
-                        follow blank nodes, as along an RDF list, through a SPARQL import \
-                        that Nemo restricted to the values the rules ask for.",
+               explain "An import that asks its endpoint only about some bindings sends \
+                        them to it as terms. A blank node the endpoint returned earlier has \
+                        no term a SPARQL query can name, so the bindings holding one are \
+                        left out, and what the endpoint holds for them is never fetched. \
+                        This happens when rules follow blank nodes, as along an RDF list, \
+                        through a SPARQL import that Nemo restricted to the values the rules \
+                        ask for.",
                note "no query can ask for a blank node",
                hint "fetch the data these rules follow with one query that walks the blank \
                      nodes itself, as with a property path";
@@ -450,7 +451,7 @@ diagnostic_kinds! {
             => REQUESTS_FAILED = 5404, warning,
                "{failed} of {sent} request{sent:#} to `{resource}` failed, so {unasked} \
                 binding{unasked:#} of the `where` clause got no answer",
-               explain "Requests of a bound import marked `on_error = warn` failed. The \
+               explain "Requests of an import marked `on_error = warn` failed. The \
                         responses to the other requests are kept, but the bindings sent \
                         with the failed requests are not asked again, so the import is \
                         incomplete.";
@@ -505,8 +506,8 @@ diagnostic_kinds! {
                explain "By default, Nemo keeps only the arguments of an imported predicate \
                         that some rule uses. A later program uses more of them, and the facts \
                         that Nemo kept cannot supply them.",
-               hint "call `retain_import_columns()` before loading to keep every argument of \
-                     the imports, or reload the program";
+               hint "have the engine retain the import columns before loading, which keeps \
+                     every argument of the imports, or reload the program";
     }
 }
 

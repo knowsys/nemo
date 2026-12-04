@@ -5,12 +5,14 @@
 //! A case must load and reason without an error,
 //! and its results must match the facts of its sibling `.expect` file, compared as sets of
 //! values, for the predicates the program declares as `@output`
-//! (every predicate a rule derives into if it declares none),
+//! (every predicate a rule derives into if it declares none, since the program's own facts
+//! are what the case reads),
 //! the predicates it exports, and the predicates the expectation names.
 //! Nulls compare up to one renaming across the whole case.
 //! A case with a sibling directory of its own name also compares the files its exports write
 //! against the files there, line by line in any order.
-//! The node queries of the explanation view then ask about every derived predicate,
+//! The node queries of the explanation view then ask about every predicate that rules and
+//! facts give facts,
 //! and about each rule that derives it: a query may refuse, but must neither panic nor fail
 //! with an internal error.
 //!
@@ -108,8 +110,8 @@ fn run(program: &Path, bless: bool) -> Result<(), String> {
         }
     };
 
-    let (mut engine, declares_outputs) = reason(program, &expected)?;
-    let actual = results(&mut engine, &expected, declares_outputs)?;
+    let (mut engine, checked) = reason(program, &expected)?;
+    let actual = results(&mut engine, &expected, checked)?;
     if bless {
         fs::write(&expect_path, render(&actual)).map_err(|error| error.to_string())?;
     } else {
@@ -120,7 +122,7 @@ fn run(program: &Path, bless: bool) -> Result<(), String> {
     check_node_queries(&mut engine)
 }
 
-/// Asks the node queries about every derived predicate of a case:
+/// Asks the node queries about every intensional predicate of a case:
 /// the tree of its facts, and the expansion of its facts by each rule that derives them.
 ///
 /// A query may refuse what it does not explain,
@@ -129,7 +131,7 @@ fn check_node_queries(engine: &mut Engine) -> Result<(), String> {
     let derived: Vec<String> = engine
         .predicates()
         .into_iter()
-        .filter(|info| info.role.is_derived())
+        .filter(|info| info.role.is_intensional())
         .map(|info| info.name)
         .collect();
     for predicate in derived {
@@ -176,12 +178,13 @@ fn refused(problem: Diagnostic, query: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Loads and reasons over a case program, returning the engine and
-/// whether the program declares an `@output`.
+/// Loads and reasons over a case program, returning the engine and the predicates to check
+/// besides those that the expectation names: the outputs if the program declares an
+/// `@output` or an export, or else the predicates that its rules derive.
 ///
-/// An imported predicate that the expectation names is kept whole, as an output is:
-/// by default the loader skips what no rule reads.
-fn reason(path: &Path, expected: &Results) -> Result<(Engine, bool), String> {
+/// A predicate that the expectation names is kept whole, as an output is:
+/// by default the loader leaves out what no output needs, and what no rule reads of an import.
+fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), String> {
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
     let mut engine = Engine::new();
 
@@ -193,27 +196,39 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, bool), String> {
     let (program, diagnostics) = Program::parse_with_file(&text, file);
     errors(&diagnostics)?;
 
-    let imports_named: Vec<String> = program
-        .statements
-        .iter()
-        .filter_map(|statement| match statement {
-            Statement::Directive(Directive::Import(import)) => Some(import.predicate.to_string()),
-            _ => None,
-        })
-        .filter(|predicate| expected.contains_key(predicate))
-        .collect();
-    if !imports_named.is_empty() {
-        engine.treat_as_outputs(PredicateSelection::Named(imports_named));
+    if !expected.is_empty() {
+        engine
+            .keep(PredicateSelection::Named(
+                expected.keys().cloned().collect(),
+            ))
+            .map_err(describe)?;
     }
 
     let program = engine.link(program).map_err(describe)?;
-    let declares_outputs = program
+    let declares_outputs = program.statements.iter().any(|statement| {
+        matches!(
+            statement,
+            Statement::Directive(Directive::Output(_) | Directive::Export(_))
+        )
+    });
+    let derived: Vec<String> = program
         .statements
         .iter()
-        .any(|statement| matches!(statement, Statement::Directive(Directive::Output(_))));
+        .filter_map(|statement| match statement {
+            Statement::Rule(rule) => Some(&rule.head),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|atom| program.resolve(&atom.predicate))
+        .collect();
     engine.load(program).map_err(describe)?;
     engine.reason().map_err(describe)?;
-    Ok((engine, declares_outputs))
+    let checked = if declares_outputs {
+        engine.outputs()
+    } else {
+        derived
+    };
+    Ok((engine, checked))
 }
 
 /// The facts of an expectation file, read as a program of facts.
@@ -234,26 +249,13 @@ fn expectation(text: &str) -> Result<Results, String> {
 }
 
 /// Returns the rows of every checked predicate:
-/// the outputs if the program declares an `@output`, or else every derived predicate,
-/// the exported ones, and the ones the expectation names.
+/// those of `checked`, the exported ones, and the ones the expectation names.
 fn results(
     engine: &mut Engine,
     expected: &Results,
-    declares_outputs: bool,
+    checked: Vec<String>,
 ) -> Result<Results, String> {
-    let mut predicates: BTreeSet<String> = BTreeSet::new();
-    if declares_outputs {
-        predicates.extend(engine.outputs());
-    } else {
-        predicates.extend(
-            engine
-                .predicates()
-                .into_iter()
-                .filter(|info| info.role.is_derived())
-                .map(|info| info.name),
-        );
-    }
-
+    let mut predicates: BTreeSet<String> = checked.into_iter().collect();
     predicates.extend(engine.exports().iter().map(|spec| spec.predicate.clone()));
     predicates.extend(expected.keys().cloned());
 

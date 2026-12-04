@@ -100,4 +100,50 @@ mod tests {
         );
         assert_eq!(REGISTRY.explain(Code::new(9999)), None);
     }
+
+    /// Returns whether a text names a method of the API,
+    /// as `` `reason()` `` and `` `Engine::link` `` do.
+    fn names_a_method(text: &str) -> bool {
+        // Every second part of the text lies between two backticks.
+        text.split('`').skip(1).step_by(2).any(|quoted| {
+            quoted.starts_with("Engine::")
+                || quoted.strip_suffix("()").is_some_and(|name| {
+                    name.starts_with(|first: char| first.is_ascii_lowercase())
+                        && name
+                            .chars()
+                            .all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+                })
+        })
+    }
+
+    /// No text of a code names a method of the API.
+    ///
+    /// Every frontend shows these texts, and the frontends name their methods differently:
+    /// the command line has options instead, and JavaScript writes `importRows`.
+    /// So a text says what to do in words, as "reason again to continue".
+    #[test]
+    fn no_code_names_a_method() {
+        assert!(names_a_method("call `reason()` again to continue"));
+        assert!(names_a_method("call `Engine::link` on the program first"));
+        assert!(!names_a_method(
+            "a function such as `RAND()`, or a call as `f(1)`"
+        ));
+
+        for entry in REGISTRY.entries() {
+            let texts = [
+                Some(entry.summary),
+                Some(entry.explanation),
+                entry.note,
+                entry.hint,
+            ];
+            for text in texts.into_iter().flatten() {
+                assert!(
+                    !names_a_method(text),
+                    "{} ({}) names a method: {text}",
+                    entry.code,
+                    entry.name
+                );
+            }
+        }
+    }
 }

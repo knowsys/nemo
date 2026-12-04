@@ -70,7 +70,6 @@
               (lib.fileset.fileFilter (
                 file:
                 lib.any file.hasExt [
-                  "html" # included into the timing report
                   "md"
                   "py"
                   "pyi"

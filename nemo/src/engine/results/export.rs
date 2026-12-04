@@ -409,6 +409,7 @@ impl Engine {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
         }
+        self.refuse_unneeded(&spec.predicate)?;
         if self.arity_of(&spec.predicate).is_none() {
             // An output that the program declares but never uses has no table,
             // and is written as an empty file.

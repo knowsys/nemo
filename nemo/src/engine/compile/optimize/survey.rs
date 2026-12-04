@@ -28,7 +28,7 @@ pub(crate) struct ImportSurvey {
     /// since something other than a rule body can read them.
     ///
     /// These are the predicates of facts, rule heads, exports, `@output` and `@input`,
-    /// every predicate that the written program derives,
+    /// every intensional predicate of the written program,
     /// even if a pipeline stage replaced its rules with an import,
     /// and every predicate that the written program protects.
     pub(crate) sealed: HashSet<String>,
@@ -64,11 +64,13 @@ impl ImportSurvey {
             conditioned: HashSet::new(),
         };
 
-        // A predicate the written program derives is stored whole, even
+        // An intensional predicate of the written program is stored whole, even
         // if a pipeline stage replaced its rules with an import,
         // and so is one that it protects, such as an output.
         if let Some(written) = validator.setup.written {
-            survey.sealed.extend(written.derived().map(str::to_owned));
+            survey
+                .sealed
+                .extend(written.intensional().map(str::to_owned));
             survey.sealed.extend(written.protected().map(str::to_owned));
         }
 

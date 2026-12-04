@@ -251,7 +251,7 @@ pub(in crate::engine) fn row_note(predicate: &str, row: &[DataValue]) -> String 
         .collect();
 
     format!(
-        "the fact given to `import_rows` is `{}({})`",
+        "the fact given to the engine is `{}({})`",
         Identifier::Bare(predicate.to_owned()),
         terms.join(", ")
     )

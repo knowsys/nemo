@@ -6,7 +6,9 @@ Usage: `python incremental.py`, with the `nmo` module installed (`maturin develo
 import nmo
 
 # A task is ready unless it is blocked, and it is blocked while a task it needs is not done.
+# The tasks that are done are an `@input`, whose rows the example gives in code.
 PROGRAM = """
+    @input done .
     task(build) . task(test) . task(deploy) .
     needs(test, build) . needs(deploy, test) .
     blocked(?task) :- needs(?task, ?other), ~done(?other) .

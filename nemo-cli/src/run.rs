@@ -23,7 +23,7 @@ use std::{
 use nemo::{
     diagnostics::render::{Renderer, SourceTexts},
     engine::{Engine, ExportSpec, PredicateSelection},
-    model::{Directive, FileId, Program, Statement},
+    model::{Directive, Fact, FileId, Program, Statement},
     telemetry::{EngineEvent, EventSink, LogSink, Recorder},
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
@@ -196,14 +196,20 @@ impl<'a> Run<'a> {
         // which needs every fact of it kept.
         let roots = traced.roots();
         if !roots.is_empty() {
-            engine.treat_as_outputs(PredicateSelection::Named(roots));
+            engine.keep(PredicateSelection::Named(roots))?;
         }
         let recorder = self.observe(&mut engine, level)?;
 
         let Some(program) = self.program(&mut engine, &mut times)? else {
             return Ok(ExitCode::FAILURE);
         };
-        self.load(&mut engine, program, &mut times, recorder.as_deref())?;
+        self.load(
+            &mut engine,
+            program,
+            &traced.facts,
+            &mut times,
+            recorder.as_deref(),
+        )?;
         // The loaded program knows its predicates,
         // so a fact that does not fit them fails the run before reasoning.
         engine.check_facts(&traced.facts)?;
@@ -234,7 +240,7 @@ impl<'a> Run<'a> {
     /// These are the number of worker threads, the import directory, the module roots,
     /// whether imports keep the columns that no rule reads, which they do if the run traces,
     /// and the predicates that `--export` and `--print` select by role,
-    /// which the engine treats as outputs.
+    /// which the engine is told to keep.
     /// Returns an error for a module root that is not written as `name=directory` with a
     /// nonempty name, or whose name the engine rejects.
     fn engine(&self) -> Result<Engine, Diagnostic> {
@@ -269,8 +275,8 @@ impl<'a> Run<'a> {
         // so the engine keeps all of them, as it keeps those of the outputs.
         let modes = [Some(self.arguments.export), self.arguments.printing()];
         for mode in modes.into_iter().flatten() {
-            if let Some(selection) = Selection::of(mode).as_outputs() {
-                engine.treat_as_outputs(selection);
+            if let Some(selection) = Selection::of(mode).kept() {
+                engine.keep(selection)?;
             }
         }
         Ok(engine)
@@ -381,10 +387,13 @@ impl<'a> Run<'a> {
     /// Each `@input` of a program that loads gets a warning,
     /// since a run gives no rows to it.
     /// The recorder, if there is one, receives the texts of the compiled program's rules.
+    /// The predicates of the `traced` facts keep every fact, as outputs do,
+    /// so that the trace finds the facts that the program derives for them.
     fn load(
         &mut self,
         engine: &mut Engine,
         program: Program,
+        traced: &[Fact],
         times: &mut Times,
         recorder: Option<&Recorder>,
     ) -> Result<(), Diagnostic> {
@@ -392,6 +401,13 @@ impl<'a> Run<'a> {
         let mut inputs = Vec::new();
         let loaded = engine.link(program).and_then(|linked| {
             inputs = unsupplied_inputs(&linked);
+            let predicates: Vec<String> = traced
+                .iter()
+                .filter_map(|fact| linked.resolve(&fact.predicate))
+                .collect();
+            if !predicates.is_empty() {
+                engine.keep(PredicateSelection::Named(predicates))?;
+            }
             engine.load(linked)
         });
         times.load = start.elapsed();
@@ -497,7 +513,8 @@ impl<'a> Run<'a> {
             }
         }
         self.begin(Part::Diagnostics);
-        eprint!("{}", Renderer::new(&self.sources).show(diagnostic));
+        let diagnostic = parameters::with_option_hint(diagnostic);
+        eprint!("{}", Renderer::new(&self.sources).show(&diagnostic));
     }
 
     /// Returns the exit code of a completed run:

@@ -320,7 +320,8 @@ fn at(source: &str, line: u32, column: u32) -> Location {
 const UNSAFE: &str = "p(1) .\nq(?x, ?y) :- p(?x) .\n";
 
 /// A program whose second line imports a resource from the network.
-const REMOTE: &str = "p(1) .\n@import q from csv { resource = \"http://example.org/q.csv\" } .\n";
+const REMOTE: &str =
+    "p(1) .\n@import q from csv { resource = \"http://example.org/q.csv\" } .\n@output q .\n";
 
 /// A loading method, in the form that [Engine::with_source] calls.
 type Method = fn(&mut Engine, Program) -> Result<(), Diagnostic>;

@@ -1,6 +1,6 @@
 //! The hover text of the name under the cursor.
 //!
-//! It shows a predicate's signature and where its rows come from, a variable's type,
+//! It shows a predicate's signature and where its facts come from, a variable's type,
 //! what a builtin or an aggregate computes, and a value label's declaration.
 
 use nemo::{
@@ -24,11 +24,11 @@ pub(crate) fn describe(document: &Document, offset: u32) -> Option<(String, Span
     Some((predicate(document, occurrence), occurrence.span))
 }
 
-/// Returns the hover text of a predicate: its signature, where its rows come from,
+/// Returns the hover text of a predicate: its signature, where its facts come from,
 /// and its documentation.
 ///
 /// The signature of a declared predicate is its declaration.
-/// Any other predicate's signature lists the column types that the check inferred,
+/// Any other predicate's signature lists the argument types that the check inferred,
 /// if they are known.
 fn predicate(document: &Document, occurrence: &Occurrence) -> String {
     let name = &occurrence.name;
@@ -46,7 +46,7 @@ fn predicate(document: &Document, occurrence: &Occurrence) -> String {
             None => name.clone(),
         },
     };
-    let mut text = format!("{}\n\n{}", code(&signature), role(document, name));
+    let mut text = format!("{}\n\n{}", code(&signature), sources(document, name));
     // The comment above the declaration documents the predicate.
     // Without one, the comments above the statements that derive it do.
     let comments = match documentation.and_then(|documentation| documentation.comment.as_ref()) {
@@ -60,9 +60,9 @@ fn predicate(document: &Document, occurrence: &Occurrence) -> String {
     text
 }
 
-/// Returns where a predicate's rows come from, and whether it is an output of the program,
-/// as `facts · imported from csv · derived · output`.
-fn role(document: &Document, name: &str) -> String {
+/// Returns where a predicate's facts come from, and whether it is an output of the program,
+/// as `stated as facts, derived by rules · output` or `imported from csv`.
+fn sources(document: &Document, name: &str) -> String {
     let symbols = document.symbols();
     let origins: Vec<&Origin> = symbols
         .definitions(name)
@@ -76,26 +76,30 @@ fn role(document: &Document, name: &str) -> String {
             formats.push(format);
         }
     }
-    let mut parts: Vec<String> = Vec::new();
+
+    let mut phrases: Vec<String> = Vec::new();
     if origins.contains(&&Origin::Fact) {
-        parts.push(String::from("facts"));
-    }
-    if !formats.is_empty() {
-        parts.push(format!("imported from {}", formats.join(", ")));
-    }
-    if origins.contains(&&Origin::Input) {
-        parts.push(String::from("input"));
+        phrases.push(String::from("stated as facts"));
     }
     if origins.contains(&&Origin::Rule) {
-        parts.push(String::from("derived"));
+        phrases.push(String::from("derived by rules"));
     }
-    if parts.is_empty() {
-        parts.push(String::from("nothing derives it"));
+    if !formats.is_empty() {
+        phrases.push(format!("imported from {}", formats.join(" and ")));
     }
+    if origins.contains(&&Origin::Input) {
+        phrases.push(String::from("given as an input"));
+    }
+
+    let mut text = if phrases.is_empty() {
+        String::from("nothing gives it facts")
+    } else {
+        phrases.join(", ")
+    };
     if symbols.is_output(name) {
-        parts.push(String::from("output"));
+        text.push_str(" · output");
     }
-    parts.join(" · ")
+    text
 }
 
 /// Returns the hover text of a variable, a builtin, an aggregate or a value label,

@@ -126,13 +126,14 @@ pub(crate) fn resolve(
     }
 }
 
-/// Returns a diagnostic whose hints name only what the Python module has.
+/// Returns a diagnostic whose hints name the methods of the Python module.
 ///
-/// The module has no `resume`, and a run that is suspended for data from the network
-/// continues with `reason()`.
-/// So the hint of [METHOD_SUSPENDED](nemo::codes::METHOD_SUSPENDED) is replaced.
-/// The hint of [PARAMETER_WITHOUT_VALUE](nemo::codes::PARAMETER_WITHOUT_VALUE) also names
-/// the command line, so it is replaced as well.
+/// The engine's hints name no method, since its frontends name their methods differently.
+/// For two codes the remedy itself depends on the frontend, so their hints are replaced:
+/// - [METHOD_SUSPENDED](nemo::codes::METHOD_SUSPENDED): the module takes no responses,
+///   and a run that is suspended for data from the network continues with `reason()`;
+/// - [PARAMETER_WITHOUT_VALUE](nemo::codes::PARAMETER_WITHOUT_VALUE): `set_parameter` gives
+///   the value.
 fn with_python_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagnostics::Diagnostic {
     let code = diagnostic.code();
     if code == nemo::codes::METHOD_SUSPENDED {
@@ -152,7 +153,8 @@ fn with_python_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagnos
 ///
 /// The error's message joins the renderings of the diagnostics,
 /// and its `diagnostics` attribute lists them.
-/// Hints that name engine methods the module lacks are replaced, as [with_python_hints] does.
+/// The hints of two codes are replaced by ones that name the module's methods,
+/// as [with_python_hints] does.
 /// If the attribute cannot be set, the error of setting it is returned instead.
 pub(crate) fn raise(
     py: Python<'_>,

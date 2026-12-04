@@ -8,7 +8,7 @@
 //! and results are mapped back onto the written statements.
 //! No user wrote a predicate that a stage made,
 //! so a diagnostic names the written predicate that the stage's statement stands for instead.
-//! Whether a predicate is derived or extensional also follows the written program,
+//! Whether a predicate is intensional or extensional also follows the written program,
 //! however the stages rewrote its rules.
 
 use std::collections::{HashMap, HashSet};
@@ -33,8 +33,9 @@ pub(crate) struct WrittenProgram {
     /// Every predicate the written statements name, by resolved name,
     /// with what they establish about it.
     predicates: HashMap<String, WrittenPredicate>,
-    /// The predicates the written statements declare `@output` or
-    /// export, in declaration order.
+    /// The program's outputs: the predicates the written statements declare `@output` or
+    /// export, in declaration order, or, if they declare none, the intensional predicates,
+    /// sorted by name.
     outputs: Vec<String>,
     /// The protected predicates (see [is_protected](Self::is_protected)).
     protected: HashSet<String>,
@@ -56,10 +57,13 @@ struct StageMade {
 /// What the written statements establish about one predicate.
 #[derive(Debug, Clone, Copy, Default)]
 struct WrittenPredicate {
-    /// Whether a written rule has it in a head.
-    derived: bool,
-    /// Whether a written fact, import, or `@input` produces facts for it.
-    input_facts: bool,
+    /// Whether it is intensional: a written rule has it in a head, or a written fact gives it
+    /// facts.
+    intensional: bool,
+    /// Whether it is extensional: a written import or `@input` gives it facts.
+    extensional: bool,
+    /// Whether a written fact gives it facts.
+    facts: bool,
     /// Its number of columns, if a written atom gives them by position.
     arity: Option<usize>,
 }
@@ -71,7 +75,9 @@ enum PredicateUse {
     Read,
     /// The statement is a rule that derives into it.
     Derived,
-    /// A fact, an import, or an `@input` produces facts for it.
+    /// The statement is a fact of it.
+    Fact,
+    /// The statement is an import or an `@input` of it.
     Input,
 }
 
@@ -87,11 +93,17 @@ impl WrittenProgram {
             .collect();
         let texts = || pipeline.statements(written).map(|(_, statement)| statement);
         let scope = NameScope::of(texts());
-        let outputs = scope.declared_outputs(texts());
-        let protected = scope.protected_predicates(
-            &texts().collect::<Vec<_>>(),
-            pipeline.treated_as_outputs(written),
-        );
+        let declared = scope.declared_outputs(texts());
+        let outputs = if declared.is_empty() {
+            let mut outputs: Vec<String> =
+                scope.intensional_predicates(texts()).into_iter().collect();
+            outputs.sort();
+            outputs
+        } else {
+            declared
+        };
+        let protected =
+            scope.protected_predicates(&texts().collect::<Vec<_>>(), pipeline.kept(written));
         let mut predicates = HashMap::new();
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
@@ -137,19 +149,20 @@ impl WrittenProgram {
         self.predicates.keys().map(String::as_str)
     }
 
-    /// Returns the predicates a written rule derives into.
-    pub(crate) fn derived(&self) -> impl Iterator<Item = &str> {
+    /// Returns the intensional predicates: those that a written rule or fact gives facts.
+    pub(crate) fn intensional(&self) -> impl Iterator<Item = &str> {
         self.predicates
             .iter()
-            .filter(|(_, predicate)| predicate.derived)
+            .filter(|(_, predicate)| predicate.intensional)
             .map(|(name, _)| name.as_str())
     }
 
     /// Returns whether a predicate is protected: every pipeline stage keeps all of its facts.
     ///
     /// The protected predicates are those that the written statements declare `@output` or
-    /// export, or, if they declare none, those that the written rules derive,
-    /// and those that the engine [treats as outputs](crate::engine::Engine::treat_as_outputs).
+    /// export, or, if they declare none, the intensional predicates,
+    /// those that the statements declare `@input`,
+    /// and those that the engine is told to [keep](crate::engine::Engine::keep).
     pub(crate) fn is_protected(&self, predicate: &str) -> bool {
         self.protected.contains(predicate)
     }
@@ -159,24 +172,34 @@ impl WrittenProgram {
         self.protected.iter().map(String::as_str)
     }
 
-    /// Returns whether a written rule derives into a predicate.
-    pub(crate) fn derives(&self, predicate: &str) -> bool {
+    /// Returns whether a predicate is intensional: whether a written rule or fact gives it
+    /// facts.
+    pub(crate) fn is_intensional(&self, predicate: &str) -> bool {
         self.predicates
             .get(predicate)
-            .is_some_and(|predicate| predicate.derived)
+            .is_some_and(|predicate| predicate.intensional)
     }
 
-    /// Returns whether a written fact, import, or `@input` produces facts for a
-    /// predicate.
+    /// Returns whether a predicate is extensional: whether a written import or `@input` gives
+    /// it facts.
+    pub(crate) fn is_extensional(&self, predicate: &str) -> bool {
+        self.predicates
+            .get(predicate)
+            .is_some_and(|predicate| predicate.extensional)
+    }
+
+    /// Returns whether a written fact, import, or `@input` gives a predicate facts,
+    /// which the engine stores before it applies a rule.
     pub(crate) fn has_input_facts(&self, predicate: &str) -> bool {
         self.predicates
             .get(predicate)
-            .is_some_and(|predicate| predicate.input_facts)
+            .is_some_and(|predicate| predicate.facts || predicate.extensional)
     }
 
-    /// Returns the predicates the written statements declare `@output` or export,
-    /// in declaration order, or none if they declare none.
-    pub(crate) fn declared_outputs(&self) -> &[String] {
+    /// Returns the program's outputs: the predicates the written statements declare `@output`
+    /// or export, in declaration order,
+    /// or, if they declare none, the intensional predicates, sorted by name.
+    pub(crate) fn outputs(&self) -> &[String] {
         &self.outputs
     }
 
@@ -237,15 +260,16 @@ fn note_statement(
         };
 
         let predicate: &mut WrittenPredicate = predicates.entry(name).or_default();
-        predicate.derived |= matches!(usage, PredicateUse::Derived);
-        predicate.input_facts |= matches!(usage, PredicateUse::Input);
+        predicate.intensional |= matches!(usage, PredicateUse::Derived | PredicateUse::Fact);
+        predicate.extensional |= matches!(usage, PredicateUse::Input);
+        predicate.facts |= matches!(usage, PredicateUse::Fact);
         predicate.arity = predicate.arity.or(arity);
     };
     let by_position = |atom: &Atom| atom.labels.is_none().then_some(atom.terms.len());
     match statement {
         Statement::Fact(fact) => {
             let arity = fact.labels.is_none().then_some(fact.terms.len());
-            note(&fact.predicate, PredicateUse::Input, arity);
+            note(&fact.predicate, PredicateUse::Fact, arity);
             return;
         }
         Statement::Rule(rule) => {

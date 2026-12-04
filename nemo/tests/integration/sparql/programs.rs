@@ -186,26 +186,74 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
 
 /// A failed application, an endpoint that responds with an error, is reported,
 /// and the program stays loaded for the next attempt.
-/// A plain import that no rule reads is fetched at load whether the program has rules or not,
-/// since the rewrite stage removes only the imports whose readers it rewrites.
+/// An import that no output needs is not fetched: not one that nothing reads,
+/// whether the program has rules or not, and not one that only a rule that no output needs
+/// reads.
+/// Declared an output, the import is fetched at load.
 #[test]
-fn an_import_that_no_rule_reads_is_fetched_beside_other_rules() {
+fn an_import_that_no_output_needs_is_not_fetched() {
     let import = r#"
         @import t from sparql {
             endpoint = <http://example.org/sparql>,
             query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
     "#;
-    for rules in ["", "q(1) . p(?x) :- q(?x) ."] {
-        let refusing =
-            Responder::failing_endpoint(|_| Err(Failure::response(503, "the endpoint is down")));
+    let refusing =
+        || Responder::failing_endpoint(|_| Err(Failure::response(503, "the endpoint is down")));
+    for rules in [
+        "",
+        "q(1) . p(?x) :- q(?x) .",
+        "q(1) . p(?x) :- q(?x) . r(?s) :- t(?s, <urn:name>, ?o) . @output p .",
+    ] {
+        let endpoint = refusing();
         let mut engine = Engine::new();
         let program = parse_into(&mut engine, &format!("{import}{rules}"));
-        let Err(problem) = refusing.serve(&mut engine, |engine| engine.load(program)) else {
-            panic!("{rules:?}: the fetch fails");
-        };
-        assert_eq!(problem.code(), codes::UNFETCHABLE, "{rules}: {problem:?}");
+        endpoint
+            .serve(&mut engine, |engine| engine.load(program))
+            .unwrap_or_else(|problem| panic!("{rules:?}: nothing is fetched: {problem:?}"));
+        endpoint
+            .serve(&mut engine, Engine::reason)
+            .unwrap_or_else(|problem| panic!("{rules:?}: nothing is fetched: {problem:?}"));
+        assert!(endpoint.seen().is_empty(), "{rules:?}");
+        let refusal = engine.rows("t").expect_err("the import is not loaded");
+        assert_eq!(refusal.code(), codes::NOT_KEPT_IN_FULL, "{rules:?}");
     }
+
+    let endpoint = refusing();
+    let mut engine = Engine::new();
+    let program = parse_into(&mut engine, &format!("{import}@output t ."));
+    let Err(problem) = endpoint.serve(&mut engine, |engine| engine.load(program)) else {
+        panic!("the fetch fails");
+    };
+    assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
+}
+
+/// What no output needs is left out before the rules are rewritten to ask the endpoint,
+/// so an import that no output needs and whose `where` clause reads another import
+/// does not keep the rules over that one from asking for just what they look up.
+#[test]
+fn an_import_that_no_output_needs_has_no_other_fetched_whole() {
+    let unneeded = r#"
+@import named(?s, ?n) from sparql {
+    endpoint = <http://example.org/sparql>,
+    query = "SELECT ?s ?n WHERE { ?s <urn:name> ?n }"
+} where triple(?s, _, _) .
+"#;
+    let endpoint = parents_generic();
+    let mut engine = Engine::new();
+    let program = parse_into(&mut engine, &format!("{ANCESTORS_GENERIC}{unneeded}"));
+    endpoint
+        .serve(&mut engine, |engine| engine.load(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(engine.count("anc").expect("an output"), 4);
+    let queries = endpoint.queries();
+    assert!(
+        queries.iter().all(|query| !values_blocks(query).is_empty()),
+        "{queries:?}"
+    );
 }
 
 #[test]
@@ -289,7 +337,7 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
     assert_eq!(
         roles(&engine),
         [
-            ("anc".into(), PredicateRole::Both),
+            ("anc".into(), PredicateRole::Intensional),
             ("triple".into(), PredicateRole::Extensional),
         ]
     );
@@ -300,17 +348,20 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
         "`triple` is not kept in full: its facts are fetched from the endpoint as the rules \
          ask for them, and are not kept"
     );
-    assert_eq!(refusal.hints(), ["declare it `@output`"]);
+    assert_eq!(
+        refusal.hints(),
+        ["declare it `@output`, or have the engine keep it and reason again"]
+    );
 
     // The fetched bindings live under hidden names and count toward
     // neither figure.
     assert_eq!((engine.loaded_facts(), engine.derived_facts()), (1, 3));
 }
 
-/// An import treated as an output is fetched by its written query and stored whole,
-/// instead of being asked for the bindings the rules need.
+/// An import that the engine is told to keep is fetched by its written query and stored
+/// whole, instead of being asked for the bindings the rules need.
 #[test]
-fn an_import_treated_as_an_output_is_fetched_whole() {
+fn a_kept_import_is_fetched_whole() {
     let endpoint = Responder::endpoint(|text| {
         assert!(!text.contains("VALUES"), "{text}");
         String::from(
@@ -321,7 +372,9 @@ fn an_import_treated_as_an_output_is_fetched_whole() {
         )
     });
     let mut engine = Engine::new();
-    engine.treat_as_outputs(PredicateSelection::Extensional);
+    engine
+        .keep(PredicateSelection::Extensional)
+        .expect("no program is loaded");
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
         .serve(&mut engine, |engine| engine.load(program))
@@ -375,8 +428,8 @@ kind(?t) :- event(_, ?t) .
     assert_eq!(
         roles(&engine),
         [
-            ("event".into(), PredicateRole::Derived),
-            ("kind".into(), PredicateRole::Derived),
+            ("event".into(), PredicateRole::Intensional),
+            ("kind".into(), PredicateRole::Intensional),
             ("triple".into(), PredicateRole::Extensional),
         ]
     );

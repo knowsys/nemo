@@ -172,7 +172,7 @@ fn imported_rows_pass_the_fact_gate() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the fact given to `import_rows` is `p(\"no\")`"),
+            .any(|note| note == "the fact given to the engine is `p(\"no\")`"),
         "{refusal:?}"
     );
 
@@ -285,14 +285,38 @@ fn two_extensions_without_reasoning_between_them() {
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
-        .extend(parse("r(?a) :- p(?a, 7) ."))
+        .extend(parse("r(?a) :- p(?a, 7) . @output r ."))
         .expect("the first extension loads");
     engine
-        .extend(parse("s(?a) :- p(?a, 9) ."))
+        .extend(parse("s(?a) :- p(?a, 9) . @output s ."))
         .expect("the second extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
     assert_eq!(rows(&mut engine, "s"), vec!["3"]);
+}
+
+/// The load leaves out a rule that no output needs, and an extension that declares an output
+/// that needs it makes the rule derive its facts.
+#[test]
+fn an_extension_needing_a_rule_that_the_load_left_out_applies_it() {
+    let mut engine = run("p(1) . p(2) .
+q(?x) :- p(?x) .
+r(?x) :- p(?x), ?x > 1 .
+@output q .");
+    let refusal = engine.rows("r").expect_err("no output needs `r`");
+    assert_eq!(refusal.code(), codes::NOT_KEPT_IN_FULL);
+    assert!(
+        refusal.message().contains("no output needs its facts"),
+        "{}",
+        refusal.message()
+    );
+
+    engine
+        .extend(parse("@output r ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), vec!["2"]);
+    assert_eq!(rows(&mut engine, "q"), vec!["1", "2"]);
 }
 
 /// A failed extension takes back its warnings, as a discarded one does.

@@ -8,7 +8,9 @@ import { NemoEngine, NemoProgram } from "../pkg/nemo_wasm.js";
 const program = NemoProgram.parse(
     `
     @import city from csv { resource = "cities.csv" } .
+    @input trip .
     @export large to csv .
+    @output visited .
     large(?name, ?people) :- city(?name, ?people), ?people > 1000000 .
     visited(?name) :- trip(?name, ?day), city(?name, ?people) .
     `,
@@ -21,7 +23,8 @@ const engine = new NemoEngine();
 // a string or a `Uint8Array`, such as a file that the user picked.
 engine.addResource("cities.csv", "Dresden,563000\nPrague,1357000\nVienna,1973000\n");
 
-// Rows from JavaScript go in as arrays of values, before the load or after it.
+// Rows from JavaScript go in as arrays of values, before the load or after it,
+// to a predicate that the program declares with `@input`.
 // A bare word in a CSV file is a name, so the rows name the cities as names too.
 // A JavaScript string is a string value, which no name equals, and the join below
 // would find nothing for it.
@@ -41,7 +44,7 @@ for (const [name, bytes] of Object.entries(engine.exportTables())) {
     console.log(`${name}:\n${decoder.decode(bytes)}`);
 }
 
-// Any predicate can be serialized as CSV, exported or not.
+// Any output can be serialized as CSV, whether the program exports it or not.
 console.log(decoder.decode(engine.exportPredicate("visited")));
 
 // Rows given after the load are new facts, and the next run continues from them.

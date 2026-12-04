@@ -3,12 +3,12 @@
 
 use std::fs;
 
-use crate::common::{ROLES, run, run_on_one_stream, workspace, write};
+use crate::common::{REACH, run, run_on_one_stream, workspace, write};
 
 #[test]
 fn a_fact_named_and_derived_prints_once_under_trace_all() {
     let directory = workspace("trace-all-named");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     let outcome = run(
         &directory,
@@ -37,7 +37,7 @@ fn trace_all_traces_the_declared_outputs() {
     write(
         &directory,
         "program.rls",
-        &format!("{ROLES}@output reach .\n"),
+        &format!("{REACH}@output reach .\n"),
     );
 
     let outcome = run(&directory, &["program.rls", "-e", "none", "--trace-all"]);
@@ -62,10 +62,32 @@ fn trace_all_traces_the_declared_outputs() {
     );
 }
 
+/// A fact of a predicate that no output needs is traced, as a fact of an output is.
+#[test]
+fn a_fact_that_no_output_needs_is_traced() {
+    let directory = workspace("trace-unneeded");
+    write(
+        &directory,
+        "program.rls",
+        &format!("{REACH}@output reach .\n"),
+    );
+
+    let outcome = run(
+        &directory,
+        &["program.rls", "-e", "none", "--trace", "both(1)"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert!(
+        outcome.stdout.contains("both(1) :- edge(1, 2)"),
+        "{}",
+        outcome.stdout
+    );
+}
+
 #[test]
 fn tracing_every_derived_fact_streams_one_inference_per_fact() {
     let directory = workspace("trace-all");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     let outcome = run(&directory, &["program.rls", "-e", "none", "--trace-all"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
@@ -144,7 +166,7 @@ fn tracing_every_derived_fact_streams_one_inference_per_fact() {
 #[test]
 fn a_trace_that_fails_leaves_no_trace_file() {
     let directory = workspace("trace-all-failed");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     let outcome = run(
         &directory,
@@ -169,7 +191,7 @@ fn a_trace_that_fails_leaves_no_trace_file() {
 #[test]
 fn trace_input_files_add_up() {
     let directory = workspace("trace-inputs");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     write(&directory, "first.txt", "reach(1, 2)");
     write(&directory, "second.txt", "reach(1, 3); both(1)");
 
@@ -194,7 +216,7 @@ fn trace_input_files_add_up() {
 #[test]
 fn a_text_that_is_not_a_fact_says_how_to_separate_facts() {
     let directory = workspace("not-a-fact");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     write(&directory, "lines.txt", "reach(1, 2)\nreach(1, 3)\n");
 
     // Facts on lines of their own, without `;`, read as one text.
@@ -230,7 +252,7 @@ fn a_text_that_is_not_a_fact_says_how_to_separate_facts() {
 #[test]
 fn a_text_that_is_not_a_fact_fails_the_run_before_it_starts() {
     let directory = workspace("not-a-fact-early");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     write(&directory, "lines.txt", "reach(1, 2)\nreach(1, 3)\n");
 
     // Neither a fact of `--trace` nor one of a `--trace-input` file is left for after the
@@ -255,7 +277,7 @@ fn a_text_that_is_not_a_fact_fails_the_run_before_it_starts() {
 #[test]
 fn a_fact_that_does_not_fit_the_program_fails_the_run_before_reasoning() {
     let directory = workspace("unfit-fact");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     // The predicates are known once the program is loaded,
     // so neither fact is left for after the run, whose exports would then be written.
@@ -279,7 +301,7 @@ fn a_fact_that_does_not_fit_the_program_fails_the_run_before_reasoning() {
 #[test]
 fn a_query_that_cannot_be_read_fails_the_run_before_it_starts() {
     let directory = workspace("unread-query");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     for option in ["--trace-tree", "--trace-node"] {
         let outcome = run(&directory, &["program.rls", "-e", "idb", option, "[1]"]);
@@ -294,7 +316,7 @@ fn a_query_that_cannot_be_read_fails_the_run_before_it_starts() {
 #[test]
 fn a_trace_file_is_written_like_an_export() {
     let directory = workspace("trace-file");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     let traced = |extra: &[&str]| {
         let mut arguments = vec!["program.rls", "-e", "none", "--trace", "reach(1, 3)"];
         arguments.extend(extra);
@@ -325,7 +347,7 @@ fn a_trace_file_is_written_like_an_export() {
 #[test]
 fn a_trace_file_needs_something_to_trace() {
     let directory = workspace("trace-file-alone");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     let outcome = run(
         &directory,
@@ -339,7 +361,7 @@ fn a_trace_file_needs_something_to_trace() {
 #[test]
 fn a_trace_is_the_last_thing_a_run_shows() {
     let directory = workspace("trace-last");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     // The summary describes the run before the trace, and the tree stands below it.
     let shown = run_on_one_stream(
@@ -411,7 +433,7 @@ fn a_trace_query_selects_any_fact_of_the_import_it_starts_at() {
 #[test]
 fn trace_queries_follow_the_explanation_views_protocol() {
     let directory = workspace("trace-query");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     write(
         &directory,
         "query.json",

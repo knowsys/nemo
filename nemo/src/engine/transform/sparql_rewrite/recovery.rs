@@ -11,7 +11,7 @@
 //! A rule that the stage folded into its import is recovered from the import's rows in the
 //! same way, with every positive literal a remote atom.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     model::{Literal, Rule, Statement, TermKind},
@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// What one application of the stage did: which written rule each statement that it wrote
-/// stands for.
+/// stands for, and which plain imports it removed.
 #[derive(Debug, Default)]
 pub(crate) struct SparqlRewriteRecord {
     /// The rewritten rules, by statement.
@@ -30,6 +30,8 @@ pub(crate) struct SparqlRewriteRecord {
     /// The written rules folded into their imports, by the resolved name of their head
     /// predicate.
     folded: HashMap<String, StatementId>,
+    /// The predicates of the plain imports that the stage removed, by resolved name.
+    removed: HashSet<String>,
 }
 
 /// The written rule that a rewritten rule stands for.
@@ -52,6 +54,16 @@ enum WrittenPremise {
 }
 
 impl SparqlRewriteRecord {
+    /// Records that the stage removed the plain import of a predicate.
+    pub(super) fn removed(&mut self, predicate: String) {
+        self.removed.insert(predicate);
+    }
+
+    /// Returns whether the stage removed the plain import of a predicate.
+    pub(super) fn has_removed(&self, predicate: &str) -> bool {
+        self.removed.contains(predicate)
+    }
+
     /// Records that `rewritten` replaces the written rule `written`.
     ///
     /// `kept_at` gives the position in the rewritten rule of each literal of the written

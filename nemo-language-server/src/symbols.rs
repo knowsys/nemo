@@ -162,11 +162,12 @@ impl Symbols {
     /// Returns whether a predicate is an output of the program.
     ///
     /// It is one if an `@output` or an `@export` names it,
-    /// or if they name no predicate at all and a rule derives it.
+    /// or if they name no predicate at all and it is intensional: a rule or a fact gives it
+    /// facts.
     pub(crate) fn is_output(&self, name: &str) -> bool {
         if self.outputs.is_empty() {
             self.definitions(name)
-                .any(|occurrence| occurrence.origin == Some(Origin::Rule))
+                .any(|occurrence| matches!(occurrence.origin, Some(Origin::Rule | Origin::Fact)))
         } else {
             self.outputs.iter().any(|output| output == name)
         }

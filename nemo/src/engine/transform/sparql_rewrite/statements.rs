@@ -121,7 +121,7 @@ impl RuleRewriter<'_, '_> {
         let Ok(name) = self.context.scope.resolve(&head.predicate, head.span) else {
             return false;
         };
-        if self.context.writers.get(&name) != Some(&1) || self.context.given.contains(&name) {
+        if !self.context.uses.givers(&name).is_sole_head() {
             return false;
         }
 

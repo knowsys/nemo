@@ -159,32 +159,36 @@ impl NameScope {
         outputs
     }
 
-    /// Returns the resolved names of the predicates that the rules among `statements` derive.
-    pub(crate) fn derived_predicates<'s>(
+    /// Returns the resolved names of the intensional predicates among `statements`:
+    /// those that their rules and facts give facts.
+    ///
+    /// A fact is a rule without a body, so its predicate is intensional like a rule's head.
+    pub(crate) fn intensional_predicates<'s>(
         &self,
         statements: impl IntoIterator<Item = &'s Statement>,
     ) -> HashSet<String> {
         statements
             .into_iter()
-            .filter_map(|statement| match statement {
-                Statement::Rule(rule) => Some(&rule.head),
-                _ => None,
+            .flat_map(|statement| -> Vec<&Identifier> {
+                match statement {
+                    Statement::Rule(rule) => rule.head.iter().map(|atom| &atom.predicate).collect(),
+                    Statement::Fact(fact) => vec![&fact.predicate],
+                    _ => Vec::new(),
+                }
             })
-            .flatten()
-            .filter_map(|atom| self.lookup(&atom.predicate))
+            .filter_map(|predicate| self.lookup(predicate))
             .collect()
     }
 
-    /// Returns the resolved names of the predicates that the facts, imports and `@input`
-    /// directives among `statements` give facts.
-    pub(crate) fn given_predicates<'s>(
+    /// Returns the resolved names of the extensional predicates among `statements`:
+    /// those that their imports and `@input` directives give facts.
+    pub(crate) fn extensional_predicates<'s>(
         &self,
         statements: impl IntoIterator<Item = &'s Statement>,
     ) -> HashSet<String> {
         statements
             .into_iter()
             .filter_map(|statement| match statement {
-                Statement::Fact(fact) => Some(&fact.predicate),
                 Statement::Directive(Directive::Import(import)) => Some(&import.predicate),
                 Statement::Directive(Directive::Input(input)) => Some(&input.predicate),
                 _ => None,
@@ -195,21 +199,28 @@ impl NameScope {
 
     /// Returns the resolved names of the protected predicates of a written program,
     /// whose facts every pipeline stage keeps:
-    /// those that its statements declare `@output` or export, or, if they declare none,
-    /// those that its rules derive, and the predicates in `treated`,
-    /// which the engine treats as outputs.
+    /// - those that its statements declare `@output` or export, or, if they declare none,
+    ///   its [intensional predicates](Self::intensional_predicates);
+    /// - those that its statements declare `@input`, so that the rows given to one are stored
+    ///   and can be read, whether or not an output needs them;
+    /// - the predicates in `kept`, which the engine was told to keep.
     pub(crate) fn protected_predicates(
         &self,
         statements: &[&Statement],
-        treated: &HashSet<String>,
+        kept: &HashSet<String>,
     ) -> HashSet<String> {
         let outputs = self.declared_outputs(statements.iter().copied());
         let mut protected = if outputs.is_empty() {
-            self.derived_predicates(statements.iter().copied())
+            self.intensional_predicates(statements.iter().copied())
         } else {
             outputs.into_iter().collect()
         };
-        protected.extend(treated.iter().cloned());
+        let inputs = statements.iter().filter_map(|statement| match statement {
+            Statement::Directive(Directive::Input(input)) => self.lookup(&input.predicate),
+            _ => None,
+        });
+        protected.extend(inputs);
+        protected.extend(kept.iter().cloned());
 
         protected
     }

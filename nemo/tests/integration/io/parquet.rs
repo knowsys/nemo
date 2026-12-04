@@ -23,7 +23,7 @@ p(2, "beta") .
     assert!(file.exists(), "the conventional name is predicate.parquet");
 
     let mut reader = Engine::new();
-    let source = r#"@import q from parquet { resource = "p.parquet" } ."#;
+    let source = r#"@import q from parquet { resource = "p.parquet" } . @output q ."#;
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     reader.set_import_directory(directory);
@@ -99,7 +99,8 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: int, s: string) .
-@import q from parquet { resource = "p.parquet" } ."#,
+@import q from parquet { resource = "p.parquet" } .
+@output q ."#,
     );
     reader.set_import_directory(directory);
     let refusal = reader
@@ -110,7 +111,8 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: any, s: any) .
-@import q from parquet { resource = "p.parquet" } ."#,
+@import q from parquet { resource = "p.parquet" } .
+@output q ."#,
     );
     reader.set_import_directory(directory);
     reader.load(program).expect("the file reads back");
@@ -121,7 +123,8 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: int, s: string) .
-@import q(?n, ?s) from parquet { resource = "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) ."#,
+@import q(?n, ?s) from parquet { resource = "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) .
+@output q ."#,
     );
     reader.set_import_directory(directory);
     reader
@@ -152,7 +155,7 @@ fn named_columns_are_counted_against_the_file() {
     engine.export(directory).expect("the export writes");
 
     let mut reader = Engine::new();
-    let program = parse(r#"@import q(?n) from parquet { resource = "p.parquet" } ."#);
+    let program = parse(r#"@import q(?n) from parquet { resource = "p.parquet" } . @output q ."#);
     reader.set_import_directory(directory);
     let problem = reader.load(program).expect_err("the file has two columns");
     assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");

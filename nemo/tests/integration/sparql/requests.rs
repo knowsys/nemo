@@ -306,8 +306,12 @@ fn a_change_is_refused_while_a_run_is_suspended() {
         .import_rows("anc", vec![vec![DataValue::iri("urn:x")]])
         .expect_err("a run is suspended");
     assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
-    assert_eq!(refused.field("refused"), Some("import_rows"), "{refused:?}");
-    assert_eq!(refused.field("suspended"), Some("reason"), "{refused:?}");
+    assert_eq!(
+        refused.field("refused"),
+        Some("giving facts"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.field("suspended"), Some("reasoning"), "{refused:?}");
     assert_eq!(engine.count("anc").expect("readable"), 1, "nothing changed");
 
     assert!(engine.discard_pending());
@@ -350,7 +354,7 @@ fn a_client_giving_too_few_responses_fails_the_rest() {
     engine.set_client(Some(Box::new(Silent)));
     let program = parse_into(
         &mut engine,
-        r#"@import q from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?x WHERE { ?x <urn:p> ?y }" } ."#,
+        r#"@import q from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?x WHERE { ?x <urn:p> ?y }" } . @output q ."#,
     );
     let problem = engine.load(program).expect_err("no response came");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
@@ -383,6 +387,7 @@ fn requests_with_partial_responses_split_until_they_are_whole() {
     query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) .
+@output seen .
 "#,
     );
     endpoint
@@ -421,6 +426,7 @@ fn too_large_requests_split_until_they_fit() {
     query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
+@output seen .
 "#,
     );
     endpoint
@@ -477,6 +483,7 @@ fn cut_off_responses_split_until_they_fit() {
     query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
+@output seen .
 "#,
     );
     endpoint
@@ -532,6 +539,7 @@ fn responses_ending_partway_through_a_row_split_until_they_fit() {
     query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
+@output seen .
 "#,
     );
     endpoint

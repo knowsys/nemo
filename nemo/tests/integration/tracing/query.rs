@@ -482,7 +482,7 @@ fn a_node_query_is_refused_while_a_method_is_suspended() {
     let mut engine = run("a(1) . b(?x) :- a(?x) .");
     let progress = engine
         .start_extend(parse(
-            r#"@import r from csv { resource = "https://example.org/r.csv" } ."#,
+            r#"@import r from csv { resource = "https://example.org/r.csv" } . c(?x) :- r(?x) ."#,
         ))
         .expect("the extension starts");
     let Progress::Suspended(pending) = progress else {

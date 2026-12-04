@@ -169,9 +169,9 @@ pub struct Commit<'a> {
     /// The resolved names of the protected predicates of the written program
     /// (see [is_protected](Self::is_protected)), found on first use.
     protected: OnceCell<HashSet<String>>,
-    /// The resolved names of the predicates that rules of the written program derive
-    /// (see [written_derives](Self::written_derives)), found on first use.
-    written_derived: OnceCell<HashSet<String>>,
+    /// The resolved names of the intensional predicates of the written program
+    /// (see [is_intensional](Self::is_intensional)), found on first use.
+    intensional: OnceCell<HashSet<String>>,
     /// The resolved names that [fresh](Self::fresh) must not return:
     /// those of the predicates in use and the names that it returned before.
     ///
@@ -191,7 +191,7 @@ impl<'a> Commit<'a> {
             statements,
             scope: OnceCell::new(),
             protected: OnceCell::new(),
-            written_derived: OnceCell::new(),
+            intensional: OnceCell::new(),
             taken: None,
         }
     }
@@ -200,9 +200,10 @@ impl<'a> Commit<'a> {
     /// the stage must keep every fact that its input derives for the predicate.
     ///
     /// The protected predicates are those that the written program declares `@output` or
-    /// exports. If it declares none, they are the predicates that its rules derive.
-    /// The predicates that an engine
-    /// [treats as outputs](crate::engine::Engine::treat_as_outputs) are protected too.
+    /// exports. If it declares none, they are its intensional predicates
+    /// (see [is_intensional](Self::is_intensional)).
+    /// The predicates that the written program declares `@input` are protected too,
+    /// and so are those that an engine is told to [keep](crate::engine::Engine::keep).
     /// The written program is the one that the first stage read,
     /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
@@ -214,32 +215,29 @@ impl<'a> Commit<'a> {
                 .map(|(_, statement)| statement)
                 .collect();
             self.scope()
-                .protected_predicates(&statements, self.pipeline.treated_as_outputs(written))
+                .protected_predicates(&statements, self.pipeline.kept(written))
         });
 
         protected.contains(predicate)
     }
 
-    /// Returns whether a rule of the written program derives a predicate,
-    /// given by its resolved name.
+    /// Returns whether a predicate, given by its resolved name, is intensional in the written
+    /// program: whether a rule or a fact of the program gives it facts.
     ///
     /// The written program is the one that the first stage read,
     /// so this holds of a predicate even if an earlier stage replaced its rules,
     /// as by an import.
-    pub fn written_derives(&self, predicate: &str) -> bool {
-        self.written_derived().contains(predicate)
-    }
-
-    /// Returns the resolved names of the predicates that rules of the written program derive.
-    fn written_derived(&self) -> &HashSet<String> {
-        self.written_derived.get_or_init(|| {
+    pub fn is_intensional(&self, predicate: &str) -> bool {
+        let intensional = self.intensional.get_or_init(|| {
             let written = self.pipeline.written_revision(self.base);
             let statements = self
                 .pipeline
                 .statements(written)
                 .map(|(_, statement)| statement);
-            self.scope().derived_predicates(statements)
-        })
+            self.scope().intensional_predicates(statements)
+        });
+
+        intensional.contains(predicate)
     }
 
     /// Returns the live statements, in program order.
@@ -350,7 +348,7 @@ impl<'a> Commit<'a> {
             stage: Some(self.stage),
             application: None,
             statements: self.statements,
-            treated_as_outputs: HashSet::new(),
+            kept: HashSet::new(),
         })
     }
 

@@ -32,7 +32,8 @@ fn suspended(progress: Progress) -> Vec<PendingRequest> {
 fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
     let program = parse(
         r#"@import p from csv { resource = "https://example.org/data.csv",
-             http_headers = { Authorization = "Bearer token-123" } } ."#,
+             http_headers = { Authorization = "Bearer token-123" } } .
+@output p ."#,
     );
     let mut engine = Engine::new();
     let pending = suspended(
@@ -84,7 +85,8 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
 #[test]
 #[should_panic(expected = "which `pending()` does not list")]
 fn a_response_under_an_id_pending_does_not_list_panics() {
-    let program = parse(r#"@import p from csv { resource = "https://example.org/p.csv" } ."#);
+    let program =
+        parse(r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
     let pending = suspended(
         engine
@@ -99,7 +101,8 @@ fn a_response_under_an_id_pending_does_not_list_panics() {
 #[test]
 #[should_panic(expected = "two responses under the id")]
 fn two_responses_under_one_id_panic() {
-    let program = parse(r#"@import p from csv { resource = "https://example.org/p.csv" } ."#);
+    let program =
+        parse(r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
     let pending = suspended(
         engine
@@ -119,7 +122,7 @@ fn a_load_without_a_client_changes_nothing() {
     engine.set_client(None);
     let problem = engine
         .load(parse(
-            r#"@import p from csv { resource = "https://example.org/p.csv" } ."#,
+            r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#,
         ))
         .expect_err("nothing sends the request");
     assert_eq!(problem.code(), codes::NO_CLIENT, "{problem:?}");
@@ -132,7 +135,9 @@ fn a_load_without_a_client_changes_nothing() {
 #[test]
 fn a_failed_response_fails_the_load() {
     let mut engine = Engine::new();
-    let program = parse(r#"@import p from csv { resource = "https://example.org/missing.csv" } ."#);
+    let program = parse(
+        r#"@import p from csv { resource = "https://example.org/missing.csv" } . @output p ."#,
+    );
     let problem = Responder::canned(&[])
         .serve(&mut engine, |engine| engine.load(program))
         .expect_err("no body is canned for this URL");
@@ -261,7 +266,7 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let remote = parse(
         r#"@input h .
-@import p from csv { resource = "https://example.org/p.csv" } ."#,
+@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#,
     );
     let pending = suspended(
         engine
@@ -271,24 +276,28 @@ fn a_suspended_load_refuses_changes_until_discarded() {
     assert_eq!(pending.len(), 1);
 
     let refusals = [
-        ("load", engine.load(parse("g(?x) :- h(?x) ."))),
+        ("loading", engine.load(parse("g(?x) :- h(?x) ."))),
         (
-            "load",
+            "loading",
             engine.start_load(parse("g(?x) :- h(?x) .")).map(drop),
         ),
         (
-            "import_rows",
+            "giving facts",
             engine.import_rows("h", vec![vec![DataValue::integer(2)]]),
         ),
-        ("discard_rows", engine.discard_rows("h").map(drop)),
-        ("reason", engine.reason()),
-        ("reason", engine.start_reason().map(drop)),
+        ("discarding given facts", engine.discard_rows("h").map(drop)),
+        ("reasoning", engine.reason()),
+        ("reasoning", engine.start_reason().map(drop)),
     ];
-    for (method, refused) in refusals {
+    // The message says what is refused in words, since the frontends name the methods
+    // differently.
+    for (activity, refused) in refusals {
         let problem = refused.expect_err("a load is suspended");
         assert_eq!(problem.code(), codes::METHOD_SUSPENDED, "{problem:?}");
-        assert_eq!(problem.field("refused"), Some(method), "{problem:?}");
-        assert_eq!(problem.field("suspended"), Some("load"), "{problem:?}");
+        assert_eq!(
+            problem.message(),
+            format!("{activity} is refused while loading is suspended for 1 remote request")
+        );
     }
 
     assert_eq!(engine.pending(), pending, "the load is still suspended");
@@ -330,7 +339,7 @@ c(?x) :- b(?x) ."#,
     );
     let refused = engine.reason().expect_err("an extension is suspended");
     assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
-    assert_eq!(refused.field("suspended"), Some("extend"), "{refused:?}");
+    assert_eq!(refused.field("suspended"), Some("extending"), "{refused:?}");
 
     canned
         .complete(&mut engine, progress)
@@ -379,7 +388,7 @@ fn a_computed_resource_name_is_requested_once() {
     });
     let mut engine = Engine::new();
     let program = parse(
-        r#"@import p from csv { resource = f"https://example.org/data.csv?nonce={?n}" }, ?n = STRUUID() ."#,
+        r#"@import p from csv { resource = f"https://example.org/data.csv?nonce={?n}" }, ?n = STRUUID() . @output p ."#,
     );
     canned
         .serve(&mut engine, |engine| engine.load(program))
@@ -398,7 +407,8 @@ fn sparql_imports_are_suspended_for_their_query() {
     let program = parse(
         r#"@prefix ex: <http://example.org/> .
 @import q from sparql { endpoint = "https://example.org/sparql",
-    query = """SELECT ?a ?b WHERE { ?a ex:p ?b }""" } ."#,
+    query = """SELECT ?a ?b WHERE { ?a ex:p ?b }""" } .
+@output q ."#,
     );
     let mut engine = Engine::new();
     let pending = suspended(
@@ -456,7 +466,7 @@ fn queries_with_fresh_names_are_requested_once() {
         let endpoint = Responder::endpoint(move |_| body.to_owned());
         let mut engine = Engine::new();
         let program = parse(&format!(
-            r#"@import q from sparql {{ endpoint = <https://example.org/sparql>, query = "{query}" }} ."#
+            r#"@import q from sparql {{ endpoint = <https://example.org/sparql>, query = "{query}" }} . @output q ."#
         ));
         endpoint
             .serve(&mut engine, |engine| engine.load(program))
@@ -486,7 +496,8 @@ fn the_same_text_under_two_bases_is_two_queries() {
         r#"@import first from sparql { endpoint = <https://example.org/sparql>,
     base = <http://a.example/>, query = "SELECT ?x WHERE { ?x <p> ?y }" } .
 @import second from sparql { endpoint = <https://example.org/sparql>,
-    base = <http://b.example/>, query = "SELECT ?x WHERE { ?x <p> ?y }" } ."#,
+    base = <http://b.example/>, query = "SELECT ?x WHERE { ?x <p> ?y }" } .
+@output first, second ."#,
     );
     let mut engine = Engine::new();
     endpoint

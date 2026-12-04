@@ -10,13 +10,13 @@ diagnostic_kinds! {
                "the engine has updates that reasoning has not processed",
                explain "The engine holds updates that reasoning has not processed yet. \
                         Traces describe the facts after reasoning.",
-               hint "call `reason()` before tracing";
+               hint "reason before tracing";
         Unfinished
             => UNFINISHED = 7002, error, "reasoning has not reached the fixpoint",
                explain "Reasoning has not run since the program was loaded, or its last run \
                         was cancelled, failed, or suspended before reaching the fixpoint. \
                         Traces describe the facts after reasoning has finished.",
-               hint "call `reason()` before tracing";
+               hint "reason before tracing";
         FactArity { predicate: String, arity: Count, fact: String, found: Count }
             => FACT_ARITY = 7003, error,
                "`{predicate}` has {arity} argument{arity:#}, but `{fact}` has {found}",
@@ -52,13 +52,13 @@ diagnostic_kinds! {
                explain "A query expands a rule whose head has an aggregate or an \
                         existential variable. The query protocol only describes rules \
                         without them.",
-               hint "use `trace()` to explain derivations of such rules";
+               hint "trace a fact that the rule derives to explain such a derivation";
         QueryFetchRule
             => QUERY_FETCH_RULE = 7106, error, "fetched facts cannot be expanded",
-               explain "A query expands the fetch rule of a bound import, an import with a \
-                        `where` clause. Its facts were returned by the endpoint, not derived \
-                        by a rule.",
-               hint "use `trace()` to see which bindings the facts were fetched with";
+               explain "A query expands a node through an import with a `where` clause. \
+                        The facts of such an import were returned by the endpoint, not \
+                        derived by a rule.",
+               hint "trace a fetched fact to see which bindings it was fetched with";
         NegatedExpansion
             => NEGATED_EXPANSION = 7107, error,
                "the node of a negated atom has no derivation to expand",

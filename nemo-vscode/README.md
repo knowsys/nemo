@@ -8,7 +8,7 @@ matching, indentation and snippets. With the language server, it also provides:
 | | |
 |---|---|
 | Diagnostics | errors and warnings with their codes, updated as you type |
-| Hover | a predicate's columns, and how many places derive and read it |
+| Hover | a predicate's arguments and where its facts come from, a variable's type, and what a builtin computes |
 | Go to definition | the facts, rule heads and `@import`s that give a predicate its facts |
 | Find references | every place a predicate is named, including directives |
 | Highlight | the occurrences of the predicate under the cursor |

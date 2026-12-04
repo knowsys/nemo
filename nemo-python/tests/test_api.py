@@ -305,14 +305,24 @@ def test_the_import_directory_resolves_every_relative_import(tmp_path):
 
 
 def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
+    (tmp_path / "link.csv").write_text("1,2\n")
     path = tmp_path / "program.rls"
-    path.write_text("edge(1, 2) . reach(?x, ?y) :- edge(?x, ?y) .")
+    path.write_text(
+        '@import link from csv { resource = "link.csv" } . edge(2, 3) .\n'
+        "reach(?x, ?y) :- link(?x, ?y) . reach(?x, ?y) :- edge(?x, ?y) ."
+    )
     program = nmo.Program.parse_file(str(path))
     assert program.ok
     engine = nmo.Engine()
+    engine.set_import_directory(str(tmp_path))
     engine.load(program)
     engine.reason()
-    assert engine.predicates() == [("edge", 2, "extensional"), ("reach", 2, "derived")]
+    # A fact gives its predicate facts like a rule, so `edge` is intensional.
+    assert engine.predicates() == [
+        ("edge", 2, "intensional"),
+        ("link", 2, "extensional"),
+        ("reach", 2, "intensional"),
+    ]
 
 
 def test_arrow_stream_types_uniform_columns():
@@ -670,16 +680,37 @@ def test_retained_import_columns_trace_at_their_written_width():
         retained.tree_for_table(query)
 
 
-def test_predicates_treated_as_outputs_are_kept_whole():
+def test_kept_predicates_are_stored_whole():
     program = nmo.Program.parse(
         '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
         "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
     )
     engine = nmo.Engine()
     with pytest.raises(ValueError):
-        engine.treat_as_outputs("p")
-    engine.treat_as_outputs(name for name in ["p"])
+        engine.keep("p")
+    engine.keep(name for name in ["p"])
     engine.add_resource("data.csv", "a,label,7\nb,other,2\n")
     engine.load(program)
     engine.reason()
+    assert len(engine.rows("p")) == 2
+
+
+def test_keep_after_load_stores_what_the_load_left_out():
+    program = nmo.Program.parse(
+        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
+        '@import m from csv { resource = "missing.csv", format = (int) } .\n'
+        "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
+    )
+    engine = nmo.Engine()
+    engine.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    engine.load(program)
+    engine.reason()
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.rows("p")
+    engine.keep(["p"])
+    engine.reason()
+    assert len(engine.rows("p")) == 2
+    # The file of `m` is missing, which the load did not notice, since no output needs `m`.
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.keep(["m"])
     assert len(engine.rows("p")) == 2

@@ -1,12 +1,34 @@
 //! The `--param` settings: parameter values given on the command line.
 
+use std::borrow::Cow;
+
 use nemo::{
+    codes::PARAMETER_WITHOUT_VALUE,
     engine::Engine,
     model::{Directive, FileId, Statement},
 };
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{error::CliError, run::Run};
+
+/// Returns a diagnostic with the hint that fits the command line.
+///
+/// The engine's hints name no option, since its other frontends have none.
+/// On the command line, a parameter without a value gets one from `--param`,
+/// so the hint of [PARAMETER_WITHOUT_VALUE] names that option.
+pub(super) fn with_option_hint(diagnostic: &Diagnostic) -> Cow<'_, Diagnostic> {
+    if diagnostic.code() != PARAMETER_WITHOUT_VALUE {
+        return Cow::Borrowed(diagnostic);
+    }
+
+    let name = diagnostic.field("name").unwrap_or("name");
+    Cow::Owned(
+        diagnostic
+            .clone()
+            .without_hints()
+            .with_hint(format!("give it a value with `--param {name}=value`")),
+    )
+}
 
 /// A `--param name=value` setting, registered as a source of its own.
 ///

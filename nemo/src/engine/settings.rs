@@ -28,9 +28,9 @@ pub(in crate::engine) struct Settings {
     /// The pipeline stages that run over every loaded program
     /// (see [stages_mut](crate::engine::Engine::stages_mut)).
     pub(in crate::engine) stages: EngineStages,
-    /// The predicates that the engine treats as outputs beside the declared ones,
-    /// which [treat_as_outputs](crate::engine::Engine::treat_as_outputs) adds.
-    pub(in crate::engine) treated_as_outputs: Vec<PredicateSelection>,
+    /// The predicates that the engine keeps whole beside the program's outputs,
+    /// as the calls of [keep](crate::engine::Engine::keep) select them, in call order.
+    pub(in crate::engine) kept: Vec<PredicateSelection>,
     /// The in-memory resources registered through
     /// [add_resource](crate::engine::Engine::add_resource), by name.
     ///

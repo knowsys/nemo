@@ -250,12 +250,16 @@ fn hovered(session: &mut Session, line: u32, character: u32) -> String {
 fn hovering_a_predicate_describes_it() {
     let mut session = Session::start();
     session.open(URI, PROGRAM);
+    // With no outputs declared, the predicates that facts or rules define are written out:
+    // facts define `edge`, and rules define `reach`.
     // Line 1, character 19: inside the body's `edge`.
     let text = hovered(&mut session, 1, 19);
-    assert_eq!(text, "```nemo\nedge(int, int)\n```\n\nfacts");
-    // `reach` is derived, and with no outputs declared, rules' predicates are written out.
+    assert_eq!(
+        text,
+        "```nemo\nedge(int, int)\n```\n\nstated as facts · output"
+    );
     let text = hovered(&mut session, 1, 0);
-    assert!(text.ends_with("\n\nderived · output"), "{text}");
+    assert!(text.ends_with("\n\nderived by rules · output"), "{text}");
     session.finish();
 }
 
@@ -271,7 +275,7 @@ fn a_predicate_is_documented_by_the_comments_above_what_derives_it() {
     // Line 2, character 0: the head's `reach`.
     let text = hovered(&mut session, 2, 0);
     assert!(
-        text.ends_with("derived · output\n\nEvery node reachable from another."),
+        text.ends_with("derived by rules · output\n\nEvery node reachable from another."),
         "{text}"
     );
     // Line 7, character 14: `reach` in `@output edge, reach .`, not `edge` before it.

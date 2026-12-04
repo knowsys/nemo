@@ -63,10 +63,10 @@ impl NemoProgram {
             .all(|diagnostic| diagnostic.severity != "error")
     }
 
-    /// Returns the predicates that the program's atoms name, as `[name, columns]` pairs,
+    /// Returns the predicates that the program's atoms name, as `[name, arguments]` pairs,
     /// sorted.
     ///
-    /// A predicate written with two numbers of columns is listed twice.
+    /// A predicate written with two numbers of arguments is listed twice.
     #[wasm_bindgen(getter)]
     pub fn predicates(&self) -> Array {
         self.model

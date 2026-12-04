@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use crate::common::{ROLES, run, run_with_log_variable, workspace, write};
+use crate::common::{REACH, run, run_with_log_variable, workspace, write};
 
 #[test]
 fn the_summary_reports_the_declared_outputs() {
@@ -114,7 +114,7 @@ fn the_json_report_owns_the_standard_output() {
 #[test]
 fn the_timing_report_adds_the_time_of_a_trace_after_it() {
     let directory = workspace("trace-time");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
     let timed = |outcome: &crate::common::Outcome| {
         outcome
             .stderr
@@ -291,7 +291,7 @@ fn the_full_report_lists_rules_by_time() {
 #[test]
 fn old_report_spellings_are_accepted() {
     let directory = workspace("report-spellings");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     for spelling in ["short", "auto"] {
         let outcome = run(
@@ -323,7 +323,7 @@ fn old_report_spellings_are_accepted() {
 #[test]
 fn the_auto_report_is_silent_where_data_is_printed() {
     let directory = workspace("report-auto");
-    write(&directory, "program.rls", ROLES);
+    write(&directory, "program.rls", REACH);
 
     // Printed results and a printed trace leave no summary beside them.
     for printing in [&["-P"][..], &["-e", "none", "--trace", "reach(1, 3)"]] {
@@ -354,27 +354,35 @@ fn the_auto_report_is_silent_where_data_is_printed() {
     assert!(outcome.stderr.contains("Finished in"), "{}", outcome.stderr);
 }
 
+/// A program that declares no outputs has as outputs the predicates that its rules and facts
+/// give facts, and not those that only its imports give facts.
 #[test]
-fn a_program_declaring_no_outputs_has_every_derived_predicate_as_one() {
+fn a_program_declaring_no_outputs_has_what_its_rules_and_facts_give_as_outputs() {
     let directory = workspace("no-outputs");
+    write(&directory, "start.csv", "1\n");
     write(
         &directory,
         "program.rls",
-        "edge(1, 2) . edge(2, 3) .\n\
-         reach(?x, ?y) :- edge(?x, ?y) .\n\
-         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .\n",
+        "@import start from csv { resource = \"start.csv\" } .\n\
+         edge(1, 2) . edge(2, 3) .\n\
+         reach(?y) :- start(?x), edge(?x, ?y) .\n\
+         reach(?z) :- reach(?y), edge(?y, ?z) .\n",
     );
 
-    // The summary counts every derived predicate.
+    // The summary counts every output.
     let outcome = run(&directory, &["program.rls", "-e", "none"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
-    assert!(!outcome.stderr.contains("edge "), "{}", outcome.stderr);
+    assert!(!outcome.stderr.contains("start "), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("edge "), "{}", outcome.stderr);
     assert!(outcome.stderr.contains("reach "), "{}", outcome.stderr);
 
-    // A bare `--print` prints every derived predicate.
+    // A bare `--print` prints every output.
     let outcome = run(&directory, &["program.rls", "--print"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     let mut facts: Vec<&str> = outcome.stdout.lines().collect();
     facts.sort_unstable();
-    assert_eq!(facts, ["reach(1, 2) .", "reach(1, 3) .", "reach(2, 3) ."]);
+    assert_eq!(
+        facts,
+        ["edge(1, 2) .", "edge(2, 3) .", "reach(2) .", "reach(3) ."]
+    );
 }

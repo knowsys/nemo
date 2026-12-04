@@ -3,7 +3,7 @@
 
 use std::{path::Path, process::Stdio};
 
-use crate::common::{Outcome, ROLES, command, run, workspace, write};
+use crate::common::{Outcome, command, run, workspace, write, write_roles};
 
 /// Runs the binary with a reader on its standard output that wants
 /// nothing: the pipe is closed before the run writes a byte.
@@ -123,7 +123,7 @@ fn printing_all_includes_what_the_program_loaded() {
 #[test]
 fn printing_selects_by_what_feeds_the_predicates() {
     let directory = workspace("print-roles");
-    write(&directory, "program.rls", ROLES);
+    write_roles(&directory, "");
 
     let idb = run(&directory, &["program.rls", "--print=idb"]);
     assert_eq!(idb.status, Some(0), "{}", idb.stderr);
@@ -139,7 +139,7 @@ fn printing_selects_by_what_feeds_the_predicates() {
             "reach(1, 3) .",
             "reach(2, 3) .",
         ],
-        "derived predicates, the mixed one included"
+        "intensional predicates, the mixed one included"
     );
 
     let edb = run(&directory, &["program.rls", "-P=edb"]);
@@ -155,7 +155,7 @@ fn printing_selects_by_what_feeds_the_predicates() {
             "edge(1, 2) .",
             "edge(2, 3) ."
         ],
-        "given predicates, the mixed one included"
+        "extensional predicates, the mixed one included"
     );
 }
 
@@ -212,9 +212,9 @@ fn the_print_flag_takes_its_mode_only_with_an_equals_sign() {
     let outcome = run(&directory, &["-P", "program.rls"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     assert_eq!(outcome.stdout, "q(1) .\n");
-    let outcome = run(&directory, &["--print=edb", "program.rls"]);
+    let outcome = run(&directory, &["--print=idb", "program.rls"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
-    assert_eq!(outcome.stdout, "p(1) .\n");
+    assert_eq!(outcome.stdout, "p(1) .\nq(1) .\n");
     // A mode without the equals sign is a program path.
     let outcome = run(&directory, &["-P", "idb", "program.rls"]);
     assert_eq!(outcome.status, Some(1), "{}", outcome.stdout);

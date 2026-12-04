@@ -20,7 +20,7 @@
   "Rule with a filter": {
     "prefix": "rulefilter",
     "body": ["${1:head}(?x) :- ${2:body}(?x, ?v), ?v ${3:>=} ${4:0} ."],
-    "description": "A rule keeping only the rows a condition holds for"
+    "description": "A rule keeping only the matches that a condition holds for"
   },
   "Aggregate rule": {
     "prefix": "agg",
@@ -37,19 +37,19 @@
     "body": [
       "@import ${1:predicate} from csv { resource = \"${2:data.csv}\" } ."
     ],
-    "description": "Read a predicate's rows from a file"
+    "description": "Read a predicate's facts from a file"
   },
   "Import with column formats": {
     "prefix": "importformat",
     "body": [
       "@import ${1:predicate} from csv { resource = \"${2:data.csv}\", format = (${3|term,text,string,int,double,decimal,iri,skip|}, ${4|term,text,string,int,double,decimal,iri,skip|}) } ."
     ],
-    "description": "Read a file, saying how each column reads"
+    "description": "Read a file, giving the format of each column"
   },
   "Export CSV": {
     "prefix": "export",
     "body": ["@export ${1:predicate} to csv {} ."],
-    "description": "Write a predicate's rows to a file"
+    "description": "Write a predicate's facts to a file"
   },
   "Prefix declaration": {
     "prefix": "prefix",
@@ -59,39 +59,39 @@
   "Base declaration": {
     "prefix": "base",
     "body": ["@base <${1:http://example.org/}> ."],
-    "description": "The IRI relative names extend"
+    "description": "The IRI that relative names are resolved against"
   },
   "Parameter": {
     "prefix": "parameter",
     "body": ["@parameter \\$${1:limit} = ${2:10} ."],
-    "description": "A global the program reads as a constant"
+    "description": "A named value that the program reads as a constant"
   },
-  "Declare column types": {
+  "Declare argument types": {
     "prefix": "declare",
     "body": [
       "@declare ${1:predicate}(${2|any,string,int,double,float,decimal,datetime,bool|}, ${3|any,string,int,double,float,decimal,datetime,bool|}) ."
     ],
-    "description": "State a predicate's column types"
+    "description": "State the types of a predicate's arguments"
   },
   "Output": {
     "prefix": "output",
     "body": ["@output ${1:predicate} ."],
-    "description": "Name a predicate the program emits"
+    "description": "Declare a predicate as an output of the program"
   },
-  "Module header": {
+  "Module": {
     "prefix": "module",
     "body": [
-      "@module ${1:name}(${2:parameter}) .",
-      "@public ${3:result} .",
+      "@input ${1:source} .",
+      "@output ${2:result} .",
       "",
-      "${3:result}(?x) :- ${2:parameter}(?x) ."
+      "${2:result}(?x) :- ${1:source}(?x) ."
     ],
-    "description": "Declare this file a module, with a parameter and an interface"
+    "description": "A file used as a module, with an input and a predicate it offers"
   },
   "Use a module": {
     "prefix": "use",
-    "body": ["@use ${1:module} { ${2:parameter} = ${3:actual} } as ${4:alias} ."],
-    "description": "Instantiate a module over the program's own predicates"
+    "body": ["@use ${1:module} { ${2:input} = ${3:predicate} } as ${4:alias} ."],
+    "description": "Use a module, binding its input to a predicate of this program"
   },
   "Format string": {
     "prefix": "fstring",

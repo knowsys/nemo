@@ -3,7 +3,7 @@
 
 use std::{fs, io::Read, path::MAIN_SEPARATOR, process::Stdio};
 
-use crate::common::{ROLES, command, run, workspace, write};
+use crate::common::{command, run, workspace, write, write_roles};
 
 #[test]
 fn a_run_writes_what_the_program_exports() {
@@ -183,7 +183,7 @@ fn every_predicate_is_written_when_the_run_is_asked_for_all() {
 #[test]
 fn exports_select_by_what_feeds_the_predicates() {
     let directory = workspace("export-roles");
-    write(&directory, "program.rls", ROLES);
+    write_roles(&directory, "");
 
     let outcome = run(&directory, &["program.rls", "-D", "idb", "-e", "idb"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
@@ -224,11 +224,7 @@ fn extensional_exports_write_imports_whole() {
 #[test]
 fn the_overwrite_guard_runs_before_reasoning_in_every_mode() {
     let directory = workspace("guard");
-    write(
-        &directory,
-        "program.rls",
-        &format!("{ROLES}@export reach to csv {{}} .\n"),
-    );
+    write_roles(&directory, "@export reach to csv {} .\n");
 
     for mode in ["keep", "idb", "edb", "all"] {
         let arguments = ["program.rls", "-D", mode, "-e", mode, "--log", "info"];

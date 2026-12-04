@@ -53,7 +53,7 @@ fn imported_rows_are_refused_as_facts_are() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the fact given to `import_rows` is `p(3, \"x\")`"),
+            .any(|note| note == "the fact given to the engine is `p(3, \"x\")`"),
         "{refusal:?}"
     );
 }
@@ -74,7 +74,7 @@ fn imported_structures_are_checked_against_their_types() {
         refusal
             .notes()
             .iter()
-            .any(|note| note.starts_with("the fact given to `import_rows` is `p(")),
+            .any(|note| note.starts_with("the fact given to the engine is `p(")),
         "{refusal:?}"
     );
 }
@@ -127,7 +127,7 @@ fn imported_rows_keep_one_arity() {
         refusal
             .notes()
             .iter()
-            .any(|note| note == "the fact given to `import_rows` is `p(1, 2)`"),
+            .any(|note| note == "the fact given to the engine is `p(1, 2)`"),
         "{refusal:?}"
     );
     engine
@@ -159,7 +159,7 @@ fn the_row_without_the_predicates_arity_is_refused() {
             refusal
                 .notes()
                 .iter()
-                .any(|note| note == &format!("the fact given to `import_rows` is `{row}`")),
+                .any(|note| note == &format!("the fact given to the engine is `{row}`")),
             "{refusal:?}"
         );
     };

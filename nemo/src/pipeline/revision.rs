@@ -50,5 +50,5 @@ pub(crate) struct ProgramRevision {
     /// (see [Commit::is_protected](crate::pipeline::Commit::is_protected)).
     ///
     /// It is empty for a revision that a stage wrote.
-    pub(crate) treated_as_outputs: HashSet<String>,
+    pub(crate) kept: HashSet<String>,
 }

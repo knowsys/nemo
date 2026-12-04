@@ -11,8 +11,6 @@ use crate::errors::{Diagnostic, resolve};
 /// Parsing never fails: a statement that does not parse becomes a diagnostic,
 /// and the other statements form the program.
 /// Inspecting a program needs no engine and reads no data.
-/// An engine that loads the program parses its text again under the engine's own file id,
-/// so that later diagnostics point into the right source.
 #[pyclass(frozen, module = "nmo")]
 #[derive(Debug)]
 pub struct Program {
@@ -72,10 +70,10 @@ impl Program {
             .all(|diagnostic| diagnostic.severity != "error")
     }
 
-    /// Returns the predicates that the program's atoms name, each with its number of columns,
+    /// Returns the predicates that the program's atoms name, each with its number of arguments,
     /// sorted.
     ///
-    /// A predicate written with two numbers of columns is listed twice.
+    /// A predicate written with two numbers of arguments is listed twice.
     #[getter]
     fn predicates(&self) -> Vec<(String, usize)> {
         self.model.predicates()

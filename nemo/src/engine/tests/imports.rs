@@ -44,26 +44,27 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     assert_eq!(stored(&engine, "p"), (3, 3));
     assert_eq!(
         engine.rows("p").map_err(|refusal| refusal.hints().to_vec()),
-        Err(vec![String::from("declare it `@output`")])
+        Err(vec![String::from(
+            "declare it `@output`, or have the engine keep it and reason again"
+        )])
     );
 }
 
-/// An import treated as an output is stored whole, though its rules read only part of it,
-/// and stays whole when an extension adds a rule that reads less.
+/// An import that the engine is told to keep is stored whole, though its rules read only
+/// part of it, and stays whole when an extension adds a rule that reads less.
 #[test]
-fn imports_treated_as_outputs_are_stored_whole() {
+fn kept_imports_are_stored_whole() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
-    let path = directory.join("nemo_engine_treated.csv");
+    let path = directory.join("nemo_engine_kept.csv");
     std::fs::write(&path, "1,x,10\n2,y,20\n2,z,20\n3,w,1\n").expect("the temp file writes");
-    let source =
-        "@import p from csv{resource=\"nemo_engine_treated.csv\", format=(int,string,int)} .
+    let source = "@import p from csv{resource=\"nemo_engine_kept.csv\", format=(int,string,int)} .
 q(?a) :- p(?a, _, ?b), ?b > 5 .
 @output q .
 ";
     let load = |selection: PredicateSelection| {
         let mut engine = Engine::new();
-        engine.treat_as_outputs(selection);
+        engine.keep(selection).expect("no program is loaded");
         engine.set_import_directory(directory);
         engine.load(parse(source)).expect("the program loads");
         engine.reason().expect("reasoning reaches the fixpoint");
@@ -74,7 +75,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     assert_eq!(count(&mut engine, "p"), 4);
     assert_eq!(count(&mut engine, "q"), 2);
     engine
-        .extend(parse("r(?a) :- p(?a, _, 20) ."))
+        .extend(parse("r(?a) :- p(?a, _, 20) . @output r ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 4, "the extension keeps p whole");
@@ -83,8 +84,8 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     let mut engine = load(PredicateSelection::Extensional);
     assert_eq!(count(&mut engine, "p"), 4);
 
-    // Only the derived predicates are treated, so the import is still pruned and filtered.
-    let engine = load(PredicateSelection::Derived);
+    // Only the intensional predicates are kept, so the import is still pruned and filtered.
+    let engine = load(PredicateSelection::Intensional);
     assert_eq!(stored(&engine, "p"), (2, 2));
 }
 

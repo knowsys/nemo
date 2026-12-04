@@ -74,7 +74,7 @@ impl Engine {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram
                 .diagnostic()
-                .with_hint("call `load()` first; `reload()` replaces a loaded program"));
+                .with_hint("load a program first; a reload replaces a loaded program"));
         }
 
         self.start_loading(LoadKind::Reload, program)

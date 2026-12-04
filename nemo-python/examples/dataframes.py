@@ -22,13 +22,15 @@ readings = pandas.DataFrame(
     }
 )
 
-# Rows go in as an iterable of tuples. `itertuples` yields Python values,
+# Rows go in as an iterable of tuples, to a predicate that the program declares with `@input`.
+# `itertuples` yields Python values,
 # so a text column arrives as strings, and a number column as integers or doubles.
 engine = nmo.Engine()
 engine.import_rows("reading", readings.itertuples(index=False))
 engine.load(
     nmo.Program.parse(
         """
+        @input reading .
         warmest(?sensor, #max(?degrees)) :- reading(?sensor, ?hour, ?degrees) .
         hot(?sensor, ?hour) :- reading(?sensor, ?hour, ?degrees), ?degrees > 25.0e0 .
         """

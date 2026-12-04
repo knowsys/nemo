@@ -548,13 +548,29 @@ fn output(predicate: &str) -> Statement {
 }
 
 /// The protected predicates of a commit are the declared outputs of its input,
-/// or the predicates that its rules derive if it declares none.
+/// or, if it declares none, the predicates that its rules and facts give facts.
 #[test]
 fn a_commit_says_which_predicates_are_protected() {
     let (mut pipeline, revision) = loaded();
     let commit = pipeline.commit(revision, "prune");
     assert!(commit.is_protected("reach"), "a rule derives it");
-    assert!(!commit.is_protected("edge"), "only facts give it");
+    assert!(
+        commit.is_protected("edge"),
+        "a fact gives facts like a rule"
+    );
+
+    let mut pipeline = Pipeline::new();
+    let import = ImportDirective::new("edge", "csv", Vec::new());
+    let revision = pipeline.load(Program::new(vec![
+        Statement::Directive(Directive::Import(import)),
+        rule("reach", "edge"),
+    ]));
+    let commit = pipeline.commit(revision, "prune");
+    assert!(commit.is_protected("reach"));
+    assert!(
+        !commit.is_protected("edge"),
+        "only an import gives it facts"
+    );
 
     let mut pipeline = Pipeline::new();
     let revision = pipeline.load(Program::new(vec![
@@ -586,5 +602,4 @@ fn a_later_stage_is_told_what_the_written_program_protects() {
 
     let second = pipeline.commit(precomputed, "prune");
     assert!(second.is_protected("reach"));
-    assert!(!second.is_protected("edge"));
 }

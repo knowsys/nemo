@@ -78,6 +78,14 @@ pub(crate) struct ValidationSetup<'a> {
     /// A predicate that the written program derives is stored whole,
     /// even if a pipeline stage replaced its rules by an import.
     pub(crate) written: Option<&'a WrittenProgram>,
+    /// The predicates of the written program that every pipeline stage kept whole,
+    /// each with its number of columns, in the validation of a program that is loaded.
+    ///
+    /// The validation registers those that the statements do not, after the statements.
+    /// The stages removed every statement that gives such a predicate facts,
+    /// as constant folding removes a rule that never fires,
+    /// so the predicate has no facts, and is stored whole as an empty table.
+    pub(crate) whole: &'a [(String, usize)],
     /// The column types with which the loaded program was analyzed, by predicate,
     /// in the validation of a written program that changes the loaded one.
     ///
@@ -381,6 +389,11 @@ impl<'a> Validator<'a> {
         if !self.is_check() {
             for block in self.setup.imported {
                 self.register_imported_rows(block)?;
+            }
+        }
+        for (name, arity) in self.setup.whole {
+            if !self.stores.predicates.contains_key(name) {
+                self.table_named(name.clone(), *arity, None)?;
             }
         }
 

@@ -40,14 +40,14 @@ diagnostic_kinds! {
     pub enum IoError {
         HeaderLacksColumn { name: String }
             => HEADER_LACKS_COLUMN = 5107, error, "the header has no column `{name}`",
-               explain "An import that names its columns reads the first record of the \
+               explain "An import that names its columns reads the first row of the \
                         resource as the header, and finds each column by its name. One of \
                         the names is not in the header.";
         HeaderRepeatsColumn { name: String }
             => HEADER_REPEATS_COLUMN = 5108, error,
                "the header has more than one column `{name}`",
                explain "An import that names its columns finds each column by its name in \
-                        the header, which is the first record of the resource. The header \
+                        the header, which is the first row of the resource. The header \
                         has one of the names more than once, so the name does not say which \
                         column is meant.";
         SparqlResponseUnreadable { reason: String }
@@ -60,9 +60,9 @@ diagnostic_kinds! {
                explain "A SPARQL endpoint stopped partway through its response: it \
                         appended an error message, typically a timeout, or the response \
                         ends partway through a row. The rows before are not the complete \
-                        result, so none of them are kept. A bound import's request is sent \
-                        again in halves first, so the error remains where a single binding \
-                        is cut off.",
+                        result, so none of them are kept. A request that asks about several \
+                        bindings of a `where` clause is sent again in halves first, so the \
+                        error remains where a single binding is cut off.",
                hint "narrow the query";
         Unfetchable { url: String, reason: String }
             => UNFETCHABLE = 5401, error, "could not fetch `{url}`: {reason}",
@@ -75,9 +75,10 @@ diagnostic_kinds! {
                explain "The endpoint responded, but said in its status or headers that the \
                         response holds only part of the result: it stopped at its time limit, \
                         or at the most rows it returns, as Virtuoso does behind DBpedia. \
-                        None of the rows are kept, since they are not the result. A bound \
-                        import's request is sent again in halves first, so the error \
-                        remains where a single binding still asks for too much.",
+                        None of the rows are kept, since they are not the result. A request \
+                        that asks about several bindings of a `where` clause is sent again in \
+                        halves first, so the error remains where a single binding still asks \
+                        for too much.",
                hint "narrow the query, or give the import a `where` clause so that each \
                      request asks for less";
         Unreadable { resource: String, reason: String }
@@ -89,7 +90,7 @@ diagnostic_kinds! {
         InputUnreadable { reason: String }
             => INPUT_UNREADABLE = 5503, error, "could not read the input: {reason}",
                explain "Reading an input failed partway, for example because of \
-                        malformed quoting, invalid UTF-8, a truncated record, or a \
+                        malformed quoting, invalid UTF-8, a truncated row, or a \
                         compressed stream that ends early.";
         OutputUnwritable { reason: String }
             => OUTPUT_UNWRITABLE = 5504, error, "could not write the output: {reason}",

@@ -511,7 +511,8 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
     let first: Array = predicates.get(0).into();
     assert_eq!(first.get(0).as_string().as_deref(), Some("edge"));
     assert_eq!(first.get(1).as_f64(), Some(2.0));
-    assert_eq!(first.get(2).as_string().as_deref(), Some("extensional"));
+    // A fact gives its predicate facts as a rule does.
+    assert_eq!(first.get(2).as_string().as_deref(), Some("intensional"));
     // A cursor knows the entry id of its next row.
     let mut cursor = engine.cursor("reach").expect("the predicate exists");
     assert_eq!(cursor.position(), 0);
@@ -714,7 +715,7 @@ fn retained_import_columns_trace_at_their_written_width() {
 }
 
 #[wasm_bindgen_test]
-fn predicates_treated_as_outputs_are_kept_whole() {
+fn kept_predicates_are_stored_whole() {
     let program = NemoProgram::parse(
         String::from(
             "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
@@ -724,11 +725,11 @@ fn predicates_treated_as_outputs_are_kept_whole() {
     );
     let mut engine = NemoEngine::new();
     assert!(
-        engine.treat_as_outputs(&JsValue::from_str("p")).is_err(),
+        engine.keep(&JsValue::from_str("p")).is_err(),
         "a string is a role"
     );
     engine
-        .treat_as_outputs(&Array::of1(&JsValue::from_str("p")))
+        .keep(&Array::of1(&JsValue::from_str("p")))
         .expect("names select");
     engine
         .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
@@ -736,6 +737,34 @@ fn predicates_treated_as_outputs_are_kept_whole() {
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(engine.rows("p").expect("p is kept whole").length(), 2);
+}
+
+#[wasm_bindgen_test]
+fn a_keep_after_the_load_stores_what_the_load_left_out() {
+    let program = NemoProgram::parse(
+        String::from(
+            "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
+             @import m from csv { resource = \"missing.csv\", format = (int) } .
+             big(?x) :- p(?x, _, ?n), ?n > 5 . @output big .",
+        ),
+        None,
+    );
+    let names = |name: &str| JsValue::from(Array::of1(&JsValue::from_str(name)));
+    let mut engine = NemoEngine::new();
+    engine
+        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .expect("the resource registers");
+    engine.load(&program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(engine.rows("p").is_err(), "the import is stored in part");
+
+    let progress = engine.start_keep(&names("p")).expect("the import is read");
+    assert!(progress.is_null(), "nothing is fetched");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(engine.rows("p").expect("p is kept whole").length(), 2);
+    // The file of `m` is missing, which the load did not notice, since no output needs `m`.
+    assert!(engine.keep(&names("m")).is_err());
+    assert_eq!(engine.rows("p").expect("p is still whole").length(), 2);
 }
 
 /// Replaces the global `fetch` with a function of `url` and `init` written in JavaScript.
@@ -818,7 +847,7 @@ async fn async_methods_send_a_long_query_as_a_form() {
     let program = NemoProgram::parse(
         format!(
             "@import p from sparql {{ endpoint = <http://example.org/sparql>, \
-             query = \"SELECT ?c WHERE {{ ?c <urn:p> '{filler}' }}\" }} ."
+             query = \"SELECT ?c WHERE {{ ?c <urn:p> '{filler}' }}\" }} . @output p ."
         ),
         None,
     );

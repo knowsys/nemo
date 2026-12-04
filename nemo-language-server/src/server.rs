@@ -307,7 +307,7 @@ impl LanguageServer for Server {
                         item(
                             name.to_owned(),
                             CompletionItemKind::FUNCTION,
-                            arity.map(|arity| format!("{arity} column{}", plural(arity))),
+                            arity.map(|arity| format!("{arity} argument{}", plural(arity))),
                         )
                     })
                     .collect();

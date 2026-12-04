@@ -19,7 +19,7 @@ use nemo_physical::{
     function::EvaluationContext,
     management::{TableId, TableManager},
     trie::RowBuffer,
-    value::{DataValue, ErrorCounts, Type},
+    value::{DataValue, ErrorCounts, LabelTypes, Type},
 };
 
 use crate::{
@@ -77,6 +77,9 @@ pub(super) struct StagedProgram {
     pub(super) written: WrittenProgram,
     /// The pipeline stages that changed the written program, in order.
     pub(super) stages: Vec<&'static str>,
+    /// The written predicates that every pipeline stage kept whole,
+    /// each with the number of columns that a written atom gives it by position.
+    pub(super) whole: Vec<(String, usize)>,
     /// Whether the engine wrote the program to answer a node query,
     /// so that no validation of its own preceded the stages.
     pub(super) query: bool,
@@ -117,13 +120,26 @@ impl Engine {
     /// Returns a staged program as a loading method translates it.
     pub(super) fn staged_program(&self, staged: &Staged) -> StagedProgram {
         let (ids, statements) = self.copied_statements(staged.revision);
+        let written = WrittenProgram::new(&self.pipeline, staged.written, staged.revision);
+        let applications = self.pipeline.applications(staged.revision);
+        let whole = written
+            .predicates()
+            .filter(|&predicate| {
+                written.is_protected(predicate)
+                    || applications
+                        .iter()
+                        .all(|application| application.keeps_whole(predicate))
+            })
+            .filter_map(|predicate| Some((predicate.to_owned(), written.arity(predicate)?)))
+            .collect();
 
         StagedProgram {
             revision: staged.revision,
             ids,
             statements,
-            written: WrittenProgram::new(&self.pipeline, staged.written, staged.revision),
+            written,
             stages: self.rewriting_stages(staged),
+            whole,
             query: false,
         }
     }
@@ -233,6 +249,7 @@ impl Engine {
 
         let (stores, mut setup, reading) = self.translation_parts(purpose, context);
         setup.written = Some(&program.written);
+        setup.whole = &program.whole;
         let mut validator = Validator::new(stores, setup, state, preloaded);
         let validated = match validator.validate(&program.statements, &program.ids) {
             Ok(Validation::Valid(validated)) => {
@@ -269,7 +286,8 @@ impl Engine {
     }
 
     /// Validates the written revision of a program that a loading method stages,
-    /// in stores apart from the engine's, and returns the values of its parameters.
+    /// in stores apart from the engine's, and returns the values of its parameters
+    /// and the types that its `@type` definitions declare.
     ///
     /// The statements are judged on their own, as a first load of them would judge them,
     /// so that their problems are reported against the statements as written.
@@ -278,19 +296,19 @@ impl Engine {
     /// is judged by the translation of the program that the pipeline stages make of them.
     /// That translation then reports only these problems and what reading the data finds.
     ///
-    /// The validation of an extension gives the parameters of the loaded program the values
-    /// that its load gave them.
+    /// The validation of an extension or a `keep` gives the parameters of the loaded program
+    /// the values that its load gave them.
     /// The validation of an extension or a replacement names, in an error about a type,
     /// the types that the loaded program held in the column.
     pub(in crate::engine) fn validate_written(
         &mut self,
         written: RevisionId,
         kind: LoadKind,
-    ) -> Result<HashMap<String, DataValue>, Diagnostic> {
+    ) -> Result<(HashMap<String, DataValue>, LabelTypes), Diagnostic> {
         let (ids, statements) = self.copied_statements(written);
 
         let mut state = TranslationState::default();
-        if kind == LoadKind::Extend {
+        if kind.keeps_loaded() {
             state.globals = self.translation.globals.clone();
         }
         let previous = self.previous_types();
@@ -308,7 +326,7 @@ impl Engine {
         }
 
         let (state, _) = validator.finish();
-        Ok(state.globals)
+        Ok((state.globals, state.label_types))
     }
 
     /// Returns the column types with which the loaded program was analyzed, by predicate,
@@ -434,6 +452,7 @@ impl Engine {
                 retain_import_columns: self.settings.retain_import_columns,
                 purpose,
                 written: None,
+                whole: &[],
                 previous_types: None,
                 context,
                 imported: self.unloaded_rows.blocks(),

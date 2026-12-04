@@ -8,8 +8,9 @@ import decimal
 
 import nmo
 
-# Python values go in through `import_rows`. A builtin type that holds a value without loss
-# stands for itself, and the wrapper classes of `nmo` stand for the other kinds of terms.
+# Python values go in through `import_rows`, to a predicate that the program declares with
+# `@input`. A builtin type that holds a value without loss stands for itself,
+# and the wrapper classes of `nmo` stand for the other kinds of terms.
 SENT = [
     "a string",
     nmo.Iri("https://example.org/alice"),
@@ -37,6 +38,7 @@ engine.import_rows("sent", [(index, value) for index, value in enumerate(SENT)])
 engine.load(
     nmo.Program.parse(
         """
+        @input sent .
         received(?index, ?value) :- sent(?index, ?value) .
         written(point(1, 2)) . written("hallo"@de) . written(2.5f) . written(alice) .
         owned(?thing, !owner) :- written(?thing) .

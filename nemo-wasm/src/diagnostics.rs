@@ -72,10 +72,10 @@ pub(crate) fn resolve(
 
 /// Returns a diagnostic whose hints name the methods of the JavaScript API.
 ///
-/// The hints of [NO_CLIENT](nemo::codes::NO_CLIENT),
-/// [METHOD_SUSPENDED](nemo::codes::METHOD_SUSPENDED) and
-/// [PARAMETER_WITHOUT_VALUE](nemo::codes::PARAMETER_WITHOUT_VALUE) name engine methods that
-/// the bindings lack or name differently, so they are replaced.
+/// The engine's hints name no method, since its frontends name their methods differently.
+/// For [NO_CLIENT](nemo::codes::NO_CLIENT), [METHOD_SUSPENDED](nemo::codes::METHOD_SUSPENDED)
+/// and [PARAMETER_WITHOUT_VALUE](nemo::codes::PARAMETER_WITHOUT_VALUE), the remedy itself
+/// depends on the frontend, so their hints are replaced.
 fn with_browser_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagnostics::Diagnostic {
     let code = diagnostic.code();
     if code == nemo::codes::NO_CLIENT {
@@ -105,7 +105,7 @@ pub(crate) fn to_js(diagnostics: &[Diagnostic]) -> JsValue {
 ///
 /// The error's message joins the renderings of the diagnostics,
 /// and its `diagnostics` property lists them as plain data.
-/// Hints that name engine methods the bindings lack or name differently are replaced,
+/// The hints of three codes are replaced by ones that name the bindings' methods,
 /// as [with_browser_hints] does.
 pub(crate) fn throw(
     diagnostics: Vec<nemo::diagnostics::Diagnostic>,

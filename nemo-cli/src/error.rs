@@ -21,8 +21,8 @@ diagnostic_kinds! {
                "invalid log filter `{directives}`: {reason}",
                explain "The `--log` option or the `NMO_LOG` variable is not a valid log \
                         filter.",
-               hint "write a level, as `debug`, or a list of `target=level` directives, as \
-                     `nemo::io=debug,warn`";
+               hint "write a level, as `debug`, or a list of levels per module, as \
+                     `nemo::engine=debug,warn`";
         UnknownCode { code: String }
             => UNKNOWN_CODE = 9004, error, "unknown diagnostic code `{code}`",
                explain "The code given to `--explain` is not one that Nemo reports.";
@@ -58,7 +58,8 @@ diagnostic_kinds! {
             => TRACE_QUERY_UNREADABLE = 9105, error,
                "could not read the trace query `{path}`: {reason}",
                explain "The query given to `--trace-tree` or `--trace-node` could not be \
-                        read, or it is not a query of the explanation view's protocol.";
+                        read, or it does not have the form of a `treeForTable` or \
+                        `tableEntriesForTreeNodes` query.";
         TraceUnwritable { path: String, reason: String }
             => TRACE_UNWRITABLE = 9106, error,
                "could not write the trace to `{path}`: {reason}",
@@ -79,7 +80,7 @@ diagnostic_kinds! {
         InputUnsupplied { predicate: String }
             => INPUT_UNSUPPLIED = 9203, warning, "input `{predicate}` gets no facts in this run",
                explain "A predicate declared with `@input` gets its facts from a `@use` of the \
-                        file, or from a program that gives them through `import_rows`. \
+                        file, or from an application that gives them to the engine. \
                         `nmo` runs the file on its own, so the predicate holds only the facts \
                         that the file gives it and what its rules derive.";
     }

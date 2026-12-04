@@ -135,10 +135,26 @@ pub(crate) fn run_on_one_stream(directory: &Path, arguments: &[&str]) -> String 
     shown
 }
 
-/// The program every selection test runs: one given predicate, one
-/// derived, one both.
-pub(crate) const ROLES: &str = "edge(1, 2) . edge(2, 3) .\n\
+/// A program of facts and rules: `reach` holds of the paths along `edge`,
+/// and a fact and a rule give `both` its facts.
+pub(crate) const REACH: &str = "edge(1, 2) . edge(2, 3) .\n\
     reach(?x, ?y) :- edge(?x, ?y) .\n\
     reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .\n\
     both(0) .\n\
     both(?x) :- edge(?x, _) .\n";
+
+/// Writes `program.rls`, a program with a predicate of every role followed by `extra`,
+/// and the files that its imports read, into a workspace.
+///
+/// It is [REACH] with `edge` imported, so extensional, and `both` imported beside its rule,
+/// so both extensional and intensional, while only rules give `reach` facts.
+pub(crate) fn write_roles(directory: &Path, extra: &str) {
+    write(directory, "edge.csv", "1,2\n2,3\n");
+    write(directory, "both.csv", "0\n");
+    let program = "@import edge from csv { resource = \"edge.csv\" } .\n\
+        reach(?x, ?y) :- edge(?x, ?y) .\n\
+        reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .\n\
+        @import both from csv { resource = \"both.csv\" } .\n\
+        both(?x) :- edge(?x, _) .\n";
+    write(directory, "program.rls", &format!("{program}{extra}"));
+}

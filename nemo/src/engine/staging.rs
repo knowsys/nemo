@@ -32,7 +32,7 @@ use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
     management::{ColumnOrder, Revision, TableId},
     trie::RowBuffer,
-    value::DataValue,
+    value::{DataValue, LabelTypes},
 };
 
 pub(in crate::engine) use self::query::{
@@ -52,7 +52,8 @@ use crate::{
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
         transform::{
-            filter_pushdown::FilterPushdown, parameters::SubstituteParameters, sparql_rewrite,
+            filter_pushdown::FilterPushdown, fold::FoldConstants, parameters::SubstituteParameters,
+            sparql_rewrite, unused::UnusedStatements,
         },
     },
     model::{Directive, Program, Statement},
@@ -75,11 +76,20 @@ pub(super) struct Staged {
 pub(crate) struct EngineStages(pub(crate) Stages);
 
 impl Default for EngineStages {
-    /// Returns the engine's own pipeline stages.
+    /// Returns the engine's own pipeline stages, with their names reserved,
+    /// and those of the stages that run before the list.
     fn default() -> Self {
         let mut stages = Stages::new();
+        stages.push(UnusedStatements);
         stages.push(sparql_rewrite::SparqlRewrite);
         stages.push(FilterPushdown);
+        stages.reserve(&[
+            SubstituteParameters::NAME,
+            FoldConstants::NAME,
+            UnusedStatements::NAME,
+            sparql_rewrite::SparqlRewrite::NAME,
+            FilterPushdown::NAME,
+        ]);
         Self(stages)
     }
 }
@@ -133,9 +143,9 @@ impl Engine {
         program: Program,
     ) -> Result<Progress, Diagnostic> {
         if self.loaded.is_some() {
-            return Err(EngineError::AlreadyLoaded.diagnostic().with_hint(
-                "use `extend()` to add to the loaded program, or `reload()` to replace it",
-            ));
+            return Err(EngineError::AlreadyLoaded
+                .diagnostic()
+                .with_hint("extend the loaded program to add to it, or reload to replace it"));
         }
 
         tracing::info!(statements = program.statements.len(), "loading a program");
@@ -162,20 +172,56 @@ impl Engine {
             program_reports: self.linked_from.take().unwrap_or(reports),
             statements: self.pipeline.mark(),
         };
-        let (staged, parameters) = match self.stage_for(kind, program) {
-            Ok(staged) => staged,
-            Err(problem) => return Err(self.fail(kind, marks, problem)),
+        let written = if kind == LoadKind::Extend {
+            self.write_extension(program)
+        } else {
+            self.write(program)
         };
+        let load = self.stage_for(kind, written, marks)?;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
         self.pipeline.sweep_sources();
 
-        let load = SuspendedLoad::new(kind, staged, parameters, marks);
         self.continue_loading(load, reports)
     }
 
-    /// Stages a program as its loading method does,
-    /// and returns it with the values of its parameters.
+    /// Records a selection of predicates to keep.
+    /// If a program is loaded, it is staged again, so that the stages leave the selected
+    /// predicates whole, and translated as far as it gets
+    /// (see [continue_loading](Self::continue_loading)).
+    ///
+    /// The program is written again with no statement added, and then goes the way of an
+    /// extension, which stores what the loaded program left out and keeps the rest.
+    /// Neither a value set for a parameter nor a program linked for the next loading method
+    /// is touched.
+    /// If the method fails or is discarded, the selection is withdrawn (see [fail](Self::fail)).
+    pub(in crate::engine) fn keep_selected(
+        &mut self,
+        selection: PredicateSelection,
+    ) -> Result<Progress, Diagnostic> {
+        self.settings.kept.push(selection);
+        let Some(loaded) = &self.loaded else {
+            return Ok(Progress::Done);
+        };
+
+        tracing::info!("keeping more predicates of the loaded program");
+        let loaded = loaded.written.revision();
+        let reports = self.pipeline.mark_reports();
+        let marks = LoadMarks {
+            reports,
+            program_reports: reports,
+            statements: self.pipeline.mark(),
+        };
+        let nothing = self.pipeline.load(Program::default());
+        let written = self.pipeline.merge(loaded, nothing);
+        self.keep_in(written);
+        let load = self.stage_for(LoadKind::Keep, Ok(written), marks)?;
+
+        self.continue_loading(load, reports)
+    }
+
+    /// Stages the written revision of a loading method, which began at `marks`,
+    /// and returns the method's state before any request.
     ///
     /// The program as written is validated on its own before the stages run,
     /// in stores apart from the engine's, which also resolves its parameters.
@@ -185,36 +231,59 @@ impl Engine {
     /// reading the data finds.
     /// The parameter stage then replaces the parameters by their values,
     /// and the registered stages follow.
+    ///
+    /// The validation reports the warnings of the written statements.
+    /// Those of a `keep` are withdrawn: its statements are the loaded program's,
+    /// whose warnings its load reported.
+    ///
+    /// A method whose program could not be written, or does not pass, ends here
+    /// (see [fail](Self::fail)).
     fn stage_for(
         &mut self,
         kind: LoadKind,
-        program: Program,
-    ) -> Result<(Staged, HashMap<String, DataValue>), Diagnostic> {
-        let written = match kind {
-            LoadKind::Extend => self.write_extension(program)?,
-            LoadKind::Load | LoadKind::Reload => self.write(program)?,
-        };
+        written: Result<RevisionId, Diagnostic>,
+        marks: LoadMarks,
+    ) -> Result<SuspendedLoad, Diagnostic> {
+        let staged = written.and_then(|written| {
+            let validated = self.pipeline.mark_reports();
+            let (parameters, label_types) = self.validate_written(written, kind)?;
+            if kind == LoadKind::Keep {
+                self.pipeline.take_reports(validated);
+            }
+            let stages = self.stages_with(&parameters, label_types, written);
+            let revision = self.pipeline.apply(&stages, written);
+            Ok((Staged { written, revision }, parameters))
+        });
 
-        let parameters = self.validate_written(written, kind)?;
-        let stages = self.stages_with(&parameters, written);
-        let revision = self.pipeline.apply(&stages, written);
-
-        Ok((Staged { written, revision }, parameters))
+        match staged {
+            Ok((staged, parameters)) => Ok(SuspendedLoad::new(kind, staged, parameters, marks)),
+            Err(problem) => Err(self.fail(kind, marks, problem)),
+        }
     }
 
     /// Returns the stages that a written program passes through:
-    /// the parameter stage with the given values, then the registered stages.
+    /// the parameter stage with the given values,
+    /// constant folding with the types that `@type` definitions declare,
+    /// then the registered stages.
+    ///
+    /// The conditions are evaluated in the context of the loading method.
     pub(in crate::engine) fn stages_with(
-        &self,
+        &mut self,
         parameters: &HashMap<String, DataValue>,
+        label_types: LabelTypes,
         written: RevisionId,
     ) -> Stages {
+        let folding = FoldConstants::new(label_types, self.loading_context());
         let statements = self
             .pipeline
             .statements(written)
             .map(|(_, statement)| statement);
         let substitution = SubstituteParameters::new(parameters, statements);
-        self.settings.stages.0.preceded_by(substitution)
+        self.settings
+            .stages
+            .0
+            .preceded_by(folding)
+            .preceded_by(substitution)
     }
 
     /// Continues a loading method from its staged program.
@@ -241,7 +310,7 @@ impl Engine {
         let program = self.staged_program(&load.staged);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&mut load, &program),
-            LoadKind::Extend => self.extend_staged(&mut load, &program),
+            LoadKind::Extend | LoadKind::Keep => self.extend_staged(&mut load, &program),
             LoadKind::Reload => self.reload_staged(&mut load, &program),
         };
         self.pipeline
@@ -291,16 +360,30 @@ impl Engine {
     /// Ends a loading method that failed, and returns its error.
     ///
     /// Its statements leave the pipeline.
-    /// A failed extension also takes back the warnings that it reported,
-    /// which are about a program that the engine does not hold, as a discarded one does.
+    /// A failed extension or `keep` also takes back the warnings that it reported,
+    /// which are about a program that the engine does not hold, as a discarded one does,
+    /// and a failed `keep` withdraws its selection.
     /// A failed load or reload keeps them, so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
         self.pipeline.rewind(marks.statements);
-        if kind == LoadKind::Extend {
+        if kind.keeps_loaded() {
             self.pipeline.take_reports(marks.reports);
         }
+        self.withdraw_selection(kind);
 
         problem
+    }
+
+    /// Withdraws the selection of a `keep` that failed or was discarded,
+    /// so that the engine keeps what it kept before it.
+    ///
+    /// The selection is the last one recorded,
+    /// since no other `keep` runs while a method is suspended.
+    /// Any other method recorded none.
+    pub(in crate::engine) fn withdraw_selection(&mut self, kind: LoadKind) {
+        if kind == LoadKind::Keep {
+            self.settings.kept.pop();
+        }
     }
 
     /// Translates a staged first program and stores its data.
@@ -488,17 +571,17 @@ impl Engine {
         expect_linked(&program)?;
         self.supply_parameters(&mut program, false)?;
         let written = self.pipeline.load(program);
-        self.treat_as_outputs_in(written);
+        self.keep_in(written);
         Ok(written)
     }
 
     /// Makes the stages over a written revision keep whole the predicates of its statements
-    /// that [treat_as_outputs](Engine::treat_as_outputs) selects.
+    /// that the calls of [keep](Engine::keep) select.
     ///
     /// A selection by role leaves out the predicates that no statement derives or gives
     /// facts, since no stage can leave out facts that they do not have.
-    pub(in crate::engine) fn treat_as_outputs_in(&mut self, written: RevisionId) {
-        if self.settings.treated_as_outputs.is_empty() {
+    pub(in crate::engine) fn keep_in(&mut self, written: RevisionId) {
+        if self.settings.kept.is_empty() {
             return;
         }
 
@@ -508,19 +591,21 @@ impl Engine {
             .map(|(_, statement)| statement)
             .collect();
         let scope = NameScope::of(statements.iter().copied());
-        let derived = || scope.derived_predicates(statements.iter().copied());
-        let given = || scope.given_predicates(statements.iter().copied());
+        let intensional = || scope.intensional_predicates(statements.iter().copied());
+        let extensional = || scope.extensional_predicates(statements.iter().copied());
         let mut predicates = HashSet::new();
-        for selection in &self.settings.treated_as_outputs {
+        for selection in &self.settings.kept {
             match selection {
                 PredicateSelection::Named(names) => predicates.extend(names.iter().cloned()),
-                PredicateSelection::Derived => predicates.extend(derived()),
-                PredicateSelection::Extensional => predicates.extend(given()),
-                PredicateSelection::All => predicates.extend(derived().into_iter().chain(given())),
+                PredicateSelection::Intensional => predicates.extend(intensional()),
+                PredicateSelection::Extensional => predicates.extend(extensional()),
+                PredicateSelection::All => {
+                    predicates.extend(intensional().into_iter().chain(extensional()))
+                }
             }
         }
 
-        self.pipeline.treat_as_outputs(written, predicates);
+        self.pipeline.keep(written, predicates);
     }
 
     /// Returns the pipeline stages that changed a staged program, in order,

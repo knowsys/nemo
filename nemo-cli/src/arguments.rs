@@ -31,9 +31,9 @@ pub struct Arguments {
     /// Print the results to standard output as facts, instead of
     /// writing export files. Without a mode, or with `keep`, it prints
     /// what `--export` selects. If that is `keep`, it also prints the
-    /// `@output` predicates, or every derived predicate if the program
-    /// declares no outputs and no exports. Another mode, written as
-    /// `-P=idb`, selects the predicates by role.
+    /// `@output` predicates, or, if the program declares no outputs and
+    /// no exports, every predicate that its rules or facts define.
+    /// Another mode, written as `-P=idb`, selects the predicates by role.
     #[arg(
         short = 'P',
         long,
@@ -92,17 +92,18 @@ pub struct Arguments {
 
     /// Log more to standard error: `-v` for what the run does, `-vv`
     /// for the engine's decisions, and `-vvv` for everything, including
-    /// the telemetry stream.
+    /// an event for every rule application.
     #[arg(short, long, action = clap::ArgAction::Count, conflicts_with = "log")]
     pub verbose: u8,
 
-    /// Log by filter directives, as `debug` or `nemo::io=debug,warn`.
-    /// The `NMO_LOG` environment variable sets the default.
+    /// Set the log filter: a level, as `debug`, or levels per module,
+    /// as `nemo::engine=debug,warn`. The `NMO_LOG` environment variable
+    /// sets the default.
     #[arg(long, value_name = "FILTER")]
     pub log: Option<String>,
 
-    /// Write the engine's telemetry stream to this file as JSON lines,
-    /// one event per line.
+    /// Write the events of the run, such as each import, rule
+    /// application and iteration, to this file as JSON lines.
     #[arg(long, value_name = "FILE")]
     pub events: Option<PathBuf>,
 
@@ -118,18 +119,18 @@ pub struct Arguments {
     pub trace_input: Vec<PathBuf>,
 
     /// Trace every fact of every output: of the `@output` and exported
-    /// predicates, or of every derived predicate if the program declares
-    /// none. Each fact is printed once, after its premises: a derived fact
-    /// as the rule instance that derives it, a loaded one as a fact
-    /// statement. With `--trace-output`, the trace goes into that file as
-    /// one trace response.
+    /// predicates, or, if the program declares none, of every predicate
+    /// that its rules or facts define. Each fact is printed once, after
+    /// its premises: a derived fact as the rule instance that derives
+    /// it, a loaded one as a fact statement.
     #[arg(long)]
     pub trace_all: bool,
 
-    /// Answer a `treeForTable` query of the explanation view, given as
-    /// a JSON file or as inline JSON. The response is printed to
-    /// standard output unless `--trace-output` is given. Cannot be
-    /// combined with the other trace options.
+    /// Answer a `treeForTable` query, as the explanation view of the
+    /// Nemo web application sends it, given as a JSON file or as inline
+    /// JSON. The response is printed to standard output unless
+    /// `--trace-output` is given. Cannot be combined with the other
+    /// trace options.
     #[arg(
         long,
         value_name = "FILE|JSON",
@@ -137,7 +138,7 @@ pub struct Arguments {
     )]
     pub trace_tree: Option<String>,
 
-    /// Answer a `tableEntriesForTreeNodes` query of the explanation
+    /// Answer a `tableEntriesForTreeNodes` query of the same explanation
     /// view, given and printed as for `--trace-tree`.
     #[arg(
         long,
@@ -215,15 +216,14 @@ impl Arguments {
 pub enum Mode {
     /// What the program declares, or, when printing, what `--export` selects.
     Keep,
-    /// Every predicate that rules derive facts for.
+    /// Every intensional predicate: those that rules or facts define.
     #[value(name = "idb")]
-    Derived,
-    /// Every predicate with input facts, from facts, imports or `@input`.
-    /// Every import is loaded in full, so a SPARQL import fetches the
-    /// whole result of its query.
+    Intensional,
+    /// Every extensional predicate: those that get their facts from
+    /// imports or `@input`.
     #[value(name = "edb")]
     Extensional,
-    /// Every predicate, with every import loaded in full, as for `edb`.
+    /// Every predicate.
     All,
     /// Nothing.
     None,
@@ -239,16 +239,18 @@ pub enum Report {
     None,
     /// The summary, or nothing if the results or a trace are printed.
     Auto,
-    /// The headline, and how many facts each output predicate holds.
+    /// The run's time and number of derived facts, and how many facts
+    /// each output predicate has.
     #[value(alias = "short")]
     Summary,
-    /// The stage times, a breakdown of the reasoning time, and the size
-    /// of every predicate. It records no telemetry, which suits
-    /// benchmarks.
+    /// The times of parsing, loading, reasoning and exporting, a
+    /// breakdown of the reasoning time into the engine's internal
+    /// phases, and the size of every predicate. Measuring these adds no
+    /// overhead to the run.
     #[value(alias = "time", alias = "mem")]
     Timing,
     /// The timing report plus the rules that took the most time. It
-    /// records the run's telemetry.
+    /// records every rule application, which adds some overhead.
     #[value(alias = "all")]
     Full,
     /// The whole run as one JSON document on standard output.

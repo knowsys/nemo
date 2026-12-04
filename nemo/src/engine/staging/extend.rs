@@ -122,7 +122,7 @@ impl Engine {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram
                 .diagnostic()
-                .with_hint("call `load()` first; `extend()` adds to a loaded program"));
+                .with_hint("load a program first; an extension adds to a loaded program"));
         }
 
         self.start_loading(LoadKind::Extend, program)
@@ -145,7 +145,7 @@ impl Engine {
         self.check_extension(addition)?;
         let held_written = self.held().written.revision();
         let merged = self.pipeline.merge(held_written, addition);
-        self.treat_as_outputs_in(merged);
+        self.keep_in(merged);
         Ok(merged)
     }
 
@@ -207,6 +207,14 @@ impl Engine {
     /// Translates a staged extension and stores its data,
     /// keeping what the loaded program stored as far as the new program has the same
     /// statements (see the module documentation).
+    ///
+    /// A [keep](Engine::keep) of a loaded program is translated the same way.
+    /// An import of a predicate that it keeps may be stored without columns that no rule
+    /// reads.
+    /// The translation then lists these imports, and is repeated with their predicates
+    /// rebuilt as well, as a reload's is.
+    /// `load` keeps them, for a `keep` that is suspended before its input is read.
+    /// An extension is refused instead, since it asked for no import to be read again.
     pub(super) fn extend_staged(
         &mut self,
         load: &mut SuspendedLoad,
@@ -216,33 +224,48 @@ impl Engine {
         let loaded_program = std::sync::Arc::clone(&held.compiled);
         let common = CommonStatements::between(&self.pipeline, held.revision, program.revision);
 
-        // A predicate that lost a fact or an import is rebuilt, and so not read from the store.
-        let mut rebuilt: Vec<String> = common
-            .dropped
-            .iter()
-            .filter_map(input_predicate)
-            .filter_map(|predicate| self.translation.resolve(predicate))
-            .collect();
-        rebuilt.sort_unstable();
-        rebuilt.dedup();
-        let preloaded = program
-            .statements
-            .iter()
-            .zip(&common.kept)
-            .map(|(statement, &kept)| {
-                kept && !input_predicate(statement)
-                    .and_then(|predicate| self.translation.resolve(predicate))
-                    .is_some_and(|name| rebuilt.contains(&name))
-            })
-            .collect();
+        let (translated, replaced, rebuilt) = loop {
+            // A predicate that lost a fact or an import is rebuilt, and so not read from the
+            // store.
+            let mut rebuilt: Vec<String> = common
+                .dropped
+                .iter()
+                .filter_map(input_predicate)
+                .filter_map(|predicate| self.translation.resolve(predicate))
+                .chain(load.unstable.iter().cloned())
+                .collect();
+            rebuilt.sort_unstable();
+            rebuilt.dedup();
+            let preloaded = program
+                .statements
+                .iter()
+                .zip(&common.kept)
+                .map(|(statement, &kept)| {
+                    kept && !input_predicate(statement)
+                        .and_then(|predicate| self.translation.resolve(predicate))
+                        .is_some_and(|name| rebuilt.contains(&name))
+                })
+                .collect();
 
-        let checkpoint = self.checkpoint();
-        let replaced =
-            unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
-        let translated = match self.translate(load, program, preloaded, checkpoint)? {
-            Translated::Done(translated) => *translated,
-            Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
-            Translated::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
+            let checkpoint = self.checkpoint();
+            let replaced =
+                unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
+            match self.translate(load, program, preloaded, checkpoint)? {
+                Translated::Done(translated) => break (*translated, replaced, rebuilt),
+                Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
+                Translated::Unstable(unstable) => {
+                    // A rebuilt predicate has no stored import,
+                    // so each repetition rebuilds more predicates than the one before.
+                    let before = load.unstable.len();
+                    if load.kind == LoadKind::Keep {
+                        let names = unstable.iter().map(|import| import.predicate.clone());
+                        load.unstable.extend(names);
+                    }
+                    if load.unstable.len() == before {
+                        return Err(refuse_unstable(&unstable));
+                    }
+                }
+            }
         };
         let compiled = translated.compiled;
 

@@ -18,7 +18,8 @@ use nemo_physical::{
 
 use crate::common::{TempDirectory, arities, cells, count, parse, roles, run};
 
-/// A predicate's role follows from where its rows come from: rules, input facts, or both.
+/// A predicate's role follows from where its rows come from: rules and facts, imports and
+/// `@input`, or both.
 ///
 /// A predicate that is only read counts as extensional, and has no facts.
 #[test]
@@ -30,7 +31,7 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
     let program = parse(
         "edge(1, 2) .
          reach(?x, ?y) :- edge(?x, ?y) .
-         both(0) .
+         @input both .
          both(?x) :- edge(?x, _) .
          @input given .
          @input imported .
@@ -48,8 +49,12 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
             .map(|(_, role)| *role)
             .unwrap_or_else(|| panic!("{name} has a role: {roles:?}"))
     };
-    assert_eq!(role("edge"), PredicateRole::Extensional);
-    assert_eq!(role("reach"), PredicateRole::Derived);
+    assert_eq!(
+        role("edge"),
+        PredicateRole::Intensional,
+        "a fact gives facts like a rule"
+    );
+    assert_eq!(role("reach"), PredicateRole::Intensional);
     assert_eq!(role("both"), PredicateRole::Both);
     assert_eq!(
         role("given"),
@@ -61,7 +66,7 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
         PredicateRole::Extensional,
         "rows added through `import_rows` are given"
     );
-    assert_eq!(role("lonely"), PredicateRole::Derived);
+    assert_eq!(role("lonely"), PredicateRole::Intensional);
     assert_eq!(role("unseen"), PredicateRole::Extensional, "only ever read");
     assert!(
         roles.windows(2).all(|pair| pair[0].0 < pair[1].0),
@@ -289,6 +294,27 @@ fn a_gzipped_export_to_memory_holds_the_whole_export() {
         .read_to_end(&mut read)
         .expect("the bytes are one whole gzip stream");
     assert_eq!(read, plain);
+}
+
+/// Every method that reads a predicate's facts refuses one that no output needs alike,
+/// also an import that no atom reads, whose number of columns the program does not give.
+#[test]
+fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse(
+            "@import p from csv { resource = \"missing.csv\" } . q(1) . @output q .",
+        ))
+        .expect("the import is not read");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let read = engine.rows("p").expect_err("p is not loaded");
+    assert_eq!(read.code(), codes::NOT_KEPT_IN_FULL);
+    let exported = engine
+        .export_bytes(&ExportSpec::csv("p"))
+        .expect_err("p is not loaded");
+    assert_eq!(exported.code(), codes::NOT_KEPT_IN_FULL);
+    assert_eq!(exported.message(), read.message());
 }
 
 /// An export directive with an option that only applies to reading fails the load.
@@ -540,7 +566,8 @@ fn a_discarded_load_withdraws_its_reports() {
     let program = || {
         parse(
             "r(1) . never(?x) :- r(?x), 1/0 > 0 .
-             @import p from csv { resource = \"http://example.org/p.csv\" } .",
+             @import p from csv { resource = \"http://example.org/p.csv\" } .
+             seen(?x) :- p(?x) .",
         )
     };
     let never_fires = |engine: &Engine| {

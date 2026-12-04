@@ -104,6 +104,7 @@ mod variables;
 use std::collections::HashSet;
 
 use crate::{
+    engine::transform::uses::ProgramUses,
     model::{Directive, Identifier, ImportDirective, Rule, Statement},
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
@@ -115,22 +116,28 @@ use self::{context::RewriteContext, recovery::SparqlRewriteRecord, rule::RuleRew
 pub(crate) struct SparqlRewrite;
 
 impl SparqlRewrite {
+    /// The stage's name.
+    pub(crate) const NAME: &'static str = "sparql";
+
     /// Removes each candidate import that a rule read before the rewrite and no rule reads
     /// after it, since the rewritten rules query its endpoint directly.
     ///
     /// `read_before` contains the predicates that the rules read before the rewrite.
     /// An import that no rule read stays, and is fetched as without the stage.
+    /// The record notes the predicates of the removed imports.
     fn remove_unread(
         &self,
         commit: &mut Commit<'_>,
         context: &RewriteContext,
         read_before: &HashSet<String>,
+        record: &mut SparqlRewriteRecord,
     ) {
         let ids = commit.ids();
         let read = read_by_rules(ids.iter().map(|&id| commit.statement(id)), context);
         for (name, candidate) in &context.candidates {
             if read_before.contains(name) && !read.contains(name) {
                 commit.remove(candidate.id);
+                record.removed(name.clone());
             }
         }
     }
@@ -164,7 +171,7 @@ impl Transformation for SparqlRewrite {
     type TransformationRecord = SparqlRewriteRecord;
 
     fn name(&self) -> &'static str {
-        "sparql"
+        Self::NAME
     }
 
     fn apply(&self, commit: &mut Commit<'_>) -> SparqlRewriteRecord {
@@ -176,7 +183,7 @@ impl Transformation for SparqlRewrite {
             return record;
         }
 
-        let context = RewriteContext::new(&statements, &ids, &|name| commit.is_protected(name));
+        let context = RewriteContext::new(&statements, &ids, ProgramUses::of(commit));
         if context.candidates.is_empty() {
             return record;
         }
@@ -194,7 +201,7 @@ impl Transformation for SparqlRewrite {
             }
         }
 
-        self.remove_unread(commit, &context, &read_before);
+        self.remove_unread(commit, &context, &read_before, &mut record);
         record
     }
 
@@ -209,9 +216,10 @@ impl Transformation for SparqlRewrite {
 
     /// The rewritten rules derive what the written ones derive,
     /// and a folded rule's import delivers what the rule derived.
-    /// A plain import that the stage removes is not stored at all.
-    fn keeps_whole(&self, _: &SparqlRewriteRecord, _: &str) -> bool {
-        true
+    /// A plain import that the stage removed is not stored at all,
+    /// so it keeps every predicate whole but those of the removed imports.
+    fn keeps_whole(&self, record: &SparqlRewriteRecord, predicate: &str) -> bool {
+        !record.has_removed(predicate)
     }
 }
 
@@ -584,6 +592,23 @@ mod tests {
             text.contains("q(?s) :- t(?s, <urn:p>, <urn:o>) ."),
             "{text}"
         );
+    }
+
+    /// An import stays as written if a fact, a rule or an `@input` also gives its predicate
+    /// facts, since the rewritten rules would read only what the endpoint returns.
+    #[test]
+    fn an_import_whose_predicate_has_other_facts_stays_as_written() {
+        for other in [
+            "t(wd:Q2, wdt:P31, wd:Q1) .",
+            "t(?s, wdt:P31, ?o) :- link(?s, ?o) .",
+            "@input t .",
+        ] {
+            let text = rewrite(&format!(
+                "{TRIPLES}{other}\nevent(?e) :- t(?e, wdt:P31, wd:Q1) .\n@output event .\n"
+            ));
+            assert!(text.contains("@import t from sparql"), "{other}: {text}");
+            assert!(!text.contains("_query"), "{other}: {text}");
+        }
     }
 
     /// The imports of a program without `@output` are rewritten too.

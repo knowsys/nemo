@@ -16,7 +16,7 @@ use crate::common::{
 /// An extension that reads rows the import left out reads the import again:
 /// the stages run over the extended program, and its import then selects these rows too.
 ///
-/// With the predicate treated as an output, the import is not read again.
+/// If the engine is told to keep the predicate, the import is not read again.
 #[test]
 fn an_extension_relaxing_a_pushed_filter_reads_the_import_again() {
     let temporary = TempDirectory::new();
@@ -28,7 +28,7 @@ fn an_extension_relaxing_a_pushed_filter_reads_the_import_again() {
 q(?a) :- p(?a, 5) .
 @output q .
 ";
-    let extension = "r(?a) :- p(?a, 7) .";
+    let extension = "r(?a) :- p(?a, 7) . @output r .";
 
     let mut engine = Engine::new();
     engine.set_import_directory(directory);
@@ -43,7 +43,9 @@ q(?a) :- p(?a, 5) .
     assert_eq!(count(&mut engine, "r"), 1);
 
     let mut engine = Engine::new();
-    engine.treat_as_outputs(PredicateSelection::Named(vec![String::from("p")]));
+    engine
+        .keep(PredicateSelection::Named(vec![String::from("p")]))
+        .expect("no program is loaded");
     engine.set_import_directory(directory);
     engine.load(parse(source)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -90,7 +92,7 @@ q(?a) :- p(?a, ?b) .
     engine.load(parse(source)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let refusal = engine
-        .extend(parse("r(?a, ?b) :- p(?a, ?b) ."))
+        .extend(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
         .expect_err("the second column was never stored");
     assert_eq!(
         refusal.code(),
@@ -174,6 +176,7 @@ fn limits_and_term_column_formats_apply() {
     let source = r#"@import p from csv { resource = "nemo_engine_limit.csv", limit = 2 } .
 @import g from ntriples { resource = "graph.nt", format = (term, skip, term), limit = 2 } .
 @export p to csv { resource = "limited.csv", limit = 1 } .
+@output g .
 "#;
     let program = parse(source);
     engine.set_import_directory(directory);
@@ -216,7 +219,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
     );
     assert_eq!(
         refusal.hints(),
-        ["declare it `@output`, or call `retain_import_columns()` before loading"]
+        ["declare it `@output`, or have the engine keep it and reason again"]
     );
     assert_eq!(
         engine.count("p").map_err(|refusal| refusal.code()),
@@ -260,7 +263,8 @@ fn a_declaration_chooses_no_format_for_its_import() {
     let source = |format: &str| {
         format!(
             "@declare p(n: int, b: bool) .
-             @import p from csv {{ resource = \"data.csv\", quoting = false{format} }} ."
+             @import p from csv {{ resource = \"data.csv\", quoting = false{format} }} .
+             @output p ."
         )
     };
 
@@ -331,7 +335,8 @@ fn a_format_must_lie_within_the_declaration() {
     for (declared, format) in [("string", "term"), ("int", "decimal")] {
         let (program, _) = Program::parse(&format!(
             "@declare n(x: {declared}) .
-             @import n from csv {{ resource = \"n.csv\", format = ({format}) }} ."
+             @import n from csv {{ resource = \"n.csv\", format = ({format}) }} .
+             @output n ."
         ));
         let mut engine = Engine::new();
         engine.add_resource("n.csv", b"1\n".to_vec());
@@ -348,7 +353,8 @@ fn a_format_must_lie_within_the_declaration() {
     // The `string` format reads `42` as a string, which the declaration admits.
     let mut engine = load_resources(
         "@declare s(x: string) .
-         @import s from csv { resource = \"s.csv\", format = (string) } .",
+         @import s from csv { resource = \"s.csv\", format = (string) } .
+         @output s .",
         &[("s.csv", "42\nalice\n")],
     );
     let mut strings = engine.rows("s").expect("registered");
@@ -368,7 +374,9 @@ fn a_format_must_lie_within_the_declaration() {
 #[test]
 fn rows_with_a_missing_value_are_reported_apart() {
     let source = |format: &str| {
-        format!("@import p from csv {{ resource = \"data.csv\", format = (int, {format}) }} .")
+        format!(
+            "@import p from csv {{ resource = \"data.csv\", format = (int, {format}) }} . \n             @output p ."
+        )
     };
     let data = [("data.csv", "1,2\n3,\nx,4\n")];
 
@@ -481,7 +489,8 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     // A declaration of the statements' shape loads every one.
     let mut engine = load_resources(
         "@declare g(s: iri | null, p: iri, o: any) .
-         @import g from ntriples { resource = \"graph.nt\" } .",
+         @import g from ntriples { resource = \"graph.nt\" } .
+         @output g .",
         &[("graph.nt", GRAPH)],
     );
     assert_eq!(count(&mut engine, "g"), 3);
@@ -511,14 +520,14 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
 
     // Format only: every statement loads.
     let mut engine = load_resources(
-        "@import g from ntriples { resource = \"graph.nt\", format = (term, skip, term) } .",
+        "@import g from ntriples { resource = \"graph.nt\", format = (term, skip, term) } . \n         @output g .",
         &[("graph.nt", GRAPH)],
     );
     assert_eq!(count(&mut engine, "g"), 3);
 
     // `string` is a format for reading cells, and RDF columns contain terms.
     let (program, _) = Program::parse(
-        "@import g from ntriples { resource = \"graph.nt\", format = (string, term, term) } .",
+        "@import g from ntriples { resource = \"graph.nt\", format = (string, term, term) } . \n         @output g .",
     );
     let mut engine = Engine::new();
     engine.add_resource("graph.nt", GRAPH.as_bytes().to_vec());
@@ -535,7 +544,8 @@ fn json_imports_are_typed_by_their_formats() {
     let source = |options: &str| {
         format!(
             "@declare j(name: string, age: int) .
-             @import j from json {{ resource = \"data.json\"{options} }} ."
+             @import j from json {{ resource = \"data.json\"{options} }} .
+             @output j ."
         )
     };
 
@@ -576,7 +586,8 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
         "@declare age(who: iri, years: int) .
          @import age(?who, ?p, ?years) from ntriples {
              resource = \"graph.nt\", format = (term, skip, term)
-         } where ISIRI(?who), ISINTEGER(?years) .",
+         } where ISIRI(?who), ISINTEGER(?years) .
+         @output age .",
         &[("graph.nt", GRAPH)],
     );
     assert_eq!(
@@ -768,6 +779,7 @@ fn request_headers_are_sent_as_written_or_refused() {
     resource = \"http://example.org/p.csv\",
     http_headers = { Accept = \"text/csv\" }
 } .
+@output p .
 ",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
@@ -814,6 +826,7 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
     resource = \"http://example.org/p.csv\",
     http_headers = $headers
 } .
+@output p .
 ",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
@@ -907,7 +920,7 @@ fn the_columns_option_is_checked_against_the_other_options() {
 #[test]
 fn a_header_without_a_named_column_fails_the_import() {
     let (program, _) = Program::parse(
-        "@import p from csv { resource = \"p.csv\", columns = (\"name\", \"age\") } .",
+        "@import p from csv { resource = \"p.csv\", columns = (\"name\", \"age\") } . @output p .",
     );
     let mut engine = Engine::new();
     engine.add_resource("p.csv", b"name,years\nalice,30\n".to_vec());

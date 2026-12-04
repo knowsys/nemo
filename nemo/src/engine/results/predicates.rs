@@ -2,11 +2,13 @@
 //!
 //! The predicates are those of the written program.
 //! A predicate is *stored whole* if the engine stores every one of its facts.
-//! Every derived predicate is stored whole,
-//! and so is every predicate that the program declares `@output` or exports,
-//! or that [treat_as_outputs](Engine::treat_as_outputs) selects.
-//! Only an imported predicate can be stored partially, without the columns or rows that no
+//! Every output is stored whole: every predicate that the program declares `@output` or
+//! exports, or, if it declares none, that its rules and facts give facts,
+//! and every predicate that [keep](Engine::keep) selects.
+//! So is every predicate that an output needs and that rules and facts give facts.
+//! An imported predicate can be stored partially, without the columns or rows that no
 //! rule can use, or not at all, if the rules query its import at the endpoint.
+//! A predicate that no output needs is neither loaded nor derived.
 //! The methods that deliver a predicate's facts fail for a predicate that is not stored whole.
 
 use nemo_physical::{
@@ -17,47 +19,57 @@ use nemo_physical::{
 use crate::{
     diagnostics::EngineError,
     engine::{
-        Engine, compile::layout::KeptColumn, loaded::LoadedProgram, stores::Registered,
-        transform::filter_pushdown::FilterPushdown,
+        Engine,
+        compile::layout::KeptColumn,
+        loaded::LoadedProgram,
+        stores::Registered,
+        transform::{
+            filter_pushdown::FilterPushdown, sparql_rewrite::SparqlRewrite,
+            unused::UnusedStatements,
+        },
     },
 };
 
 /// Where a predicate's rows come from.
+///
+/// A fact counts as a rule without a body,
+/// so the rules and facts of a program give facts to its *intensional* predicates,
+/// and its imports and `@input` directives give facts to its *extensional* ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PredicateRole {
-    /// Not derived by any written rule.
+    /// Given facts by no written rule or fact.
     ///
-    /// Its facts, if any, come from facts, imports,
-    /// or rows added through [import_rows](Engine::import_rows) to an `@input`.
+    /// Its facts, if any, come from imports,
+    /// or from rows added through [import_rows](Engine::import_rows) to an `@input`.
     Extensional,
-    /// Derived by rules only.
-    Derived,
-    /// Derived by rules, and given input facts as well.
+    /// Given facts by written rules and facts only.
+    Intensional,
+    /// Given facts by written rules or facts, and by imports or an `@input` as well.
     Both,
 }
 
 impl PredicateRole {
-    /// Returns the role's name: `extensional`, `derived`, or `both`.
+    /// Returns the role's name: `extensional`, `intensional`, or `both`.
     pub fn name(self) -> &'static str {
         match self {
             PredicateRole::Extensional => "extensional",
-            PredicateRole::Derived => "derived",
+            PredicateRole::Intensional => "intensional",
             PredicateRole::Both => "both",
         }
     }
 
-    /// Returns whether rules derive into the predicate.
-    pub fn is_derived(self) -> bool {
-        matches!(self, PredicateRole::Derived | PredicateRole::Both)
+    /// Returns whether written rules or facts give the predicate facts.
+    pub fn is_intensional(self) -> bool {
+        matches!(self, PredicateRole::Intensional | PredicateRole::Both)
     }
 
-    /// Returns whether the predicate can hold input facts.
+    /// Returns whether the predicate can get facts from imports or an `@input`.
     pub fn is_extensional(self) -> bool {
         matches!(self, PredicateRole::Extensional | PredicateRole::Both)
     }
 }
 
-/// Predicates that [treat_as_outputs](Engine::treat_as_outputs) selects.
+/// Predicates that [keep](Engine::keep) selects.
 ///
 /// A selection by role selects by the [roles](PredicateRole) that
 /// [predicates](Engine::predicates) lists.
@@ -66,9 +78,11 @@ pub enum PredicateSelection {
     /// The predicates with these resolved names, as [predicates](Engine::predicates) lists
     /// them.
     Named(Vec<String>),
-    /// Every predicate that rules derive: those whose role is derived or both.
-    Derived,
-    /// Every predicate that can hold input facts: those whose role is extensional or both.
+    /// Every predicate that written rules or facts give facts:
+    /// those whose role is intensional or both.
+    Intensional,
+    /// Every predicate that can get facts from imports or an `@input`:
+    /// those whose role is extensional or both.
     Extensional,
     /// Every predicate.
     All,
@@ -88,7 +102,7 @@ pub struct PredicateInfo {
 /// The numbers of loaded and of derived facts of the program's predicates.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::engine) struct FactCounts {
-    /// The number of input facts.
+    /// The number of facts that the program's facts, imports and `@input` gave.
     pub(in crate::engine) loaded: usize,
     /// The number of facts that reasoning stored.
     pub(in crate::engine) derived: usize,
@@ -110,6 +124,8 @@ enum StoredExtent {
     Narrowed(TableId),
     /// There is no table, since the rules query the predicate's import at its endpoint.
     Absent,
+    /// No output needs the predicate, so its facts are neither loaded nor derived.
+    Unneeded,
 }
 
 impl Engine {
@@ -140,35 +156,28 @@ impl Engine {
     ///
     /// They are the predicates that the program declares `@output` or exports,
     /// in declaration order.
-    /// If it declares neither, they are the predicates that its rules derive, sorted by name.
+    /// If it declares neither, they are its intensional predicates, sorted by name:
+    /// those that its rules and facts give facts (see [PredicateRole]).
     /// An output is stored whole,
     /// so [rows](Self::rows) and [count](Self::count) deliver all of its facts.
     pub fn outputs(&self) -> Vec<String> {
         match &self.loaded {
-            Some(LoadedProgram { written, .. }) if !written.declared_outputs().is_empty() => {
-                written.declared_outputs().to_vec()
-            }
-            Some(_) => self
-                .predicates()
-                .into_iter()
-                .filter(|info| info.role.is_derived())
-                .map(|info| info.name)
-                .collect(),
+            Some(LoadedProgram { written, .. }) => written.outputs().to_vec(),
             None => Vec::new(),
         }
     }
 
     /// Returns where a predicate's rows come from (see [predicate](Self::predicate)).
     pub(in crate::engine) fn role_of(&self, name: &str) -> PredicateRole {
-        let (derives, has_input_facts) = match &self.loaded {
+        let (intensional, extensional) = match &self.loaded {
             Some(LoadedProgram { written, .. }) => {
-                (written.derives(name), written.has_input_facts(name))
+                (written.is_intensional(name), written.is_extensional(name))
             }
             None => (false, true),
         };
-        match (derives, has_input_facts) {
+        match (intensional, extensional) {
             (true, true) => PredicateRole::Both,
-            (true, false) => PredicateRole::Derived,
+            (true, false) => PredicateRole::Intensional,
             (false, _) => PredicateRole::Extensional,
         }
     }
@@ -246,6 +255,7 @@ impl Engine {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
         }
+        self.refuse_unneeded(predicate)?;
         let Some(arity) = self.arity_of(predicate) else {
             return Err(EngineError::UnknownPredicate {
                 predicate: predicate.to_owned(),
@@ -261,6 +271,23 @@ impl Engine {
             }),
             extent => Err(not_kept_in_full(predicate, extent)),
         }
+    }
+
+    /// Fails for a predicate of the program that no output needs,
+    /// whose facts the engine neither loaded nor derived.
+    ///
+    /// The methods that read a predicate check this before its number of columns,
+    /// which no statement that the engine loaded may give, as for an import that is not read.
+    pub(crate) fn refuse_unneeded(&self, predicate: &str) -> Result<(), Diagnostic> {
+        if self.names(predicate)
+            && self
+                .narrowing_stages(predicate)
+                .contains(&UnusedStatements::NAME)
+        {
+            return Err(not_kept_in_full(predicate, StoredExtent::Unneeded));
+        }
+
+        Ok(())
     }
 
     /// Returns the table and the number of columns of a predicate of the program whose
@@ -279,7 +306,7 @@ impl Engine {
                 table,
                 width: arity,
             }),
-            StoredExtent::Partial { .. } | StoredExtent::Absent => None,
+            StoredExtent::Partial { .. } | StoredExtent::Absent | StoredExtent::Unneeded => None,
         }
     }
 
@@ -306,16 +333,25 @@ impl Engine {
     /// Returns how much the engine stores of the facts that the written program gives a
     /// predicate.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
+        // A declaration may register a predicate whose statements the stages removed:
+        // one that no output needs, or a plain import whose readers the SPARQL rewrite made
+        // query the endpoint.
+        let narrowing = self.narrowing_stages(predicate);
+        if narrowing.contains(&UnusedStatements::NAME) {
+            return StoredExtent::Unneeded;
+        }
         let Some(&Registered { table, width }) = self.stores.predicates.get(predicate) else {
             return StoredExtent::Absent;
         };
+        if narrowing.contains(&SparqlRewrite::NAME) {
+            return StoredExtent::Absent;
+        }
 
         let layout = self.translation.plan.stored_layout(predicate, width);
         let pruned: Vec<KeptColumn> = layout
             .kept_columns()
             .filter(|&column| layout.is_pruned(column))
             .collect();
-        let narrowing = self.narrowing_stages(predicate);
         let filtered = narrowing.contains(&FilterPushdown::NAME);
         if !pruned.is_empty() || filtered {
             StoredExtent::Partial { pruned, filtered }
@@ -330,7 +366,7 @@ impl Engine {
 /// Returns the error for a predicate that the engine does not keep in full, which names
 /// what it leaves out in the program's terms.
 fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
-    let (missing, hint) = match extent {
+    let missing = match extent {
         StoredExtent::Whole(_) => unreachable!("a predicate stored whole is delivered"),
         StoredExtent::Partial { pruned, filtered } => {
             let arguments: Vec<String> = pruned
@@ -345,7 +381,7 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
                     "them",
                 )),
             };
-            let missing = match (arguments, filtered) {
+            match (arguments, filtered) {
                 (Some((arguments, them)), false) => {
                     format!("{arguments} left out, since no rule uses {them}")
                 }
@@ -353,29 +389,18 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
                     "{arguments} left out, and only the facts that the rules can use are kept"
                 ),
                 (None, _) => String::from("only the facts that the rules can use are kept"),
-            };
-            // Retaining the import columns keeps no row that no rule can use.
-            let hint = if filtered {
-                "declare it `@output`"
-            } else {
-                "declare it `@output`, or call `retain_import_columns()` before loading"
-            };
-            (missing, hint)
+            }
         }
-        StoredExtent::Narrowed(_) => (
-            String::from(
-                "the program is evaluated in a rewritten form, which derives only a part of \
-                 its facts",
-            ),
-            "declare it `@output`",
+        StoredExtent::Narrowed(_) => String::from(
+            "the program is evaluated in a rewritten form, which derives only a part of its \
+             facts",
         ),
-        StoredExtent::Absent => (
-            String::from(
-                "its facts are fetched from the endpoint as the rules ask for them, and are not \
-                 kept",
-            ),
-            "declare it `@output`",
+        StoredExtent::Absent => String::from(
+            "its facts are fetched from the endpoint as the rules ask for them, and are not kept",
         ),
+        StoredExtent::Unneeded => {
+            String::from("no output needs its facts, so they are neither loaded nor derived")
+        }
     };
 
     EngineError::NotKeptInFull {
@@ -383,5 +408,5 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
         missing,
     }
     .diagnostic()
-    .with_hint(hint)
+    .with_hint("declare it `@output`, or have the engine keep it and reason again")
 }

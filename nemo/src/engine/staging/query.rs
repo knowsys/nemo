@@ -209,7 +209,8 @@ impl Engine {
         // that the loaded program's load gave them.
         let written = self.pipeline.load(Program::new(statements));
         let parameters = self.translation.globals.clone();
-        let stages = self.stages_with(&parameters, written);
+        let label_types = self.translation.label_types.clone();
+        let stages = self.stages_with(&parameters, label_types, written);
         let revision = self.pipeline.apply(&stages, written);
 
         // The query program's statements have the spans of the written statements that they

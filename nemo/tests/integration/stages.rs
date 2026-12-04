@@ -87,17 +87,66 @@ fn a_stage_list_refuses_a_second_stage_of_a_name() {
     engine.stages_mut().push(Observe { seen });
 }
 
+/// A stage of a given name that rewrites nothing.
+struct Named(&'static str);
+
+impl Transformation for Named {
+    type TransformationRecord = ();
+
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn apply(&self, _: &mut Commit<'_>) {}
+
+    fn recover_proof(&self, _: &(), proof: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
+        proof.clone()
+    }
+}
+
+/// The engine tells its own stages from added ones by their names, so the list refuses an
+/// added stage with one of them: those of the two stages that run before the list,
+/// and those of its first stages, also once such a stage is removed.
+#[test]
+fn a_stage_list_refuses_the_names_of_the_engines_stages() {
+    for name in ["parameters", "fold", "unused", "sparql", "filter"] {
+        let refused = std::panic::catch_unwind(|| {
+            let mut engine = Engine::new();
+            engine.stages_mut().remove(name);
+            engine.stages_mut().push(Named(name));
+        })
+        .expect_err("the name is refused");
+        let message = refused
+            .downcast_ref::<String>()
+            .expect("the panic has a message");
+        assert!(
+            message.contains(&format!("the stage name `{name}` is reserved")),
+            "{message}"
+        );
+    }
+
+    let mut engine = Engine::new();
+    engine.stages_mut().push(Named("mine"));
+    assert_eq!(
+        engine.stages_mut().names(),
+        ["unused", "sparql", "filter", "mine"]
+    );
+}
+
 #[test]
 fn the_engines_own_stages_take_neighbours() {
     let mut engine = Engine::new();
-    assert_eq!(engine.stages_mut().names(), ["sparql", "filter"]);
+    assert_eq!(engine.stages_mut().names(), ["unused", "sparql", "filter"]);
     engine.stages_mut().insert_before(
         "sparql",
         Observe {
             seen: Arc::new(Mutex::new(Vec::new())),
         },
     );
-    assert_eq!(engine.stages_mut().names(), ["observe", "sparql", "filter"]);
+    assert_eq!(
+        engine.stages_mut().names(),
+        ["unused", "observe", "sparql", "filter"]
+    );
 }
 
 /// Dropping the facts of a predicate is an edit before the load: what
@@ -455,9 +504,9 @@ fn the_listings_name_the_written_predicates_only() {
     assert_eq!(
         roles(&engine),
         [
-            ("e".into(), PredicateRole::Extensional),
-            ("f".into(), PredicateRole::Extensional),
-            ("p".into(), PredicateRole::Derived),
+            ("e".into(), PredicateRole::Intensional),
+            ("f".into(), PredicateRole::Intensional),
+            ("p".into(), PredicateRole::Intensional),
         ]
     );
     let refusal = engine
@@ -579,9 +628,9 @@ fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     assert_eq!(
         roles(&engine),
         [
-            ("event".into(), PredicateRole::Derived),
-            ("kind".into(), PredicateRole::Derived),
-            ("source".into(), PredicateRole::Extensional),
+            ("event".into(), PredicateRole::Intensional),
+            ("kind".into(), PredicateRole::Intensional),
+            ("source".into(), PredicateRole::Intensional),
         ]
     );
 

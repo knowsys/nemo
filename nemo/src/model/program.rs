@@ -2,7 +2,10 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::model::{Literal, Span, Statement, span_ignoring_eq};
+use crate::{
+    analysis::NameScope,
+    model::{Identifier, Literal, Span, Statement, span_ignoring_eq},
+};
 
 /// A Nemo program, which is a sequence of statements.
 ///
@@ -84,6 +87,31 @@ impl Program {
         predicates.sort();
         predicates.dedup();
         predicates
+    }
+
+    /// Returns the resolved name of a predicate that the program writes as `identifier`:
+    /// the name under which the engine lists it once the program is loaded.
+    ///
+    /// A bare name is appended to the program's `@base`, if it declares one,
+    /// and a prefixed name expands the prefix that the program's `@prefix` declares.
+    /// Returns `None` for a prefix that the program does not declare,
+    /// and for a module-qualified name, which only [linking](crate::engine::Engine::link)
+    /// resolves.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use nemo::model::{Identifier, Program};
+    ///
+    /// let (program, _) = Program::parse("@prefix ex: <https://example.org/> . ex:p(1) .");
+    /// let written = Identifier::Prefixed {
+    ///     prefix: "ex".into(),
+    ///     name: "p".into(),
+    /// };
+    /// assert_eq!(program.resolve(&written).as_deref(), Some("https://example.org/p"));
+    /// ```
+    pub fn resolve(&self, identifier: &Identifier) -> Option<String> {
+        NameScope::of(&self.statements).lookup(identifier)
     }
 }
 

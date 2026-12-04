@@ -54,8 +54,7 @@ impl Inner {
 ///
 /// One method runs at a time, except `cancel`.
 /// A method called from another Python thread while one runs raises `NemoError` instead of
-/// waiting, since waiting while holding the GIL would deadlock with a run that polls for
-/// Ctrl-C.
+/// waiting.
 #[pyclass(frozen, module = "nmo")]
 #[derive(Debug)]
 pub struct Engine {
@@ -162,7 +161,7 @@ impl Engine {
                 "the engine is busy in another thread; wait for that call to finish",
             )),
             Err(TryLockError::Poisoned(_)) => Err(NemoError::new_err(
-                "the engine is unusable because an earlier call panicked",
+                "the engine is unusable because an earlier call failed with an internal error",
             )),
         }
     }
@@ -178,15 +177,14 @@ impl Engine {
 
     /// Adds rows from memory to a predicate that the program declares with `@input`.
     ///
-    /// `rows` is an iterable of rows, each an iterable of values,
-    /// which are converted by the module's conversion table.
+    /// `rows` is an iterable of rows, each an iterable of Python values,
+    /// which are converted to Nemo values.
     /// Before `load`, the rows are kept, and `load` checks them as it checks the program's facts
     /// and stores them with these.
     /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
-    /// with code N6202 for a predicate without `@input`,
-    /// or with code N6304 while a run is suspended (see `discard_pending`).
+    /// or with code N6202 for a predicate without `@input`.
     fn import_rows(
         &self,
         py: Python<'_>,
@@ -214,8 +212,6 @@ impl Engine {
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` stored stay.
-    /// Raises `DiagnosticsError` with code N6304 while a run is suspended
-    /// (see `discard_pending`).
     fn discard_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
         inner
@@ -269,7 +265,7 @@ impl Engine {
     /// The loaded program keeps the values it was loaded with,
     /// so a value set after `load` takes effect with the next `reload`.
     /// `name` is the name of the parameter, with or without its `$`,
-    /// and `value` is converted by the module's conversion table.
+    /// and `value` is a Python value, which is converted to a Nemo value.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `ValueError` for a null.
     /// While a value is set for a parameter that a program does not declare,
@@ -301,10 +297,8 @@ impl Engine {
     ///
     /// Without it, loading keeps only the columns of an import that the rules read,
     /// and reading the import raises `DiagnosticsError`.
-    /// The rows that no rule can use are left out either way,
-    /// and if only rules read a SPARQL import, the engine may leave it unloaded,
-    /// and ask the endpoint during reasoning for just the facts that the rules look up.
-    /// `treat_as_outputs` keeps every fact of an import.
+    /// The rows that no rule can use are left out either way.
+    /// `keep` keeps every fact of an import.
     /// Call it before `load`.
     fn retain_import_columns(&self) -> PyResult<()> {
         self.lock()?.engine.retain_import_columns();
@@ -314,23 +308,31 @@ impl Engine {
     /// Makes the engine keep every fact of the given predicates,
     /// as it does for those that the program declares `@output` or exports.
     ///
-    /// `predicates` is an iterable of predicate names, or a role: `"derived"` selects every
-    /// predicate that rules derive, `"extensional"` every one that facts, imports or
-    /// `import_rows` give facts, and `"all"` both. A predicate with the role `"both"` is
+    /// `predicates` is an iterable of predicate names, or a role: `"intensional"` selects every
+    /// predicate that rules or facts define, `"extensional"` every one that gets its facts
+    /// from imports or `import_rows`, and `"all"` both. A predicate with the role `"both"` is
     /// selected by either.
-    /// A selected import keeps every column and row, and a SPARQL import is fetched whole,
-    /// by its query as written. Then reading, tracing and exporting cover every fact.
-    /// Each call adds to the predicates. Call it before `load`.
-    /// Raises `ValueError` for a string that is not a role.
-    fn treat_as_outputs(&self, predicates: &Bound<'_, PyAny>) -> PyResult<()> {
+    /// A selected import keeps every column and row.
+    /// Then reading, tracing and exporting cover every fact.
+    ///
+    /// Each call adds to the predicates, for every program loaded afterwards.
+    /// If a program is loaded, the call takes effect for it too:
+    /// the facts and imports that the load left out are stored now,
+    /// an import that was stored in part is read again,
+    /// and the next `reason()` derives what is missing.
+    /// Ctrl-C cancels that as it cancels `load`.
+    /// Raises `ValueError` for a string that is not a role,
+    /// and `DiagnosticsError` if the data that it reads has a problem.
+    /// A call that raises selects nothing.
+    fn keep(&self, py: Python<'_>, predicates: &Bound<'_, PyAny>) -> PyResult<()> {
         let selection = match predicates.extract::<String>() {
             Ok(role) => match role.as_str() {
-                "derived" => PredicateSelection::Derived,
+                "intensional" => PredicateSelection::Intensional,
                 "extensional" => PredicateSelection::Extensional,
                 "all" => PredicateSelection::All,
                 _ => {
                     return Err(value_error(format!(
-                        "`{role}` is not a role, which is `derived`, `extensional` or `all`; \
+                        "`{role}` is not a role, which is `intensional`, `extensional` or `all`; \
                          give predicate names in a list, as [\"{role}\"]"
                     )));
                 }
@@ -342,8 +344,10 @@ impl Engine {
                     .collect::<PyResult<_>>()?,
             ),
         };
-        self.lock()?.engine.treat_as_outputs(selection);
-        Ok(())
+        let mut inner = self.lock()?;
+        let engine = &mut inner.engine;
+        let outcome = self.interruptible(py, || engine.keep(selection))?;
+        outcome.map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
     /// Loads a program: it stores the facts, reads the imports and compiles the rules.
@@ -351,37 +355,33 @@ impl Engine {
     /// Relative resources are resolved against the directory of the program's file
     /// (see `set_import_directory`), and remote ones are fetched, with retries.
     /// Ctrl-C cancels the load, which then changes nothing, and raises `KeyboardInterrupt`.
-    /// Raises `DiagnosticsError` if the program does not parse or load,
-    /// and with code N6304 while a run is suspended (see `discard_pending`).
+    /// Raises `DiagnosticsError` if the program does not parse or load.
     fn load(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.load(model))
     }
 
     /// Extends the loaded program with the statements of `program`.
     ///
-    /// The new facts and imports are stored, the whole program is compiled again,
+    /// The new facts and imports are stored,
     /// and the next `reason()` continues to the new fixpoint.
     /// An extension cannot change what the loaded statements mean,
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
     /// raises `DiagnosticsError`, since these need a `reload`.
     /// Ctrl-C cancels it as it cancels `load`.
-    /// It also raises `DiagnosticsError` with code N6304 while a run is suspended
-    /// (see `discard_pending`).
     fn extend(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.extend(model))
     }
 
     /// Replaces the loaded program with `program`.
     ///
-    /// Every derived row is dropped, every rule starts over,
+    /// Every derived row is dropped,
     /// and the next `reason()` derives everything again from the input facts.
     /// A predicate whose facts, imports and declarations are unchanged keeps its input facts,
     /// and an unchanged import is not read again.
     /// The rows added through `import_rows` to a predicate whose definition changed are
     /// dropped, with a warning.
     /// Ctrl-C cancels it as it cancels `load`.
-    /// Raises `DiagnosticsError` if the program does not parse or load,
-    /// and with code N6304 while a run is suspended (see `discard_pending`).
+    /// Raises `DiagnosticsError` if the program does not parse or load.
     fn reload(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.reload(model))
     }
@@ -404,8 +404,7 @@ impl Engine {
             .collect())
     }
 
-    /// Reasons to the fixpoint by semi-naive evaluation,
-    /// and fetches the data that bound imports need from the network.
+    /// Reasons to the fixpoint: it applies the rules until they derive no new facts.
     ///
     /// The GIL is released for the whole run.
     /// Ctrl-C cancels the run between rule applications, or while it waits for data from the
@@ -425,8 +424,7 @@ impl Engine {
     /// and a method that waits for data from the network stops waiting.
     /// The cancelled method then raises `DiagnosticsError`.
     /// In the thread that runs the method, Ctrl-C cancels it instead.
-    /// A cancellation before a method starts has no effect,
-    /// since each method clears it when it starts.
+    /// A cancellation before a method starts has no effect.
     fn cancel(&self) {
         self.token.cancel();
     }
@@ -436,8 +434,8 @@ impl Engine {
     ///
     /// A run that is cancelled while it waits for data from the network stays suspended,
     /// and `reason()` continues it.
-    /// While it is suspended, `load`, `extend`, `reload` and `import_rows` raise
-    /// `DiagnosticsError` with code N6304.
+    /// While it is suspended, the methods that change the program or its facts,
+    /// such as `load` and `import_rows`, raise `DiagnosticsError` with code N6304.
     /// Discarding the run stops it as a cancellation between rule applications does,
     /// and the next `reason()` continues toward the fixpoint.
     fn discard_pending(&self) -> PyResult<bool> {
@@ -478,7 +476,8 @@ impl Engine {
         Ok(response.ascii())
     }
 
-    /// Answers a `treeForTable` query of the explanation view, given as a dict.
+    /// Answers a `treeForTable` query, as the explanation view of the Nemo web application
+    /// sends it, given as a dict.
     ///
     /// The response, also a dict, contains the facts that the query selects,
     /// with their derivations expanded.
@@ -495,7 +494,8 @@ impl Engine {
         into_python(py, &response)
     }
 
-    /// Answers a `tableEntriesForTreeNodes` query of the explanation view, given as a dict.
+    /// Answers a `tableEntriesForTreeNodes` query, as the explanation view of the Nemo web
+    /// application sends it, given as a dict.
     ///
     /// The response is a list of dicts, one for each node of the tree that the query
     /// describes, with the node's facts, parents before children.
@@ -531,7 +531,7 @@ impl Engine {
     ///
     /// For large results, iterate over `cursor` instead.
     /// Raises `DiagnosticsError` for a predicate that the program does not have,
-    /// or that the engine does not store whole,
+    /// or that the engine does not keep in full,
     /// and `ValueError` for a map whose keys convert to the same dict key.
     fn rows(&self, py: Python<'_>, predicate: &str) -> PyResult<Vec<Py<PyAny>>> {
         let mut inner = self.lock()?;
@@ -581,11 +581,11 @@ impl Engine {
     }
 
     /// Returns every predicate of the program, sorted by name,
-    /// as a tuple of its name, its number of columns and its role.
+    /// as a tuple of its name, its number of arguments and its role.
     ///
-    /// The role is `"derived"` for a predicate that rules derive and that has no input facts,
-    /// `"both"` for one that rules derive and that also has input facts,
-    /// and `"extensional"` for any other.
+    /// The role is `"intensional"` for a predicate that only rules and facts define,
+    /// `"both"` for one that rules or facts define and that can also get facts from imports
+    /// or an `@input`, and `"extensional"` for any other.
     fn predicates(&self) -> PyResult<Vec<(String, usize, &'static str)>> {
         Ok(self
             .lock()?
@@ -596,10 +596,10 @@ impl Engine {
             .collect())
     }
 
-    /// Returns the inferred column types of a predicate, in declaration syntax.
+    /// Returns the inferred types of a predicate's arguments, in declaration syntax.
     ///
     /// Returns `None` for a predicate that the program never used,
-    /// or that the engine does not store whole.
+    /// or that the engine does not keep in full.
     fn column_types(&self, predicate: &str) -> PyResult<Option<Vec<String>>> {
         Ok(self.lock()?.engine.column_types(predicate).map(|types| {
             types
@@ -663,15 +663,15 @@ impl Engine {
             .collect())
     }
 
-    /// Returns the number of input facts: the rows of the program's facts and imports,
-    /// and the rows added through `import_rows`.
+    /// Returns the number of input facts: the program's facts, the facts of its imports,
+    /// and those added through `import_rows`.
     #[getter]
     fn loaded_facts(&self) -> PyResult<usize> {
         Ok(self.lock()?.engine.loaded_facts())
     }
 
     /// Returns the number of facts that reasoning stored,
-    /// including the rows that bound imports fetched.
+    /// including the facts that imports fetched during reasoning.
     #[getter]
     fn derived_facts(&self) -> PyResult<usize> {
         Ok(self.lock()?.engine.derived_facts())
@@ -683,14 +683,16 @@ impl Engine {
         Ok(self.lock()?.engine.applications())
     }
 
-    /// Returns the number of bytes that the tables and the dictionary currently use.
+    /// Returns the number of bytes of memory that the engine's facts currently use.
     #[getter]
     fn memory_bytes(&self) -> PyResult<usize> {
         Ok(self.lock()?.engine.memory_bytes())
     }
 
-    /// Returns the wall-clock time that reasoning spent in each phase, in nanoseconds,
-    /// under the keys `apply`, `store` and `consolidate`.
+    /// Returns the wall-clock time that reasoning spent in each of its phases, in nanoseconds.
+    ///
+    /// The keys are `apply` for applying the rules, `store` for storing the derived facts,
+    /// and `consolidate` for merging the stored facts between iterations.
     fn timings(&self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
         let timings = self.lock()?.engine.timings();
         Ok(std::collections::HashMap::from([

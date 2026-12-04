@@ -30,9 +30,10 @@ use nemo_physical::function::StackProgram;
 
 use crate::{
     analysis::{is_volatile, kept_source_columns},
+    engine::transform::uses::{ProgramUses, ReadKind},
     model::{
-        Atom, Directive, Identifier, ImportDirective, Literal, Operation, Operator, Rule,
-        Statement, Substitution, Term, TermKind, Variable, VariableKind, Walk,
+        Atom, Directive, ImportDirective, Literal, Operation, Operator, Rule, Statement,
+        Substitution, Term, TermKind, Variable, VariableKind, Walk,
     },
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
@@ -131,10 +132,10 @@ impl Reader {
 struct Readers {
     /// The import directives of each imported predicate, by resolved name.
     imports: HashMap<String, Vec<StatementId>>,
-    /// The predicates that the stage leaves alone.
+    /// The imported predicates that the stage leaves alone.
     ///
-    /// These are the protected predicates, those that a fact, a rule head or an `@input` give
-    /// facts, those that the written program derives, though an earlier stage may have
+    /// These are those whose every fact is needed, those that a fact, a rule head or an `@input`
+    /// give facts too, those that the written program derives, though an earlier stage may have
     /// replaced their rules by an import, and those that some rule negates.
     kept: HashSet<String>,
     /// Per imported predicate, its readers, or `None` once a reader constrains nothing.
@@ -144,96 +145,77 @@ struct Readers {
 impl Readers {
     /// Collects the imports of a commit's program and their readers.
     fn of(commit: &Commit<'_>) -> Self {
+        let uses = ProgramUses::of(commit);
         let mut program = Self {
             imports: HashMap::new(),
             kept: HashSet::new(),
             readers: HashMap::new(),
         };
-        let resolve = |identifier: &Identifier| commit.resolve(identifier).ok();
-
-        let ids = commit.ids();
-        for &id in &ids {
-            match commit.statement(id) {
-                Statement::Fact(fact) => program.kept.extend(resolve(&fact.predicate)),
-                Statement::Rule(rule) => {
-                    for atom in &rule.head {
-                        program.kept.extend(resolve(&atom.predicate));
-                    }
-                }
-                Statement::Directive(Directive::Import(import)) => {
-                    if let Some(name) = resolve(&import.predicate) {
-                        program.imports.entry(name).or_default().push(id);
-                    }
-                }
-                Statement::Directive(Directive::Input(input)) => {
-                    program.kept.extend(resolve(&input.predicate));
-                }
-                Statement::Directive(_) => {}
+        for (name, givers) in uses.imported() {
+            program
+                .imports
+                .insert(name.clone(), givers.imports().to_vec());
+            if givers.besides_imports()
+                || uses.needs_every_fact(name)
+                || commit.is_intensional(name)
+            {
+                program.kept.insert(name.clone());
             }
         }
 
-        for &id in &ids {
-            match commit.statement(id) {
-                Statement::Rule(rule) => program.read_by(&rule.body, rule, &resolve),
-                // The atoms of an import's `where` clause read their predicates as a body does.
-                Statement::Directive(Directive::Import(import)) => {
-                    let body: Vec<Literal> = import
-                        .bindings
-                        .iter()
-                        .cloned()
-                        .map(Literal::Positive)
-                        .collect();
-                    let bindings = Rule::new(Vec::new(), body.clone());
-                    program.read_by(&body, &bindings, &resolve);
+        // The comparisons of each rule, found once.
+        let mut comparisons: HashMap<StatementId, HashMap<String, Vec<&Operation>>> =
+            HashMap::new();
+        let none: HashMap<String, Vec<&Operation>> = HashMap::new();
+        let names: Vec<String> = program.imports.keys().cloned().collect();
+        for name in names {
+            for reader in uses.readers(&name) {
+                let statement = commit.statement(reader.statement);
+                match (reader.kind, statement) {
+                    (ReadKind::Negated, _) => {
+                        program.kept.insert(name.clone());
+                    }
+                    (ReadKind::Positive, Statement::Rule(rule)) => {
+                        let Some(atom) = rule.body[reader.position].atom() else {
+                            continue;
+                        };
+                        let comparisons = comparisons
+                            .entry(reader.statement)
+                            .or_insert_with(|| simple_comparisons(rule));
+                        program.constrain(&name, atom, comparisons);
+                    }
+                    // The atoms of an import's `where` clause read their predicates as a body
+                    // does, one without comparisons.
+                    (ReadKind::Binding, Statement::Directive(Directive::Import(import))) => {
+                        program.constrain(&name, &import.bindings[reader.position], &none);
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 
-        let kept: Vec<String> = program
-            .imports
-            .keys()
-            .filter(|name| commit.is_protected(name) || commit.written_derives(name))
-            .cloned()
-            .collect();
-        program.kept.extend(kept);
         program
     }
 
-    /// Notes the readers among the literals of a body, whose rule is `rule`.
-    fn read_by(
+    /// Notes a positive atom that reads an imported predicate,
+    /// with the comparisons of its body.
+    fn constrain(
         &mut self,
-        body: &[Literal],
-        rule: &Rule,
-        resolve: &dyn Fn(&Identifier) -> Option<String>,
+        name: &str,
+        atom: &Atom,
+        comparisons: &HashMap<String, Vec<&Operation>>,
     ) {
-        let comparisons = simple_comparisons(rule);
-        for literal in body {
-            let (atom, positive) = match literal {
-                Literal::Positive(atom) => (atom, true),
-                Literal::Negative(atom) => (atom, false),
-                Literal::Operation(_) => continue,
-            };
-            let Some(name) = resolve(&atom.predicate) else {
-                continue;
-            };
-            if !self.imports.contains_key(&name) {
-                continue;
-            }
-            if !positive {
-                self.kept.insert(name);
-                continue;
-            }
-
-            let reader = Reader {
-                arity: atom.terms.len(),
-                constraints: constraints(atom, &comparisons),
-            };
-            let entry = self.readers.entry(name).or_insert_with(|| Some(Vec::new()));
-            match entry {
-                Some(readers) if !reader.constraints.is_empty() => readers.push(reader),
-                _ => *entry = None,
-            }
+        let reader = Reader {
+            arity: atom.terms.len(),
+            constraints: constraints(atom, comparisons),
+        };
+        let entry = self
+            .readers
+            .entry(name.to_owned())
+            .or_insert_with(|| Some(Vec::new()));
+        match entry {
+            Some(readers) if !reader.constraints.is_empty() => readers.push(reader),
+            _ => *entry = None,
         }
     }
 
@@ -581,8 +563,8 @@ mod tests {
         }
     }
 
-    /// A program that declares no output protects what its rules derive,
-    /// so its imports are narrowed.
+    /// A program that declares no output protects the predicates that its rules and facts
+    /// give facts, and not its imports, so its imports are narrowed.
     #[test]
     fn a_program_without_outputs_has_its_imports_narrowed() {
         let narrowed = narrowed_imports(

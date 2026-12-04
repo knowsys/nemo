@@ -356,3 +356,35 @@ fn a_parameter_in_an_import_condition_has_its_value() {
     );
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 }
+
+/// A rule that a parameter switches off never fires, so the import that only it reads is not
+/// read, and its resource is not needed.
+#[test]
+fn a_rule_that_a_parameter_switches_off_reads_no_import() {
+    let source = "@parameter $enabled: bool .
+        @import extra from csv { resource = \"nemo-missing-extra.csv\" } .
+        n(1) .
+        out(?x) :- n(?x) .
+        out(?x) :- extra(?x), $enabled = true .
+        @output out .";
+
+    let mut engine = Engine::new();
+    engine.set_parameter("enabled", false);
+    engine
+        .load(parse(source))
+        .expect("the switched-off rule reads no import");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "out"), ["1"]);
+
+    let mut engine = Engine::new();
+    engine.set_parameter("enabled", true);
+    let problem = engine
+        .load(parse(source))
+        .expect_err("the import's resource is missing");
+    assert!(
+        problem
+            .field("resource")
+            .is_some_and(|resource| resource.contains("nemo-missing-extra.csv")),
+        "{problem:?}"
+    );
+}

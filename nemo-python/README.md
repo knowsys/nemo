@@ -56,14 +56,15 @@ and 504. A cancelled load changes nothing. A run cancelled while it waits for th
 suspended: `reason()` continues it, and `discard_pending()` drops it.
 
 Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
-exported predicates, or, if the program declares none, every predicate that rules or facts give
-facts. An import keeps only the columns and rows that the rules can use, and a SPARQL import that
-only rules read may not be stored at all. Reading a predicate that was skipped or not stored
-raises an error. To keep more, call before `load`:
+exported predicates, or, if the program declares none, every predicate that rules or facts
+define. An `@input` predicate is kept too. An import keeps only the columns and rows that the rules
+can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
+is not kept in full raises an error. To keep more:
 
-- `retain_import_columns()` to keep every column of the imports;
-- `treat_as_outputs(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a
-  role: `"intensional"`, `"extensional"` or `"all"`.
+- `retain_import_columns()`, before `load`, to keep every column of the imports;
+- `keep(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
+  `"intensional"`, `"extensional"` or `"all"`. After `load`, it stores what `p` lacks, and the next
+  `reason()` derives the rest.
 
 ## Values
 

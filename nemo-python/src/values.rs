@@ -622,7 +622,7 @@ fn wrapper_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
             .map(Some)
             .ok_or_else(|| {
                 value_error(format!(
-                    "`{}` is not a valid `{}` lexical",
+                    "`{}` is not a valid `{}`",
                     literal.lexical, literal.datatype
                 ))
             });
@@ -684,20 +684,20 @@ fn standard_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
         let lexical: String = any.call_method0("isoformat")?.extract()?;
         return DataValue::datetime_from_lexical(&lexical)
             .map(Some)
-            .ok_or_else(|| value_error(format!("`{lexical}` is not an xsd:dateTime lexical")));
+            .ok_or_else(|| value_error(format!("`{lexical}` is not a valid xsd:dateTime")));
     }
     // This check comes after `datetime.datetime`, which is a subclass of `datetime.date`.
     if any.is_instance(stdlib_type(py, &DATE, "datetime", "date")?.as_any())? {
         let lexical: String = any.call_method0("isoformat")?.extract()?;
         return Date::from_lexical(&lexical)
             .map(|date| Some(DataValue::date(date)))
-            .ok_or_else(|| value_error(format!("`{lexical}` is not an xsd:date lexical")));
+            .ok_or_else(|| value_error(format!("`{lexical}` is not a valid xsd:date")));
     }
     if any.is_instance(stdlib_type(py, &TIME, "datetime", "time")?.as_any())? {
         let lexical: String = any.call_method0("isoformat")?.extract()?;
         return Time::from_lexical(&lexical)
             .map(|time| Some(DataValue::time(time)))
-            .ok_or_else(|| value_error(format!("`{lexical}` is not an xsd:time lexical")));
+            .ok_or_else(|| value_error(format!("`{lexical}` is not a valid xsd:time")));
     }
     if any.is_instance(stdlib_type(py, &TIMEDELTA, "datetime", "timedelta")?.as_any())? {
         let days: i64 = any.getattr("days")?.extract()?;
