@@ -1,0 +1,19 @@
+b(AnotherConstant) .
+b(Some%20Constant%20With%20Spaces) .
+b(YetAnotherConstant) .
+b("") .
+b("A string with white spaces, which keeps its quotes in the CSV file") .
+b("Another String Literal") .
+b("String Litral") .
+b(6789) .
+b(12345) .
+
+c(AnotherConstant) .
+c(Some%20Constant%20With%20Spaces) .
+c(YetAnotherConstant) .
+c("") .
+c("A string with white spaces, which keeps its quotes in the CSV file") .
+c("Another String Literal") .
+c("String Litral") .
+c(6789) .
+c(12345) .

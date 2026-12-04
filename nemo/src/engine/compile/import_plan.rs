@@ -1,0 +1,146 @@
+//! The import plan: what the loads of imported predicates may leave out.
+
+use std::collections::HashMap;
+
+use nemo_io::selection::RowSelection;
+use nemo_physical::diagnostics::Diagnostic;
+
+use crate::{
+    diagnostics::{AboutPredicate, TranslationError},
+    engine::compile::layout::ColumnLayout,
+};
+
+/// A stored import that does not cover what a program reads of it.
+///
+/// The import was stored without the columns that no rule read then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Instability {
+    /// The resolved name of the import's predicate.
+    pub(crate) predicate: String,
+}
+
+impl Instability {
+    /// Returns the error for a translation that cannot read the import again.
+    pub(crate) fn diagnostic(&self) -> Diagnostic {
+        TranslationError::LeftOutArgumentsUsed {
+            name: self.predicate.clone(),
+        }
+        .diagnostic()
+        .with_predicate(&self.predicate)
+    }
+}
+
+/// For each imported predicate, the columns that its load prunes.
+///
+/// [Projection pushdown](crate::engine::compile::optimize::prune_unread_columns) computes the
+/// plan from what the rules read.
+/// The plan is kept as long as the stored tables,
+/// since a later translation must not read what a load left out
+/// (see [check_stability](Self::check_stability)).
+/// Column positions are positions among the kept columns of a [ColumnLayout].
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct ImportPlan {
+    /// Per predicate, whether the load prunes each kept column.
+    pruned: HashMap<String, Vec<bool>>,
+}
+
+impl ImportPlan {
+    /// Returns the number of predicates the plan has entries for.
+    pub(crate) fn len(&self) -> usize {
+        self.pruned.len()
+    }
+
+    /// Returns the layout of a predicate of arity `arity` and without a `skip` format,
+    /// pruned as the plan records for that arity.
+    pub(crate) fn layout_of(&self, name: &str, arity: usize) -> ColumnLayout {
+        ColumnLayout::whole(arity, self.pruned.get(name).map(Vec::as_slice))
+    }
+
+    /// Returns the layout of an import, pruned as the plan records.
+    ///
+    /// `kept` says for each source column whether the directive keeps it.
+    pub(crate) fn layout(&self, name: &str, kept: Vec<bool>) -> ColumnLayout {
+        ColumnLayout::new(kept, self.pruned.get(name).map(Vec::as_slice))
+    }
+
+    /// Returns the layout of a predicate whose table has `width` columns.
+    ///
+    /// The layout has the plan's pruning if that pruning delivers `width` columns,
+    /// and no pruning otherwise.
+    /// It gives the kept columns of a predicate when only its table's width is known.
+    pub(crate) fn stored_layout(&self, name: &str, width: usize) -> ColumnLayout {
+        match self
+            .pruned
+            .get(name)
+            .filter(|pruned| pruned.iter().filter(|&&pruned| !pruned).count() == width)
+        {
+            Some(pruned) => ColumnLayout::whole(pruned.len(), Some(pruned)),
+            None => ColumnLayout::whole(width, None),
+        }
+    }
+
+    /// Returns the selection of a load under a layout: its delivered columns,
+    /// or `None` for them if every source column is delivered.
+    pub(crate) fn selection(layout: &ColumnLayout) -> RowSelection {
+        RowSelection {
+            columns: (layout.delivered_width() != layout.source_width())
+                .then(|| layout.delivered_columns()),
+            condition: None,
+        }
+    }
+
+    /// Records which kept columns of a predicate its load prunes.
+    pub(crate) fn prune(&mut self, name: String, pruned: Vec<bool>) {
+        self.pruned.insert(name, pruned);
+    }
+
+    /// Forgets a predicate whose table is being rebuilt.
+    pub(crate) fn remove(&mut self, name: &str) {
+        self.pruned.remove(name);
+    }
+
+    /// Checks this newly computed plan against `stored`, the plan that the stored tables were
+    /// loaded under, and returns the stored imports that do not cover what this plan reads.
+    ///
+    /// A column that `stored` pruned must not be read now,
+    /// since the stored tables lack it, and a program that reads it cannot get it back.
+    /// The predicates in `loaded`, which already have tables, keep the entries they were
+    /// loaded under, or none if they were stored whole, whatever this plan computed.
+    /// The predicates are checked in name order,
+    /// so that the same program always gets the same list.
+    pub(crate) fn check_stability<'n>(
+        &mut self,
+        stored: ImportPlan,
+        loaded: impl IntoIterator<Item = &'n String>,
+    ) -> Vec<Instability> {
+        let mut unstable = Vec::new();
+
+        for name in loaded {
+            if !stored.pruned.contains_key(name) {
+                self.pruned.remove(name);
+            }
+        }
+
+        let mut pruned: Vec<(String, Vec<bool>)> = stored.pruned.into_iter().collect();
+        pruned.sort_by(|left, right| left.0.cmp(&right.0));
+        for (name, was_pruned) in pruned {
+            let live_again = match self.pruned.get(&name) {
+                Some(recomputed) => was_pruned
+                    .iter()
+                    .zip(recomputed)
+                    .any(|(&was_pruned, &still_pruned)| was_pruned && !still_pruned),
+                // This plan prunes nothing of the predicate,
+                // so every column that `stored` pruned counts as read.
+                None => was_pruned.contains(&true),
+            };
+            if live_again {
+                unstable.push(Instability { predicate: name });
+                continue;
+            }
+
+            self.pruned.insert(name, was_pruned);
+        }
+
+        unstable
+    }
+}

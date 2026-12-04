@@ -1,0 +1,366 @@
+//! The program's predicates, as the result methods name and describe them.
+//!
+//! The predicates are those of the written program.
+//! A predicate is *stored whole* if the engine stores every one of its facts.
+//! Every derived predicate is stored whole,
+//! and so is every predicate that the program declares `@output` or exports.
+//! Only an imported predicate can be stored partially, without the columns or rows that no
+//! rule can use, or not at all, if the rules query its import at the endpoint.
+//! The methods that deliver a predicate's facts fail for a predicate that is not stored whole.
+
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    management::{Revision, TableId},
+};
+
+use crate::{
+    diagnostics::EngineError,
+    engine::{
+        Engine, compile::layout::KeptColumn, loaded::LoadedProgram, stores::Registered,
+        transform::filter_pushdown::FilterPushdown,
+    },
+};
+
+/// Where a predicate's rows come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PredicateRole {
+    /// Not derived by any written rule.
+    ///
+    /// Its facts, if any, come from facts, imports,
+    /// or rows added through [import_rows](Engine::import_rows) to an `@input`.
+    Extensional,
+    /// Derived by rules only.
+    Derived,
+    /// Derived by rules, and given input facts as well.
+    Both,
+}
+
+impl PredicateRole {
+    /// Returns the role's name: `extensional`, `derived`, or `both`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PredicateRole::Extensional => "extensional",
+            PredicateRole::Derived => "derived",
+            PredicateRole::Both => "both",
+        }
+    }
+
+    /// Returns whether rules derive into the predicate.
+    pub fn is_derived(self) -> bool {
+        matches!(self, PredicateRole::Derived | PredicateRole::Both)
+    }
+
+    /// Returns whether the predicate can hold input facts.
+    pub fn is_extensional(self) -> bool {
+        matches!(self, PredicateRole::Extensional | PredicateRole::Both)
+    }
+}
+
+/// One predicate of the program, as [predicates](Engine::predicates) lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PredicateInfo {
+    /// The predicate's resolved name.
+    pub name: String,
+    /// Its number of columns.
+    pub arity: usize,
+    /// Where its rows come from.
+    pub role: PredicateRole,
+}
+
+/// The numbers of loaded and of derived facts of the program's predicates.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::engine) struct FactCounts {
+    /// The number of input facts.
+    pub(in crate::engine) loaded: usize,
+    /// The number of facts that reasoning stored.
+    pub(in crate::engine) derived: usize,
+}
+
+/// How much the engine stores of the facts that the written program gives a predicate.
+enum StoredExtent {
+    /// Every fact is stored, in this table.
+    Whole(TableId),
+    /// The table leaves out the columns or rows that no rule can use.
+    Partial {
+        /// The columns left out.
+        pruned: Vec<KeptColumn>,
+        /// Whether the rows that no rule can use were left out.
+        filtered: bool,
+    },
+    /// This table holds, with every column, the facts that the program derives as a pipeline
+    /// stage rewrote it, and the stage does not keep the predicate whole.
+    Narrowed(TableId),
+    /// There is no table, since the rules query the predicate's import at its endpoint.
+    Absent,
+}
+
+impl Engine {
+    /// Returns the arity of a predicate of the program,
+    /// or `None` for a name the program never used.
+    pub(crate) fn arity_of(&self, predicate: &str) -> Option<usize> {
+        if !self.names(predicate) {
+            return None;
+        }
+
+        match self.stores.predicates.get(predicate) {
+            Some(&Registered { width, .. }) => Some(
+                self.translation
+                    .plan
+                    .stored_layout(predicate, width)
+                    .arity(),
+            ),
+            None => self.loaded.as_ref()?.written.arity(predicate).or_else(|| {
+                self.translation
+                    .declarations
+                    .get(predicate)
+                    .map(|declaration| declaration.types.len())
+            }),
+        }
+    }
+
+    /// Returns the program's outputs.
+    ///
+    /// They are the predicates that the program declares `@output` or exports,
+    /// in declaration order.
+    /// If it declares neither, they are the predicates that its rules derive, sorted by name.
+    /// An output is stored whole,
+    /// so [rows](Self::rows) and [count](Self::count) deliver all of its facts.
+    pub fn outputs(&self) -> Vec<String> {
+        match &self.loaded {
+            Some(LoadedProgram { written, .. }) if !written.declared_outputs().is_empty() => {
+                written.declared_outputs().to_vec()
+            }
+            Some(_) => self
+                .predicates()
+                .into_iter()
+                .filter(|info| info.role.is_derived())
+                .map(|info| info.name)
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Returns where a predicate's rows come from (see [predicate](Self::predicate)).
+    pub(in crate::engine) fn role_of(&self, name: &str) -> PredicateRole {
+        let (derives, has_input_facts) = match &self.loaded {
+            Some(LoadedProgram { written, .. }) => {
+                (written.derives(name), written.has_input_facts(name))
+            }
+            None => (false, true),
+        };
+        match (derives, has_input_facts) {
+            (true, true) => PredicateRole::Both,
+            (true, false) => PredicateRole::Derived,
+            (false, _) => PredicateRole::Extensional,
+        }
+    }
+
+    /// Returns the numbers of loaded and of derived facts of the program's predicates.
+    ///
+    /// The extensional rows of a predicate count as loaded
+    /// if a written fact, import, or `@input` produces facts for it.
+    /// Every other row counts as derived,
+    /// so the rows of an import with which a pipeline stage replaced a written rule count as
+    /// derived.
+    pub(in crate::engine) fn fact_counts(&self) -> FactCounts {
+        let range = Revision(0)..Revision(self.run.step.max(1));
+        let (mut loaded, mut derived) = (0, 0);
+        for name in self.listed() {
+            let Some(&Registered { table, .. }) = self.stores.predicates.get(&name) else {
+                continue;
+            };
+
+            let has_input_facts = self
+                .loaded
+                .as_ref()
+                .is_none_or(|loaded| loaded.written.has_input_facts(&name));
+            let blocks = self
+                .stores
+                .extensional
+                .get(&table)
+                .filter(|_| has_input_facts);
+            let outside: usize = blocks.map_or(0, |blocks| {
+                blocks
+                    .iter()
+                    .map(|block| self.stores.manager.row_count(table, block.range.clone()))
+                    .sum()
+            });
+            let total = self.stores.manager.row_count(table, range.clone());
+            loaded += outside;
+            derived += total - outside;
+        }
+
+        FactCounts { loaded, derived }
+    }
+
+    /// Returns the names of the program's predicates:
+    /// the written program's, or every registered one if no program is loaded.
+    pub(in crate::engine) fn listed(&self) -> Vec<String> {
+        match &self.loaded {
+            Some(LoadedProgram { written, .. }) => {
+                written.predicates().map(str::to_owned).collect()
+            }
+            None => self.stores.predicates.keys().cloned().collect(),
+        }
+    }
+
+    /// Returns whether a name is one of the program's predicates.
+    fn names(&self, predicate: &str) -> bool {
+        match &self.loaded {
+            Some(LoadedProgram { written, .. }) => written.names(predicate),
+            None => self.stores.predicates.contains_key(predicate),
+        }
+    }
+
+    /// Returns the table and the number of columns of a predicate of the program that the
+    /// engine stores whole: with every column,
+    /// and with every fact that the written program gives it.
+    ///
+    /// The methods that read a predicate's facts read only such a predicate,
+    /// since the stored facts of any other are a part of what the program derives.
+    ///
+    /// # Errors
+    ///
+    /// Fails if no program is loaded,
+    /// for a name that is not one of the program's predicates,
+    /// and for a predicate that the engine does not store whole, naming what it leaves out.
+    pub(crate) fn whole_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
+        if self.loaded.is_none() {
+            return Err(EngineError::NoProgram.diagnostic());
+        }
+        let Some(arity) = self.arity_of(predicate) else {
+            return Err(EngineError::UnknownPredicate {
+                predicate: predicate.to_owned(),
+            }
+            .diagnostic());
+        };
+
+        // A predicate stored whole has a table column for each argument.
+        match self.stored_extent(predicate) {
+            StoredExtent::Whole(table) => Ok(Registered {
+                table,
+                width: arity,
+            }),
+            extent => Err(not_kept_in_full(predicate, extent)),
+        }
+    }
+
+    /// Returns the table and the number of columns of a predicate of the program whose
+    /// stored facts have entry ids, which are their positions in the table.
+    ///
+    /// These are the predicates that the engine stores whole.
+    /// A predicate that a pipeline stage other than the filter pushdown narrowed has them
+    /// too, for the facts that the engine stores.
+    pub(crate) fn entry_id_table(&self, predicate: &str) -> Option<Registered> {
+        self.loaded.as_ref()?;
+        let arity = self.arity_of(predicate)?;
+
+        // These tables have a column for each argument.
+        match self.stored_extent(predicate) {
+            StoredExtent::Whole(table) | StoredExtent::Narrowed(table) => Some(Registered {
+                table,
+                width: arity,
+            }),
+            StoredExtent::Partial { .. } | StoredExtent::Absent => None,
+        }
+    }
+
+    /// Returns the names of the pipeline stages that rewrote the loaded program and do not
+    /// keep a predicate whole.
+    ///
+    /// No stage narrows a protected predicate.
+    fn narrowing_stages(&self, predicate: &str) -> Vec<&'static str> {
+        let Some(loaded) = &self.loaded else {
+            return Vec::new();
+        };
+        if loaded.written.is_protected(predicate) {
+            return Vec::new();
+        }
+
+        self.pipeline
+            .applications(loaded.revision)
+            .iter()
+            .filter(|application| !application.keeps_whole(predicate))
+            .map(|application| application.stage_name())
+            .collect()
+    }
+
+    /// Returns how much the engine stores of the facts that the written program gives a
+    /// predicate.
+    fn stored_extent(&self, predicate: &str) -> StoredExtent {
+        let Some(&Registered { table, width }) = self.stores.predicates.get(predicate) else {
+            return StoredExtent::Absent;
+        };
+
+        let layout = self.translation.plan.stored_layout(predicate, width);
+        let pruned: Vec<KeptColumn> = layout
+            .kept_columns()
+            .filter(|&column| layout.is_pruned(column))
+            .collect();
+        let narrowing = self.narrowing_stages(predicate);
+        let filtered = narrowing.contains(&FilterPushdown::NAME);
+        if !pruned.is_empty() || filtered {
+            StoredExtent::Partial { pruned, filtered }
+        } else if narrowing.is_empty() {
+            StoredExtent::Whole(table)
+        } else {
+            StoredExtent::Narrowed(table)
+        }
+    }
+}
+
+/// Returns the error for a predicate that the engine does not keep in full, which names
+/// what it leaves out in the program's terms.
+fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
+    let (missing, hint) = match extent {
+        StoredExtent::Whole(_) => unreachable!("a predicate stored whole is delivered"),
+        StoredExtent::Partial { pruned, filtered } => {
+            let arguments: Vec<String> = pruned
+                .iter()
+                .map(|column| (column.index() + 1).to_string())
+                .collect();
+            let arguments = match arguments.split_last() {
+                None => None,
+                Some((last, [])) => Some((format!("argument {last} is"), "it")),
+                Some((last, rest)) => Some((
+                    format!("arguments {} and {last} are", rest.join(", ")),
+                    "them",
+                )),
+            };
+            let missing = match (arguments, filtered) {
+                (Some((arguments, them)), false) => {
+                    format!("{arguments} left out, since no rule uses {them}")
+                }
+                (Some((arguments, _)), true) => format!(
+                    "{arguments} left out, and only the facts that the rules can use are kept"
+                ),
+                (None, _) => String::from("only the facts that the rules can use are kept"),
+            };
+            (
+                missing,
+                "declare it `@output`, or call `retain_imports()` before loading",
+            )
+        }
+        StoredExtent::Narrowed(_) => (
+            String::from(
+                "the program is evaluated in a rewritten form, which derives only a part of \
+                 its facts",
+            ),
+            "declare it `@output`",
+        ),
+        StoredExtent::Absent => (
+            String::from(
+                "its facts are fetched from the endpoint as the rules ask for them, and are not \
+                 kept",
+            ),
+            "declare it `@output`",
+        ),
+    };
+
+    EngineError::NotKeptInFull {
+        predicate: predicate.to_owned(),
+        missing,
+    }
+    .diagnostic()
+    .with_hint(hint)
+}

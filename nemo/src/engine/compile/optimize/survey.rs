@@ -1,0 +1,251 @@
+//! The survey of a program for projection pushdown:
+//! its rules with positional arguments, and the predicates that must be stored whole.
+
+use std::collections::{HashMap, HashSet};
+
+use nemo_physical::diagnostics::Diagnostic;
+
+use crate::{
+    analysis::kept_source_columns,
+    engine::compile::translation::Validator,
+    model::{
+        Atom, Directive, ImportDirective, Literal, Rule, Statement, Term, TermKind, Variable,
+        VariableKind, Walk,
+    },
+    pipeline::StatementId,
+};
+
+/// What projection pushdown needs to know about the statements of one translation.
+pub(crate) struct ImportSurvey {
+    /// The rules, with named arguments replaced by positional ones.
+    ///
+    /// An import whose `where` clause has atoms adds a rule
+    /// whose head is the imported predicate and whose body is these atoms.
+    pub(crate) rules: Vec<Rule>,
+    /// The imported predicates.
+    pub(crate) imported: HashSet<String>,
+    /// The predicates that must be stored whole,
+    /// since something other than a rule body can read them.
+    ///
+    /// These are the predicates of facts, rule heads, exports, `@output` and `@input`,
+    /// and every predicate that the written program derives,
+    /// even if a pipeline stage replaced its rules with an import.
+    pub(crate) sealed: HashSet<String>,
+    /// Per predicate of an import with a `where` clause, whether the clause reads each kept
+    /// column.
+    ///
+    /// These columns are read whatever the rules read:
+    /// the clause's atoms bind them, and its conditions test them.
+    pub(crate) bound: HashMap<String, Vec<bool>>,
+    /// The predicates of imports whose `where` clauses the survey cannot place among the kept
+    /// columns, which are stored whole.
+    ///
+    /// This happens if an import's `format` option is not a list of format names,
+    /// or if two imports of a predicate disagree on its arity.
+    pub(crate) conditioned: HashSet<String>,
+}
+
+impl ImportSurvey {
+    /// Surveys the statements of one translation, whose ids are `ids`.
+    ///
+    /// A problem with a statement is placed in the program as the translation places it
+    /// ([about_statement](Validator::about_statement)).
+    pub(crate) fn new(
+        validator: &Validator<'_>,
+        statements: &[Statement],
+        ids: &[StatementId],
+    ) -> Result<Self, Diagnostic> {
+        let mut survey = Self {
+            rules: Vec::new(),
+            imported: HashSet::new(),
+            sealed: HashSet::new(),
+            bound: HashMap::new(),
+            conditioned: HashSet::new(),
+        };
+
+        // A predicate the written program derives is stored whole, even
+        // if a pipeline stage replaced its rules with an import.
+        if let Some(written) = validator.setup.written {
+            survey.sealed.extend(written.derived().map(str::to_owned));
+        }
+
+        for (statement, &id) in statements.iter().zip(ids) {
+            survey
+                .take_statement(validator, statement)
+                .map_err(|problem| validator.about_statement(problem, id))?;
+        }
+
+        Ok(survey)
+    }
+
+    /// Adds one statement.
+    fn take_statement(
+        &mut self,
+        validator: &Validator<'_>,
+        statement: &Statement,
+    ) -> Result<(), Diagnostic> {
+        match statement {
+            Statement::Fact(fact) => {
+                self.sealed
+                    .insert(validator.resolve(&fact.predicate, fact.span)?);
+            }
+            Statement::Rule(rule) => self.take_rule(validator, rule)?,
+            Statement::Directive(Directive::Import(import)) => {
+                self.take_import(validator, import)?
+            }
+            Statement::Directive(Directive::Export(export)) => {
+                self.sealed
+                    .insert(validator.resolve(&export.predicate, export.span)?);
+            }
+            Statement::Directive(Directive::Output(output)) => {
+                for predicate in &output.predicates {
+                    self.sealed
+                        .insert(validator.resolve(predicate, output.span)?);
+                }
+            }
+            Statement::Directive(Directive::Input(input)) => {
+                self.sealed
+                    .insert(validator.resolve(&input.predicate, input.span)?);
+            }
+            Statement::Directive(_) => {}
+        }
+
+        Ok(())
+    }
+
+    /// Adds a rule, with named arguments made positional.
+    ///
+    /// Its head predicates are added to [sealed](Self::sealed).
+    fn take_rule(&mut self, validator: &Validator<'_>, rule: &Rule) -> Result<(), Diagnostic> {
+        let rule = validator
+            .positional_rule(rule)?
+            .unwrap_or_else(|| rule.clone());
+        for atom in &rule.head {
+            self.sealed
+                .insert(validator.resolve(&atom.predicate, atom.span)?);
+        }
+
+        self.rules.push(rule);
+        Ok(())
+    }
+
+    /// Adds an import directive.
+    ///
+    /// The columns that its `where` clause reads are recorded in [bound](Self::bound).
+    /// The clause's atoms read their own predicates like the body of a rule,
+    /// so they are also added as a rule whose head is the imported predicate.
+    fn take_import(
+        &mut self,
+        validator: &Validator<'_>,
+        import: &ImportDirective,
+    ) -> Result<(), Diagnostic> {
+        let name = validator.resolve(&import.predicate, import.span)?;
+        self.imported.insert(name.clone());
+        if !import.conditions.is_empty() {
+            match tested_columns(import) {
+                Some(tested) => self.read_by_import(&name, tested),
+                None => {
+                    self.conditioned.insert(name.clone());
+                }
+            }
+        }
+        if import.bindings.is_empty() {
+            return Ok(());
+        }
+
+        let mentioned: HashSet<&str> = import
+            .bindings
+            .iter()
+            .flat_map(|atom| atom.terms.iter())
+            .filter_map(|term| match &term.kind {
+                TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
+                    Some(variable.name.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let bound: Vec<bool> = import
+            .variables
+            .iter()
+            .map(|variable| mentioned.contains(variable.as_str()))
+            .collect();
+        self.read_by_import(&name, bound);
+        self.rules.push(Rule {
+            attributes: Vec::new(),
+            head: vec![Atom::new(
+                import.predicate.clone(),
+                import
+                    .variables
+                    .iter()
+                    .map(|name| Term::variable(Variable::universal(name))),
+            )],
+            body: import
+                .bindings
+                .iter()
+                .cloned()
+                .map(Literal::Positive)
+                .collect(),
+            span: import.span,
+        });
+        Ok(())
+    }
+
+    /// Returns whether projection pushdown may leave out parts of a predicate's load,
+    /// which is the case if it is imported and only rule bodies read it.
+    pub(crate) fn optimizable(&self, name: &str) -> bool {
+        self.imported.contains(name) && !self.sealed.contains(name)
+    }
+}
+
+impl ImportSurvey {
+    /// Records which columns of a predicate an import's `where` clause reads,
+    /// as one flag per kept column.
+    ///
+    /// Flags of another length than earlier ones belong to an import of another arity,
+    /// which is an error of its own, and the predicate is then stored whole.
+    fn read_by_import(&mut self, name: &str, read: Vec<bool>) {
+        match self.bound.get_mut(name) {
+            Some(flags) if flags.len() == read.len() => {
+                for (flag, read) in flags.iter_mut().zip(read) {
+                    *flag |= read;
+                }
+            }
+            Some(_) => {
+                self.conditioned.insert(name.to_owned());
+            }
+            None => {
+                self.bound.insert(name.to_owned(), read);
+            }
+        }
+    }
+}
+
+/// Returns, per kept column, whether the conditions of an import's `where` clause read it.
+///
+/// The import's variables name its source columns.
+/// The function returns `None` if the kept columns cannot be read off the directive,
+/// or if its `format` option names another number of columns than its variables.
+fn tested_columns(import: &ImportDirective) -> Option<Vec<bool>> {
+    let kept = kept_source_columns(import, 0)?;
+    if kept.len() != import.variables.len() {
+        return None;
+    }
+
+    let read: HashSet<&str> = import
+        .conditions
+        .iter()
+        .flat_map(Walk::variables)
+        .filter(|variable| variable.kind == VariableKind::Universal)
+        .map(|variable| variable.name.as_str())
+        .collect();
+
+    Some(
+        import
+            .variables
+            .iter()
+            .zip(&kept)
+            .filter(|(_, keep)| **keep)
+            .map(|(variable, _)| read.contains(variable.as_str()))
+            .collect(),
+    )
+}

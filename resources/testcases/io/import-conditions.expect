@@ -1,0 +1,4 @@
+adult(alice) .
+adult(carol) .
+
+j(1, <http://example.org/name>, "alice") .

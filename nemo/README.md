@@ -1,17 +1,29 @@
 # nemo
 
-This library crate provides all required components for the nemo rule engine. Internally it is based on [nemo-physical](../nemo-physical/README.md), which implements the needed physical database operations.
+The logical layer of the Nemo rule engine, and the crate to depend on to use Nemo as a library.
+It implements the Nemo language (parser, rule model, program transformations), reasoning
+(normalization, planning, semi-naive execution), and tracing, on top of the database layer
+[nemo-physical](../nemo-physical/README.md) and the format adapters [nemo-io](../nemo-io/README.md).
 
-You can access the functionality of this crate via the `nmo` command line interface ([nemo-cli](../nemo-cli/README.md)) or through various language bindings ([nemo-python](../nemo-python/README.md), [nemo-wasm](../nemo-wasm/README.md)).
+A method that needs remote data sends its requests through the engine's client: the HTTP client
+of the `http` feature by default, or one set with `set_client`. The `start_*` methods send
+nothing: they return the requests, and `resume` takes the responses.
 
-## High level overview
+Runnable examples show the API, each as `cargo run -p nemo --example <name>`:
 
-Running a nemo `Program` can be roughly structured into three different phases:
+```
+quickstart    # a program text in, typed rows out
+construct     # one program built three ways: from text, with macros, with builders
+diagnostics   # check a program, and read what the check reports
+trace         # why a fact holds
+incremental   # new rows, new statements and a new program after the fixpoint
+modules       # one module, used twice
+parameters    # give the parameters of a program their values
+remote        # remote imports through a client set on the engine, or through `resume`
+cancel        # stop a run from another thread, and continue it
+cursor        # read a large predicate in bounded memory, and export into memory
+```
 
-- **Parsing and Analysis** - which forms the frontend of the reasoner. The relevant modules for this are `io::parser` (which contains the parsing logic) and `model` (which contains the definitions for the object model of a parsed program)
-
-- **Execution** - the main module for this is `execution`.
-
-- **Output** - this is implemented in the `io` module.
-
-If you just want an easy to use interface, have a look at the `api` module, which provides convenient access to some common operations.
+Nemo is also available as the `nmo` command line ([nemo-cli](../nemo-cli/README.md)) and through
+bindings for Python ([nemo-python](../nemo-python/README.md)) and WebAssembly
+([nemo-wasm](../nemo-wasm/README.md)).

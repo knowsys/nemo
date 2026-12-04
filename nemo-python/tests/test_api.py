@@ -1,0 +1,663 @@
+"""The Python API, end to end: parse, load, reason, read back.
+
+Runs against a built `nmo` module (`maturin develop`, or a wheel on the
+path)."""
+
+import datetime
+import decimal
+
+import pytest
+
+import nmo
+
+ANCESTORS = """
+    parent(alice, bob) . parent(bob, carol) .
+    ancestor(?x, ?y) :- parent(?x, ?y) .
+    ancestor(?x, ?z) :- parent(?x, ?y), ancestor(?y, ?z) .
+"""
+
+# The ancestors program, which takes more parents through `import_rows`.
+ANCESTORS_INPUT = "@input parent .\n" + ANCESTORS
+
+
+def reasoned(source=ANCESTORS):
+    engine = nmo.Engine()
+    engine.load(nmo.Program.parse(source))
+    engine.reason()
+    return engine
+
+
+def test_programs_parse_and_inspect():
+    program = nmo.Program.parse(ANCESTORS, name="ancestors.rls")
+    assert program.ok
+    assert len(program) == 4
+    assert program.predicates == [("ancestor", 2), ("parent", 2)]
+
+
+def test_parse_is_total_and_reports():
+    program = nmo.Program.parse("p(?x :- q(?x) .")
+    assert not program.ok
+    report = program.diagnostics[0]
+    assert report.severity == "error"
+    assert report.code == "N1001"
+    # The rendering quotes the source.
+    assert "p(?x :- q(?x) ." in report.rendered
+
+
+def test_reasoning_and_rows():
+    engine = reasoned()
+    rows = engine.rows("ancestor")
+    assert len(rows) == 3
+    assert (nmo.Iri("alice"), nmo.Iri("carol")) in rows
+    assert engine.count("ancestor") == 3
+    assert engine.derived_facts == 3
+    assert engine.loaded_facts == 2
+    assert engine.column_types("ancestor") == ["iri", "iri"]
+
+
+def test_cursors_page_and_report_progress():
+    engine = reasoned()
+    cursor = engine.cursor("ancestor")
+    assert cursor.remaining == 3
+    assert set(engine.rows("ancestor")) == set(cursor)
+
+
+def test_loading_a_broken_program_raises_diagnostics():
+    engine = nmo.Engine()
+    with pytest.raises(nmo.DiagnosticsError) as raised:
+        engine.load(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
+    report = raised.value.diagnostics[0]
+    assert report.code == "N2101"
+    assert "not bound" in report.message
+    label = report.labels[0]
+    assert (label.line, label.column) == (1, 7)
+
+
+def test_check_collects_without_loading():
+    engine = nmo.Engine()
+    reports = engine.check(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
+    assert any(report.code == "N2101" for report in reports)
+
+
+VALUES = [
+    "plain text",
+    'with "quotes" and \\ escapes',
+    nmo.Iri("alice"),
+    nmo.Iri("http://example.org/entry?a=1&b=2"),
+    nmo.LanguageString("hallo", "de"),
+    True,
+    False,
+    -42,
+    10**25,
+    decimal.Decimal("1.5"),
+    2.5,
+    nmo.Float(2.5),
+    datetime.datetime(2024, 3, 1, 12, 30, 0, 250000, tzinfo=datetime.timezone.utc),
+    datetime.date(2024, 3, 1),
+    datetime.time(12, 30, 0, 250000),
+    datetime.time(12, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30))),
+    datetime.timedelta(days=1, hours=2, microseconds=5),
+    -datetime.timedelta(hours=5),
+    nmo.Literal("2024-03-01Z", "http://www.w3.org/2001/XMLSchema#date"),
+    nmo.Literal("P1Y2M", "http://www.w3.org/2001/XMLSchema#yearMonthDuration"),
+    (1, 2),
+    ("solo",),
+    (1, (2, 3)),
+    {nmo.Iri("port"): 8080},
+    nmo.Labeled("point", (1, 2)),
+    nmo.Labeled("config", {nmo.Iri("port"): 80}),
+    nmo.Literal("5cm", "http://example.org/unit"),
+]
+
+
+def test_the_conversion_table_round_trips():
+    engine = nmo.Engine()
+    engine.import_rows("p", [(value,) for value in VALUES])
+    engine.load(nmo.Program.parse("@input p . q(?x) :- p(?x) ."))
+    engine.reason()
+    back = [row[0] for row in engine.rows("q")]
+    assert len(back) == len(VALUES)
+    for value in VALUES:
+        assert value in back, value
+
+
+def test_python_equality_mirrors_term_identity():
+    # An IRI is not the string of its characters; a 32-bit float is not
+    # the double of the same value; 1 is not 1.0 — and hashes agree.
+    assert nmo.Iri("a") != "a"
+    assert nmo.Float(2.5) != 2.5
+    assert len({nmo.Iri("a"), "a"}) == 2
+    assert nmo.Iri("a") == nmo.Iri("a")
+    assert hash(nmo.Iri("a")) == hash(nmo.Iri("a"))
+
+
+def test_values_render_canonical_term_syntax():
+    assert str(nmo.Iri("alice")) == "alice"
+    assert str(nmo.LanguageString("hallo", "de")) == '"hallo"@de'
+    assert str(nmo.Float(2.5)) == "2.5f"
+    assert str(nmo.Null(3)) == "_:3"
+
+
+def test_nulls_do_not_import():
+    engine = nmo.Engine()
+    with pytest.raises(ValueError):
+        engine.import_rows("p", [(nmo.Null(1),)])
+
+
+def test_map_keys_that_collapse_in_python_raise():
+    # `1` and `true` are distinct terms but one dict key in Python; a map
+    # holding both cannot cross without losing a pair, so it raises
+    # instead of returning the wrong map.
+    engine = nmo.Engine()
+    engine.load(nmo.Program.parse('m({1 = "a", true = "b"}) .'))
+    engine.reason()
+    with pytest.raises(ValueError, match="`true` and `1`"):
+        engine.rows("m")
+
+
+def test_set_parameter_gives_a_declared_parameter_its_value():
+    program = nmo.Program.parse(
+        "@parameter $limit: int .\n"
+        "n(1) . n(2) . n(3) .\n"
+        "small(?x) :- n(?x), ?x < $limit .\n"
+    )
+    engine = nmo.Engine()
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.load(program)
+    assert refused.value.diagnostics[0].code == "N2402"
+    assert refused.value.diagnostics[0].hints == ["give it a value with `set_parameter`"]
+
+    engine.set_parameter("limit", 3)
+    engine.load(program)
+    engine.reason()
+    assert sorted(engine.rows("small")) == [(1,), (2,)]
+
+    # A value for a parameter that the program does not declare refuses the program.
+    engine.set_parameter("limt", 4)
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.reload(program)
+    assert refused.value.diagnostics[0].code == "N6006"
+    assert engine.unset_parameter("limt")
+
+    # The loaded program keeps its value until a reload.
+    engine.set_parameter("limit", 4)
+    engine.reload(program)
+    engine.reason()
+    assert sorted(engine.rows("small")) == [(1,), (2,), (3,)]
+
+
+def test_registered_resources_shadow_the_filesystem():
+    engine = nmo.Engine()
+    engine.add_resource("data.csv", "a,1\nb,2\nc,3\n")
+    engine.load(
+        nmo.Program.parse('@import p from csv { resource = "data.csv" } . q(?x) :- p(?x, ?y) .')
+    )
+    engine.reason()
+    assert engine.count("q") == 3
+
+
+CLOSURE = """
+    @input edge .
+    @output reach .
+    reach(?x, ?y) :- edge(?x, ?y) .
+    reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
+"""
+
+USING_CLOSURE = """
+    link(1, 2) . link(2, 3) .
+    @use {name} {{ edge = link }} as t .
+    out(?x, ?y) :- t::reach(?x, ?y) .
+"""
+
+
+def test_registered_modules_shadow_the_filesystem():
+    engine = nmo.Engine()
+    engine.add_module("lib::tc", CLOSURE)
+    engine.load(nmo.Program.parse(USING_CLOSURE.format(name="lib::tc")))
+    engine.reason()
+    assert engine.count("out") == 3
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.add_module("lib/tc.rls", CLOSURE)
+
+
+def test_a_module_root_names_the_modules_in_its_directory(tmp_path):
+    (tmp_path / "closure.rls").write_text(CLOSURE)
+    engine = nmo.Engine()
+    engine.add_module_root("shared", str(tmp_path))
+    engine.load(nmo.Program.parse(USING_CLOSURE.format(name="shared::closure")))
+    engine.reason()
+    assert engine.count("out") == 3
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.add_module_root("a::b", str(tmp_path))
+
+
+@pytest.fixture
+def server():
+    """A local HTTP server serving `/data.csv`, and 404 elsewhere."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/data.csv":
+                body = b"a,1\nb,2\n"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_error(404)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+
+
+def test_remote_imports_are_fetched_by_the_load(server):
+    engine = nmo.Engine()
+    engine.load(
+        nmo.Program.parse(
+            f'@import p from csv {{ resource = "{server}/data.csv" }} . q(?x) :- p(?x, ?y) .'
+        )
+    )
+    engine.reason()
+    assert engine.count("q") == 2
+
+
+def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
+    missing = f'resource = "{server}/missing.csv"'
+    program = nmo.Program.parse(f"@import p from csv {{ {missing} }} . q(?x) :- p(?x) .")
+    with pytest.raises(nmo.DiagnosticsError) as raised:
+        nmo.Engine().load(program)
+    assert raised.value.diagnostics[0].code == "N5401"
+
+    engine = nmo.Engine()
+    engine.load(
+        nmo.Program.parse(f"@import p from csv {{ {missing}, on_error = warn }} . q(?x) :- p(?x) .")
+    )
+    engine.reason()
+    assert engine.count("q") == 0
+
+
+def test_relative_imports_resolve_beside_the_program_file(tmp_path):
+    (tmp_path / "data.csv").write_text("1\n2\n")
+    path = tmp_path / "program.rls"
+    path.write_text('@import p from csv { resource = "data.csv" } . q(?x) :- p(?x) .')
+    engine = nmo.Engine()
+    engine.load(nmo.Program.parse_file(str(path)))
+    engine.reason()
+    assert engine.count("q") == 2
+
+
+def test_the_import_directory_resolves_every_relative_import(tmp_path):
+    (tmp_path / "rows.csv").write_text("1\n")
+    engine = nmo.Engine()
+    engine.set_import_directory(str(tmp_path))
+    program = '@import p from csv { resource = "rows.csv" } . q(?x) :- p(?x) .'
+    engine.load(nmo.Program.parse(program))
+    engine.reason()
+    assert engine.count("q") == 1
+
+
+def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
+    path = tmp_path / "program.rls"
+    path.write_text("edge(1, 2) . reach(?x, ?y) :- edge(?x, ?y) .")
+    program = nmo.Program.parse_file(str(path))
+    assert program.ok
+    engine = nmo.Engine()
+    engine.load(program)
+    engine.reason()
+    assert engine.predicates() == [("edge", 2, "extensional"), ("reach", 2, "derived")]
+
+
+def test_arrow_stream_types_uniform_columns():
+    pytest.importorskip("pyarrow")
+    engine = nmo.Engine()
+    engine.import_rows("m", [(i, float(i) / 2, f"row{i}") for i in range(100)])
+    engine.load(nmo.Program.parse("@input m . out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
+    engine.reason()
+    table = engine.to_arrow("out")
+    assert [str(field.type) for field in table.schema] == ["int64", "double", "string"]
+    assert table.num_rows == 100
+
+
+def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
+    pytest.importorskip("pyarrow")
+    engine = nmo.Engine()
+    engine.load(nmo.Program.parse("flag() ."))
+    engine.reason()
+    assert engine.count("flag") == 1
+    assert len(engine.arrow_stream("flag")) == 1
+    assert engine.to_arrow("flag").num_rows == 1
+
+
+def test_rows_import_after_the_fixpoint():
+    engine = reasoned(ANCESTORS_INPUT)
+    engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
+    engine.reason()
+    assert engine.count("ancestor") == 6
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.import_rows("unknown", [(1,)])
+
+
+def test_discarded_rows_can_be_given_again():
+    engine = nmo.Engine()
+    engine.import_rows("p", [("x",)])
+    program = nmo.Program.parse("@input p . @declare p(int) . q(?x) :- p(?x) .")
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.load(program)
+    assert engine.discard_rows("p")
+    assert not engine.discard_rows("p")
+    engine.import_rows("p", [(2,)])
+    engine.load(program)
+    engine.reason()
+    assert engine.count("q") == 1
+
+
+def test_extend_adds_rules_and_facts():
+    engine = reasoned()
+    engine.extend(
+        nmo.Program.parse("parent(dave, erin) . forebear(?x) :- ancestor(?x, ?y) .")
+    )
+    engine.reason()
+    assert engine.count("forebear") == 3
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.extend(nmo.Program.parse("parent(too, many, columns) ."))
+
+
+def test_reload_replaces_the_program():
+    engine = reasoned()
+    # Without the recursive rule, only the direct pairs remain.
+    engine.reload(
+        nmo.Program.parse(
+            "parent(alice, bob) . parent(bob, carol) . ancestor(?x, ?y) :- parent(?x, ?y) ."
+        )
+    )
+    engine.reason()
+    assert engine.count("ancestor") == 2
+
+
+def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
+    import http.server
+    import threading
+
+    release = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def respond(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            release.wait(10)
+            body = b"?c\t?p\n<urn:a>\t<urn:b>\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/tab-separated-values")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = respond
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    endpoint = f"http://127.0.0.1:{httpd.server_address[1]}/sparql"
+    program = nmo.Program.parse(
+        f'@import parent(?c, ?p) from sparql {{ endpoint = <{endpoint}>, '
+        f'query = "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }} where anc(?c) . '
+        "anc(<urn:a>) . anc(?p) :- parent(?c, ?p) ."
+    )
+
+    def cancelled_while_waiting():
+        engine = nmo.Engine()
+        engine.load(program)
+        threading.Timer(0.2, engine.cancel).start()
+        with pytest.raises(nmo.DiagnosticsError) as raised:
+            engine.reason()
+        assert raised.value.diagnostics[0].code == "N6303"
+        with pytest.raises(nmo.DiagnosticsError) as refused:
+            engine.load(program)
+        assert refused.value.diagnostics[0].code == "N6304"
+        return engine
+
+    try:
+        discarded = cancelled_while_waiting()
+        assert discarded.discard_pending()
+        assert not discarded.discard_pending()
+        discarded.reload(nmo.Program.parse("anc(<urn:x>) ."))
+        assert discarded.count("anc") == 1
+
+        continued = cancelled_while_waiting()
+        release.set()
+        continued.reason()
+        assert continued.count("anc") == 2
+    finally:
+        release.set()
+        httpd.shutdown()
+
+
+def test_cancel_from_another_thread():
+    import threading
+
+    source = " ".join(f"edge({i}, {i + 1}) ." for i in range(120))
+    source += " path(?x, ?y) :- edge(?x, ?y) . path(?x, ?z) :- edge(?x, ?y), path(?y, ?z) ."
+    engine = nmo.Engine()
+    engine.load(nmo.Program.parse(source))
+    threading.Timer(0.01, engine.cancel).start()
+    # Either the cancellation landed mid-run (N6301) or the run finished
+    # first; resuming reaches the same fixpoint either way.
+    try:
+        engine.reason()
+    except nmo.DiagnosticsError as raised:
+        assert raised.diagnostics[0].code == "N6301"
+        engine.reason()
+    assert engine.count("path") == 121 * 120 // 2
+
+
+def test_ctrl_c_interrupts_a_call_while_it_waits():
+    import _thread
+    import http.server
+    import signal
+    import threading
+
+    # The handler simulates Ctrl-C for the request made while `interrupt` is set, and holds
+    # the response to it until the test ends, so that the call still waits when the signal
+    # arrives.
+    interrupt = threading.Event()
+    release = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def respond(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if interrupt.is_set():
+                interrupt.clear()
+                _thread.interrupt_main()
+                release.wait(10)
+            body = b"?c\t?p\n<urn:a>\t<urn:b>\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/tab-separated-values")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = respond
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    endpoint = f"http://127.0.0.1:{httpd.server_address[1]}/sparql"
+    parents = (
+        f'@import parent(?c, ?p) from sparql {{ endpoint = <{endpoint}>, '
+        f'query = "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }}'
+    )
+    rule = "anc(?p) :- parent(?c, ?p) ."
+    # A process started in the background may ignore SIGINT, and `interrupt_main` then
+    # does nothing.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        # The load fetches the unbound import.
+        # Ctrl-C cancels the load, which then changes nothing, so a second load succeeds.
+        unbound = nmo.Program.parse(f"{parents} . {rule}")
+        engine = nmo.Engine()
+        interrupt.set()
+        with pytest.raises(KeyboardInterrupt):
+            engine.load(unbound)
+        engine.load(unbound)
+
+        # The run fetches the bound import.
+        # Ctrl-C cancels the run, which stays suspended, and `reason()` continues it.
+        bound = nmo.Program.parse(f"{parents} where anc(?c) . anc(<urn:a>) . {rule}")
+        engine = nmo.Engine()
+        engine.load(bound)
+        interrupt.set()
+        with pytest.raises(KeyboardInterrupt):
+            engine.reason()
+        assert engine.count("anc") == 1
+        engine.reason()
+        assert engine.count("anc") == 2
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        release.set()
+        httpd.shutdown()
+
+
+def test_a_short_call_returns_at_once():
+    import statistics
+    import time
+
+    # A call that does little returns as soon as it is done,
+    # although calls poll for Ctrl-C every 50 ms while they run.
+    # The bound is half the polling interval, which leaves room for a debug build or a busy
+    # machine.
+    bound = 0.025
+    program = nmo.Program.parse("p(1) . q(?x) :- p(?x) .")
+    loads, runs = [], []
+    for _ in range(20):
+        engine = nmo.Engine()
+        start = time.perf_counter()
+        engine.load(program)
+        middle = time.perf_counter()
+        engine.reason()
+        loads.append(middle - start)
+        runs.append(time.perf_counter() - middle)
+    assert statistics.median(loads) < bound
+    assert statistics.median(runs) < bound
+
+
+def test_trace_returns_the_protocol_dict():
+    engine = reasoned()
+    response = engine.trace("ancestor(alice, carol)")
+    assert response["version"] == 1
+    [traced] = response["facts"]
+    node = traced["node"]
+    assert node["fact"] == "ancestor(alice, carol)"
+    assert ":-" in node["rule"]["text"]
+    # The chain bottoms out in loaded parents, which no rule derives.
+    leaves = set()
+
+    def walk(node):
+        if "rule" not in node:
+            leaves.add(node["fact"])
+        for premise in node.get("premises", []):
+            walk(premise)
+
+    walk(node)
+    assert leaves == {"parent(alice, bob)", "parent(bob, carol)"}
+    # Every node is one dict, however many derivations use it.
+    assert all(
+        any(premise is listed for listed in response["nodes"]) for premise in node["premises"]
+    )
+    # An underivable fact reports so, without a node.
+    [missing] = engine.trace(["ancestor(carol, alice)"])["facts"]
+    assert missing["node"] is None
+
+
+def test_trace_ascii_renders_trees():
+    engine = reasoned()
+    ascii_tree = engine.trace_ascii("ancestor(alice, bob)")
+    assert ":-" in ascii_tree and "parent" in ascii_tree
+
+
+def test_trace_raises_on_a_dirty_engine():
+    engine = reasoned(ANCESTORS_INPUT)
+    # Strings would import as plain strings; the program's constants
+    # are IRIs.
+    engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dan"))])
+    with pytest.raises(nmo.DiagnosticsError):
+        engine.trace("ancestor(alice, carol)")
+    engine.reason()
+    assert engine.trace("ancestor(alice, dan)")["facts"][0]["node"] is not None
+
+
+def test_tree_queries_expand_server_side():
+    engine = reasoned()
+    response = engine.tree_for_table(
+        {"predicate": "ancestor", "tableEntries": {"queries": ["alice, carol"]}}
+    )
+    assert response["predicate"] == "ancestor"
+    assert len(response["tableEntries"]["entries"]) == 1
+    assert not response["tableEntries"]["pagination"]["moreEntriesExist"]
+    expansion = response["childInformation"]
+    rule = expansion["rule"]
+    assert rule["id"] == 3
+    assert [atom["name"] for atom in rule["bodyPredicates"]] == ["parent", "ancestor"]
+    # Some node bottoms out in an asserted parent fact.
+    predicates = set()
+    pending = [response]
+    while pending:
+        node = pending.pop()
+        predicates.add(node["predicate"])
+        pending.extend(node.get("childInformation", {}).get("children", []))
+    assert predicates == {"ancestor", "parent"}
+    # The rule's source, for an editor to jump to.
+    assert engine.rule(rule["id"])["text"] == rule["stringRepresentation"]
+    assert engine.rule(0) is None
+
+
+def test_node_queries_return_every_node_of_the_given_shape():
+    engine = reasoned()
+    nodes = engine.table_entries_for_tree_nodes(
+        {
+            "predicate": "ancestor",
+            "childInformation": {
+                "rule": 2,
+                "headIndex": 0,
+                "children": [{"tableEntries": {"queries": ["alice, bob"]}}],
+            },
+        }
+    )
+    assert [node["addressInTree"] for node in nodes] == [[], [0]]
+    assert [entry["termTuple"] for entry in nodes[0]["tableEntries"]["entries"]] == [
+        ["alice", "bob"]
+    ]
+
+
+def test_retained_imports_trace_at_their_written_width():
+    program = nmo.Program.parse(
+        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
+        "big(?x) :- p(?x, ?label, ?n), ?n > 5 . @output big ."
+    )
+    query = {"predicate": "p", "tableEntries": {"queries": [0]}}
+
+    pruned = nmo.Engine()
+    pruned.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    pruned.load(program)
+    pruned.reason()
+    # The rules never read `?label`: the import stores without it.
+    with pytest.raises(nmo.DiagnosticsError):
+        pruned.tree_for_table(query)
+
+    retained = nmo.Engine()
+    retained.retain_imports()
+    retained.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    retained.load(program)
+    retained.reason()
+    response = retained.tree_for_table(query)
+    assert len(response["tableEntries"]["entries"][0]["termTuple"]) == 3
