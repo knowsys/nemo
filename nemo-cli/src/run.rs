@@ -78,7 +78,7 @@ impl Times {
 /// It passes each event to the `tracing` stream, which the log lines and `--events` read,
 /// and to the recorder, if the run has one.
 struct RunSink {
-    /// The recorder of the report and the dashboard, if the run has one.
+    /// The recorder of the report, if the run has one.
     recorder: Option<Arc<Recorder>>,
 }
 
@@ -199,7 +199,6 @@ impl<'a> Run<'a> {
             engine.treat_as_outputs(PredicateSelection::Named(roots));
         }
         let recorder = self.observe(&mut engine, level)?;
-        let dashboard = self.dashboard(recorder.as_ref())?;
 
         let Some(program) = self.program(&mut engine, &mut times)? else {
             return Ok(ExitCode::FAILURE);
@@ -214,17 +213,18 @@ impl<'a> Run<'a> {
 
         // The summary describes the run up to here.
         // A trace answers a question about the results, so it is shown below the summary,
-        // and only its time and the report document, which contains that time, follow it.
+        // and only its time and the JSON report, which contains that time, follow it.
         self.summarize(&engine, &specifications, times, recorder.as_deref());
         let start = Instant::now();
         self.trace(&mut engine, traced)?;
         times.trace = start.elapsed();
         self.trace_time(level, times);
 
-        let facts = recorder.is_some().then(|| self.facts(&engine, times));
-        self.document(level, facts.as_ref(), recorder.as_deref())?;
-        if let Some(dashboard) = dashboard {
-            Self::serve(dashboard, facts);
+        if level == Report::Json {
+            let recorder = recorder
+                .as_deref()
+                .expect("the JSON report implies recording");
+            self.document(&engine, times, recorder)?;
         }
         Ok(self.exit_code())
     }
@@ -300,7 +300,7 @@ impl<'a> Run<'a> {
     }
 
     /// Installs the run's `tracing` subscriber and the engine's telemetry sink,
-    /// and returns a recorder of the telemetry if the report or the dashboard needs one.
+    /// and returns a recorder of the telemetry if the report needs one.
     ///
     /// The subscriber receives both the log lines and the engine's telemetry,
     /// as [logging::install] describes.
@@ -309,8 +309,7 @@ impl<'a> Run<'a> {
         engine: &mut Engine,
         level: Report,
     ) -> Result<Option<Arc<Recorder>>, Diagnostic> {
-        let recorder = (level.observes() || self.arguments.dashboard.is_some())
-            .then(|| Arc::new(Recorder::new()));
+        let recorder = level.observes().then(|| Arc::new(Recorder::new()));
         logging::install(self.arguments)?;
         engine.set_telemetry(Arc::new(RunSink {
             recorder: recorder.clone(),
@@ -334,9 +333,7 @@ impl<'a> Run<'a> {
         for path in &self.arguments.programs {
             let file = engine.read_source(path).map_err(|problem| {
                 if Arguments::is_option_value(path) {
-                    problem.with_hint(
-                        "write an option's value with `=`, as `-P=idb` or `--dashboard=8080`",
-                    )
+                    problem.with_hint("write an option's value with `=`, as `-P=idb`")
                 } else {
                     problem
                 }

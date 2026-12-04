@@ -252,45 +252,6 @@ fn the_overwrite_guard_runs_before_reasoning_in_every_mode() {
 }
 
 #[test]
-fn the_html_report_is_guarded_like_an_export() {
-    let directory = workspace("html-report");
-    write(
-        &directory,
-        "claimed.rls",
-        "p(1) .\n@export p to csv { resource = \"report.html\" } .\n",
-    );
-    write(&directory, "program.rls", "p(1) .\n@output p .\n");
-
-    // An export into the report's file would be replaced by the report.
-    let outcome = run(
-        &directory,
-        &["claimed.rls", "-D", "out", "--report", "html"],
-    );
-    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
-    assert!(
-        outcome.stderr.contains(
-            "[N9101] Error: `p` and the HTML report would both be written to `report.html`"
-        ),
-        "{}",
-        outcome.stderr
-    );
-    assert!(!directory.join("out").join("report.html").exists());
-
-    // An earlier report is kept until the run is told to replace it.
-    let arguments = ["program.rls", "-D", "out", "--report", "html"];
-    let first = run(&directory, &arguments);
-    assert_eq!(first.status, Some(0), "{}", first.stderr);
-    assert!(directory.join("out").join("report.html").exists());
-    let again = run(&directory, &arguments);
-    assert_eq!(again.status, Some(1), "{}", again.stderr);
-    assert!(again.stderr.contains("[N9102] Error"), "{}", again.stderr);
-    let mut overwriting = arguments.to_vec();
-    overwriting.push("--overwrite");
-    let forced = run(&directory, &overwriting);
-    assert_eq!(forced.status, Some(0), "{}", forced.stderr);
-}
-
-#[test]
 fn an_export_to_a_closed_standard_output_ends_quietly() {
     let directory = workspace("closed-stdout");
     // More rows than a pipe holds, so the export is still writing when

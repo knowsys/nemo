@@ -44,17 +44,12 @@ diagnostic_kinds! {
             /// The file's name, relative to the export directory.
             file: String,
         } => EXPORT_COLLISION = 9101, error, "{claimants} would both be written to `{file}`",
-               explain "Two exports, or an export and the HTML report, would write the same \
-                        file.";
+               explain "Two exports would write the same file.";
         ExportExists { path: String }
             => EXPORT_EXISTS = 9102, error, "file `{path}` already exists",
-               explain "An export, the HTML report, or the trace of `--trace-output` would \
-                        replace a file that already exists.",
+               explain "An export, or the trace of `--trace-output`, would replace a file that \
+                        already exists.",
                hint "pass `--overwrite` to replace existing files";
-        ReportUnwritable { path: String, reason: String }
-            => REPORT_UNWRITABLE = 9103, error,
-               "could not write the report to `{path}`: {reason}",
-               explain "The HTML report could not be written.";
         TraceInputUnreadable { path: String, reason: String }
             => TRACE_INPUT_UNREADABLE = 9104, error,
                "could not read the trace input `{path}`: {reason}",
@@ -75,12 +70,6 @@ diagnostic_kinds! {
         PrintFailed { reason: String }
             => PRINT_FAILED = 9108, error, "could not print the results: {reason}",
                explain "The results could not be written to standard output.";
-        DashboardUnavailable { port: u16, reason: String }
-            => DASHBOARD_UNAVAILABLE = 9109, error,
-               "could not start the dashboard on port {port}: {reason}",
-               explain "The dashboard could not listen on its port.",
-               hint "choose another port with `--dashboard=PORT`, or `--dashboard=0` for any \
-                     free port";
         DroppedDerivations { count: Count, kind: String }
             => DROPPED_DERIVATIONS = 9201, warning,
                "dropped {count} derivation{count:#}: {kind}",

@@ -50,8 +50,7 @@ pub struct Arguments {
     #[arg(short = 'D', long, default_value = "results", value_name = "DIR")]
     pub export_dir: PathBuf,
 
-    /// Replace export files, the HTML report and the trace file, if they
-    /// already exist.
+    /// Replace export files and the trace file, if they already exist.
     #[arg(short, long, alias = "overwrite-results")]
     pub overwrite: bool,
 
@@ -106,18 +105,6 @@ pub struct Arguments {
     /// one event per line.
     #[arg(long, value_name = "FILE")]
     pub events: Option<PathBuf>,
-
-    /// Serve a live dashboard of the run on this port, written as
-    /// `--dashboard=PORT` (0 picks a free port, and no port means 8280).
-    /// Nemo keeps serving it until interrupted.
-    #[arg(
-        long,
-        value_name = "PORT",
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "8280"
-    )]
-    pub dashboard: Option<u16>,
 
     /// Explain why facts hold after reasoning. Separate several facts
     /// with `;`, as in `--trace "reach(a, b);reach(a, c)"`. Proof trees
@@ -215,11 +202,11 @@ impl Arguments {
 
     /// Returns whether a program path looks like the value of an option written without `=`.
     ///
-    /// Such a value is a print mode, as in `-P idb`, or a port, as in `--dashboard 8080`.
-    /// Both options need `=` before their value, so clap takes the value for a program path.
+    /// Such a value is a print mode, as in `-P idb`.
+    /// The option needs `=` before its value, so clap takes the value for a program path.
     pub fn is_option_value(path: &Path) -> bool {
         path.to_str()
-            .is_some_and(|text| Mode::from_str(text, true).is_ok() || text.parse::<u16>().is_ok())
+            .is_some_and(|text| Mode::from_str(text, true).is_ok())
     }
 }
 
@@ -267,9 +254,6 @@ pub enum Report {
     /// The whole run as one JSON document on standard output.
     /// Diagnostics still go to the error stream.
     Json,
-    /// The summary, plus a visual `report.html` written into the
-    /// export directory.
-    Html,
 }
 
 impl Report {
@@ -277,7 +261,7 @@ impl Report {
     ///
     /// `auto` must be resolved through [Arguments::reporting] first.
     pub fn observes(self) -> bool {
-        matches!(self, Report::Full | Report::Json | Report::Html)
+        matches!(self, Report::Full | Report::Json)
     }
 
     /// Returns whether this level prints the stage times and phases.

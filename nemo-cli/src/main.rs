@@ -7,7 +7,6 @@
 //! row, as a [diagnostic](nemo_physical::diagnostics) shown against the program's source.
 
 mod bug;
-mod dashboard;
 mod error;
 mod explain;
 mod logging;

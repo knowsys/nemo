@@ -13,29 +13,19 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     arguments::Report,
     error::CliError,
-    run::{Run, document::REPORT_PAGE, selection::Selection, stdout_conflict},
+    run::{Run, selection::Selection, stdout_conflict},
 };
 
 /// An export with a file of its own, which hints about an export's file show as an example.
 const OWN_FILE: &str = "`@export p to csv { resource = \"p.csv\" } .`";
 
-/// A writer of a file in the export directory.
-#[derive(Debug, Clone, Copy)]
-enum Claimant<'a> {
-    /// The export of the named predicate.
-    Export(&'a str),
-    /// The HTML report.
-    Report,
-}
-
 impl Run<'_> {
     /// Returns the exports of the run, checked before reasoning.
     ///
     /// The run fails here rather than after the work if an export would write to standard
-    /// output beside the JSON report, if two exports, or an export and the HTML report,
-    /// would write the same file, or if one of them would replace an existing file without
-    /// `--overwrite`.
-    /// A run that prints its results has no exports, so only the HTML report is checked then.
+    /// output beside the JSON report, if two exports would write the same file,
+    /// or if one of them would replace an existing file without `--overwrite`.
+    /// A run that prints its results has no exports.
     pub(super) fn exports(
         &self,
         engine: &Engine,
@@ -57,7 +47,7 @@ impl Run<'_> {
             ))
             .with_hint(format!("give the export a file, as {OWN_FILE}")));
         }
-        self.vacancy(&specifications, level)?;
+        self.vacancy(&specifications)?;
         Ok(specifications)
     }
 
@@ -96,14 +86,11 @@ impl Run<'_> {
         specifications
     }
 
-    /// Checks that no two exports, and no export and the HTML report, write the same file,
+    /// Checks that no two exports write the same file,
     /// and that none of them replaces an existing file without `--overwrite`.
-    fn vacancy(&self, specifications: &[ExportSpec], level: Report) -> Result<(), Diagnostic> {
-        let mut taken: HashMap<String, Claimant<'_>> = HashMap::new();
-        if level == Report::Html {
-            taken.insert(file_key(REPORT_PAGE), Claimant::Report);
-            self.unclaimed(REPORT_PAGE, None)?;
-        }
+    fn vacancy(&self, specifications: &[ExportSpec]) -> Result<(), Diagnostic> {
+        // The predicate whose export writes each file, by the file's key.
+        let mut taken: HashMap<String, &str> = HashMap::new();
         for specification in specifications {
             // An export to standard output writes no file, so it cannot share a file with
             // another writer or replace one.
@@ -115,10 +102,10 @@ impl Run<'_> {
             // If two writers shared a file, the output written first would be lost.
             // This is an error even with `--overwrite`, which allows replacing the output of
             // an earlier run, but not the output of this one.
-            if let Some(other) = taken.insert(file_key(&name), Claimant::Export(predicate)) {
+            if let Some(other) = taken.insert(file_key(&name), predicate) {
                 return Err(collision(other, predicate, &name));
             }
-            self.unclaimed(&name, Some(predicate))?;
+            self.unclaimed(&name, predicate)?;
         }
         Ok(())
     }
@@ -126,9 +113,8 @@ impl Run<'_> {
     /// Returns an error if the file `name` already exists in the export directory
     /// and `--overwrite` is not given.
     ///
-    /// `predicate` is the predicate whose export would write the file,
-    /// or `None` for the HTML report.
-    fn unclaimed(&self, name: &str, predicate: Option<&str>) -> Result<(), Diagnostic> {
+    /// `predicate` is the predicate whose export would write the file.
+    fn unclaimed(&self, name: &str, predicate: &str) -> Result<(), Diagnostic> {
         if self.arguments.overwrite {
             return Ok(());
         }
@@ -136,40 +122,28 @@ impl Run<'_> {
         if !path.exists() {
             return Ok(());
         }
-        let problem = CliError::ExportExists {
+        Err(CliError::ExportExists {
             path: path.display().to_string(),
         }
-        .diagnostic();
-        Err(match predicate {
-            Some(predicate) => problem.with_predicate(predicate.to_owned()),
-            None => problem,
-        })
+        .diagnostic()
+        .with_predicate(predicate.to_owned()))
     }
 }
 
 /// Returns the error for an export of `predicate` that would write `file`,
-/// which `earlier` already writes.
-fn collision(earlier: Claimant<'_>, predicate: &str, file: &str) -> Diagnostic {
-    let (claimants, hint) = match earlier {
-        Claimant::Report => (
-            format!("`{predicate}` and the HTML report"),
-            format!("give the export another file, as {OWN_FILE}"),
-        ),
-        Claimant::Export(other) if other == predicate => (
-            format!("two exports of `{predicate}`"),
-            format!("give one of them its own file, as {OWN_FILE}"),
-        ),
-        Claimant::Export(other) => (
-            format!("`{other}` and `{predicate}`"),
-            format!("give one of them its own file, as {OWN_FILE}"),
-        ),
+/// which the export of `earlier` already writes.
+fn collision(earlier: &str, predicate: &str, file: &str) -> Diagnostic {
+    let claimants = if earlier == predicate {
+        format!("two exports of `{predicate}`")
+    } else {
+        format!("`{earlier}` and `{predicate}`")
     };
     CliError::ExportCollision {
         claimants,
         file: file.to_owned(),
     }
     .diagnostic()
-    .with_hint(hint)
+    .with_hint(format!("give one of them its own file, as {OWN_FILE}"))
 }
 
 /// Returns a key that is the same for two export file names that name the same file.

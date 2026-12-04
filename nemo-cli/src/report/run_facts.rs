@@ -231,7 +231,7 @@ mod tests {
 
     /// The facts serialize with every key in order, byte for byte.
     ///
-    /// Readers of the document, such as the report page, rely on its shape.
+    /// Readers of the JSON report rely on its shape.
     #[test]
     fn facts_keep_their_shape() {
         let facts = RunFacts {

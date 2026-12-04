@@ -1,7 +1,7 @@
 //! Tracing: trees for named facts, inferences for all derived facts, trace input files,
 //! and the explanation view's queries.
 
-use std::{fs, path::MAIN_SEPARATOR};
+use std::fs;
 
 use crate::common::{ROLES, run, run_on_one_stream, workspace, write};
 
@@ -359,28 +359,20 @@ fn a_trace_is_the_last_thing_a_run_shows() {
     assert!(position("reach ") < position("reach(1, 3) :- "), "{shown}");
     assert!(shown.ends_with("\n└─ edge(2, 3) .\n"), "{shown}");
 
-    // The note of a trace file follows the summary,
-    // and the report page, which contains the time of the trace, follows the trace.
+    // The note of a trace file follows the summary.
     let shown = run_on_one_stream(
         &directory,
         &[
             "program.rls",
             "-e",
             "none",
-            "--report",
-            "html",
             "--trace-all",
             "--trace-output",
             "trace.json",
         ],
     );
     assert!(shown.contains("Finished in"), "{shown}");
-    assert!(
-        shown.ends_with(&format!(
-            "trace: trace.json\nreport: results{MAIN_SEPARATOR}report.html\n"
-        )),
-        "{shown}"
-    );
+    assert!(shown.ends_with("trace: trace.json\n"), "{shown}");
 }
 
 /// A query that starts at an import can select every fact of it by entry id,
