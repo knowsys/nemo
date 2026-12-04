@@ -232,10 +232,6 @@ impl Engine {
     /// The parameter stage then replaces the parameters by their values,
     /// and the registered stages follow.
     ///
-    /// The validation reports the warnings of the written statements.
-    /// Those of a `keep` are withdrawn: its statements are the loaded program's,
-    /// whose warnings its load reported.
-    ///
     /// A method whose program could not be written, or does not pass, ends here
     /// (see [fail](Self::fail)).
     fn stage_for(
@@ -245,11 +241,7 @@ impl Engine {
         marks: LoadMarks,
     ) -> Result<SuspendedLoad, Diagnostic> {
         let staged = written.and_then(|written| {
-            let validated = self.pipeline.mark_reports();
             let (parameters, label_types) = self.validate_written(written, kind)?;
-            if kind == LoadKind::Keep {
-                self.pipeline.take_reports(validated);
-            }
             let stages = self.stages_with(&parameters, label_types, written);
             let revision = self.pipeline.apply(&stages, written);
             Ok((Staged { written, revision }, parameters))
@@ -297,6 +289,8 @@ impl Engine {
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
+    /// An extension and a `keep` drop those that the engine reported already:
+    /// they validate the loaded statements again, whose warnings their load reported.
     pub(in crate::engine) fn continue_loading(
         &mut self,
         mut load: SuspendedLoad,
@@ -313,8 +307,13 @@ impl Engine {
             LoadKind::Extend | LoadKind::Keep => self.extend_staged(&mut load, &program),
             LoadKind::Reload => self.reload_staged(&mut load, &program),
         };
+        let known = if load.kind.keeps_loaded() {
+            ReportMark::FIRST
+        } else {
+            reports
+        };
         self.pipeline
-            .present_reports(reports, |report| program.written.present(report));
+            .present_reports(reports, known, |report| program.written.present(report));
 
         match outcome {
             Ok(Loaded::Done(compiled)) => {

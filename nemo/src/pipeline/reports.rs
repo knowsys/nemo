@@ -19,6 +19,11 @@ use crate::{
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReportMark(usize);
 
+impl ReportMark {
+    /// The position before every report.
+    pub(crate) const FIRST: ReportMark = ReportMark(0);
+}
+
 impl Pipeline {
     /// Adds a diagnostic to the reports.
     pub fn report(&mut self, diagnostic: Diagnostic) {
@@ -116,18 +121,24 @@ impl Pipeline {
     }
 
     /// Replaces each report made since `mark` by what `present` makes of it,
-    /// and drops the repeats among the results.
+    /// and drops each result that repeats a report made since `known`,
+    /// which is at `mark` or before it.
     ///
     /// Several statements of the compiled program can come from one statement
     /// of the written program, so a translation can report one problem once per copy.
     pub(crate) fn present_reports(
         &mut self,
         mark: ReportMark,
+        known: ReportMark,
         mut present: impl FnMut(Diagnostic) -> Diagnostic,
     ) {
+        debug_assert!(
+            known.0 <= mark.0,
+            "the known reports include the presented ones"
+        );
         for report in self.take_reports(mark) {
             let report = present(report);
-            if !self.reports[mark.0..].contains(&report) {
+            if !self.reports[known.0..].contains(&report) {
                 self.reports.push(report);
             }
         }

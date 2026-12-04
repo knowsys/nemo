@@ -7,7 +7,10 @@
 //! A reload replaces the program while unchanged imports stay unread.
 
 use nemo::{codes, engine::Engine, model::Fact};
-use nemo_physical::value::DataValue;
+use nemo_physical::{
+    diagnostics::{Code, Diagnostic},
+    value::DataValue,
+};
 
 use crate::common::{TempDirectory, parse, rows, run};
 
@@ -328,6 +331,49 @@ fn a_failed_extension_takes_back_its_warnings() {
         .extend(parse("@define f(?x) = ?x . p(1, 2) ."))
         .expect_err("`p` has one column");
     assert_eq!(engine.reports().len(), before, "{:?}", engine.reports());
+}
+
+/// Returns the codes of the engine's reports, in order.
+fn reported(engine: &Engine) -> Vec<Code> {
+    engine.reports().iter().map(Diagnostic::code).collect()
+}
+
+/// An extension reports the warnings about its own statements,
+/// and not again those about the loaded statements, which the load reported.
+#[test]
+fn an_extension_does_not_repeat_the_warnings_of_the_loaded_program() {
+    let mut engine = run("q(1) .
+never(?x) :- q(?x), STRLEN(?x) > 2 .
+@output q, never .");
+    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+
+    engine
+        .extend(parse("r(2) . @output r ."))
+        .expect("the extension loads");
+    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+    engine
+        .extend(parse(
+            "again(?x) :- r(?x), STRLEN(?x) > 2 . @output again .",
+        ))
+        .expect("the extension loads");
+    assert_eq!(reported(&engine), [codes::NEVER_FIRES, codes::NEVER_FIRES]);
+}
+
+/// A reload drops the reports about the program it replaces,
+/// so it reports the warnings about its own program, also those that the replaced one had.
+#[test]
+fn a_reload_reports_the_warnings_of_its_program_again() {
+    let program = parse(
+        "q(1) .
+         never(?x) :- q(?x), STRLEN(?x) > 2 .
+         @output q, never .",
+    );
+    let mut engine = Engine::new();
+    engine.load(program.clone()).expect("the program loads");
+    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+
+    engine.reload(program).expect("the program loads again");
+    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
 }
 
 #[test]
