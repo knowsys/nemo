@@ -51,7 +51,7 @@ pub enum Directive {
     /// `@parameter $x: string = "a" .`, which declares a global parameter,
     /// with an optional type and an optional default value.
     Parameter(ParameterDirective),
-    /// `@use lib::tc { input = actual, $x = 5 } as alias .`, which instantiates a module.
+    /// `@use lib::tc { input = actual, $x = 5 } as alias .`, which uses a module.
     Use(UseDirective),
     /// `@define f(?x) = … .`, which defines a function by an expression.
     Define(DefineDirective),
@@ -161,8 +161,8 @@ impl Display for PrefixDirective {
 ///
 /// It lists the predicates that the file makes available:
 /// - A program that is run directly outputs these predicates.
-/// - A module that a `@use` instantiates makes them available as `alias::name`,
-///   and keeps its other predicates private to the instance.
+/// - A module makes them available to a program that uses it, as `alias::name`,
+///   and keeps its other predicates private to the copy of the module that the `@use` makes.
 #[derive(Debug, Clone)]
 pub struct OutputDirective {
     /// The predicates that the file makes available.

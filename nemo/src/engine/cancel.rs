@@ -13,9 +13,9 @@ use std::sync::{
 /// [reason](crate::engine::Engine::reason) checks it between rule applications.
 /// A rule application under way runs to its end first.
 /// A cancelled run then stops and returns a cancellation error.
-/// The tables stay consistent and every rule's progress is recorded,
-/// so calling [reason](crate::engine::Engine::reason) again continues toward the fixpoint.
-/// Each method that checks the token clears it when it starts,
+/// The facts stay consistent,
+/// and calling [reason](crate::engine::Engine::reason) again continues toward the fixpoint.
+/// A cancellation before a method starts has no effect,
 /// so a token cancels the method that is running, not later ones.
 ///
 /// The methods that send requests through the engine's [client](crate::engine::remote::Client)

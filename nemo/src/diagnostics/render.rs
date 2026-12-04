@@ -56,8 +56,6 @@ fn subject_notes(diagnostic: &Diagnostic) -> Vec<String> {
 #[derive(Debug, Clone, Copy)]
 pub struct TerminalStyle {
     /// Whether any escapes are written.
-    ///
-    /// The snippet writer applies its own colours, so it is given this flag as well.
     pub coloured: bool,
     /// The colour of errors.
     pub error: &'static str,

@@ -1,7 +1,7 @@
 //! Tracing: the derivations of facts, and the format in which they are exchanged.
 //!
 //! A *derivation* explains a fact over the *written program*,
-//! which is the program as the user wrote it, with its modules instantiated.
+//! which is the program as the user wrote it, with the copy of a module that each `@use` makes.
 //! A derived fact comes with the rule instance that derives it,
 //! which consists of its rule, its variable assignment, and one premise per positive body
 //! literal.

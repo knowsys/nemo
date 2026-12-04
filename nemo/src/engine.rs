@@ -6,7 +6,7 @@
 //! - The *loading methods*, [load](Engine::load), [extend](Engine::extend) and
 //!   [reload](Engine::reload), translate a program.
 //!   Facts become stored rows, and rules are compiled into executable form.
-//! - [reason](Engine::reason) evaluates the rules semi-naively to the fixpoint.
+//! - [reason](Engine::reason) applies the rules until they derive no new facts.
 //!   One call of it to its end is a *run*.
 //! - [rows](Engine::rows) and the other result methods read the stored facts back as values.
 //!
@@ -23,21 +23,21 @@
 //! stratified negation, aggregates, existential rules (the restricted chase),
 //! and global parameters.
 //! Other features are reported as unsupported.
-//!
-//! The engine's submodules, in the order a program passes through them:
-//! - `link` instantiates the modules a program uses, before the program is loaded.
-//! - `transform` contains the engine's own pipeline stages.
-//! - `compile` translates statements into executable rules.
-//! - `evaluate` applies the rules until the fixpoint.
-//! - `trace` explains why a fact holds.
-//! - `results` reads the stored facts back.
-//!
-//! Alongside them:
-//! - `staging` implements the loading methods.
-//! - `check` implements the check of a program.
-//! - `imported_rows` keeps the rows given through [import_rows](Engine::import_rows).
-//! - [remote] implements the methods suspended for data from the network.
-//! - `cancel` implements cancellation.
+
+// The engine's submodules, in the order a program passes through them:
+// - `link` instantiates the modules a program uses, before the program is loaded.
+// - `transform` contains the engine's own pipeline stages.
+// - `compile` translates statements into executable rules.
+// - `evaluate` applies the rules until the fixpoint.
+// - `trace` explains why a fact holds.
+// - `results` reads the stored facts back.
+//
+// Alongside them:
+// - `staging` implements the loading methods.
+// - `check` implements the check of a program.
+// - `imported_rows` keeps the rows given through `Engine::import_rows`.
+// - `remote` implements the methods suspended for data from the network.
+// - `cancel` implements cancellation.
 
 mod cancel;
 mod check;
@@ -271,7 +271,8 @@ impl Engine {
     /// [read_source](Self::read_source), these are the sources that the engine registered
     /// itself: the texts given to [with_source](Self::with_source),
     /// [check_source](Self::check_source) and the methods built on them,
-    /// and the module files and module instances that [link](Self::link) read.
+    /// and the module files that [link](Self::link) read, with one source for each copy of a
+    /// module that a `@use` makes.
     /// So a diagnostic can be rendered against the text that its spans point into.
     ///
     /// The engine keeps a source that it registered itself while something that it holds
@@ -389,9 +390,7 @@ impl Engine {
     /// but rows that differ only in skipped columns are stored as one.
     /// Call this before tracing, which names facts by all their columns.
     ///
-    /// The rows that no rule can use are still discarded,
-    /// and if only rules read a SPARQL import, the engine may still leave it unloaded,
-    /// and ask the endpoint during reasoning for just the facts that the rules look up.
+    /// The rows that no rule can use are still discarded.
     /// [keep](Self::keep) keeps every fact of an import.
     ///
     /// It takes effect for programs loaded afterwards.
@@ -403,8 +402,7 @@ impl Engine {
     /// as it does for the program's [outputs](Self::outputs).
     ///
     /// A selected predicate is loaded or derived even if no output needs it.
-    /// An imported predicate that is selected keeps every column and every row,
-    /// and a SPARQL import of one is fetched whole, by its query as written, and kept.
+    /// An imported predicate that is selected keeps every column and every row.
     /// So [rows](Self::rows), [count](Self::count), tracing and exports cover every fact of a
     /// selected predicate.
     /// [outputs](Self::outputs) still returns only the program's outputs,
@@ -495,7 +493,7 @@ impl Engine {
         self.settings.cancel.clone()
     }
 
-    /// Links a program: instantiates every module it uses with `@use`,
+    /// Links a program: makes the copy of a module that each of its `@use` directives asks for,
     /// and resolves every module-qualified name.
     ///
     /// The result is a program that the loading methods accept.
@@ -506,8 +504,8 @@ impl Engine {
     /// A text registered with [add_module](Self::add_module) is read instead of the module's file.
     /// Warnings are added to the [reports](Self::reports).
     ///
-    /// The module files and the module instances are registered as [sources](Self::sources)
-    /// for the linked program.
+    /// The module files and the copies of the modules are registered as
+    /// [sources](Self::sources) for the linked program.
     /// The next loading method or check keeps them only if it is given that program,
     /// so a linked program is loaded or checked before another program is.
     ///
@@ -515,7 +513,7 @@ impl Engine {
     ///
     /// Returns the first problem with the modules:
     /// a file that cannot be read or does not parse, a cycle, an alias used twice,
-    /// a name that an instance does not offer, or a binding or a parameter that does not fit.
+    /// a name that a module does not offer, or a binding or a parameter that does not fit.
     pub fn link(&mut self, program: Program) -> Result<Program, Diagnostic> {
         let mark = self.pipeline.mark_reports();
         self.linked_from.get_or_insert(mark);
@@ -567,7 +565,7 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a pipeline stage rewrites the program into one that translation refuses,
+    /// Panics if a pipeline stage rewrites the program into one that the engine refuses,
     /// although the program as written passes: the stage has a bug.
     pub fn load(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
@@ -598,13 +596,7 @@ impl Engine {
 
     /// Extends the loaded program with new statements.
     ///
-    /// The new facts are stored and the new imports read.
-    /// The pipeline stages run over the whole program again, and it is compiled again,
-    /// since its strata and join orders depend on every rule.
-    /// The tables are kept, and every loaded rule that the stages rewrite as before continues
-    /// semi-naive evaluation where it left off.
-    /// If the extension makes the stages rewrite a loaded rule differently,
-    /// what the old rewrite derived is dropped at the next run and derived again.
+    /// The new facts are stored and the new imports read, and the facts derived so far are kept.
     ///
     /// The [outputs](Self::outputs) are those of the extended program,
     /// and only what they need is kept, as in a [load](Self::load).
@@ -639,7 +631,7 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a pipeline stage rewrites the program into one that translation refuses,
+    /// Panics if a pipeline stage rewrites the program into one that the engine refuses,
     /// although the program as written passes: the stage has a bug.
     pub fn extend(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
@@ -670,11 +662,11 @@ impl Engine {
 
     /// Replaces the loaded program, which is how statements are retracted.
     ///
-    /// Every derived row is dropped, every rule starts over,
+    /// Every derived fact is dropped,
     /// and the next [reason](Self::reason) derives everything again from the input facts.
     /// It evaluates `NOW()` at the same instant as the program's facts and option values.
     ///
-    /// The dictionary and the registered resources are kept.
+    /// The registered resources are kept.
     /// The [reports](Self::reports) about the replaced program are dropped.
     /// So are the input facts of every predicate whose defining statements
     /// (facts, imports, declarations) are unchanged, and in particular,
@@ -701,7 +693,7 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a pipeline stage rewrites the program into one that translation refuses,
+    /// Panics if a pipeline stage rewrites the program into one that the engine refuses,
     /// although the program as written passes: the stage has a bug.
     pub fn reload(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
@@ -809,9 +801,7 @@ impl Engine {
     /// Adds rows computed in memory, rather than read from a file, to a predicate that the
     /// program declares with `@input`.
     ///
-    /// The `@input` tells the pipeline stages that rows come from outside the program,
-    /// so they leave its predicate alone,
-    /// and the type analysis lets it hold any value that the `@input`'s columns allow.
+    /// The predicate can hold any value that the `@input`'s columns allow.
     /// The rows are checked against the program as its facts are,
     /// and a [reload](Self::reload) keeps them unless it rebuilds their predicate,
     /// which it reports.
@@ -821,7 +811,7 @@ impl Engine {
     /// [discard_rows](Self::discard_rows) drops a predicate's kept rows, for rows that need
     /// correcting themselves.
     /// After a load, the rows are checked against the loaded program,
-    /// and stored in the predicate's table as a new revision.
+    /// and stored as facts of the predicate.
     /// The next [reason](Self::reason) treats them as new facts and continues to the new
     /// fixpoint, dropping and deriving again the facts that depend on the predicate through
     /// negation or aggregation.
@@ -910,7 +900,7 @@ impl Engine {
     /// While some request has no response yet, the method stays suspended,
     /// and the result lists the requests still pending.
     /// Once every request has a response, the method continues where it was suspended:
-    /// a loading method completes its translation,
+    /// a loading method completes,
     /// and a run continues at the rule application that fetched.
     /// It may then be suspended again, for new requests.
     ///
@@ -940,7 +930,7 @@ impl Engine {
     /// Discards the suspended method, if there is one, and returns whether there was.
     ///
     /// A suspended loading method has changed nothing, so the engine is as before the method.
-    /// A suspended run stops with the tables consistent, as after a cancellation,
+    /// A suspended run stops with the facts consistent, as after a cancellation,
     /// and reports the requests that its fetches skipped so far.
     /// The next [reason](Self::reason) continues toward the fixpoint.
     pub fn discard_pending(&mut self) -> bool {
@@ -949,17 +939,15 @@ impl Engine {
         suspended
     }
 
-    /// Evaluates the rules semi-naively to the fixpoint, stratum by stratum.
+    /// Applies the rules until they derive no new facts, which is the fixpoint.
     ///
-    /// The predicates that a stratum negates are final before the stratum starts.
-    /// A run evaluates in one [context](nemo_physical::function::EvaluationContext),
-    /// so every `NOW()` in it reads the same instant.
+    /// Every `NOW()` of a run reads the same instant.
     /// The facts loaded since the last run evaluated their `NOW()` at this instant too.
     /// The instant is that of the first successful call, since the last run,
     /// of a loading method or of [import_rows](Self::import_rows) after a load.
     /// Without such a call, it is the instant at which the run starts.
-    /// The bound imports, which are the imports with a `where` clause, fetch their data through
-    /// the engine's [client](Self::set_client).
+    /// The imports with a `where` clause fetch their data during the run,
+    /// through the engine's [client](Self::set_client).
     /// If the cancel token stopped a run while its client waited for responses,
     /// the run is still suspended, and this method continues it.
     ///
@@ -971,13 +959,13 @@ impl Engine {
     /// - Returns [CANCELLED](crate::codes::CANCELLED) if the [cancel token](Self::cancel_token) is
     ///   cancelled.
     ///   The run checks the token between rule applications,
-    ///   and stops there with the tables consistent and its progress recorded.
+    ///   and stops there with the facts consistent.
     ///   A later call continues toward the fixpoint.
     /// - Returns [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) if the token stops the wait for the
     ///   responses of a fetch.
     ///   The run then stays suspended, and a later call continues it.
-    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if a bound import needs data from the network
-    ///   but the engine has no client.
+    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if an import with a `where` clause needs data
+    ///   from the network but the engine has no client.
     ///   The run then stops as after a cancellation.
     /// - Otherwise, returns the first failure of a rule application.
     pub fn reason(&mut self) -> Result<(), Diagnostic> {
@@ -988,8 +976,8 @@ impl Engine {
 
     /// Reasons as [reason](Self::reason) does, but sends no request.
     ///
-    /// If a bound import needs data from the network, it returns [Progress::Suspended] with
-    /// the requests.
+    /// If an import with a `where` clause needs data from the network, it returns
+    /// [Progress::Suspended] with the requests.
     /// [resume](Self::resume) then continues the run at that rule application with the
     /// responses.
     /// If a run is already suspended, it returns that run's pending requests again.
@@ -1031,7 +1019,7 @@ impl Engine {
 
     /// Returns every predicate of the program, sorted by name.
     ///
-    /// Predicates introduced by pipeline stages are not listed.
+    /// Only the predicates that the program names are listed.
     pub fn predicates(&self) -> Vec<PredicateInfo> {
         let mut names = self.listed();
         names.sort();
@@ -1064,7 +1052,7 @@ impl Engine {
     /// Each type is an upper bound, which includes the types of the nested fields of tuples
     /// and maps.
     /// Returns `None` for a name the program never used,
-    /// and for a predicate the engine does not store whole.
+    /// and for a predicate that the engine does not keep in full.
     /// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.
     pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
         let table = self.whole_predicate(predicate).ok()?.table;
@@ -1085,7 +1073,7 @@ impl Engine {
     }
 
     /// Returns the number of facts that reasoning stored in the program's predicates,
-    /// including the rows that bound imports fetched.
+    /// including the rows that the imports with a `where` clause fetched.
     pub fn derived_facts(&self) -> usize {
         self.fact_counts().derived
     }
@@ -1229,7 +1217,7 @@ impl Engine {
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
     /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
-    /// data from the network, since the query runs a program of its own.
+    /// data from the network.
     pub fn tree_for_table(
         &mut self,
         query: TreeForTableQuery,
@@ -1252,7 +1240,7 @@ impl Engine {
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
     /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
-    /// data from the network, since the query runs a program of its own.
+    /// data from the network.
     pub fn table_entries_for_tree_nodes(
         &mut self,
         query: TableEntriesForTreeNodesQuery,
@@ -1266,7 +1254,7 @@ impl Engine {
     /// Returns the rule with the given statement index, by which traces and queries refer to it.
     ///
     /// A statement index is the position of a statement in the written program, counted from 0.
-    /// The rule is a rule of the written program or a bound import,
+    /// The rule is a rule of the written program or an import with a `where` clause,
     /// with its text, `#[name]` and source position.
     /// Returns `None` for an index that names no such statement.
     pub fn rule(&self, id: usize) -> Option<WrittenRule> {
@@ -1384,7 +1372,7 @@ impl Engine {
     /// which are the rules after the pipeline stages rewrote them.
     /// Telemetry events and [join_order](Self::join_order) name rules by their position,
     /// while traces name them by statement index (see [rule](Self::rule)).
-    /// A bound import is a rule here too, rendered as its directive.
+    /// An import with a `where` clause is a rule here too, rendered as its directive.
     /// Returns none before [load](Self::load).
     pub fn compiled_rules(&self) -> Vec<&str> {
         let Some(loaded) = &self.loaded else {
@@ -1422,7 +1410,7 @@ impl Engine {
 
     /// Returns the evaluation errors counted across all rule applications, by kind.
     ///
-    /// A row whose evaluation fails is dropped and counted here.
+    /// A derivation whose evaluation fails is dropped and counted here.
     pub fn evaluation_errors(&self) -> ErrorCounts {
         self.run.errors
     }

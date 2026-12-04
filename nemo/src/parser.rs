@@ -1,11 +1,5 @@
 //! The parser, which turns source text into program components.
 //!
-//! A hand-written lexer first turns the whole input into a buffer of tokens.
-//! Every byte of the input other than whitespace and comments belongs to a token,
-//! and a text that the lexer rejects becomes an error token.
-//! A recursive descent parser, with Pratt parsing for operators,
-//! then reads the buffer from start to end.
-//! It decides what to parse by looking at the next tokens, and it never backtracks.
 //! The parser of a whole program recovers from errors statement by statement.
 //! A statement that does not parse becomes a diagnostic, the parser resumes after the next ` .`,
 //! and the other statements still parse.
@@ -16,6 +10,13 @@
 //! parse one component, which must span the whole input, and fail at its first problem.
 //! Each label of a diagnostic that a `parse` function returns has its location:
 //! the line and column at which its span starts in the input, without the name of a source.
+
+// A hand-written lexer first turns the whole input into a buffer of tokens.
+// Every byte of the input other than whitespace and comments belongs to a token,
+// and a text that the lexer rejects becomes an error token.
+// A recursive descent parser, with Pratt parsing for operators,
+// then reads the buffer from start to end.
+// It decides what to parse by looking at the next tokens, and it never backtracks.
 
 mod combinators;
 mod cursor;
@@ -111,8 +112,7 @@ impl Fact {
     ///
     /// Returns the first problem with the input, or an error if the input is another kind of
     /// statement.
-    /// If the input ends where the parser expected more, the error says so,
-    /// even though the parser was given the input with ` .` appended.
+    /// If the input ends where the parser expected more, the error says so.
     pub fn parse_loose(source: &str) -> Result<Self, Diagnostic> {
         let text = source.trim();
         let statement = if text.ends_with('.') {

@@ -1,12 +1,12 @@
-//! Module instantiations.
+//! The `@use` directive, which uses a module.
 
 use std::fmt::{self, Display, Formatter};
 
 use crate::model::{Identifier, ModuleName, Span, Term, span_ignoring_eq};
 
-/// A module instantiation, such as `@use lib::tc { edge = link, $file = "e.csv" } as t .`.
+/// A use of a module, such as `@use lib::tc { edge = link, $file = "e.csv" } as t .`.
 ///
-/// It does three things:
+/// It makes a copy of the module for the using program, and does three things:
 /// - It binds the module's `@input` predicates to predicates of the using program.
 /// - It binds the module's `@parameter`s to values.
 /// - It makes the module's `@output` predicates available as `alias::name`.

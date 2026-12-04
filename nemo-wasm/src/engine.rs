@@ -559,7 +559,6 @@ impl NemoEngine {
     ///
     /// The loaded program is unchanged until the method completes,
     /// and `discardPending` withdraws the selection.
-    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startKeep")]
     pub fn start_keep(&mut self, predicates: &JsValue) -> Result<JsValue, JsValue> {
         let selection = selection_of(predicates)?;
@@ -654,7 +653,6 @@ impl NemoEngine {
     /// Returns `null` once the program is loaded, or the requests that the load is suspended
     /// for, in the form that `pendingRequests` returns, with nothing stored yet.
     /// Pass their responses to `resume`.
-    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startLoad")]
     pub fn start_load(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -697,7 +695,6 @@ impl NemoEngine {
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
     /// The loaded program is unchanged until the extension completes.
-    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startExtend")]
     pub fn start_extend(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -735,7 +732,6 @@ impl NemoEngine {
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
     /// The loaded program is unchanged until the reload completes.
-    /// Throws with code N6304 while another method is suspended.
     #[wasm_bindgen(js_name = "startReload")]
     pub fn start_reload(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
@@ -792,7 +788,6 @@ impl NemoEngine {
     /// Returns `null` at the fixpoint, or the requests that the run is suspended for,
     /// as `startLoad` does.
     /// Passing their responses to `resume` continues the run where it stopped.
-    /// Throws with code N6304 while a `load`, `extend` or `reload` is suspended.
     #[wasm_bindgen(js_name = "startReason")]
     pub fn start_reason(&mut self) -> Result<JsValue, JsValue> {
         let mut inner = self.state_mut()?;

@@ -35,9 +35,9 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 
 ## The engine
 
-- Input: `addResource` provides the bytes or text of an `@import` resource, as there is no file
-  system in a browser. `importRows` gives rows to a predicate declared with `@input`,
-  `setParameter` sets a `@parameter`, and `addModule` provides a module for `@use`.
+- Input: `addResource` provides the bytes or text of an `@import` resource, `importRows` gives
+  rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `addModule`
+  provides a module for `@use`.
 - Running: `load`, `extend`, `reload`, `check` and `reason`, and the async forms described below.
   `check` reports the diagnostics of a program without loading any data.
 - Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's

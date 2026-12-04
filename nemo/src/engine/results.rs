@@ -23,9 +23,9 @@ use nemo_physical::{
 /// A cursor over one predicate's stored rows, in storage order.
 ///
 /// A cursor is plain data, which holds no borrow of the engine.
-/// The predicate's revision range and row count are fixed when the cursor is opened.
-/// A read fails for a cursor whose table changed after the cursor was opened,
-/// since its remaining rows would no longer match the table.
+/// The rows that a cursor reads are fixed when it is opened.
+/// A read fails for a cursor whose predicate changed after the cursor was opened,
+/// since its remaining rows would no longer match the predicate's rows.
 ///
 /// # Example
 ///

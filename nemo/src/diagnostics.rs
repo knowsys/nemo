@@ -15,13 +15,14 @@
 //! assert_eq!(report.severity(), Severity::Error);
 //! ```
 //!
-//! Within the crate, problems are declared as *kinds*.
-//! Each stage has one enum of kinds,
-//! and each variant is a kind with the data that its message needs.
-//! Every diagnostic is built from a kind.
-//! Many kinds share two fields of a diagnostic:
+//! Many diagnostics have one of two fields:
 //! - the [resource](AboutResource) that a problem is about, defined by the IO layer;
 //! - the [predicate](AboutPredicate) that a problem is about, defined here.
+
+// Within the crate, problems are declared as kinds.
+// Each stage has one enum of kinds,
+// and each variant is a kind with the data that its message needs.
+// Every diagnostic is built from a kind.
 
 pub(crate) mod engine;
 pub(crate) mod modules;

@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// A rule of the written program, with its statement index, text and source position.
 ///
-/// It is a rule statement, or a bound import,
-/// which is an import with a `where` clause and also derives facts.
+/// It is a rule statement, or an import with a `where` clause, which also derives facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WrittenRule {
@@ -17,10 +16,10 @@ pub struct WrittenRule {
     /// The rule's `#[name]`, if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Where the rule is written, which is a module file for a rule of a module instance.
+    /// Where the rule is written, which is a module file for a rule of a module.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceLocation>,
-    /// The `@use` directives that instantiated the rule, outermost first,
+    /// The `@use` directives through which the rule's module is used, outermost first,
     /// or none for a rule of the main program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instances: Vec<WrittenStatement>,

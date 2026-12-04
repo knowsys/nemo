@@ -5,8 +5,8 @@
 //! - A loading method ([load](Engine::load), [extend](Engine::extend),
 //!   [reload](Engine::reload)) needs it for its remote imports,
 //!   before it registers or stores anything.
-//! - [reason](Engine::reason) needs it for the fetches of a bound import, which is an import
-//!   with a `where` clause, at the rule application that fetches.
+//! - [reason](Engine::reason) needs it for the fetches of an import with a `where` clause,
+//!   at the rule application that fetches.
 //!
 //! The *plain* methods, [load](Engine::load), [extend](Engine::extend),
 //! [reload](Engine::reload) and [reason](Engine::reason), send the requests through the

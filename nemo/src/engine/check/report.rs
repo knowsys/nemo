@@ -33,8 +33,8 @@ impl CheckReport {
     /// Returns the types that the type analysis inferred,
     /// or `None` if the check ended before the analysis ran.
     ///
-    /// A check continues past a statement that does not translate,
-    /// so the types are those of the statements that did.
+    /// A check continues past a statement with an error,
+    /// so the types are those of the statements without one.
     pub fn types(&self) -> Option<&InferredTypes> {
         self.types.as_ref()
     }

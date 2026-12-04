@@ -15,8 +15,7 @@ pub enum EngineEvent {
         /// The number of rows it contributed, before deduplication.
         rows: u64,
     },
-    /// One application of a bound SPARQL import, which is an import with a `where` clause,
-    /// fetched its solutions.
+    /// One application of a SPARQL import with a `where` clause fetched its solutions.
     Fetched {
         /// The import's [position](crate::engine::Engine::compiled_rules) among the rules.
         rule: usize,

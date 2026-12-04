@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// A rule of the written program, together with one of its head atoms (nev: `Rule`).
 ///
-/// A bound import, which is an import with a `where` clause, counts as such a rule.
+/// An import with a `where` clause counts as such a rule.
 /// Its predicate is the head, and the atoms of its `where` clause are the body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

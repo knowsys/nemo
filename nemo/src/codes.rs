@@ -4,8 +4,8 @@
 //! Codes are stable, public identifiers, so that tools and tests can match on them.
 //! The `# Errors` sections of the public API name them.
 //! Each kind has one constant, named after the kind.
-//! Where two stages have kinds of the same name, the constant of one of them also names its
-//! stage, as in `MODULES_TOO_DEEP`.
+//! Where two kinds share a name, the constant of one of them also names its topic,
+//! as in `MODULES_TOO_DEEP`.
 //! The first digit of a number says what the reader is working on,
 //! the second the topic, and the last two count from 01 within the topic:
 //! - `N1…`: the text of a program (`N10` the text, `N11` strings, numbers and names,
