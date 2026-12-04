@@ -66,7 +66,7 @@ impl GeneratorJoinCartesian {
             let (join, filter) = match factor {
                 Factor::Atoms(atoms) => {
                     let join = GeneratorJoinSeminaive::new(atoms, order);
-                    let filter = GeneratorFunctionFilterNegation::new(
+                    let filter = GeneratorFunctionFilterNegation::new_partial(
                         join.output_variables(),
                         operations,
                         atoms_negation,
@@ -77,7 +77,7 @@ impl GeneratorJoinCartesian {
                 }
                 Factor::Operations(mut operations) => {
                     let join = GeneratorJoinSeminaive::new(Vec::default(), order);
-                    let filter = GeneratorFunctionFilterNegation::new(
+                    let filter = GeneratorFunctionFilterNegation::new_partial(
                         Vec::default(),
                         &mut operations,
                         atoms_negation,
