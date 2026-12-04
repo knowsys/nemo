@@ -32,18 +32,47 @@ pub struct GeneratorFunctionFilterNegation {
 
 impl GeneratorFunctionFilterNegation {
     /// Create a new [GeneratorFunctionFilterNegation].
+    ///
+    /// Applies every negative atom in `atoms_negation`,
+    /// assuming that `input_variables` are all the positive variables of the rule.
     pub fn new(
         input_variables: Vec<Variable>,
         operations: &mut Vec<Operation>,
         atoms_negation: &mut Vec<BodyAtom>,
+    ) -> Self {
+        Self::new_with(input_variables, operations, atoms_negation, true)
+    }
+
+    /// Create a new [GeneratorFunctionFilterNegation]
+    /// for only a part of the positive variables of the rule.
+    ///
+    /// Negative atoms that share no variable with `input_variables`
+    /// are left in `atoms_negation`.
+    pub fn new_partial(
+        input_variables: Vec<Variable>,
+        operations: &mut Vec<Operation>,
+        atoms_negation: &mut Vec<BodyAtom>,
+    ) -> Self {
+        Self::new_with(input_variables, operations, atoms_negation, false)
+    }
+
+    fn new_with(
+        input_variables: Vec<Variable>,
+        operations: &mut Vec<Operation>,
+        atoms_negation: &mut Vec<BodyAtom>,
+        apply_unbound: bool,
     ) -> Self {
         let generator_function = GeneratorFunction::new(input_variables, operations);
         let current_variables = generator_function.output_variables();
 
         let generator_filter = GeneratorFilter::new(current_variables.clone(), operations);
 
-        let generator_negation =
-            GeneratorNegation::new(&current_variables, atoms_negation, operations);
+        let generator_negation = GeneratorNegation::new(
+            &current_variables,
+            atoms_negation,
+            operations,
+            apply_unbound,
+        );
 
         Self {
             function: generator_function.or_none(),

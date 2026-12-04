@@ -1,0 +1,26 @@
+%%% A negated atom whose variables do not occur in any
+%%% positive atom holds only if the negated relation
+%%% has no (matching) fact at all.
+
+item(1) .
+item(2) .
+blocked(7) .
+pair(7, 8) .
+none(?x) :- item(?x), ?x > 5 .
+
+% Each of these must be empty, since blocked and pair are not
+NotBlocked(?x) :- item(?x), ~blocked(?y) .
+NotBlockedAnonymous(?x) :- item(?x), ~blocked(_) .
+NoPair(?x) :- item(?x), ~pair(?y, ?z) .
+NotBlockedEither(?x) :- item(?x), ~blocked(?x), ~blocked(?y) .
+
+% Each of these must contain every item
+NoNone(?x) :- item(?x), ~none(?y) .
+NoReflexivePair(?x) :- item(?x), ~pair(?y, ?y) .
+
+@export NotBlocked :- csv {} .
+@export NotBlockedAnonymous :- csv {} .
+@export NoPair :- csv {} .
+@export NotBlockedEither :- csv {} .
+@export NoNone :- csv {} .
+@export NoReflexivePair :- csv {} .

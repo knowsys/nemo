@@ -30,20 +30,28 @@ pub struct GeneratorNegation {
 impl GeneratorNegation {
     /// Create a new [GeneratorNegation].
     ///
-    /// Only uses the negative atoms that contain at least
+    /// Uses the negative atoms that contain at least
     /// one positive variable and removes those from `atoms`.
+    ///
+    /// A negative atom without any positive variable is only
+    /// used if `apply_unbound` is set; it then removes every row
+    /// as soon as the negated atom has any match.
+    /// Callers that will see more positive variables later
+    /// (e.g. one factor of a cartesian product) must not set it.
     pub fn new(
         positive_variables: &[Variable],
         atoms: &mut Vec<BodyAtom>,
         operations: &mut Vec<Operation>,
+        apply_unbound: bool,
     ) -> Self {
         let mut negated_atoms = Vec::<(BodyAtom, GeneratorFilter, Vec<Variable>)>::default();
         let mut keep = vec![false; atoms.len()];
 
         for (atom, keep_atom) in atoms.iter().zip(keep.iter_mut()) {
-            if atom
-                .terms()
-                .all(|variable| !positive_variables.contains(variable))
+            if !apply_unbound
+                && atom
+                    .terms()
+                    .all(|variable| !positive_variables.contains(variable))
             {
                 *keep_atom = true;
                 continue;
