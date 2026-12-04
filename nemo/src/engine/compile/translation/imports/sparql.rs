@@ -54,7 +54,8 @@ pub(super) struct SparqlImportSpec {
     pub(super) written_query: String,
     /// The HTTP headers sent with each request.
     pub(super) headers: Vec<(String, String)>,
-    /// The layout of the projection's columns, which the directive keeps and the plan prunes.
+    /// The layout of the projection's columns, which the directive keeps and the import may only
+    /// check.
     pub(super) layout: ColumnLayout,
     /// The largest number of rows of one atom that a request of a bound import sends.
     pub(super) page_size: usize,
@@ -261,7 +262,7 @@ impl Validator<'_> {
             self.warn(warning);
         }
 
-        let layout = self.state.plan.layout(&import.predicate, kept);
+        let layout = import.layout(kept);
         let condition = self
             .import_condition(import, &layout)?
             .map(|(condition, _)| condition);

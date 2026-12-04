@@ -243,6 +243,7 @@ impl Walk for Directive {
                 guards,
                 bindings,
                 conditions,
+                checked_only: _,
                 span: _,
             }) => {
                 for option in options {
@@ -327,6 +328,7 @@ impl Walk for Directive {
                 guards,
                 bindings,
                 conditions,
+                checked_only: _,
                 span: _,
             }) => {
                 for option in options {

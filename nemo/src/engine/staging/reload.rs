@@ -85,10 +85,6 @@ impl Engine {
     /// The new program is translated against the kept predicates,
     /// whose facts and imports are preloaded:
     /// their rows are kept, and their resources are not read again.
-    /// A kept import may have been stored without columns or rows that the new rules read.
-    /// The translation then lists these imports,
-    /// and is repeated with their predicates rebuilt as well.
-    /// `load` keeps them, for a reload that is suspended before its input is read.
     pub(super) fn reload_staged(
         &mut self,
         load: &mut SuspendedLoad,
@@ -96,35 +92,21 @@ impl Engine {
     ) -> Result<Loaded, Diagnostic> {
         let held = self.held().revision;
         let rebuild = self.rebuild_by_diff(&self.statements_of(held), &program.statements);
+        let rebuilt = self.rebuilt_predicates(&rebuild, &program.statements);
 
-        let (translated, replaced) = loop {
-            let rebuilt = self.rebuilt_predicates(&rebuild, &load.unstable, &program.statements);
-
-            // The rebuilt predicates are unregistered, so that the new program registers
-            // them anew. Their tables are dropped only once the translation is done.
-            let checkpoint = self.checkpoint();
-            let replaced =
-                unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
-            let preloaded = preloaded(
-                &program.statements,
-                &checkpoint.translation,
-                &self.stores.predicates,
-            );
-
-            match self.translate(load, program, preloaded, checkpoint)? {
-                Translated::Done(translated) => break (*translated, replaced),
-                Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
-                Translated::Unstable(unstable) => {
-                    // A rebuilt predicate has no stored import,
-                    // so each repetition rebuilds more predicates than the one before.
-                    let before = load.unstable.len();
-                    let names = unstable.iter().map(|import| import.predicate.clone());
-                    load.unstable.extend(names);
-                    if load.unstable.len() == before {
-                        return Err(super::refuse_unstable(&unstable));
-                    }
-                }
-            }
+        // The rebuilt predicates are unregistered, so that the new program registers
+        // them anew. Their tables are dropped only once the translation is done.
+        let checkpoint = self.checkpoint();
+        let replaced =
+            unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
+        let preloaded = preloaded(
+            &program.statements,
+            &checkpoint.translation,
+            &self.stores.predicates,
+        );
+        let translated = match self.translate(load, program, preloaded, checkpoint)? {
+            Translated::Done(translated) => *translated,
+            Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
         };
 
         self.replace_store(replaced);
@@ -146,7 +128,8 @@ impl Engine {
     /// Returns what a reload rebuilds, by comparing the old and the new statements.
     ///
     /// The comparison is between rendered statements.
-    /// A rendered statement parses back to the same statement,
+    /// A rendered statement parses back to the same statement, and the rendering of an import
+    /// also lists the columns that it [only checks](crate::model::ImportDirective::checked_only),
     /// so two statements are the same, apart from their spans, if they render the same.
     /// A statement is unchanged if its rendering occurs as often in the old program as in
     /// the new one.
@@ -207,19 +190,13 @@ impl Engine {
     /// They are every registered predicate if `rebuild` says so.
     /// Otherwise, they are:
     /// - the changed predicates;
-    /// - those in `unstable`, whose stored import does not cover what the new rules read;
     /// - every predicate without input rows to keep, which is one that no fact, import or
     ///   `@input` among `statements`, the new program's, names.
     ///
     /// A predicate of the last kind holds only derived rows, which a reload drops.
     /// The new program registers it anew if it uses it, with the number of columns that it
     /// uses it with.
-    fn rebuilt_predicates(
-        &self,
-        rebuild: &RebuildScope,
-        unstable: &HashSet<String>,
-        statements: &[Statement],
-    ) -> Vec<String> {
+    fn rebuilt_predicates(&self, rebuild: &RebuildScope, statements: &[Statement]) -> Vec<String> {
         if rebuild.all {
             return self.stores.predicates.keys().cloned().collect();
         }
@@ -234,9 +211,7 @@ impl Engine {
             .predicates
             .keys()
             .filter(|name| {
-                rebuild.predicates.contains(*name)
-                    || unstable.contains(*name)
-                    || !with_input_statements.contains(*name)
+                rebuild.predicates.contains(*name) || !with_input_statements.contains(*name)
             })
             .cloned()
             .collect()

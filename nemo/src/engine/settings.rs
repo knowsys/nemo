@@ -23,7 +23,8 @@ pub(in crate::engine) struct Settings {
     /// Whether imports are stored with every column,
     /// which [retain_import_columns](crate::engine::Engine::retain_import_columns) sets.
     ///
-    /// Otherwise projection pushdown prunes the columns that no rule reads.
+    /// Otherwise the [columns stage](crate::engine::transform::projection_pushdown) makes
+    /// imports leave out the columns that nothing reads.
     pub(in crate::engine) retain_import_columns: bool,
     /// The pipeline stages that run over every loaded program
     /// (see [stages_mut](crate::engine::Engine::stages_mut)).

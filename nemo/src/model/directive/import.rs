@@ -187,11 +187,11 @@ impl Display for Keyword {
 fn fmt_specification(
     f: &mut Formatter<'_>,
     format: &Identifier,
-    options: &[DirectiveOption],
+    options: impl IntoIterator<Item = String>,
     guards: &[(String, Term)],
 ) -> fmt::Result {
     write!(f, "{format} {{")?;
-    for (index, option) in options.iter().enumerate() {
+    for (index, option) in options.into_iter().enumerate() {
         if index > 0 {
             f.write_str(",")?;
         }
@@ -242,6 +242,15 @@ pub struct ImportDirective {
     /// A row is imported only if every condition holds,
     /// with each variable denoting the column of that name.
     pub conditions: Vec<Operation>,
+    /// Per column that the import keeps of its source, whether the import only checks it,
+    /// or empty if it only checks none.
+    ///
+    /// The import reads such a column as it reads the others,
+    /// so a row that is malformed there is dropped, but does not store it:
+    /// its predicate has one argument fewer for each such column.
+    /// Only the engine sets it, when it rewrites a program that reads fewer columns than its
+    /// imports keep, and no program text can.
+    pub(crate) checked_only: Vec<bool>,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
 }
@@ -253,7 +262,8 @@ span_ignoring_eq!(
     options,
     guards,
     bindings,
-    conditions
+    conditions,
+    checked_only
 );
 
 impl ImportDirective {
@@ -272,6 +282,7 @@ impl ImportDirective {
             guards: Vec::new(),
             bindings: Vec::new(),
             conditions: Vec::new(),
+            checked_only: Vec::new(),
             span: None,
         }
     }
@@ -329,8 +340,22 @@ impl Display for ImportDirective {
             f.write_str(")")?;
         }
 
+        // The columns that the import only checks are written as the option `skip_checked`,
+        // which no format takes, as the arguments of the predicate that the import kept them
+        // for, counted from 1.
+        let checked: Vec<String> = self
+            .checked_only
+            .iter()
+            .enumerate()
+            .filter(|(_, checked)| **checked)
+            .map(|(column, _)| (column + 1).to_string())
+            .collect();
+        let options = self.options.iter().map(ToString::to_string).chain(
+            (!checked.is_empty()).then(|| format!("skip_checked = ({})", checked.join(", "))),
+        );
         f.write_str(" from ")?;
-        fmt_specification(f, &self.format, &self.options, &self.guards)?;
+        fmt_specification(f, &self.format, options, &self.guards)?;
+
         let clause: Vec<String> = self
             .bindings
             .iter()
@@ -367,7 +392,8 @@ span_ignoring_eq!(ExportDirective: predicate, format, options, guards);
 impl Display for ExportDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "@export {} to ", self.predicate)?;
-        fmt_specification(f, &self.format, &self.options, &self.guards)?;
+        let options = self.options.iter().map(ToString::to_string);
+        fmt_specification(f, &self.format, options, &self.guards)?;
         f.write_str(" .")
     }
 }

@@ -25,7 +25,7 @@ use crate::{
             ComputedColumn, ExistentialAtom, ExistentialTerm, HeadAtom, NegatedAtom, NegatedColumn,
             RuleBinding, RuleFilter, VariableId, same_columns, same_constant,
         },
-        compile::{layout::ColumnLayout, translation::unsupported},
+        compile::translation::unsupported,
     },
     model::{Aggregate, Atom, Identifier, Operation, Span, Term, TermKind, VariableKind},
 };
@@ -42,11 +42,9 @@ fn unsafe_variable(role: &str, variable: &str, span: Option<Span>) -> Diagnostic
 }
 
 /// What the compilation of a normalized rule reads and registers besides the rule:
-/// what the program's terms stand for, a table per predicate,
-/// which columns of a predicate are stored, and where warnings go.
+/// what the program's terms stand for, a table per predicate, and where warnings go.
 ///
-/// The translation compiles into the engine's tables, with the columns that its import plan
-/// stores.
+/// The translation compiles into the engine's tables.
 pub(crate) trait RuleCompilation {
     /// Returns what the terms of the program stand for.
     fn resolver(&self) -> &dyn TermResolver;
@@ -62,10 +60,6 @@ pub(crate) trait RuleCompilation {
         arity: usize,
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic>;
-
-    /// Returns the layout of a predicate, given by its resolved name and its arity,
-    /// which tells which of its columns are stored.
-    fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout;
 
     /// Returns the table of the [unit predicate](crate::analysis::hidden::Hidden::Unit) with its one row,
     /// which a body without positive atoms reads.
@@ -188,23 +182,12 @@ impl RuleCompiler<'_> {
     /// Compiles a positive body atom of a normalized body,
     /// which has a variable of its own at every column.
     pub(super) fn body_atom(&mut self, atom: &Atom) -> Result<(), Diagnostic> {
-        let name = self
-            .context
-            .resolver()
-            .resolve(&atom.predicate, atom.span)?;
-        let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
-        let mut variables = Vec::with_capacity(layout.delivered_width());
-        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
-            // A pruned column is not stored, and no rule reads its term,
-            // so there is nothing to bind.
-            if layout.is_pruned(kept) {
-                continue;
-            }
-
+        let mut variables = Vec::with_capacity(atom.terms.len());
+        for term in &atom.terms {
             let TermKind::Variable(variable) = &term.kind else {
                 unreachable!("a normalized atom has a variable at every column")
             };
@@ -312,23 +295,12 @@ impl RuleCompiler<'_> {
         atom: &Atom,
         foreign: &mut HashMap<String, Option<Span>>,
     ) -> Result<NegatedAtom, Diagnostic> {
-        let name = self
-            .context
-            .resolver()
-            .resolve(&atom.predicate, atom.span)?;
-        let layout = self.context.layout(&name, atom.terms.len());
         let table = self
             .context
             .table(&atom.predicate, atom.terms.len(), atom.span)?;
 
         let mut negated = NegatedColumns::default();
-        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
-            // A pruned column is not stored, and no rule reads its term,
-            // so there is nothing to bind.
-            if layout.is_pruned(kept) {
-                continue;
-            }
-
+        for term in &atom.terms {
             let column = self.negated_column(term, &mut negated, foreign)?;
             negated.columns.push(column);
         }

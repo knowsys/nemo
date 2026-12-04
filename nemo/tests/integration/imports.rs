@@ -73,32 +73,28 @@ fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
     assert_eq!(rows(&mut engine, "r"), ["20"]);
 }
 
-/// An extension that reads a column the import left out is refused for the stored table,
-/// not for its rule, which is valid as written.
+/// An extension that reads a column that the import left out reads the import again,
+/// and the rules that read the import continue with every row.
 #[test]
-fn an_extension_reading_a_pruned_column_is_an_error() {
-    let temporary = TempDirectory::new();
-    let directory = temporary.path();
-    let path = directory.join("nemo_engine_pruned_extend.csv");
-    std::fs::write(&path, "1,5\n2,7\n").expect("the temp file writes");
-    let source =
-        "@import p from csv{resource=\"nemo_engine_pruned_extend.csv\", format=(int,int)} .
-q(?a) :- p(?a, ?b) .
-@output q .
-";
-
-    let mut engine = Engine::new();
-    engine.set_import_directory(directory);
-    engine.load(parse(source)).expect("the program loads");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    let refusal = engine
-        .extend(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
-        .expect_err("the second column was never stored");
-    assert_eq!(
-        refusal.code(),
-        codes::LEFT_OUT_ARGUMENTS_USED,
-        "{refusal:?}"
+fn an_extension_reading_a_left_out_column_reads_the_import_again() {
+    let mut engine = load_resources(
+        "@import p from csv { resource = \"p.csv\", format = (int, int) } .
+         q(?a) :- p(?a, ?b) .
+         @output q .",
+        &[(
+            "p.csv",
+            "1,5
+1,6
+2,7
+",
+        )],
     );
+    engine
+        .extend(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
+        .expect("the extension reads the import again");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), ["1,5", "1,6", "2,7"]);
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
 }
 
 /// An import read by more readers than one condition can test is loaded without the

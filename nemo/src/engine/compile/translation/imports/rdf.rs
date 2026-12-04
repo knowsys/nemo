@@ -82,7 +82,7 @@ impl Validator<'_> {
         let variant = self.rdf_variant(import.format, Some(&resource), import.span)?;
 
         // The directive's `format` keeps or skips source columns,
-        // the plan prunes some of the kept ones, and the reader delivers only the rest.
+        // the import only checks some of the kept ones, and the reader delivers only the rest.
         let kept = term_columns(
             FileFormat::Rdf(Some(variant)),
             directive.formats.as_deref(),
@@ -106,10 +106,7 @@ impl Validator<'_> {
         options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
         let shape = self.rdf_shape(import, options)?;
-        let layout = self
-            .state
-            .plan
-            .layout(&import.predicate, shape.kept.clone());
+        let layout = import.layout(shape.kept.clone());
         let kept_types = shape.kept_types(&layout);
         let RdfShape {
             directive,

@@ -47,8 +47,8 @@ pub(crate) use self::{
 use crate::{
     diagnostics::TranslationError,
     engine::{
-        compile::compiled::CompiledProgram, compile::import_plan::Instability,
-        compile::translation::imports::ResolvedImport, remote::ResourceRequest,
+        compile::compiled::CompiledProgram, compile::translation::imports::ResolvedImport,
+        remote::ResourceRequest,
     },
     model::Span,
 };
@@ -59,17 +59,6 @@ fn unsupported(what: &str, span: Option<Span>) -> Diagnostic {
         what: what.to_owned(),
     }
     .at(span)
-}
-
-/// How the validation of a program ended, if it found no error.
-pub(crate) enum Validation {
-    /// The program is valid.
-    Valid(Box<ValidatedProgram>),
-    /// The program cannot be stored beside what is stored:
-    /// these stored imports do not cover what it reads of them.
-    ///
-    /// The import plan finds them before any statement is translated.
-    Unstable(Vec<Instability>),
 }
 
 /// What the validation of a program established: the compiled program,

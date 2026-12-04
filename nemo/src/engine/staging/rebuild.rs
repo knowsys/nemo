@@ -36,7 +36,6 @@ pub(super) fn unregister_from(
     for name in names {
         if let Some(Registered { table, .. }) = predicates.remove(name) {
             state.seeds.remove(&table);
-            state.plan.remove(name);
             state.open.remove(name);
             replaced.push(ReplacedTable {
                 predicate: name.clone(),

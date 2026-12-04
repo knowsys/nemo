@@ -114,6 +114,7 @@ impl Pipeline {
             application: None,
             statements,
             kept: HashSet::new(),
+            every_column: false,
         })
     }
 
@@ -158,6 +159,7 @@ impl Pipeline {
             application: None,
             statements,
             kept: HashSet::new(),
+            every_column: false,
         })
     }
 
@@ -282,6 +284,19 @@ impl Pipeline {
     /// beside its declared outputs (see [keep](Self::keep)).
     pub(crate) fn kept(&self, written: RevisionId) -> &HashSet<String> {
         &self.arena.revision(written).kept
+    }
+
+    /// Makes the stages over a loaded or merged revision keep every column of every import.
+    pub(crate) fn retain_import_columns(&mut self, revision: RevisionId) {
+        let entry = self.arena.revision_mut(revision);
+        debug_assert!(entry.stage.is_none(), "only a written revision has needs");
+        entry.every_column = true;
+    }
+
+    /// Returns whether the stages over a loaded or merged revision keep every column of every
+    /// import (see [retain_import_columns](Self::retain_import_columns)).
+    pub(crate) fn retains_import_columns(&self, written: RevisionId) -> bool {
+        self.arena.revision(written).every_column
     }
 
     /// Returns the stage that produced a revision, or `None` for a loaded or merged revision.

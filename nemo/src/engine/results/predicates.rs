@@ -20,12 +20,11 @@ use crate::{
     diagnostics::EngineError,
     engine::{
         Engine,
-        compile::layout::KeptColumn,
         loaded::LoadedProgram,
         stores::Registered,
         transform::{
-            filter_pushdown::FilterPushdown, sparql_rewrite::SparqlRewrite,
-            unused::UnusedStatements,
+            filter_pushdown::FilterPushdown, projection_pushdown::LeftOutColumns,
+            sparql_rewrite::SparqlRewrite, unused::UnusedStatements,
         },
     },
 };
@@ -112,10 +111,10 @@ pub(in crate::engine) struct FactCounts {
 enum StoredExtent {
     /// Every fact is stored, in this table.
     Whole(TableId),
-    /// The table leaves out the columns or rows that no rule can use.
+    /// The imports leave out the columns or rows that no rule can use.
     Partial {
-        /// The columns left out.
-        pruned: Vec<KeptColumn>,
+        /// The arguments left out, as positions counted from 0.
+        pruned: Vec<usize>,
         /// Whether the rows that no rule can use were left out.
         filtered: bool,
     },
@@ -136,13 +135,10 @@ impl Engine {
             return None;
         }
 
+        // A predicate whose imports leave out arguments has a table only if it is declared,
+        // with every argument.
         match self.stores.predicates.get(predicate) {
-            Some(&Registered { width, .. }) => Some(
-                self.translation
-                    .plan
-                    .stored_layout(predicate, width)
-                    .arity(),
-            ),
+            Some(&Registered { width, .. }) => Some(width),
             None => self.loaded.as_ref()?.written.arity(predicate).or_else(|| {
                 self.translation
                     .declarations
@@ -330,30 +326,44 @@ impl Engine {
             .collect()
     }
 
+    /// Returns the arguments of a predicate that its imports leave out, as positions counted
+    /// from 0, since nothing reads them.
+    fn left_out_arguments(&self, predicate: &str) -> Vec<usize> {
+        let Some(loaded) = &self.loaded else {
+            return Vec::new();
+        };
+
+        self.pipeline
+            .applications(loaded.revision)
+            .iter()
+            .filter_map(|application| application.record::<LeftOutColumns>())
+            .flat_map(|record| record.left_out(predicate))
+            .collect()
+    }
+
     /// Returns how much the engine stores of the facts that the written program gives a
     /// predicate.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
         // A declaration may register a predicate whose statements the stages removed:
-        // one that no output needs, or a plain import whose readers the SPARQL rewrite made
-        // query the endpoint.
+        // one that no output needs, a plain import whose readers the SPARQL rewrite made
+        // query the endpoint, or one whose imports load into a predicate with fewer arguments.
         let narrowing = self.narrowing_stages(predicate);
         if narrowing.contains(&UnusedStatements::NAME) {
             return StoredExtent::Unneeded;
         }
-        let Some(&Registered { table, width }) = self.stores.predicates.get(predicate) else {
+        let pruned = self.left_out_arguments(predicate);
+        let filtered = narrowing.contains(&FilterPushdown::NAME);
+        if !pruned.is_empty() {
+            return StoredExtent::Partial { pruned, filtered };
+        }
+        let Some(&Registered { table, .. }) = self.stores.predicates.get(predicate) else {
             return StoredExtent::Absent;
         };
         if narrowing.contains(&SparqlRewrite::NAME) {
             return StoredExtent::Absent;
         }
 
-        let layout = self.translation.plan.stored_layout(predicate, width);
-        let pruned: Vec<KeptColumn> = layout
-            .kept_columns()
-            .filter(|&column| layout.is_pruned(column))
-            .collect();
-        let filtered = narrowing.contains(&FilterPushdown::NAME);
-        if !pruned.is_empty() || filtered {
+        if filtered {
             StoredExtent::Partial { pruned, filtered }
         } else if narrowing.is_empty() {
             StoredExtent::Whole(table)
@@ -371,7 +381,7 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
         StoredExtent::Partial { pruned, filtered } => {
             let arguments: Vec<String> = pruned
                 .iter()
-                .map(|column| (column.index() + 1).to_string())
+                .map(|position| (position + 1).to_string())
                 .collect();
             let arguments = match arguments.split_last() {
                 None => None,

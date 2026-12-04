@@ -462,9 +462,9 @@ impl Engine {
     /// so that more stages can be added.
     ///
     /// The list starts with the engine's own stages:
-    /// `unused`, `sparql` and `filter`.
+    /// `unused`, `sparql`, `filter` and `columns`.
     /// The engine's stages `parameters` and `fold` run before the list.
-    /// The names of these five stages are reserved: the list refuses an added stage that has
+    /// The names of these six stages are reserved: the list refuses an added stage that has
     /// one, also after the engine's stage of that name is removed,
     /// as it refuses a second stage of any name.
     /// A stage rewrites the program through a [Commit](crate::pipeline::Commit),

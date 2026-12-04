@@ -106,7 +106,7 @@ impl Validator<'_> {
             return self.formatted_dsv(import, shape);
         }
 
-        match self.registered_arity(&import.predicate) {
+        match self.registered_arity(import) {
             Some(arity) => self.sized_dsv(import, shape, arity),
             None => Ok(ImportReading::Unsized(UnsizedImport::Dsv(shape))),
         }
@@ -138,15 +138,15 @@ impl Validator<'_> {
         } = shape;
         let formats = formats.expect("the import's columns have their formats");
 
-        // The pruned columns are only checked while parsing, and not delivered
+        // The columns that the import only checks are parsed, and not delivered
         // (see `DsvReaderOptions::checked_only`), so that they still decide which rows are
         // well-formed.
-        // The plan's positions are among the kept columns, which the directive does not skip.
+        // Their positions are among the kept columns, which the directive does not skip.
         let kept = formats
             .iter()
             .map(|format| format.value != ValueFormat::Skip)
             .collect();
-        let layout = self.state.plan.layout(&import.predicate, kept);
+        let layout = import.layout(kept);
         let checked_only: Vec<bool> = layout
             .source_columns()
             .zip(&formats)

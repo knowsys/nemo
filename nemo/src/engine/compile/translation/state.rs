@@ -11,7 +11,6 @@ use nemo_physical::{
 use crate::{
     analysis::{self, NameScope, NormalizationContext, PredicateDeclaration, TermResolver},
     diagnostics::TranslationError,
-    engine::compile::import_plan::ImportPlan,
     model::{Atom, Identifier, Span, Term, TypeExpression},
     pipeline::ProgramNames,
 };
@@ -28,7 +27,7 @@ use crate::{
 /// - The values of the parameters are those that the validation of the written program gave
 ///   them. The program that is translated has these values in place of its parameters,
 ///   so its translation is given them and does not evaluate a parameter again.
-/// - The other parts (`seeds`, `open`, `plan` and `scratch`) describe what the tables already
+/// - The other parts (`seeds`, `open` and `scratch`) describe what the tables already
 ///   store. Preloaded facts and imports are not read again and cannot derive these parts
 ///   again, so they persist.
 #[derive(Debug, Default, Clone)]
@@ -53,8 +52,6 @@ pub(crate) struct TranslationState {
     pub(crate) open: HashSet<String>,
     /// The resolved `@input` predicates.
     pub(crate) inputs: HashSet<String>,
-    /// What the loads of imported predicates left out.
-    pub(crate) plan: ImportPlan,
     /// Per predicate of an import with atoms in its `where` clause,
     /// the scratch table through which its fetches deduplicate their rows.
     ///

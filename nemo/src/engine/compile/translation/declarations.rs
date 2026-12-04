@@ -333,14 +333,12 @@ impl Validator<'_> {
     ///
     /// A declaration that excludes stored values is an error,
     /// since those values are stored and cannot be rejected any more.
-    /// The stored types describe the delivered columns, and the declaration the kept columns,
-    /// so a column that the load leaves out stores nothing to check.
     pub(super) fn check_declaration_against_store(
         &self,
         name: &str,
         span: Option<Span>,
     ) -> Result<(), Diagnostic> {
-        let Some(&Registered { table, width }) = self.stores.predicates.get(name) else {
+        let Some(&Registered { table, .. }) = self.stores.predicates.get(name) else {
             return Ok(());
         };
         let Some(seeds) = self.state.seeds.get(&table) else {
@@ -350,18 +348,11 @@ impl Validator<'_> {
             return Ok(());
         };
 
-        let layout = self.state.plan.stored_layout(name, width);
-        for (kept, declared) in layout.kept_columns().zip(&declaration.types) {
-            let Some(seed) = layout
-                .delivered_position(kept)
-                .and_then(|delivered| seeds.get(delivered.index()))
-            else {
-                continue;
-            };
+        for (column, (seed, declared)) in seeds.iter().zip(&declaration.types).enumerate() {
             if !seed.is_subset(declared, &self.state.label_types) {
                 return Err(TypeError::ExistingValuesExcluded {
                     name: name.to_owned(),
-                    column: kept.index() + 1,
+                    column: column + 1,
                     stored: TypeSyntax::of(seed).to_string(),
                 }
                 .at(span));

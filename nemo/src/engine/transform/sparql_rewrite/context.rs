@@ -11,6 +11,7 @@ use crate::{
     analysis::NameScope,
     engine::transform::{
         sparql_rewrite::is_sparql,
+        stem,
         uses::{ProgramUses, ReadKind},
     },
     model::{
@@ -283,26 +284,4 @@ fn query_of(directive: &ImportDirective, scope: &NameScope) -> Option<SparqlQuer
             .map(|(name, iri)| (name.as_str(), iri.as_str())),
     )
     .ok()
-}
-
-/// Returns the local part of a predicate name as the stem of a bare name.
-///
-/// Characters that a bare name cannot contain are dropped,
-/// and a stem that would be empty or start with a digit gets the prefix `import`.
-fn stem(predicate: &Identifier) -> String {
-    let local = match predicate {
-        Identifier::Bare(name)
-        | Identifier::Prefixed { name, .. }
-        | Identifier::Qualified { name, .. } => name.clone(),
-        Identifier::Iri(iri) => iri.rsplit(['/', '#', ':']).next().unwrap_or(iri).to_owned(),
-    };
-    let stem: String = local
-        .chars()
-        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-        .collect();
-    if stem.is_empty() || stem.starts_with(|character: char| character.is_ascii_digit()) {
-        format!("import{stem}")
-    } else {
-        stem
-    }
 }

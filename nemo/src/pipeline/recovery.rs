@@ -86,6 +86,12 @@ impl StageApplication {
         self.stage.name()
     }
 
+    /// Returns the record that the stage returned from the application,
+    /// or `None` if the stage's records are not of type `R`.
+    pub(crate) fn record<R: Any>(&self) -> Option<&R> {
+        self.record.downcast_ref()
+    }
+
     /// Returns whether the program that the application wrote derives every fact of a
     /// predicate, given by its resolved name, that the program it read derives.
     pub(crate) fn keeps_whole(&self, predicate: &str) -> bool {
@@ -148,6 +154,14 @@ impl RecoveryContext<'_> {
     /// or `None` if its prefix is unknown or it names a module.
     pub fn resolve(&self, identifier: &Identifier) -> Option<String> {
         self.names.resolve(identifier)
+    }
+
+    /// Returns the terms of an atom in declaration order.
+    ///
+    /// A named argument is placed at its declared column,
+    /// and a column that the atom leaves out becomes an anonymous variable.
+    pub fn positional(&self, atom: &Atom) -> Vec<Term> {
+        self.names.positional(atom)
     }
 
     /// Returns the fact of an atom under an assignment, as a fact of the input.
@@ -305,6 +319,15 @@ impl<'p> RecoveredNodes<'p> {
     /// or comes after it.
     pub fn image(&self, node: ProofNodeId) -> ProofNodeId {
         self.images[node.index()]
+    }
+
+    /// Returns a node of the recovered proof, such as the [image](Self::image) of a node.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the recovered proof has no such node.
+    pub fn recovered(&self, node: ProofNodeId) -> &ProofNode {
+        self.result.node(node)
     }
 
     /// Adds a node to the recovered proof, and returns its id.

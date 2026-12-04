@@ -96,7 +96,7 @@ impl Validator<'_> {
             return self.formatted_json(import, shape);
         }
 
-        match self.registered_arity(&import.predicate) {
+        match self.registered_arity(import) {
             Some(arity) => self.sized_json(import, shape, arity),
             None => Ok(ImportReading::Unsized(UnsizedImport::Json(shape))),
         }
@@ -132,12 +132,12 @@ impl Validator<'_> {
         let formats = formats.expect("the import's columns have their formats");
 
         // The directive's formats keep or skip the columns of the records,
-        // the plan prunes some of the kept ones, and the reader delivers only the rest.
+        // the import only checks some of the kept ones, and the reader delivers only the rest.
         let kept = formats
             .iter()
             .map(|format| format.value != ValueFormat::Skip)
             .collect();
-        let layout = self.state.plan.layout(&import.predicate, kept);
+        let layout = import.layout(kept);
 
         // What the kept columns can hold follows from their formats alone.
         let kept_types: Vec<Type> = formats

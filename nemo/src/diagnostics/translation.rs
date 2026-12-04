@@ -497,15 +497,6 @@ diagnostic_kinds! {
                         outside the column format a CSV export declares for it, or a term \
                         that RDF does not allow in its position, such as a literal as a \
                         subject.";
-        LeftOutArgumentsUsed { name: String }
-            => LEFT_OUT_ARGUMENTS_USED = 6104, error,
-               "`{name}` was imported without the arguments that no rule used, and the \
-                program now uses some of them",
-               explain "By default, Nemo keeps only the arguments of an imported predicate \
-                        that some rule uses. A later program uses more of them, and the facts \
-                        that Nemo kept cannot supply them.",
-               hint "have the engine retain the import columns before loading, which keeps \
-                     every argument of the imports, or reload the program";
     }
 }
 

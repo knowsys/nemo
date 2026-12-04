@@ -14,8 +14,6 @@ use crate::{
     diagnostics::TypeError,
     engine::compile::{
         compiled::{CompiledRule, FilterOrigin, RuleFilter, VariableId},
-        import_plan::ImportPlan,
-        layout::DeliveredColumn,
         types::{RuleSourceInfo, TableNames},
     },
     model::{AggregateKind, Operator, Span},
@@ -51,8 +49,6 @@ pub(super) struct ProofContext<'a> {
     pub(super) table_names: &'a TableNames<'a>,
     /// The type that each `@type` declares for its label.
     pub(super) labels: &'a LabelTypes,
-    /// What the loads of imported predicates leave out.
-    pub(super) plan: &'a ImportPlan,
 }
 
 /// Returns the warning for a rule that provably never fires, with its proofs as labels and
@@ -280,7 +276,7 @@ fn filter_proof(
     Proof::at(filter.origin.span(), text)
 }
 
-/// Returns the predicate and the kept column, counted from 0, that a body variable is read
+/// Returns the predicate and the column, counted from 0, that a body variable is read
 /// from, or `None` if no positive atom binds it.
 fn atom_column<'a>(
     rule: &CompiledRule,
@@ -290,8 +286,7 @@ fn atom_column<'a>(
     rule.body.iter().find_map(|atom| {
         let position = atom.variables.iter().position(|&bound| bound == variable)?;
         let table = context.table_names.get(&atom.table)?;
-        let column = table.written_column(context.plan, DeliveredColumn::new(position));
-        Some((table.predicate, column.index()))
+        Some((table.predicate, position))
     })
 }
 

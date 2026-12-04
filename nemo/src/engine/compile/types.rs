@@ -32,12 +32,7 @@ use nemo_physical::{
 use crate::{
     analysis::PredicateDeclaration,
     diagnostics::TypeError,
-    engine::{
-        compile::compiled::CompiledRule,
-        compile::import_plan::ImportPlan,
-        compile::layout::{DeliveredColumn, KeptColumn},
-        stores::Registered,
-    },
+    engine::{compile::compiled::CompiledRule, stores::Registered},
     model::Span,
 };
 
@@ -82,8 +77,6 @@ pub(crate) struct AnalysisInputs<'a> {
     /// The imported predicates whose column types are not known before loading,
     /// and the `@input` predicates.
     pub(crate) open: &'a HashSet<String>,
-    /// What the loads of imported predicates leave out.
-    pub(crate) plan: &'a ImportPlan,
     /// The column types with which the program was analyzed before a change,
     /// if the analysis is of a change.
     ///
@@ -111,15 +104,8 @@ impl AnalysisInputs<'_> {
     /// and any other predicate what its seeds say.
     fn initial_columns(&self, name: &str, Registered { table, width }: Registered) -> Vec<Type> {
         if self.open.contains(name) {
-            // A declaration refers to the kept columns, and a pruned
-            // import stores only the delivered ones.
-            let declared = self.declared.predicates.get(name).map(|declaration| {
-                self.plan
-                    .layout_of(name, declaration.types.len())
-                    .deliver(declaration.types.clone())
-            });
-            return match declared {
-                Some(declared) if declared.len() == width => declared,
+            return match self.declared.predicates.get(name) {
+                Some(declaration) if declaration.types.len() == width => declaration.types.clone(),
                 _ => vec![Type::ANY; width],
             };
         }
@@ -158,11 +144,10 @@ impl AnalysisInputs<'_> {
         });
         let mut problems = Vec::new();
         for (name, declaration) in declared {
-            let Some(&Registered { width, .. }) = self.predicates.get(name) else {
+            let Some(&Registered { width: arity, .. }) = self.predicates.get(name) else {
                 continue;
             };
 
-            let arity = self.plan.stored_layout(name, width).arity();
             if arity != declaration.types.len() {
                 problems.push(
                     TypeError::DeclaredArity {
@@ -179,24 +164,11 @@ impl AnalysisInputs<'_> {
     }
 }
 
-/// The predicate of a table and the table's width.
+/// The predicate of a table.
 #[derive(Clone, Copy)]
 struct TableName<'a> {
     /// The predicate's resolved name.
     predicate: &'a str,
-    /// The table's number of columns.
-    width: usize,
-}
-
-impl TableName<'_> {
-    /// Returns the kept column of the predicate that a column of its table holds.
-    ///
-    /// It is the same position, unless the load prunes columns.
-    fn written_column(self, plan: &ImportPlan, column: DeliveredColumn) -> KeptColumn {
-        plan.stored_layout(self.predicate, self.width)
-            .kept_position(column)
-            .expect("a column of a predicate's table is one of its delivered columns")
-    }
 }
 
 /// The predicate of each table, for messages and for looking up declarations.
@@ -237,14 +209,13 @@ pub(crate) fn analyze(
     let AnalysisInputs {
         predicates,
         ref declared,
-        plan,
         ..
     } = *inputs;
     let table_names: TableNames<'_> = predicates
         .iter()
-        .map(|(name, &Registered { table, width })| {
+        .map(|(name, &Registered { table, .. })| {
             let predicate = name.as_str();
-            (table, TableName { predicate, width })
+            (table, TableName { predicate })
         })
         .collect();
     let labels = declared.labels;
@@ -280,7 +251,6 @@ pub(crate) fn analyze(
             types: &types,
             table_names: &table_names,
             labels,
-            plan,
         };
         match never_fires_warning(rule, &context, &joined, &columns) {
             Some(warning) => found.push(warning),

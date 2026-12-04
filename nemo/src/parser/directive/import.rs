@@ -47,6 +47,7 @@ impl Parser<'_> {
             guards: specification.guards,
             bindings: specification.bindings,
             conditions: specification.conditions,
+            checked_only: Vec::new(),
             span: None,
         })
     }

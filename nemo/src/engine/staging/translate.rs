@@ -27,14 +27,13 @@ use crate::{
         Engine,
         compile::{
             compiled::CompiledProgram,
-            import_plan::Instability,
             translation::{
-                InputReader, ReadingSetup, TranslationState, Validation, ValidationPurpose,
-                ValidationSetup, ValidationStores, Validator,
+                InputReader, ReadingSetup, TranslationState, ValidationPurpose, ValidationSetup,
+                ValidationStores, Validator,
             },
         },
         remote::{LoadKind, ResourceRequest, SuspendedLoad},
-        staging::{Staged, refuse_unstable},
+        staging::Staged,
         stores::Registered,
         written::WrittenProgram,
     },
@@ -103,9 +102,6 @@ pub(super) enum Translated {
     Done(Box<TranslatedProgram>),
     /// The program is valid, and is stored once these requests have responses.
     Missing(Vec<ResourceRequest>),
-    /// The translation cannot commit,
-    /// since these stored imports do not cover what the program reads of them.
-    Unstable(Vec<Instability>),
 }
 
 /// The registered predicates and the translation state of an engine at one moment.
@@ -252,7 +248,7 @@ impl Engine {
         setup.whole = &program.whole;
         let mut validator = Validator::new(stores, setup, state, preloaded);
         let validated = match validator.validate(&program.statements, &program.ids) {
-            Ok(Validation::Valid(validated)) => {
+            Ok(validated) => {
                 let missing = load.missing(validated.requests());
                 if missing.is_empty() {
                     Ok(validated)
@@ -260,7 +256,6 @@ impl Engine {
                     Err(Ok(Translated::Missing(missing)))
                 }
             }
-            Ok(Validation::Unstable(unstable)) => Err(Ok(Translated::Unstable(unstable))),
             Err(problem) => Err(Err(problem)),
         };
         let validated = match validated {
@@ -291,9 +286,9 @@ impl Engine {
     ///
     /// The statements are judged on their own, as a first load of them would judge them,
     /// so that their problems are reported against the statements as written.
-    /// What depends on the stored tables, such as whether a stored import covers what the
-    /// rules read or whether the stored values fit a new declaration,
-    /// is judged by the translation of the program that the pipeline stages make of them.
+    /// What depends on the stored tables, such as whether the stored values fit a new
+    /// declaration, is judged by the translation of the program that the pipeline stages make
+    /// of them.
     /// That translation then reports only these problems and what reading the data finds.
     ///
     /// The validation of an extension or a `keep` gives the parameters of the loaded program
@@ -321,31 +316,20 @@ impl Engine {
             self.parts(ValidationPurpose::Validate, Some(&mut scratch), context);
         setup.previous_types = previous.as_ref();
         let mut validator = Validator::new(stores, setup, state, Vec::new());
-        if let Validation::Unstable(_) = validator.validate(&statements, &ids)? {
-            unreachable!("a validation in stores of its own has no stored import");
-        }
+        validator.validate(&statements, &ids)?;
 
         let (state, _) = validator.finish();
         Ok((state.globals, state.label_types))
     }
 
     /// Returns the column types with which the loaded program was analyzed, by predicate,
-    /// for the predicates that it stores with every column,
     /// or `None` if no program is loaded.
     fn previous_types(&self) -> Option<HashMap<String, Vec<Type>>> {
         let loaded = self.loaded.as_ref()?;
-        let whole = |(name, registered): &(&String, &Registered)| {
-            !self
-                .translation
-                .plan
-                .stored_layout(name, registered.width)
-                .prunes()
-        };
         let types = self
             .stores
             .predicates
             .iter()
-            .filter(whole)
             .filter_map(|(name, registered)| {
                 let types = loaded.compiled.column_types.get(&registered.table)?;
                 Some((name.clone(), types.clone()))
@@ -367,10 +351,7 @@ impl Engine {
         let (stores, setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
         let mut validator = Validator::new(stores, setup, TranslationState::default(), Vec::new());
-        let compiled = match validator.validate(&statements, &ids)? {
-            Validation::Valid(validated) => validated.compiled,
-            Validation::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
-        };
+        let compiled = validator.validate(&statements, &ids)?.compiled;
 
         Ok((compiled, scratch.into_predicates()))
     }
@@ -449,7 +430,6 @@ impl Engine {
             },
             ValidationSetup {
                 resources: &self.settings.resources,
-                retain_import_columns: self.settings.retain_import_columns,
                 purpose,
                 written: None,
                 whole: &[],

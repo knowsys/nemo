@@ -109,7 +109,14 @@ impl Transformation for Named {
 /// and those of its first stages, also once such a stage is removed.
 #[test]
 fn a_stage_list_refuses_the_names_of_the_engines_stages() {
-    for name in ["parameters", "fold", "unused", "sparql", "filter"] {
+    for name in [
+        "parameters",
+        "fold",
+        "unused",
+        "sparql",
+        "filter",
+        "columns",
+    ] {
         let refused = std::panic::catch_unwind(|| {
             let mut engine = Engine::new();
             engine.stages_mut().remove(name);
@@ -129,14 +136,17 @@ fn a_stage_list_refuses_the_names_of_the_engines_stages() {
     engine.stages_mut().push(Named("mine"));
     assert_eq!(
         engine.stages_mut().names(),
-        ["unused", "sparql", "filter", "mine"]
+        ["unused", "sparql", "filter", "columns", "mine"]
     );
 }
 
 #[test]
 fn the_engines_own_stages_take_neighbours() {
     let mut engine = Engine::new();
-    assert_eq!(engine.stages_mut().names(), ["unused", "sparql", "filter"]);
+    assert_eq!(
+        engine.stages_mut().names(),
+        ["unused", "sparql", "filter", "columns"]
+    );
     engine.stages_mut().insert_before(
         "sparql",
         Observe {
@@ -145,7 +155,7 @@ fn the_engines_own_stages_take_neighbours() {
     );
     assert_eq!(
         engine.stages_mut().names(),
-        ["unused", "observe", "sparql", "filter"]
+        ["unused", "observe", "sparql", "filter", "columns"]
     );
 }
 

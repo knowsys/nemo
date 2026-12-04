@@ -45,7 +45,7 @@ use crate::{
     diagnostics::EngineError,
     engine::{
         Engine, PredicateSelection,
-        compile::{compiled::CompiledProgram, import_plan::Instability},
+        compile::compiled::CompiledProgram,
         evaluate::extensional::ExtensionalOrigin,
         imported_rows::UnloadedRows,
         link::is_instance_parameter,
@@ -53,7 +53,7 @@ use crate::{
         remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
         transform::{
             filter_pushdown::FilterPushdown, fold::FoldConstants, parameters::SubstituteParameters,
-            sparql_rewrite, unused::UnusedStatements,
+            projection_pushdown::ProjectionPushdown, sparql_rewrite, unused::UnusedStatements,
         },
     },
     model::{Directive, Program, Statement},
@@ -83,12 +83,14 @@ impl Default for EngineStages {
         stages.push(UnusedStatements);
         stages.push(sparql_rewrite::SparqlRewrite);
         stages.push(FilterPushdown);
+        stages.push(ProjectionPushdown);
         stages.reserve(&[
             SubstituteParameters::NAME,
             FoldConstants::NAME,
             UnusedStatements::NAME,
             sparql_rewrite::SparqlRewrite::NAME,
             FilterPushdown::NAME,
+            ProjectionPushdown::NAME,
         ]);
         Self(stages)
     }
@@ -125,15 +127,6 @@ fn expect_linked(program: &Program) -> Result<(), Diagnostic> {
             Err(problem)
         }
     }
-}
-
-/// Returns the error of a loading method that cannot read a stored import again,
-/// about the first of the stored imports that do not cover what its program reads.
-fn refuse_unstable(unstable: &[Instability]) -> Diagnostic {
-    unstable
-        .first()
-        .expect("an unstable translation names its imports")
-        .diagnostic()
 }
 
 impl Engine {
@@ -399,7 +392,6 @@ impl Engine {
         let translated = match self.translate(load, program, Vec::new(), checkpoint)? {
             Translated::Done(translated) => *translated,
             Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
-            Translated::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
         };
 
         self.assert_stored_types_of(&translated.compiled, &translated.facts);
@@ -575,11 +567,16 @@ impl Engine {
     }
 
     /// Makes the stages over a written revision keep whole the predicates of its statements
-    /// that the calls of [keep](Engine::keep) select.
+    /// that the calls of [keep](Engine::keep) select,
+    /// and keep every column of every import after
+    /// [retain_import_columns](Engine::retain_import_columns).
     ///
     /// A selection by role leaves out the predicates that no statement derives or gives
     /// facts, since no stage can leave out facts that they do not have.
     pub(in crate::engine) fn keep_in(&mut self, written: RevisionId) {
+        if self.settings.retain_import_columns {
+            self.pipeline.retain_import_columns(written);
+        }
         if self.settings.kept.is_empty() {
             return;
         }

@@ -3,10 +3,6 @@
 //! The search proves stored rows by the applications of compiled rules.
 //! The conversion states each proven row as a fact, with its predicate and decoded values,
 //! and each application as an instance of the statement that the rule was compiled from.
-//!
-//! A row of an import that drops columns is widened to the literal that it is a premise of:
-//! each dropped column becomes the literal's term at its position.
-//! So one row can become several nodes, one for each such literal.
 
 use std::collections::HashMap;
 
@@ -26,7 +22,7 @@ use crate::{
         stores::decode_stored,
         trace::proof::{Explanation, ProvenRow},
     },
-    model::{Atom, Literal, Term, Variable},
+    model::{Atom, Literal, Variable},
     pipeline::{
         AbsentFact, Justification, Pipeline, ProofCell, ProofDag, ProofNode, ProofNodeId,
         RuleInstance, applied_rule, instantiate, ordered,
@@ -40,8 +36,6 @@ struct ConvertedKey {
     table: TableId,
     /// The row.
     row: Vec<StorageValue>,
-    /// The terms of the literal that the row was widened to, if its import drops columns.
-    widened: Option<Vec<Term>>,
 }
 
 /// The conversion of the search's proofs over one engine's program.
@@ -54,7 +48,7 @@ pub(super) struct Converter<'a> {
     manager: &'a TableManager,
     /// The dictionary, for decoding.
     dictionary: &'a Dictionary,
-    /// The translation state, for names, declarations and the import plan.
+    /// The translation state, for names and declarations.
     state: &'a TranslationState,
     /// The node of each row converted so far.
     converted: HashMap<ConvertedKey, ProofNodeId>,
@@ -82,7 +76,7 @@ impl<'a> Converter<'a> {
 
     /// Converts the proof of a requested fact, and makes its node a root of the proof.
     pub(super) fn convert(&mut self, row: &ProvenRow) {
-        let node = self.convert_at(row, None);
+        let node = self.convert_row(row);
         self.proof.add_root(node);
     }
 
@@ -92,22 +86,17 @@ impl<'a> Converter<'a> {
     }
 
     /// Converts a proven row unless it is converted already, and returns its node's id.
-    ///
-    /// `at` contains the terms of the literal that the row is a premise of, if any,
-    /// in declaration order.
-    fn convert_at(&mut self, row: &ProvenRow, at: Option<&[Term]>) -> ProofNodeId {
-        let widened = at.filter(|written| written.len() > row.row.len());
+    fn convert_row(&mut self, row: &ProvenRow) -> ProofNodeId {
         let key = ConvertedKey {
             table: row.table,
             row: row.row.clone(),
-            widened: widened.map(<[Term]>::to_vec),
         };
         if let Some(&id) = self.converted.get(&key) {
             return id;
         }
 
         let predicate = self.manager.name(row.table).to_owned();
-        let cells = self.widen(&predicate, self.cells(&row.row), at);
+        let cells = self.cells(&row.row);
         let justification = match &row.proof {
             Explanation::Loaded => Justification::Input,
             Explanation::Derived { .. } => Justification::Derived(self.instance(row)),
@@ -164,10 +153,9 @@ impl<'a> Converter<'a> {
         let mut absences = Vec::new();
         for literal in &rule.body {
             match literal {
-                Literal::Positive(atom) => {
+                Literal::Positive(_) => {
                     if let Some(premise) = proven.next() {
-                        let written = state.positional(atom);
-                        converted.push(self.convert_at(premise, Some(&written)));
+                        converted.push(self.convert_row(premise));
                     }
                 }
                 Literal::Negative(atom) => absences.push(AbsentFact {
@@ -199,27 +187,6 @@ impl<'a> Converter<'a> {
     /// Returns a stored value, decoded.
     fn decode(&self, value: StorageValue) -> DataValue {
         decode_stored(self.dictionary, value).to_owned()
-    }
-
-    /// Widens a stored row to the width of the literal `at`,
-    /// for a predicate whose import drops columns.
-    ///
-    /// Each dropped column becomes the literal's term at its position.
-    fn widen(&self, predicate: &str, cells: Vec<ProofCell>, at: Option<&[Term]>) -> Vec<ProofCell> {
-        let Some(written) = at.filter(|written| written.len() > cells.len()) else {
-            return cells;
-        };
-
-        let layout = self.state.plan.layout_of(predicate, written.len());
-
-        layout
-            .kept_columns()
-            .zip(written)
-            .map(|(kept, term)| match layout.delivered_position(kept) {
-                Some(delivered) => cells[delivered.index()].clone(),
-                None => ProofCell::written(term.clone()),
-            })
-            .collect()
     }
 
     /// Returns the resolved name of an atom's predicate.

@@ -169,7 +169,7 @@ impl<'a> Validator<'a> {
     }
 
     /// Checks one atom of a bound import's `where` clause,
-    /// and returns how the fetch reads each of the atom's stored columns.
+    /// and returns how the fetch reads each of the atom's columns.
     ///
     /// The columns are read off the atom as written, which is then normalized and compiled as a
     /// body atom.
@@ -195,10 +195,9 @@ impl<'a> Validator<'a> {
             return Err(TranslationError::BindingSelf { predicate: name }.at(atom.span));
         }
 
-        let layout = self.state.plan.layout_of(&name, atom.terms.len());
         let mut columns = Vec::with_capacity(atom.terms.len());
         let mut bound_here: HashSet<SourceColumn> = HashSet::new();
-        for (kept, term) in layout.kept_columns().zip(&atom.terms) {
+        for term in &atom.terms {
             let column = match &term.kind {
                 TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
                     match positions.get(variable.name.as_str()) {
@@ -232,9 +231,7 @@ impl<'a> Validator<'a> {
                     return Err(TranslationError::BindingTermKind.at(term.span.or(atom.span)));
                 }
             };
-            if !layout.is_pruned(kept) {
-                columns.push(column);
-            }
+            columns.push(column);
         }
 
         Ok(columns)

@@ -15,7 +15,6 @@ use crate::{
     diagnostics::{AboutPredicate, TypeError},
     engine::compile::{
         compiled::CompiledRule,
-        layout::DeliveredColumn,
         types::{
             AnalysisInputs, RuleSourceInfo, TableNames,
             columns::{each_write, read},
@@ -286,11 +285,10 @@ impl WriteContext<'_> {
                     }
 
                     let table = table_names[&atom.table];
-                    let written = table.written_column(inputs.plan, DeliveredColumn::new(position));
                     let mut note = format!(
                         "{} is argument {} of `{}`, which has values of type {}",
                         variable_name(source, column),
-                        written.index() + 1,
+                        position + 1,
                         table.predicate,
                         TypeSyntax::of(held)
                     );

@@ -51,7 +51,6 @@ use crate::{
     diagnostics::{AboutPredicate, AboutResource, TranslationError, TypeError},
     engine::{
         compile::compiled::CompiledProgram,
-        compile::import_plan::ImportPlan,
         compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
         compile::translation::{
             InputReader, Validator,
@@ -87,6 +86,9 @@ pub(crate) struct PendingImport {
     pub(crate) bindings: Vec<Atom>,
     /// The conditions of the `where` clause, or empty for an import without them.
     pub(crate) conditions: Vec<Operation>,
+    /// Per kept column, whether the import only checks it and does not deliver it
+    /// (see [ImportDirective::checked_only]).
+    pub(crate) checked_only: Vec<bool>,
     /// The directive's source position.
     pub(crate) span: Option<Span>,
     /// The position of the directive among the translated statements,
@@ -100,6 +102,14 @@ pub(crate) struct PendingImport {
     /// The rule index reserved for the fetch rule of an import with atoms in its `where`
     /// clause.
     pub(crate) rule_index: usize,
+}
+
+impl PendingImport {
+    /// Returns the layout of the import, whose directive keeps the source columns `kept`.
+    pub(crate) fn layout(&self, kept: Vec<bool>) -> ColumnLayout {
+        let checked = (!self.checked_only.is_empty()).then_some(self.checked_only.as_slice());
+        ColumnLayout::new(kept, checked)
+    }
 }
 
 /// An import as its directive and the program fix it, before any of its data is read.
@@ -303,6 +313,7 @@ impl<'a> Validator<'a> {
             guards: import.guards.clone(),
             bindings: import.bindings.clone(),
             conditions: import.conditions.clone(),
+            checked_only: import.checked_only.clone(),
             span: import.span,
             statement: index,
             reads_nothing: self.is_preloaded(index),
@@ -399,14 +410,19 @@ impl<'a> Validator<'a> {
         opened
     }
 
-    /// Returns the arity of an import's predicate if it is registered,
+    /// Returns the number of columns that an import keeps if its predicate is registered,
     /// by a fact, a rule or another import.
     ///
-    /// The table of a pruned predicate has only the delivered columns,
-    /// but its resource still has every kept column.
-    pub(super) fn registered_arity(&self, predicate: &str) -> Option<usize> {
-        let &Registered { width, .. } = self.stores.predicates.get(predicate)?;
-        Some(self.state.plan.stored_layout(predicate, width).arity())
+    /// The predicate's table has the delivered columns,
+    /// and the import keeps these and the ones that it only checks.
+    pub(super) fn registered_arity(&self, import: &PendingImport) -> Option<usize> {
+        let &Registered { width, .. } = self.stores.predicates.get(&import.predicate)?;
+        let checked = import
+            .checked_only
+            .iter()
+            .filter(|&&checked| checked)
+            .count();
+        Some(width + checked)
     }
 
     /// Returns the table that resolving an import registered for its predicate.
@@ -446,27 +462,21 @@ impl<'a> Validator<'a> {
     ///
     /// `kept_types` contains the type that the reader produces for each kept column.
     /// The recorded types are narrowed to the rows that the conditions of the import's `where`
-    /// clause keep, and the types are checked against the predicate's declaration.
+    /// clause keep, and the types are checked against the predicate's declaration,
+    /// which declares the delivered columns.
     fn register_import(
         &mut self,
         import: &PendingImport,
         kept_types: Vec<Type>,
         layout: &ColumnLayout,
     ) -> Result<TableId, Diagnostic> {
-        let table = self.table_named(import.predicate.clone(), layout.arity(), import.span)?;
-        let delivered =
-            self.narrowed_by_conditions(import, layout, layout.deliver(kept_types.clone()))?;
-
-        // The declaration covers every kept column, the pruned ones included,
-        // so that pruning never changes what is checked.
-        let checked: Vec<Type> = layout
-            .kept_columns()
-            .map(|kept| match layout.delivered_position(kept) {
-                Some(position) => delivered[position.index()].clone(),
-                None => kept_types[kept.index()].clone(),
-            })
-            .collect();
-        self.check_import_declaration(import, &checked)?;
+        let table = self.table_named(
+            import.predicate.clone(),
+            layout.delivered_width(),
+            import.span,
+        )?;
+        let delivered = self.narrowed_by_conditions(import, layout, layout.deliver(kept_types))?;
+        self.check_import_declaration(import, &delivered)?;
         self.seed(table, &delivered);
         Ok(table)
     }
@@ -576,7 +586,7 @@ impl<'a> Validator<'a> {
     }
 
     /// Checks the types that an import can write against the predicate's declaration,
-    /// with one type per kept column in `checked`.
+    /// with one type per delivered column in `checked`.
     ///
     /// The formats give the type of what an import reads, and no row is checked as it is
     /// loaded.
@@ -588,7 +598,7 @@ impl<'a> Validator<'a> {
     ) -> Result<(), Diagnostic> {
         let predicate = import.predicate.as_str();
         if let Some(declaration) = self.state.declarations.get(predicate) {
-            // The declaration and the checked types are indexed by the kept columns.
+            // The declaration and the checked types are indexed by the delivered columns.
             for (column, (column_type, declared)) in
                 checked.iter().zip(&declaration.types).enumerate()
             {
@@ -673,7 +683,7 @@ impl<'a> Validator<'a> {
         import: &PendingImport,
         layout: &ColumnLayout,
     ) -> Result<RowSelection, Diagnostic> {
-        let mut selection = ImportPlan::selection(layout);
+        let mut selection = layout.selection();
         selection.condition = self
             .import_condition(import, layout)?
             .map(|(_, filter)| filter);
@@ -808,7 +818,7 @@ impl InputReader<'_> {
         shape: UnsizedImport,
         fetched: Option<&Arc<[u8]>>,
     ) -> Result<SizedImport, Diagnostic> {
-        let registered = self.validator.registered_arity(&import.predicate);
+        let registered = self.validator.registered_arity(import);
         let reading = match shape {
             UnsizedImport::Dsv(shape) => match registered {
                 Some(arity) => Some(self.validator.sized_dsv(import, shape, arity)?),

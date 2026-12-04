@@ -41,7 +41,7 @@ use crate::{
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, SuspendedLoad},
         staging::{
-            Staged, refuse_unstable,
+            Staged,
             translate::{StagedProgram, Translated, TranslatedProgram},
         },
         stores::{Registered, decode_stored},
@@ -336,7 +336,6 @@ impl Engine {
             let preloaded = vec![false; program.statements.len()];
             match self.translate(&mut load, program, preloaded, checkpoint)? {
                 Translated::Done(translated) => return Ok(*translated),
-                Translated::Unstable(unstable) => return Err(refuse_unstable(&unstable)),
                 Translated::Missing(missing) => {
                     load.add_requests(missing, &mut self.request_ids);
                     let pending = load.slots.pending().collect();

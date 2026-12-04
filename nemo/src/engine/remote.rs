@@ -233,9 +233,6 @@ pub(super) struct SuspendedLoad {
     pub(super) kind: LoadKind,
     /// The program, with the revisions the pipeline made of it.
     pub(super) staged: Staged,
-    /// For a reload or a `keep`, the predicates it rebuilds because a stored import does not
-    /// cover what the new program reads or keeps of it.
-    pub(super) unstable: HashSet<String>,
     /// The remote resources fetched so far, by the position of the import that reads each.
     pub(super) fetched: HashMap<usize, FetchedResource>,
     /// The requests sent, with their responses once given.
@@ -267,7 +264,6 @@ impl SuspendedLoad {
             staged,
             marks,
             parameters,
-            unstable: HashSet::new(),
             fetched: HashMap::new(),
             slots: RequestSlots::default(),
             sharing: Vec::new(),

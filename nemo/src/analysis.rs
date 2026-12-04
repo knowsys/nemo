@@ -36,7 +36,7 @@ pub(crate) use self::{
     label_types::{check_map_construction, check_tuple_construction, check_value_types},
     normalize::{
         Condition, FilterOrigin, NormalizationContext, NormalizedRule, normalize, normalize_body,
-        place_fact_arguments, place_rule_arguments,
+        place_fact_arguments,
     },
     scope::NameScope,
 };

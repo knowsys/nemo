@@ -149,14 +149,6 @@ impl WrittenProgram {
         self.predicates.keys().map(String::as_str)
     }
 
-    /// Returns the intensional predicates: those that a written rule or fact gives facts.
-    pub(crate) fn intensional(&self) -> impl Iterator<Item = &str> {
-        self.predicates
-            .iter()
-            .filter(|(_, predicate)| predicate.intensional)
-            .map(|(name, _)| name.as_str())
-    }
-
     /// Returns whether a predicate is protected: every pipeline stage keeps all of its facts.
     ///
     /// The protected predicates are those that the written statements declare `@output` or
@@ -165,11 +157,6 @@ impl WrittenProgram {
     /// and those that the engine is told to [keep](crate::engine::Engine::keep).
     pub(crate) fn is_protected(&self, predicate: &str) -> bool {
         self.protected.contains(predicate)
-    }
-
-    /// Returns the protected predicates (see [is_protected](Self::is_protected)).
-    pub(crate) fn protected(&self) -> impl Iterator<Item = &str> {
-        self.protected.iter().map(String::as_str)
     }
 
     /// Returns whether a predicate is intensional: whether a written rule or fact gives it

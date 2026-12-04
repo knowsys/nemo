@@ -221,6 +221,14 @@ impl<'a> Commit<'a> {
         protected.contains(predicate)
     }
 
+    /// Returns whether the stage must keep every column of every import,
+    /// as the engine is told to by
+    /// [retain_import_columns](crate::engine::Engine::retain_import_columns).
+    pub fn retains_import_columns(&self) -> bool {
+        let written = self.pipeline.written_revision(self.base);
+        self.pipeline.retains_import_columns(written)
+    }
+
     /// Returns whether a predicate, given by its resolved name, is intensional in the written
     /// program: whether a rule or a fact of the program gives it facts.
     ///
@@ -349,6 +357,7 @@ impl<'a> Commit<'a> {
             application: None,
             statements: self.statements,
             kept: HashSet::new(),
+            every_column: false,
         })
     }
 

@@ -11,7 +11,7 @@ use nemo_physical::{management::Revision, value::DataValue};
 
 use crate::{
     codes,
-    engine::stores::Registered,
+    engine::{stores::Registered, transform::projection_pushdown::LeftOutColumns},
     model::Program,
     testing::{TempDirectory, arities, parse, run},
 };
@@ -41,13 +41,31 @@ fn count(engine: &mut Engine, predicate: &str) -> usize {
     engine.rows(predicate).expect("the predicate exists").len()
 }
 
-/// Returns the numbers of rows and of columns of a predicate's table,
+/// Returns the numbers of rows and of columns of the table that holds a predicate's facts,
 /// whether or not it is stored whole, which shows what the engine left of an import.
+///
+/// It is the predicate's own table, or, if its imports leave out columns,
+/// that of the predicate that they load into.
 fn stored(engine: &Engine, predicate: &str) -> (usize, usize) {
+    let revision = engine
+        .loaded
+        .as_ref()
+        .expect("a program is loaded")
+        .revision;
+    let name = engine
+        .pipeline
+        .applications(revision)
+        .iter()
+        .filter_map(|application| application.record::<LeftOutColumns>())
+        .find_map(|record| record.fresh(predicate))
+        .map_or_else(
+            || predicate.to_owned(),
+            |fresh| engine.translation.resolved_name(fresh),
+        );
     let &Registered { table, width } = engine
         .stores
         .predicates
-        .get(predicate)
+        .get(&name)
         .expect("the predicate has a table");
     let rows = engine
         .stores

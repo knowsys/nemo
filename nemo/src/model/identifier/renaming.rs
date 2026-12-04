@@ -372,6 +372,7 @@ fn directive(
             guards,
             bindings,
             conditions,
+            checked_only: _,
             span,
         }) => {
             set(predicate, rename, IdentifierRole::Predicate, *span)?;

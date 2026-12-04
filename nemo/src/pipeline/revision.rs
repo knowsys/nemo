@@ -27,7 +27,10 @@ impl RevisionId {
 pub struct RevisionText {
     /// The name of the stage that made the revision, or `"loaded"` for a program as loaded.
     pub stage: &'static str,
-    /// The program's text, which parses back to the same program.
+    /// The program's text, which parses back to the same program,
+    /// except for the option `skip_checked` of an import that reads columns without storing
+    /// them, which no program can give.
+    /// It lists those columns as argument positions, counted from 1.
     pub text: String,
 }
 
@@ -51,4 +54,9 @@ pub(crate) struct ProgramRevision {
     ///
     /// It is empty for a revision that a stage wrote.
     pub(crate) kept: HashSet<String>,
+    /// For a loaded or merged revision, whether the stages over it keep every column of every
+    /// import (see [Commit::retains_import_columns](crate::pipeline::Commit::retains_import_columns)).
+    ///
+    /// It is false for a revision that a stage wrote.
+    pub(crate) every_column: bool,
 }

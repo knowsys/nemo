@@ -15,19 +15,17 @@ use nemo_physical::{
 use crate::{
     analysis::{
         self, NameScope, NormalizationContext, NormalizedRule, StackProgramBuilder, TermResolver,
-        VariableScope, hidden::Hidden, is_volatile, place_fact_arguments, place_rule_arguments,
+        VariableScope, hidden::Hidden, is_volatile, place_fact_arguments,
         terms::collect_blank_nodes,
     },
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{CompiledProgram, CompiledRule, RuleSource, VariableId},
-        compile::import_plan::{ImportPlan, Instability},
-        compile::layout::ColumnLayout,
-        compile::optimize::{ImportSurvey, fold_constants, prune_unread_columns},
+        compile::optimize::fold_constants,
         compile::order,
         compile::strata,
         compile::translation::{
-            TranslationState, ValidatedProgram, Validation,
+            TranslationState, ValidatedProgram,
             compiler::RuleCompilation,
             exports::ResolvedExport,
             imports::{PendingImport, column_position},
@@ -65,11 +63,6 @@ pub(crate) struct ValidationSetup<'a> {
     /// An import of a resource with one of these names reads its bytes from here
     /// instead of the file system, and asks for no request.
     pub(crate) resources: &'a HashMap<String, Arc<[u8]>>,
-    /// Whether imports are stored with every column.
-    ///
-    /// Otherwise projection pushdown prunes the columns that no rule reads,
-    /// except in a check, which plans no import.
-    pub(crate) retain_import_columns: bool,
     /// What the validation is for.
     pub(crate) purpose: ValidationPurpose<'a>,
     /// The written program that the statements were made from,
@@ -333,8 +326,8 @@ impl<'a> Validator<'a> {
 
     /// Validates a program: checks its statements, resolves them, and compiles its rules.
     ///
-    /// The validation creates the nulls of blank nodes, reads the names, parameters and
-    /// declarations, and computes the import plan.
+    /// The validation creates the nulls of blank nodes, and reads the names, parameters and
+    /// declarations.
     /// It then collects the facts as rows, compiles the rules, resolves the imports and the
     /// exports, and analyzes the compiled program.
     /// It registers the predicates that the statements use, and reads no data.
@@ -345,7 +338,7 @@ impl<'a> Validator<'a> {
         &mut self,
         statements: &[Statement],
         ids: &[StatementId],
-    ) -> Result<Validation, Diagnostic> {
+    ) -> Result<Box<ValidatedProgram>, Diagnostic> {
         self.namespace(statements)?;
 
         let unvalued = std::mem::take(&mut self.unvalued);
@@ -369,7 +362,7 @@ impl<'a> Validator<'a> {
         &mut self,
         statements: &[Statement],
         ids: &[StatementId],
-    ) -> Result<Validation, Diagnostic> {
+    ) -> Result<Box<ValidatedProgram>, Diagnostic> {
         assert_eq!(
             statements.len(),
             ids.len(),
@@ -377,11 +370,6 @@ impl<'a> Validator<'a> {
         );
 
         self.declaration_directives(statements)?;
-        let unstable = self.plan_imports(statements, ids)?;
-        if !unstable.is_empty() {
-            return Ok(Validation::Unstable(unstable));
-        }
-
         let compiled = self.translate_statements(statements, ids)?;
 
         // The rows given through `import_rows` are data, which a check leaves out.
@@ -404,11 +392,11 @@ impl<'a> Validator<'a> {
         self.validate_exports()?;
         let compiled = self.finish_program(compiled)?;
 
-        Ok(Validation::Valid(Box::new(ValidatedProgram {
+        Ok(Box::new(ValidatedProgram {
             compiled,
             imports,
             opened,
-        })))
+        }))
     }
 
     /// Creates the nulls of the blank nodes,
@@ -506,34 +494,6 @@ impl<'a> Validator<'a> {
         }
 
         Ok(())
-    }
-
-    /// Runs projection pushdown, which decides what the loads leave out,
-    /// and returns the stored imports that do not cover what the new plan reads.
-    ///
-    /// The new plan is checked against the plan that the stored tables were loaded under
-    /// (see [check_stability](crate::engine::compile::import_plan::ImportPlan::check_stability)).
-    /// A check plans nothing.
-    fn plan_imports(
-        &mut self,
-        statements: &[Statement],
-        ids: &[StatementId],
-    ) -> Result<Vec<Instability>, Diagnostic> {
-        // A check has no stored imports, and its rules read every column as written.
-        if self.is_check() {
-            return Ok(Vec::new());
-        }
-
-        let stored = std::mem::take(&mut self.state.plan);
-        let survey = ImportSurvey::new(self, statements, ids)?;
-        self.state.plan = if self.setup.retain_import_columns {
-            ImportPlan::default()
-        } else {
-            prune_unread_columns(&survey, self)?
-        };
-
-        let loaded = self.stores.predicates.keys();
-        Ok(self.state.plan.check_stability(stored, loaded))
     }
 
     /// Translates the statements one by one, and returns the compiled rules.
@@ -685,13 +645,12 @@ impl<'a> Validator<'a> {
                 labels: &self.state.label_types,
             },
             open: &self.state.open,
-            plan: &self.state.plan,
             previous: self.previous_types.as_ref(),
         }
     }
 
     /// Returns the column types with which the loaded program was analyzed by this
-    /// validation's tables, for the predicates whose every column this validation stores.
+    /// validation's tables.
     fn previous_by_table(
         &self,
         previous: &HashMap<String, Vec<Type>>,
@@ -699,13 +658,6 @@ impl<'a> Validator<'a> {
         self.stores
             .predicates
             .iter()
-            .filter(|(name, registered)| {
-                !self
-                    .state
-                    .plan
-                    .stored_layout(name, registered.width)
-                    .prunes()
-            })
             .filter_map(|(name, registered)| {
                 let types = previous.get(name)?;
                 (types.len() == registered.width).then(|| (registered.table, types.clone()))
@@ -836,12 +788,6 @@ impl<'a> Validator<'a> {
         self.with_normalization(|context| analysis::normalize(rule, context))
     }
 
-    /// Returns the rule with named arguments resolved to declared positions,
-    /// or `None` if the rule uses no named arguments.
-    pub(crate) fn positional_rule(&self, rule: &Rule) -> Result<Option<Rule>, Diagnostic> {
-        self.with_normalization(|context| place_rule_arguments(rule, context))
-    }
-
     /// Returns the fact with named arguments resolved to declared positions,
     /// or `None` if the fact uses no named arguments.
     pub(super) fn positional_fact(&self, fact: &Fact) -> Result<Option<Fact>, Diagnostic> {
@@ -889,10 +835,8 @@ impl<'a> Validator<'a> {
     }
 
     /// Returns the table of a resolved predicate name, used with `arity` arguments,
-    /// and registers it on first use.
+    /// and registers it on first use, with a column for each argument.
     ///
-    /// The table has a column for each argument that the load stores,
-    /// which is each one unless the import plan prunes some.
     /// A name is one predicate, so a use with another arity than an earlier one is an error.
     /// `shown` returns the name that this error shows.
     fn register_table(
@@ -902,17 +846,11 @@ impl<'a> Validator<'a> {
         span: Option<Span>,
         shown: impl FnOnce(&str) -> String,
     ) -> Result<TableId, Diagnostic> {
-        let width = self.state.plan.layout_of(&name, arity).delivered_width();
         if let Some(&Registered {
             table,
-            width: registered_width,
+            width: registered,
         }) = self.stores.predicates.get(&name)
         {
-            let registered = self
-                .state
-                .plan
-                .stored_layout(&name, registered_width)
-                .arity();
             if registered != arity {
                 return Err(TranslationError::ArityMismatch {
                     name: shown(name.as_str()),
@@ -922,15 +860,17 @@ impl<'a> Validator<'a> {
                 .at(span));
             }
 
-            // Uses of one arity have the same pruning, so their tables have the same width.
-            debug_assert_eq!(registered_width, width, "uses of one arity have one width");
             return Ok(table);
         }
 
-        let table = self.stores.manager.register(name.clone(), width);
-        self.stores
-            .predicates
-            .insert(name, Registered { table, width });
+        let table = self.stores.manager.register(name.clone(), arity);
+        self.stores.predicates.insert(
+            name,
+            Registered {
+                table,
+                width: arity,
+            },
+        );
         Ok(table)
     }
 }
@@ -966,8 +906,7 @@ impl TermResolver for Validator<'_> {
     }
 }
 
-/// The validator compiles rules into the engine's tables,
-/// with the columns that its import plan stores.
+/// The validator compiles rules into the engine's tables.
 impl RuleCompilation for Validator<'_> {
     fn resolver(&self) -> &dyn TermResolver {
         self
@@ -980,10 +919,6 @@ impl RuleCompilation for Validator<'_> {
         span: Option<Span>,
     ) -> Result<TableId, Diagnostic> {
         Validator::table(self, predicate, arity, span)
-    }
-
-    fn layout(&self, predicate: &str, arity: usize) -> ColumnLayout {
-        self.state.plan.layout_of(predicate, arity)
     }
 
     fn unit_table(&mut self) -> Result<TableId, Diagnostic> {

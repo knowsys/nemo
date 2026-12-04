@@ -82,7 +82,7 @@ impl Validator<'_> {
         let shape = self.parquet_shape(import, options, &|resource| {
             resources.contains_key(resource)
         })?;
-        match self.registered_arity(&import.predicate).or(shape.arity) {
+        match self.registered_arity(import).or(shape.arity) {
             Some(arity) => self.sized_parquet(import, shape, arity),
             None => Ok(ImportReading::Unsized(UnsizedImport::Parquet(shape))),
         }
@@ -96,7 +96,7 @@ impl Validator<'_> {
         shape: ParquetShape,
         arity: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        let layout = self.state.plan.layout_of(&import.predicate, arity);
+        let layout = import.layout(vec![true; arity]);
         let selection = self.import_selection(import, &layout)?;
         self.register_import(import, vec![Type::ANY; layout.arity()], &layout)?;
 
