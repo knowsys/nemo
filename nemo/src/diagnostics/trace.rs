@@ -25,8 +25,8 @@ diagnostic_kinds! {
         UnknownBlankNode { label: String }
             => UNKNOWN_BLANK_NODE = 7004, error,
                "the program has no blank node `_:{label}`",
-               explain "A traced fact names a blank node that the program never created. \
-                        No null has that label.",
+               explain "A traced fact contains a blank node, written `_:label`, which \
+                        refers to a null by its label. No null has that label.",
                hint "refer to a null by the label the engine prints for it";
         UnknownRule { rule: usize }
             => UNKNOWN_RULE = 7101, error, "statement {rule} is not a rule",

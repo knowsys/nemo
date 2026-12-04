@@ -59,10 +59,10 @@ diagnostic_kinds! {
                "`{endpoint}` cut off its response: {reason}",
                explain "A SPARQL endpoint stopped partway through its response: it \
                         appended an error message, typically a timeout, or the response \
-                        ends partway through a row. The rows before are not the complete \
-                        result, so none of them are kept. A request that asks about several \
-                        bindings of a `where` clause is sent again in halves first, so the \
-                        error remains where a single binding is cut off.",
+                        ends partway through a row.\n\n\
+                        The rows before are not the complete result, so none of them are \
+                        kept. For an import with a `where` clause, even the response about a \
+                        single binding was cut off.",
                hint "narrow the query";
         Unfetchable { url: String, reason: String }
             => UNFETCHABLE = 5401, error, "could not fetch `{url}`: {reason}",
@@ -74,11 +74,10 @@ diagnostic_kinds! {
                "`{url}` returned only part of the result: {reason}",
                explain "The endpoint responded, but said in its status or headers that the \
                         response holds only part of the result: it stopped at its time limit, \
-                        or at the most rows it returns, as Virtuoso does behind DBpedia. \
-                        None of the rows are kept, since they are not the result. A request \
-                        that asks about several bindings of a `where` clause is sent again in \
-                        halves first, so the error remains where a single binding still asks \
-                        for too much.",
+                        or at the most rows it returns.\n\n\
+                        None of the rows are kept, since they are not the result. For an \
+                        import with a `where` clause, even a single binding asks for too \
+                        much.",
                hint "narrow the query, or give the import a `where` clause so that each \
                      request asks for less";
         Unreadable { resource: String, reason: String }

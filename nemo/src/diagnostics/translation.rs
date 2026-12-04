@@ -61,9 +61,9 @@ diagnostic_kinds! {
         NotGround
             => NOT_GROUND = 2104, error,
                "a variable cannot occur here, where a ground term is needed",
-               explain "A variable appears where only a ground term is allowed: in a fact, \
-                        a parameter value, or a guard of a directive, which assigns a \
-                        variable after the directive's options.";
+               explain "A variable appears where only a ground term, a term without \
+                        variables, is allowed: in a fact, a parameter value, or a guard of a \
+                        directive, which assigns a variable after the directive's options.";
         Unstratified
             => UNSTRATIFIED = 2105, error, "the program is not stratified",
                explain "A predicate depends on itself through negation or aggregation. \
@@ -140,8 +140,8 @@ diagnostic_kinds! {
                         tag.";
         InvalidLiteral { literal: String, datatype: String }
             => INVALID_LITERAL = 2307, error, "`\"{literal}\"` is not a valid `{datatype}`",
-               explain "The lexical form of a typed literal is not valid for its datatype, \
-                        as in `\"abc\"^^<http://www.w3.org/2001/XMLSchema#integer>`.";
+               explain "The text of a typed literal is not valid for its datatype, as in \
+                        `\"abc\"^^<http://www.w3.org/2001/XMLSchema#integer>`.";
         Unrepresentable
             => UNREPRESENTABLE = 2308, error, "this value is too large",
                explain "A value is larger than Nemo can keep: a string can be at most 4 GiB \
@@ -222,9 +222,9 @@ diagnostic_kinds! {
         QualifiedWithoutModules { module: String, name: String }
             => QUALIFIED_WITHOUT_MODULES = 4206, error,
                "`{module}::{name}` refers to a module, but the program uses no modules",
-               explain "A qualified name (`module::name`) appears in a program that does \
-                        not instantiate any module with `@use`.",
-               hint "instantiate a module with `@use lib::tc { … } as alias .`";
+               explain "A qualified name (`module::name`) appears in a program without a \
+                        `@use`.",
+               hint "use a module with `@use lib::tc { … } as alias .`";
         ImportIntoInput { predicate: String }
             => IMPORT_INTO_INPUT = 4307, error,
                "cannot import into `{predicate}`, which is declared with `@input`",
@@ -378,9 +378,9 @@ diagnostic_kinds! {
         BindingTermKind
             => BINDING_TERM_KIND = 5203, error,
                "an atom in a `where` clause takes only column variables, `_` and constants",
-               explain "An atom in the `where` clause of an import, a binding atom, has a \
-                        term that is neither a column variable, the anonymous variable `_`, \
-                        nor a constant.";
+               explain "An atom in the `where` clause of an import has a term that is \
+                        neither a column variable, the anonymous variable `_`, nor a \
+                        constant.";
         BindingSelf { predicate: String }
             => BINDING_SELF = 5204, error,
                "the `where` clause of the import of `{predicate}` cannot use `{predicate}` \
@@ -423,9 +423,7 @@ diagnostic_kinds! {
                "the query selects `?{variable}`, but none of its patterns binds it",
                explain "A SPARQL import's query selects a variable that none of its patterns \
                         binds, so every solution leaves it unbound and the import reads a null \
-                        for it. A query calling a service is not warned about, since the \
-                        service may bind such a variable, as a label service binds the \
-                        labels of the items it is asked about.",
+                        for it.",
                hint "bind the variable in a pattern of the query, or check its spelling";
         BlankNodeBindings { count: Count, resource: String }
             => BLANK_NODE_BINDINGS = 5307, warning,

@@ -17,8 +17,8 @@ diagnostic_kinds! {
         NotLinked
             => NOT_LINKED = 6003, error, "the program uses modules and is not linked",
                explain "A program with a `@use` directive was loaded, extended, reloaded or \
-                        checked before it was linked. Linking instantiates the modules it \
-                        uses.",
+                        checked before it was linked. Linking reads the modules that the \
+                        program uses and makes them part of it.",
                hint "link the program first";
         AlreadyLoaded
             => ALREADY_LOADED = 6004, error, "the engine already holds a program",
@@ -80,18 +80,19 @@ diagnostic_kinds! {
             => NOT_KEPT_IN_FULL = 6204, error,
                "`{predicate}` is not kept in full: {missing}",
                explain "The facts of a predicate were requested, but the engine does not \
-                        keep all of them. The engine leaves out the rules, facts and imports \
-                        that no output needs, so the facts of a predicate that no output \
-                        needs are neither loaded nor derived. By default, an imported \
-                        predicate is kept without the arguments and facts that no rule uses, \
-                        and the facts of an import that the rules query at its endpoint are \
-                        not kept at all. Nemo may also have rewritten the rules of a \
-                        predicate so that only a part of its facts is derived. The outputs \
-                        are always kept in full: the predicates the program declares \
-                        `@output` or exports, or, if it declares none, those that its rules \
-                        and facts define. So are the predicates that the program declares \
-                        `@input`, and those that the engine is asked to keep, before the \
-                        program is loaded or after.";
+                        keep all of them.\n\n\
+                        The engine leaves out the rules, facts and imports that no output \
+                        needs, so the facts of a predicate that no output needs are neither \
+                        loaded nor derived. By default, an imported predicate is kept \
+                        without the arguments and facts that no rule uses, and the facts of \
+                        an import that the rules query at its endpoint are not kept at all. \
+                        Nemo may also have rewritten the rules of a predicate so that only a \
+                        part of its facts is derived.\n\n\
+                        The outputs are always kept in full: the predicates the program \
+                        declares `@output` or exports, or, if it declares none, those that \
+                        its rules and facts define. So are the predicates that the program \
+                        declares `@input`, and those that the engine is asked to keep, \
+                        before the program is loaded or after.";
         CursorInvalidated
             => CURSOR_INVALIDATED = 6205, error,
                "the cursor's predicate changed after the cursor was opened",
@@ -101,9 +102,8 @@ diagnostic_kinds! {
         Cancelled
             => CANCELLED = 6301, error,
                "reasoning was cancelled before reaching the fixpoint",
-               explain "The run was stopped through its cancel token before reaching the \
-                        fixpoint. The facts are consistent, and the work done so far is \
-                        kept.",
+               explain "The run was cancelled before reaching the fixpoint. The facts are \
+                        consistent, and the work done so far is kept.",
                hint "reason again to continue";
         NoClient { count: Count, first: String }
             => NO_CLIENT = 6302, error,
@@ -112,18 +112,19 @@ diagnostic_kinds! {
                explain "The method needs data from the network. The engine sends such \
                         requests through its client, which a build of Nemo with HTTP \
                         support has unless the application removed it. Without a client, \
-                        the method changes nothing. An application can also send the \
-                        requests itself: it starts the method without sending them, which \
-                        returns the requests, and passes the responses to the engine.",
+                        the method changes nothing.\n\n\
+                        An application can also send the requests itself: it starts the \
+                        method without sending them, which returns the requests, and passes \
+                        the responses to the engine.",
                hint "set a client, or send the requests yourself and pass the responses to \
                      the engine";
         WaitCancelled
             => WAIT_CANCELLED = 6303, error, "the wait for remote responses was cancelled",
-               explain "The engine's cancel token stopped a method while its client waited \
-                        for the responses to its remote requests. A load, extension or reload \
-                        changes nothing. A reasoning run stays suspended, with its facts \
-                        consistent, and reasoning again continues it.",
-               hint "call the method again";
+               explain "A method was cancelled while the engine waited for the responses to \
+                        its remote requests. A load, extension or reload changes nothing. A \
+                        reasoning run stays suspended, with its facts consistent, and \
+                        reasoning again continues it.",
+               hint "repeat what was cancelled";
         MethodSuspended { refused: String, suspended: String, count: Count }
             => METHOD_SUSPENDED = 6304, error,
                "{refused} is refused while {suspended} is suspended for {count} remote \

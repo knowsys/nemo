@@ -62,12 +62,24 @@ mod tests {
 
     use nemo_physical::diagnostics::Code;
 
-    /// Every code has an explanation without runs of spaces,
+    /// Returns whether one empty line separates the paragraphs of a text,
+    /// and no paragraph begins or ends with a space.
+    fn has_clean_paragraphs(text: &str) -> bool {
+        text.split("\n\n").all(|paragraph| {
+            !paragraph.is_empty() && !paragraph.contains('\n') && paragraph == paragraph.trim()
+        })
+    }
+
+    /// Every code has an explanation without runs of spaces and with clean paragraph breaks,
     /// and the registry finds the codes of every layer.
     ///
     /// Building the registry already rejects a code documented twice.
     #[test]
     fn every_code_is_explained() {
+        assert!(has_clean_paragraphs("What happened.\n\nThe background."));
+        assert!(!has_clean_paragraphs("What happened. \n\nThe background."));
+        assert!(!has_clean_paragraphs("What happened.\nThe background."));
+
         for entry in REGISTRY.entries() {
             assert!(
                 !entry.explanation.is_empty(),
@@ -81,6 +93,15 @@ mod tests {
             assert!(
                 !entry.explanation.contains("  "),
                 "{} ({}) has a run of spaces in its explanation",
+                entry.code,
+                entry.name
+            );
+
+            // A paragraph break is written `\n\n\` at the end of a line of the literal,
+            // right after the last character of the paragraph.
+            assert!(
+                has_clean_paragraphs(entry.explanation),
+                "{} ({}) has a malformed paragraph break in its explanation",
                 entry.code,
                 entry.name
             );

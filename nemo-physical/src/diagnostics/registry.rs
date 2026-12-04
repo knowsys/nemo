@@ -16,7 +16,7 @@ pub struct CodeEntry {
     pub name: &'static str,
     /// The message template, with its `{field}` placeholders not filled in.
     pub summary: &'static str,
-    /// The explanation of the kind.
+    /// The explanation of the kind, in one or more paragraphs that an empty line separates.
     pub explanation: &'static str,
     /// The note that every diagnostic of the kind has, if there is one.
     pub note: Option<&'static str>,

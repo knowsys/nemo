@@ -11,6 +11,7 @@
 ///   (`{rows} row{rows:#}`);
 /// - its explanation, which is shown when the code is looked up
 ///   and is also the doc comment of the variant;
+///   a long one has paragraphs separated by `\n\n`, of which the first says what happened;
 /// - optionally, a fixed note and a fixed hint.
 ///
 /// Only the message is formatted.

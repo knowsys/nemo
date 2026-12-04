@@ -8,9 +8,10 @@ diagnostic_kinds! {
         Expected { expected: String, found: String }
             => EXPECTED = 1001, error, "expected {expected}, found {found}",
                explain "The parser found a word or symbol that cannot be used at its \
-                        position, or a statement of another kind than the one asked for. The \
-                        message names what was expected there and what was found, and the \
-                        label points at what was found.";
+                        position, or a text that must be a statement of one kind, such as a \
+                        fact to trace, is a statement of another kind. The message names what \
+                        was expected there and what was found, and the label points at what \
+                        was found.";
         UnexpectedCharacter { character: char }
             => UNEXPECTED_CHARACTER = 1002, error, "unexpected character `{character}`",
                explain "The text contains a character that does not start any word or \

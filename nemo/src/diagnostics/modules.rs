@@ -11,7 +11,8 @@ diagnostic_kinds! {
         NoSuchModule { module: String }
             => NO_SUCH_MODULE = 4001, error, "cannot find module `{module}`",
                explain "A `@use` names a module that is neither a file nor a text \
-                        registered with the engine. A module name is relative to the \
+                        registered with the engine.\n\n\
+                        A module name is relative to the \
                         directory of the file containing the `@use`: `lib::tc` is the file \
                         `lib/tc.rls` there, and each leading `super` goes one directory up. \
                         A name of two or more parts whose first part is a module root names \
@@ -40,8 +41,8 @@ diagnostic_kinds! {
                         directory as `shared::tc`.";
         DuplicateAlias { alias: String }
             => DUPLICATE_ALIAS = 4101, error, "alias `{alias}` is used by two `@use` directives",
-               explain "Two `@use` directives have the same alias. Each alias names one \
-                        module instantiation.";
+               explain "Two `@use` directives have the same alias. An alias names the copy \
+                        of a module that one `@use` makes.";
         UnknownModule { module: String }
             => UNKNOWN_MODULE = 4102, error, "no module is used under the alias `{module}`",
                explain "A qualified name (`alias::name`) refers to an alias that no `@use` \
@@ -64,15 +65,14 @@ diagnostic_kinds! {
         TooDeep { limit: usize }
             => MODULES_TOO_DEEP = 4106, error,
                "modules are nested more than {limit} levels deep",
-               explain "Modules use other modules in a chain longer than instantiation \
-                        allows.";
+               explain "Modules use other modules in a chain longer than Nemo allows.";
         TooManyInstantiations { limit: usize }
             => TOO_MANY_INSTANTIATIONS = 4107, error,
                "the program uses more than {limit} copies of modules",
-               explain "Instantiating every `@use` would produce more module copies than a \
-                        program may hold. Each `@use` makes a copy of its module, so a \
-                        module that uses another one twice doubles the copies at every \
-                        level.";
+               explain "The `@use` directives of the program would make more copies of \
+                        modules than a program may hold. Each `@use` makes a copy of its \
+                        module, so a module that uses another one twice doubles the copies \
+                        at every level.";
         NotOffered { module: String, name: String }
             => NOT_OFFERED = 4201, error, "module `{module}` does not offer `{name}`",
                explain "A qualified name asks a module for a name that the module does not \
@@ -81,10 +81,10 @@ diagnostic_kinds! {
         OwnedName { name: String, alias: String }
             => OWNED_NAME = 4202, error,
                "`{name}` is an internal name of module `{alias}` and cannot be written directly",
-               explain "A name in the program resolves to a name owned by a module \
-                        instantiation, for example through a prefix or `@base`. The names \
-                        of a module can only be reached as `alias::name`, and only if the \
-                        module offers them.",
+               explain "A name in the program resolves to an internal name of a module \
+                        that the program uses, for example through a prefix or `@base`. The \
+                        names of a module can only be reached as `alias::name`, and only if \
+                        the module offers them.",
                hint "write `alias::name` to use a name the module offers with `@output`";
         QualifiedUnresolvable { module: String, name: String }
             => QUALIFIED_UNRESOLVABLE = 4203, error,
