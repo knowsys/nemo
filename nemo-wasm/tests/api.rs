@@ -673,7 +673,7 @@ fn tracing_returns_trees_and_query_responses() {
 }
 
 #[wasm_bindgen_test]
-fn retained_imports_trace_at_their_written_width() {
+fn retained_import_columns_trace_at_their_written_width() {
     let program = NemoProgram::parse(
         String::from(
             "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
@@ -694,21 +694,48 @@ fn retained_imports_trace_at_their_written_width() {
     // The rules never read `?label`: the import stores without it.
     assert!(pruned.tree_for_table(query()).is_err());
 
+    // Retained, the import keeps the column, and the premise of a derived fact shows it.
     let mut retained = NemoEngine::new();
-    retained.retain_imports().expect("not busy");
+    retained.retain_import_columns().expect("not busy");
     retained
         .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     retained.load(&program).expect("the program loads");
     retained.reason().expect("reasoning reaches the fixpoint");
+    let derived = js_sys::JSON::parse(r#"{"predicate": "big", "tableEntries": {"queries": [0]}}"#)
+        .expect("the query parses");
     let response = retained
-        .tree_for_table(query())
+        .tree_for_table(derived)
         .expect("the query succeeds");
-    let entries = Reflect::get(&response, &"tableEntries".into())
-        .and_then(|entries| Reflect::get(&entries, &"entries".into()))
-        .expect("entries");
-    let terms = Reflect::get(&Array::from(&entries).get(0), &"termTuple".into()).expect("terms");
-    assert_eq!(Array::from(&terms).length(), 3);
+    let json = String::from(js_sys::JSON::stringify(&response).expect("the response is JSON"));
+    assert!(json.contains(r#"["\"a\"","\"label\"","7"]"#), "{json}");
+    // The row that no rule can use is still left out, so the facts have no entry ids.
+    assert!(retained.tree_for_table(query()).is_err());
+}
+
+#[wasm_bindgen_test]
+fn predicates_treated_as_outputs_are_kept_whole() {
+    let program = NemoProgram::parse(
+        String::from(
+            "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
+             big(?x) :- p(?x, _, ?n), ?n > 5 . @output big .",
+        ),
+        None,
+    );
+    let mut engine = NemoEngine::new();
+    assert!(
+        engine.treat_as_outputs(&JsValue::from_str("p")).is_err(),
+        "a string is a role"
+    );
+    engine
+        .treat_as_outputs(&Array::of1(&JsValue::from_str("p")))
+        .expect("names select");
+    engine
+        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .expect("the resource registers");
+    engine.load(&program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.rows("p").expect("p is kept whole").length(), 2);
 }
 
 /// Replaces the global `fetch` with a function of `url` and `init` written in JavaScript.

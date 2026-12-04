@@ -21,7 +21,7 @@ pub struct TableEntry {
     /// It is absent if the engine does not store the fact as the program gives it:
     /// - for a fact matched at an import's endpoint, such as a SPARQL endpoint;
     /// - for a fact of a predicate whose load left out the columns or rows that no rule can
-    ///   use (see [retain_imports](crate::engine::Engine::retain_imports));
+    ///   use (see [treat_as_outputs](crate::engine::Engine::treat_as_outputs));
     /// - for a fact that the engine does not store of a predicate that a pipeline stage
     ///   narrowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

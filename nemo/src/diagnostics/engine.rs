@@ -85,7 +85,8 @@ diagnostic_kinds! {
                         import that the rules query at its endpoint are not kept at all. \
                         Nemo may also have rewritten the rules of a predicate so that only a \
                         part of its facts is derived. Predicates the program declares \
-                        `@output` or exports are always kept in full.";
+                        `@output` or exports are always kept in full, and so are those that \
+                        the engine was asked to treat as outputs before loading.";
         CursorInvalidated
             => CURSOR_INVALIDATED = 6205, error,
                "the cursor's predicate changed after the cursor was opened",

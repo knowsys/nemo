@@ -198,6 +198,29 @@ fn exports_select_by_what_feeds_the_predicates() {
     assert!(!directory.join("edb").join("reach.csv").exists());
 }
 
+/// Writing the extensional predicates writes an import as its resource holds it,
+/// with the argument that no rule reads and the facts that no rule can use.
+#[test]
+fn extensional_exports_write_imports_whole() {
+    let directory = workspace("export-imports-whole");
+    write(&directory, "data.csv", "1,10,7\n2,20,8\n2,20,9\n3,1,6\n");
+    write(
+        &directory,
+        "program.rls",
+        "@import p from csv { resource = \"data.csv\", format = (int, int, int) } .\n\
+         q(?a) :- p(?a, ?b, _), ?b > 5 .\n\
+         @output q .\n",
+    );
+
+    let outcome = run(&directory, &["program.rls", "-D", "out", "-e", "edb"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    let written =
+        fs::read_to_string(directory.join("out").join("p.csv")).expect("the export was written");
+    let mut rows: Vec<&str> = written.lines().collect();
+    rows.sort_unstable();
+    assert_eq!(rows, ["1,10,7", "2,20,8", "2,20,9", "3,1,6"]);
+}
+
 #[test]
 fn the_overwrite_guard_runs_before_reasoning_in_every_mode() {
     let directory = workspace("guard");

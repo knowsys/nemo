@@ -22,7 +22,11 @@ mod reload;
 mod rows;
 mod translate;
 
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
@@ -37,9 +41,10 @@ pub(in crate::engine) use self::query::{
 
 use self::translate::{StagedProgram, Translated};
 use crate::{
+    analysis::NameScope,
     diagnostics::EngineError,
     engine::{
-        Engine,
+        Engine, PredicateSelection,
         compile::{compiled::CompiledProgram, import_plan::Instability},
         evaluate::extensional::ExtensionalOrigin,
         imported_rows::UnloadedRows,
@@ -482,7 +487,40 @@ impl Engine {
     ) -> Result<RevisionId, Diagnostic> {
         expect_linked(&program)?;
         self.supply_parameters(&mut program, false)?;
-        Ok(self.pipeline.load(program))
+        let written = self.pipeline.load(program);
+        self.treat_as_outputs_in(written);
+        Ok(written)
+    }
+
+    /// Makes the stages over a written revision keep whole the predicates of its statements
+    /// that [treat_as_outputs](Engine::treat_as_outputs) selects.
+    ///
+    /// A selection by role leaves out the predicates that no statement derives or gives
+    /// facts, since no stage can leave out facts that they do not have.
+    pub(in crate::engine) fn treat_as_outputs_in(&mut self, written: RevisionId) {
+        if self.settings.treated_as_outputs.is_empty() {
+            return;
+        }
+
+        let statements: Vec<&Statement> = self
+            .pipeline
+            .statements(written)
+            .map(|(_, statement)| statement)
+            .collect();
+        let scope = NameScope::of(statements.iter().copied());
+        let derived = || scope.derived_predicates(statements.iter().copied());
+        let given = || scope.given_predicates(statements.iter().copied());
+        let mut predicates = HashSet::new();
+        for selection in &self.settings.treated_as_outputs {
+            match selection {
+                PredicateSelection::Named(names) => predicates.extend(names.iter().cloned()),
+                PredicateSelection::Derived => predicates.extend(derived()),
+                PredicateSelection::Extensional => predicates.extend(given()),
+                PredicateSelection::All => predicates.extend(derived().into_iter().chain(given())),
+            }
+        }
+
+        self.pipeline.treat_as_outputs(written, predicates);
     }
 
     /// Returns the pipeline stages that changed a staged program, in order,

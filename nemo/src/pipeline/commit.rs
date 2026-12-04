@@ -201,6 +201,8 @@ impl<'a> Commit<'a> {
     ///
     /// The protected predicates are those that the written program declares `@output` or
     /// exports. If it declares none, they are the predicates that its rules derive.
+    /// The predicates that an engine
+    /// [treats as outputs](crate::engine::Engine::treat_as_outputs) are protected too.
     /// The written program is the one that the first stage read,
     /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
@@ -211,7 +213,8 @@ impl<'a> Commit<'a> {
                 .statements(written)
                 .map(|(_, statement)| statement)
                 .collect();
-            self.scope().protected_predicates(&statements)
+            self.scope()
+                .protected_predicates(&statements, self.pipeline.treated_as_outputs(written))
         });
 
         protected.contains(predicate)
@@ -347,6 +350,7 @@ impl<'a> Commit<'a> {
             stage: Some(self.stage),
             application: None,
             statements: self.statements,
+            treated_as_outputs: HashSet::new(),
         })
     }
 

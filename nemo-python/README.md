@@ -65,9 +65,15 @@ reports through `program.diagnostics`.
   (`Program.parse_file`), or beside the working directory for parsed
   text; `engine.set_import_directory(dir)` resolves every one against
   `dir` instead.
-- Loading stores only the columns and rows of an import its rules
-  read, and a trace or a query over the rest raises; call
-  `engine.retain_imports()` before `load` to keep every import whole.
+- Loading keeps only the columns and rows of an import that the rules
+  can use, and a SPARQL import that only rules read may not be stored at
+  all: its endpoint is asked during reasoning for just the facts that
+  the rules look up. Reading such an import raises, and its facts have
+  no entry ids for a tree query to select. Before `load`,
+  `engine.retain_import_columns()` keeps every column of the imports,
+  which a trace names facts by, and `engine.treat_as_outputs(["p"])`
+  keeps every fact of `p`, as for an `@output`, fetching a SPARQL import
+  whole. It also takes a role: `"derived"`, `"extensional"` or `"all"`.
 - Remote imports (HTTP and SPARQL) are fetched by `load` and `reason`,
   which retry rate limits (429) and overloaded servers (502/503/504).
   Ctrl-C cancels a call while it waits. A cancelled load changes nothing.

@@ -3,7 +3,7 @@
 
 use nemo::{
     codes,
-    engine::{Engine, PredicateRole, remote::Failure},
+    engine::{Engine, PredicateRole, PredicateSelection, remote::Failure},
 };
 use nemo_physical::value::DataValue;
 
@@ -305,6 +305,33 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
     // The fetched bindings live under hidden names and count toward
     // neither figure.
     assert_eq!((engine.loaded_facts(), engine.derived_facts()), (1, 3));
+}
+
+/// An import treated as an output is fetched by its written query and stored whole,
+/// instead of being asked for the bindings the rules need.
+#[test]
+fn an_import_treated_as_an_output_is_fetched_whole() {
+    let endpoint = Responder::endpoint(|text| {
+        assert!(!text.contains("VALUES"), "{text}");
+        String::from(
+            "?s\t?p\t?o\n\
+             <urn:a>\t<urn:parent>\t<urn:b>\n\
+             <urn:b>\t<urn:parent>\t<urn:c>\n\
+             <urn:x>\t<urn:name>\t\"x\"\n",
+        )
+    });
+    let mut engine = Engine::new();
+    engine.treat_as_outputs(PredicateSelection::Extensional);
+    let program = parse_into(&mut engine, ANCESTORS_GENERIC);
+    endpoint
+        .serve(&mut engine, |engine| engine.load(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    assert_eq!(engine.count("triple").expect("stored whole"), 3);
+    assert_eq!(engine.count("anc").expect("derived"), 3);
 }
 
 #[test]

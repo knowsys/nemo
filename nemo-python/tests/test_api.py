@@ -639,7 +639,7 @@ def test_node_queries_return_every_node_of_the_given_shape():
     ]
 
 
-def test_retained_imports_trace_at_their_written_width():
+def test_retained_import_columns_trace_at_their_written_width():
     program = nmo.Program.parse(
         '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
         "big(?x) :- p(?x, ?label, ?n), ?n > 5 . @output big ."
@@ -654,10 +654,32 @@ def test_retained_imports_trace_at_their_written_width():
     with pytest.raises(nmo.DiagnosticsError):
         pruned.tree_for_table(query)
 
+    # Retained, the import keeps the column, and the premise of a derived fact shows it.
     retained = nmo.Engine()
-    retained.retain_imports()
+    retained.retain_import_columns()
     retained.add_resource("data.csv", "a,label,7\nb,other,2\n")
     retained.load(program)
     retained.reason()
-    response = retained.tree_for_table(query)
-    assert len(response["tableEntries"]["entries"][0]["termTuple"]) == 3
+    response = retained.tree_for_table(
+        {"predicate": "big", "tableEntries": {"queries": [0]}}
+    )
+    premise = response["childInformation"]["children"][0]["tableEntries"]["entries"][0]
+    assert premise["termTuple"] == ['"a"', '"label"', "7"]
+    # The row that no rule can use is still left out, so the facts have no entry ids.
+    with pytest.raises(nmo.DiagnosticsError):
+        retained.tree_for_table(query)
+
+
+def test_predicates_treated_as_outputs_are_kept_whole():
+    program = nmo.Program.parse(
+        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
+        "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
+    )
+    engine = nmo.Engine()
+    with pytest.raises(ValueError):
+        engine.treat_as_outputs("p")
+    engine.treat_as_outputs(name for name in ["p"])
+    engine.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    engine.load(program)
+    engine.reason()
+    assert len(engine.rows("p")) == 2

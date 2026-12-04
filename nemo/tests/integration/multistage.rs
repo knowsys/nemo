@@ -629,7 +629,7 @@ s(?a, ?v) :- p(?a, ?v) .
     for retained in [false, true] {
         let mut engine = Engine::new();
         if retained {
-            engine.retain_imports();
+            engine.retain_import_columns();
         }
 
         engine.set_import_directory(directory);

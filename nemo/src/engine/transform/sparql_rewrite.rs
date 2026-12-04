@@ -176,7 +176,7 @@ impl Transformation for SparqlRewrite {
             return record;
         }
 
-        let context = RewriteContext::new(&statements, &ids);
+        let context = RewriteContext::new(&statements, &ids, &|name| commit.is_protected(name));
         if context.candidates.is_empty() {
             return record;
         }

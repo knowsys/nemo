@@ -16,7 +16,7 @@ use pyo3::{
 
 use nemo::{
     diagnostics::render::SourceTexts,
-    engine::PredicateCursor,
+    engine::{PredicateCursor, PredicateSelection},
     trace::TraceResponse,
     values::{DataValue, TypeSyntax},
 };
@@ -296,13 +296,53 @@ impl Engine {
         Ok(())
     }
 
-    /// Keeps every imported predicate whole.
+    /// Makes imports keep every column, including those that no rule reads,
+    /// so that a trace names imported facts by all their columns.
     ///
-    /// Without it, loading stores only the columns and rows of an import that the rules read,
-    /// and tracing or reading the rest raises `DiagnosticsError`.
+    /// Without it, loading keeps only the columns of an import that the rules read,
+    /// and reading the import raises `DiagnosticsError`.
+    /// The rows that no rule can use are left out either way,
+    /// and if only rules read a SPARQL import, the engine may leave it unloaded,
+    /// and ask the endpoint during reasoning for just the facts that the rules look up.
+    /// `treat_as_outputs` keeps every fact of an import.
     /// Call it before `load`.
-    fn retain_imports(&self) -> PyResult<()> {
-        self.lock()?.engine.retain_imports();
+    fn retain_import_columns(&self) -> PyResult<()> {
+        self.lock()?.engine.retain_import_columns();
+        Ok(())
+    }
+
+    /// Makes the engine keep every fact of the given predicates,
+    /// as it does for those that the program declares `@output` or exports.
+    ///
+    /// `predicates` is an iterable of predicate names, or a role: `"derived"` selects every
+    /// predicate that rules derive, `"extensional"` every one that facts, imports or
+    /// `import_rows` give facts, and `"all"` both. A predicate with the role `"both"` is
+    /// selected by either.
+    /// A selected import keeps every column and row, and a SPARQL import is fetched whole,
+    /// by its query as written. Then reading, tracing and exporting cover every fact.
+    /// Each call adds to the predicates. Call it before `load`.
+    /// Raises `ValueError` for a string that is not a role.
+    fn treat_as_outputs(&self, predicates: &Bound<'_, PyAny>) -> PyResult<()> {
+        let selection = match predicates.extract::<String>() {
+            Ok(role) => match role.as_str() {
+                "derived" => PredicateSelection::Derived,
+                "extensional" => PredicateSelection::Extensional,
+                "all" => PredicateSelection::All,
+                _ => {
+                    return Err(value_error(format!(
+                        "`{role}` is not a role, which is `derived`, `extensional` or `all`; \
+                         give predicate names in a list, as [\"{role}\"]"
+                    )));
+                }
+            },
+            Err(_) => PredicateSelection::Named(
+                predicates
+                    .try_iter()?
+                    .map(|name| name?.extract())
+                    .collect::<PyResult<_>>()?,
+            ),
+        };
+        self.lock()?.engine.treat_as_outputs(selection);
         Ok(())
     }
 

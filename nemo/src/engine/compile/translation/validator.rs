@@ -69,7 +69,7 @@ pub(crate) struct ValidationSetup<'a> {
     ///
     /// Otherwise projection pushdown prunes the columns that no rule reads,
     /// except in a check, which plans no import.
-    pub(crate) retain_imports: bool,
+    pub(crate) retain_import_columns: bool,
     /// What the validation is for.
     pub(crate) purpose: ValidationPurpose<'a>,
     /// The written program that the statements were made from,
@@ -513,7 +513,7 @@ impl<'a> Validator<'a> {
 
         let stored = std::mem::take(&mut self.state.plan);
         let survey = ImportSurvey::new(self, statements, ids)?;
-        self.state.plan = if self.setup.retain_imports {
+        self.state.plan = if self.setup.retain_import_columns {
             ImportPlan::default()
         } else {
             prune_unread_columns(&survey, self)?

@@ -144,7 +144,9 @@ impl Engine {
         let addition = self.pipeline.load(program);
         self.check_extension(addition)?;
         let held_written = self.held().written.revision();
-        Ok(self.pipeline.merge(held_written, addition))
+        let merged = self.pipeline.merge(held_written, addition);
+        self.treat_as_outputs_in(merged);
+        Ok(merged)
     }
 
     /// Checks that an extension changes no `@base`, prefix, or parameter of the loaded

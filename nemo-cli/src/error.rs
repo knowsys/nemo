@@ -87,17 +87,6 @@ diagnostic_kinds! {
                explain "Rule evaluation dropped derivations whose values it could not \
                         compute, for example because of a division by zero. The message \
                         names the reason.";
-        SkippedPredicates {
-            /// How many predicates were skipped.
-            count: Count,
-            /// The skipped predicates, each in backticks.
-            predicates: String,
-        } => SKIPPED_PREDICATES = 9202, warning,
-               "skipped {count} predicate{count:#} not kept in full: {predicates}",
-               explain "A selection by role (`all`, `idb`, or `edb`) includes predicates \
-                        whose facts are not kept in full, because the rules read them \
-                        directly at their source. The run left them out.",
-               hint "declare a predicate `@output` to keep it in full";
         InputUnsupplied { predicate: String }
             => INPUT_UNSUPPLIED = 9203, warning, "input `{predicate}` gets no facts in this run",
                explain "A predicate declared with `@input` gets its facts from a `@use` of the \

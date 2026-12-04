@@ -66,14 +66,9 @@ impl Run<'_> {
     /// These are the program's exports of the selected predicates, as declared,
     /// followed by an export to comma-separated values for each selected predicate without one.
     /// A selection by role only adds exports, so a declared export is kept as written.
-    /// The predicates that the selection skips are reported in one warning.
     /// With `--gzip`, every export is compressed.
     fn specifications(&self, engine: &Engine) -> Vec<ExportSpec> {
-        let reached = Selection::of(self.arguments.export).reaches(engine);
-        if let Some(warning) = reached.warning() {
-            self.show(&warning);
-        }
-        let selected = reached.predicates;
+        let selected = Selection::of(self.arguments.export).reaches(engine);
         let declared = |predicate: &str| {
             engine
                 .exports()

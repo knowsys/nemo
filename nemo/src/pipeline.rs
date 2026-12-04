@@ -113,6 +113,7 @@ impl Pipeline {
             stage: None,
             application: None,
             statements,
+            treated_as_outputs: HashSet::new(),
         })
     }
 
@@ -156,6 +157,7 @@ impl Pipeline {
             stage: None,
             application: None,
             statements,
+            treated_as_outputs: HashSet::new(),
         })
     }
 
@@ -264,6 +266,22 @@ impl Pipeline {
                 _ => return current,
             }
         }
+    }
+
+    /// Makes the stages over a loaded or merged revision keep the given predicates whole,
+    /// as they keep its declared outputs.
+    ///
+    /// `predicates` are resolved names.
+    pub(crate) fn treat_as_outputs(&mut self, revision: RevisionId, predicates: HashSet<String>) {
+        let entry = self.arena.revision_mut(revision);
+        debug_assert!(entry.stage.is_none(), "only a written revision has outputs");
+        entry.treated_as_outputs = predicates;
+    }
+
+    /// Returns the predicates that the stages over a loaded or merged revision keep whole
+    /// beside its declared outputs (see [treat_as_outputs](Self::treat_as_outputs)).
+    pub(crate) fn treated_as_outputs(&self, written: RevisionId) -> &HashSet<String> {
+        &self.arena.revision(written).treated_as_outputs
     }
 
     /// Returns the stage that produced a revision, or `None` for a loaded or merged revision.

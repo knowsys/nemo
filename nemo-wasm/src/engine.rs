@@ -14,7 +14,7 @@ use wasm_bindgen_futures::future_to_promise;
 use nemo::{
     diagnostics::render::SourceTexts,
     engine::{
-        PredicateCursor,
+        PredicateCursor, PredicateSelection,
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
@@ -483,14 +483,65 @@ impl NemoEngine {
             .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
-    /// Keeps every imported predicate whole.
+    /// Makes imports keep every column, including those that no rule reads,
+    /// so that a trace names imported facts by all their columns.
     ///
-    /// Without it, loading stores only the columns and rows of an import that the rules read,
-    /// and tracing or reading the rest throws.
+    /// Without it, loading keeps only the columns of an import that the rules read,
+    /// and reading the import throws.
+    /// The rows that no rule can use are left out either way,
+    /// and if only rules read a SPARQL import, the engine may leave it unloaded,
+    /// and ask the endpoint during reasoning for just the facts that the rules look up.
+    /// `treatAsOutputs` keeps every fact of an import.
     /// Call it before `load`.
-    #[wasm_bindgen(js_name = "retainImports")]
-    pub fn retain_imports(&mut self) -> Result<(), JsValue> {
-        self.state_mut()?.engine.retain_imports();
+    #[wasm_bindgen(js_name = "retainImportColumns")]
+    pub fn retain_import_columns(&mut self) -> Result<(), JsValue> {
+        self.state_mut()?.engine.retain_import_columns();
+        Ok(())
+    }
+
+    /// Makes the engine keep every fact of the given predicates,
+    /// as it does for those that the program declares `@output` or exports.
+    ///
+    /// `predicates` is an array of predicate names, or a role: `"derived"` selects every
+    /// predicate that rules derive, `"extensional"` every one that facts, imports or
+    /// `importRows` give facts, and `"all"` both. A predicate with the role `"both"` is
+    /// selected by either.
+    /// A selected import keeps every column and row, and a SPARQL import is fetched whole,
+    /// by its query as written. Then reading, tracing and exporting cover every fact.
+    /// Each call adds to the predicates. Call it before `load`.
+    /// Throws for a string that is not a role, and for anything but a string or an array of
+    /// strings.
+    #[wasm_bindgen(js_name = "treatAsOutputs")]
+    pub fn treat_as_outputs(&mut self, predicates: &JsValue) -> Result<(), JsValue> {
+        let selection = match predicates.as_string() {
+            Some(role) => match role.as_str() {
+                "derived" => PredicateSelection::Derived,
+                "extensional" => PredicateSelection::Extensional,
+                "all" => PredicateSelection::All,
+                _ => {
+                    return Err(js_sys::Error::new(&format!(
+                        "`{role}` is not a role, which is `derived`, `extensional` or `all`; \
+                         give predicate names in an array, as [\"{role}\"]"
+                    ))
+                    .into());
+                }
+            },
+            None => {
+                let refusal =
+                    || js_sys::Error::new("`treatAsOutputs` takes a role or an array of names");
+                let names = predicates
+                    .clone()
+                    .dyn_into::<Array>()
+                    .map_err(|_| refusal())?;
+                PredicateSelection::Named(
+                    names
+                        .iter()
+                        .map(|name| name.as_string().ok_or_else(refusal))
+                        .collect::<Result<_, _>>()?,
+                )
+            }
+        };
+        self.state_mut()?.engine.treat_as_outputs(selection);
         Ok(())
     }
 

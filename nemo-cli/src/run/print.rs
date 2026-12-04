@@ -30,11 +30,7 @@ impl Run<'_> {
             Selection::Declared => engine.outputs(),
             _ => Vec::new(),
         };
-        let reached = selection.reaches(engine);
-        if let Some(warning) = reached.warning() {
-            self.show(&warning);
-        }
-        for predicate in reached.predicates {
+        for predicate in selection.reaches(engine) {
             if !predicates.contains(&predicate) {
                 predicates.push(predicate);
             }

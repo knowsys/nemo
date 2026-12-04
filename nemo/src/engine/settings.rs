@@ -7,7 +7,10 @@ use std::{
 };
 
 use crate::{
-    engine::{cancel::CancelToken, link::ModuleSources, remote::ClientSlot, staging::EngineStages},
+    engine::{
+        PredicateSelection, cancel::CancelToken, link::ModuleSources, remote::ClientSlot,
+        staging::EngineStages,
+    },
     model::Term,
     telemetry::SinkSlot,
 };
@@ -18,15 +21,16 @@ use crate::{
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Settings {
     /// Whether imports are stored with every column,
-    /// which [retain_imports](crate::engine::Engine::retain_imports) sets.
+    /// which [retain_import_columns](crate::engine::Engine::retain_import_columns) sets.
     ///
     /// Otherwise projection pushdown prunes the columns that no rule reads.
-    pub(in crate::engine) retain_imports: bool,
+    pub(in crate::engine) retain_import_columns: bool,
     /// The pipeline stages that run over every loaded program
     /// (see [stages_mut](crate::engine::Engine::stages_mut)).
-    ///
-    /// [retain_imports](crate::engine::Engine::retain_imports) removes the filter pushdown.
     pub(in crate::engine) stages: EngineStages,
+    /// The predicates that the engine treats as outputs beside the declared ones,
+    /// which [treat_as_outputs](crate::engine::Engine::treat_as_outputs) adds.
+    pub(in crate::engine) treated_as_outputs: Vec<PredicateSelection>,
     /// The in-memory resources registered through
     /// [add_resource](crate::engine::Engine::add_resource), by name.
     ///

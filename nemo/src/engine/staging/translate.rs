@@ -431,7 +431,7 @@ impl Engine {
             },
             ValidationSetup {
                 resources: &self.settings.resources,
-                retain_imports: self.settings.retain_imports,
+                retain_import_columns: self.settings.retain_import_columns,
                 purpose,
                 written: None,
                 previous_types: None,

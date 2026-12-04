@@ -505,8 +505,8 @@ diagnostic_kinds! {
                explain "By default, Nemo keeps only the arguments of an imported predicate \
                         that some rule uses. A later program uses more of them, and the facts \
                         that Nemo kept cannot supply them.",
-               hint "call `retain_imports()` before loading to keep imports in full, or \
-                     reload the program";
+               hint "call `retain_import_columns()` before loading to keep every argument of \
+                     the imports, or reload the program";
     }
 }
 

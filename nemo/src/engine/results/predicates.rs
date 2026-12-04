@@ -3,7 +3,8 @@
 //! The predicates are those of the written program.
 //! A predicate is *stored whole* if the engine stores every one of its facts.
 //! Every derived predicate is stored whole,
-//! and so is every predicate that the program declares `@output` or exports.
+//! and so is every predicate that the program declares `@output` or exports,
+//! or that [treat_as_outputs](Engine::treat_as_outputs) selects.
 //! Only an imported predicate can be stored partially, without the columns or rows that no
 //! rule can use, or not at all, if the rules query its import at the endpoint.
 //! The methods that deliver a predicate's facts fail for a predicate that is not stored whole.
@@ -54,6 +55,23 @@ impl PredicateRole {
     pub fn is_extensional(self) -> bool {
         matches!(self, PredicateRole::Extensional | PredicateRole::Both)
     }
+}
+
+/// Predicates that [treat_as_outputs](Engine::treat_as_outputs) selects.
+///
+/// A selection by role selects by the [roles](PredicateRole) that
+/// [predicates](Engine::predicates) lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PredicateSelection {
+    /// The predicates with these resolved names, as [predicates](Engine::predicates) lists
+    /// them.
+    Named(Vec<String>),
+    /// Every predicate that rules derive: those whose role is derived or both.
+    Derived,
+    /// Every predicate that can hold input facts: those whose role is extensional or both.
+    Extensional,
+    /// Every predicate.
+    All,
 }
 
 /// One predicate of the program, as [predicates](Engine::predicates) lists it.
@@ -336,10 +354,13 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
                 ),
                 (None, _) => String::from("only the facts that the rules can use are kept"),
             };
-            (
-                missing,
-                "declare it `@output`, or call `retain_imports()` before loading",
-            )
+            // Retaining the import columns keeps no row that no rule can use.
+            let hint = if filtered {
+                "declare it `@output`"
+            } else {
+                "declare it `@output`, or call `retain_import_columns()` before loading"
+            };
+            (missing, hint)
         }
         StoredExtent::Narrowed(_) => (
             String::from(

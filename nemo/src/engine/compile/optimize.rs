@@ -15,8 +15,8 @@
 //! Rows that differ only in pruned columns are stored as one,
 //! so a load with pruning may store fewer rows, though the rules read the same.
 //!
-//! [retain_imports](crate::engine::Engine::retain_imports) turns projection pushdown off,
-//! for tables that must be stored as their files contain them.
+//! [retain_import_columns](crate::engine::Engine::retain_import_columns) turns projection
+//! pushdown off, so that every import keeps the columns of its source.
 //! Constant folding always runs.
 
 mod fold;

@@ -94,9 +94,15 @@ node, whose `rule` is the rule and whose `premises` are the premises'
 nodes, so a derivation walks like a tree; `traceAscii(facts)` renders
 them as trees.
 
-An imported predicate the rules read only in part is stored only in
-part, and a query over the rest throws. Call `retainImports()` before
-`load` to keep imports whole.
+Loading keeps only the columns and rows of an import that the rules can
+use, and a SPARQL import that only rules read may not be stored at all:
+its endpoint is asked during reasoning for just the facts that the rules
+look up. Reading such an import throws, and its facts have no entry ids
+for a tree query to select. Before `load`, `retainImportColumns()` keeps
+every column of the imports, which a trace names facts by, and
+`treatAsOutputs(["p"])` keeps every fact of `p`, as for an `@output`,
+fetching a SPARQL import whole. It also takes a role: `"derived"`,
+`"extensional"` or `"all"`.
 
 ## The language server in the browser
 

@@ -692,6 +692,7 @@ fn responses_serialize_to_one_json_format() {
 /// A trace names facts by their written columns.
 /// An engine that retains its imports stores them that way,
 /// and the leaf of an imported fact is the fact as written.
+/// It still leaves out the rows that no rule can use.
 #[test]
 fn imported_facts_trace_at_their_written_width_when_retained() {
     let temporary = TempDirectory::new();
@@ -703,23 +704,29 @@ fn imported_facts_trace_at_their_written_width_when_retained() {
 big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 ";
     let mut engine = Engine::new();
-    engine.retain_imports();
+    engine.retain_import_columns();
     let program = parse_into(&mut engine, source);
     engine.set_import_directory(directory);
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "big(\"a\") .");
-    check(&mut engine, &response);
     let proof = response.proof(0).expect("the fact holds");
     assert_eq!(
         proof.premises().next().map(|premise| premise.fact()),
         Some("p(\"a\", \"label\", 7)"),
         "the leaf is the imported fact as written"
     );
-    assert_eq!(engine.count("p").expect("the import stands"), 2);
+    assert_eq!(
+        engine
+            .count("p")
+            .map_err(|refusal| refusal.message().to_owned()),
+        Err(String::from(
+            "`p` is not kept in full: only the facts that the rules can use are kept"
+        ))
+    );
 }
 
-/// Without retained imports, a column no rule reads is never stored:
+/// Without retained import columns, a column no rule reads is never stored:
 /// the leaf shows the written variable at its position.
 #[test]
 fn unread_import_columns_trace_as_written() {

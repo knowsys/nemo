@@ -1,5 +1,7 @@
 //! Revisions: versions of the program, each a list of live statements.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::pipeline::{StatementId, recovery::StageApplication};
@@ -43,4 +45,10 @@ pub(crate) struct ProgramRevision {
     pub(crate) application: Option<StageApplication>,
     /// The live statements, in program order.
     pub(crate) statements: Vec<StatementId>,
+    /// For a loaded or merged revision, the predicates that the stages over it keep whole
+    /// beside its declared outputs, by resolved name
+    /// (see [Commit::is_protected](crate::pipeline::Commit::is_protected)).
+    ///
+    /// It is empty for a revision that a stage wrote.
+    pub(crate) treated_as_outputs: HashSet<String>,
 }

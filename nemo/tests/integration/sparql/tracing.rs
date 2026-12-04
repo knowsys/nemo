@@ -77,7 +77,7 @@ fn fetched_facts_trace_to_their_bindings() {
 
     // A trace names facts by their written columns, so the import
     // passes must not prune the column no rule reads.
-    engine.retain_imports();
+    engine.retain_import_columns();
     let program = parse_into(&mut engine, ANCESTORS);
     endpoint
         .serve(&mut engine, |engine| engine.load(program))

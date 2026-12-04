@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::{
     error::CliError,
-    run::{Part, Run, selection::Reached},
+    run::{Part, Run},
     stdout,
 };
 
@@ -217,6 +217,18 @@ pub(super) struct Traced {
     node: Option<TableEntriesForTreeNodesQuery>,
 }
 
+impl Traced {
+    /// Returns the predicates that the queries of `--trace-tree` and `--trace-node` start at.
+    ///
+    /// A query can select facts of the predicate that it starts at by entry id,
+    /// which only a predicate that the engine keeps whole has.
+    pub(super) fn roots(&self) -> Vec<String> {
+        let tree = self.tree.as_ref().map(|query| query.predicate.clone());
+        let node = self.node.as_ref().map(|query| query.predicate.clone());
+        tree.into_iter().chain(node).collect()
+    }
+}
+
 impl Run<'_> {
     /// Reads what the trace options ask the run to trace.
     ///
@@ -243,7 +255,7 @@ impl Run<'_> {
     /// Traces what the trace options ask for, and writes the results.
     ///
     /// It traces the facts of `--trace` and `--trace-input`,
-    /// every derived fact with `--trace-all`,
+    /// every fact of every output with `--trace-all`,
     /// and the queries of `--trace-tree` and `--trace-node`.
     /// The derivations and responses are printed to standard output,
     /// or written as JSON to the `--trace-output` file.
@@ -324,30 +336,23 @@ impl Run<'_> {
             .collect()
     }
 
-    /// Traces every fact of every derived predicate, and also `facts`,
-    /// and writes the trace through a [TraceStream] as it grows.
+    /// Traces every fact of every one of the program's [outputs](Engine::outputs),
+    /// and also `facts`, and writes the trace through a [TraceStream] as it grows.
     ///
-    /// The derived predicates that the engine does not store whole are skipped,
-    /// and reported in one warning.
+    /// The engine keeps every fact of an output.
+    /// A declared output that no statement uses has no facts, and is left out.
     fn trace_all(&self, engine: &mut Engine, facts: &[Fact]) -> Result<(), Diagnostic> {
-        let derived = Reached::split(
-            engine,
-            engine
-                .predicates()
-                .into_iter()
-                .filter(|info| info.role.is_derived())
-                .map(|info| info.name)
-                .collect(),
-        );
-        if let Some(warning) = derived.warning() {
-            self.show(&warning);
-        }
+        let outputs: Vec<String> = engine
+            .outputs()
+            .into_iter()
+            .filter(|predicate| engine.predicate(predicate).is_some())
+            .collect();
         let file = self.arguments.trace_output.as_deref();
         if file.is_none() {
             self.begin(Part::Trace);
         }
         let mut stream = TraceStream::open(file)?;
-        let named = engine.trace_predicates(&derived.predicates, facts, |part| stream.take(part));
+        let named = engine.trace_predicates(&outputs, facts, |part| stream.take(part));
         if stream.closed {
             return Ok(());
         }

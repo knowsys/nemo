@@ -1,12 +1,8 @@
 //! Selecting the predicates that a run writes or prints.
 
-use nemo::{
-    codes::NOT_KEPT_IN_FULL,
-    engine::{Engine, PredicateRole},
-};
-use nemo_physical::diagnostics::Diagnostic;
+use nemo::engine::{Engine, PredicateRole, PredicateSelection};
 
-use crate::{arguments::Mode, error::CliError};
+use crate::arguments::Mode;
 
 /// Which predicates a run selects for writing or printing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,49 +20,6 @@ pub(super) enum Selection {
     None,
 }
 
-/// The predicates that a selection includes.
-#[derive(Debug, Default)]
-pub(super) struct Reached {
-    /// The predicates to write, in order.
-    pub(super) predicates: Vec<String>,
-    /// The predicates left out, since the engine does not store them whole.
-    pub(super) skipped: Vec<String>,
-}
-
-impl Reached {
-    /// Splits `predicates` into those that the engine stores whole and those it does not.
-    pub(super) fn split(engine: &Engine, predicates: Vec<String>) -> Self {
-        let mut reached = Self::default();
-        for predicate in predicates {
-            match engine.count(&predicate) {
-                Err(error) if error.code() == NOT_KEPT_IN_FULL => reached.skipped.push(predicate),
-                _ => reached.predicates.push(predicate),
-            }
-        }
-        reached
-    }
-
-    /// Returns the warning naming the skipped predicates,
-    /// or `None` if nothing was skipped.
-    pub(super) fn warning(&self) -> Option<Diagnostic> {
-        if self.skipped.is_empty() {
-            return None;
-        }
-        let names: Vec<String> = self
-            .skipped
-            .iter()
-            .map(|predicate| format!("`{predicate}`"))
-            .collect();
-        Some(
-            CliError::SkippedPredicates {
-                count: names.len().into(),
-                predicates: names.join(", "),
-            }
-            .diagnostic(),
-        )
-    }
-}
-
 impl Selection {
     /// Returns the selection a mode asks for.
     pub(super) fn of(mode: Mode) -> Self {
@@ -76,6 +29,20 @@ impl Selection {
             Mode::Extensional => Selection::Extensional,
             Mode::All => Selection::All,
             Mode::None => Selection::None,
+        }
+    }
+
+    /// Returns what the engine must treat as outputs to keep every fact of the predicates
+    /// that this selection writes or prints.
+    ///
+    /// It is `None` for [Declared](Self::Declared), whose predicates the engine keeps whole
+    /// anyway, and for [None](Self::None).
+    pub(super) fn as_outputs(self) -> Option<PredicateSelection> {
+        match self {
+            Selection::Derived => Some(PredicateSelection::Derived),
+            Selection::Extensional => Some(PredicateSelection::Extensional),
+            Selection::All => Some(PredicateSelection::All),
+            Selection::Declared | Selection::None => None,
         }
     }
 
@@ -95,34 +62,25 @@ impl Selection {
     ///
     /// - [Declared](Self::Declared) includes the exported predicates,
     ///   in the order of the program's exports.
-    /// - A selection by role includes the predicates with a matching role, sorted by name,
-    ///   and skips those that the engine does not store whole.
+    /// - A selection by role includes the predicates with a matching role, sorted by name.
     /// - [None](Self::None) includes no predicate.
     ///
     /// An export of a predicate that no statement uses is included only by
     /// [Declared](Self::Declared), since the engine lists no such predicate.
-    /// [Declared](Self::Declared) skips nothing, since the engine stores every exported
-    /// predicate whole.
-    pub(super) fn reaches(self, engine: &Engine) -> Reached {
+    pub(super) fn reaches(self, engine: &Engine) -> Vec<String> {
         match self {
-            Selection::None => Reached::default(),
-            Selection::Declared => Reached {
-                predicates: engine
-                    .exports()
-                    .iter()
-                    .map(|specification| specification.predicate.clone())
-                    .collect(),
-                skipped: Vec::new(),
-            },
-            selection => Reached::split(
-                engine,
-                engine
-                    .predicates()
-                    .into_iter()
-                    .filter(|info| selection.admits(info.role))
-                    .map(|info| info.name)
-                    .collect(),
-            ),
+            Selection::None => Vec::new(),
+            Selection::Declared => engine
+                .exports()
+                .iter()
+                .map(|specification| specification.predicate.clone())
+                .collect(),
+            selection => engine
+                .predicates()
+                .into_iter()
+                .filter(|info| selection.admits(info.role))
+                .map(|info| info.name)
+                .collect(),
         }
     }
 }

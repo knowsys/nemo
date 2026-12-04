@@ -175,16 +175,42 @@ impl NameScope {
             .collect()
     }
 
+    /// Returns the resolved names of the predicates that the facts, imports and `@input`
+    /// directives among `statements` give facts.
+    pub(crate) fn given_predicates<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s Statement>,
+    ) -> HashSet<String> {
+        statements
+            .into_iter()
+            .filter_map(|statement| match statement {
+                Statement::Fact(fact) => Some(&fact.predicate),
+                Statement::Directive(Directive::Import(import)) => Some(&import.predicate),
+                Statement::Directive(Directive::Input(input)) => Some(&input.predicate),
+                _ => None,
+            })
+            .filter_map(|predicate| self.lookup(predicate))
+            .collect()
+    }
+
     /// Returns the resolved names of the protected predicates of a written program,
     /// whose facts every pipeline stage keeps:
     /// those that its statements declare `@output` or export, or, if they declare none,
-    /// those that its rules derive.
-    pub(crate) fn protected_predicates(&self, statements: &[&Statement]) -> HashSet<String> {
+    /// those that its rules derive, and the predicates in `treated`,
+    /// which the engine treats as outputs.
+    pub(crate) fn protected_predicates(
+        &self,
+        statements: &[&Statement],
+        treated: &HashSet<String>,
+    ) -> HashSet<String> {
         let outputs = self.declared_outputs(statements.iter().copied());
-        if outputs.is_empty() {
-            return self.derived_predicates(statements.iter().copied());
-        }
+        let mut protected = if outputs.is_empty() {
+            self.derived_predicates(statements.iter().copied())
+        } else {
+            outputs.into_iter().collect()
+        };
+        protected.extend(treated.iter().cloned());
 
-        outputs.into_iter().collect()
+        protected
     }
 }

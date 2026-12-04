@@ -81,13 +81,20 @@ pub(super) struct RewriteContext {
 
 impl RewriteContext {
     /// Surveys the program: its scope, candidates, and predicates.
-    pub(super) fn new(statements: &[Statement], ids: &[StatementId]) -> Self {
+    ///
+    /// `protected` says whether a predicate is protected, which makes its imports no
+    /// candidates.
+    pub(super) fn new(
+        statements: &[Statement],
+        ids: &[StatementId],
+        protected: &dyn Fn(&str) -> bool,
+    ) -> Self {
         let mut builder = RewriteContextBuilder::new(NameScope::of(statements));
         for (&id, statement) in ids.iter().zip(statements) {
             builder.statement(id, statement);
         }
 
-        builder.finish()
+        builder.finish(protected)
     }
 
     /// Returns whether the atoms at the given body positions depend on one of the rule's head
@@ -245,7 +252,7 @@ impl<'a> RewriteContextBuilder<'a> {
     /// Chooses the candidates, and returns the finished context.
     ///
     /// A candidate is a plain `sparql` import that is the only statement defining its predicate,
-    /// whose predicate only rule bodies read,
+    /// whose predicate only rule bodies read and is not `protected`,
     /// and whose query is a string that parses, can be restricted,
     /// and binds every projected variable in every solution.
     ///
@@ -255,7 +262,7 @@ impl<'a> RewriteContextBuilder<'a> {
     /// solution, and a bound fetch would lose the solutions whose bound variables are unbound.
     /// A blank node, unlike an unbound value, has a label, which names one null in every
     /// response of the endpoint, so the fetches of a rewritten import agree on it.
-    fn finish(self) -> RewriteContext {
+    fn finish(self, protected: &dyn Fn(&str) -> bool) -> RewriteContext {
         let mut given = self.given;
         given.extend(self.imports.keys().cloned());
         let mut candidates = HashMap::new();
@@ -266,6 +273,7 @@ impl<'a> RewriteContextBuilder<'a> {
             if !is_sparql(directive)
                 || !directive.bindings.is_empty()
                 || self.sealed.contains(&name)
+                || protected(&name)
             {
                 continue;
             }

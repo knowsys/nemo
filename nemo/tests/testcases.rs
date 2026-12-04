@@ -26,7 +26,7 @@ use std::{
 
 use libtest_mimic::{Arguments, Failed, Trial};
 use nemo::{
-    engine::Engine,
+    engine::{Engine, PredicateSelection},
     model::{Directive, Identifier, Program, Statement},
     trace::query::{QueryChildren, TableEntriesForTreeNodesQuery, TreeForTableQuery},
 };
@@ -179,7 +179,7 @@ fn refused(problem: Diagnostic, query: &str) -> Result<(), String> {
 /// Loads and reasons over a case program, returning the engine and
 /// whether the program declares an `@output`.
 ///
-/// Imports stay whole where the expectation names an imported predicate:
+/// An imported predicate that the expectation names is kept whole, as an output is:
 /// by default the loader skips what no rule reads.
 fn reason(path: &Path, expected: &Results) -> Result<(Engine, bool), String> {
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
@@ -193,14 +193,17 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, bool), String> {
     let (program, diagnostics) = Program::parse_with_file(&text, file);
     errors(&diagnostics)?;
 
-    let imports_named = program.statements.iter().any(|statement| match statement {
-        Statement::Directive(Directive::Import(import)) => {
-            expected.contains_key(&import.predicate.to_string())
-        }
-        _ => false,
-    });
-    if imports_named {
-        engine.retain_imports();
+    let imports_named: Vec<String> = program
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::Directive(Directive::Import(import)) => Some(import.predicate.to_string()),
+            _ => None,
+        })
+        .filter(|predicate| expected.contains_key(predicate))
+        .collect();
+    if !imports_named.is_empty() {
+        engine.treat_as_outputs(PredicateSelection::Named(imports_named));
     }
 
     let program = engine.link(program).map_err(describe)?;

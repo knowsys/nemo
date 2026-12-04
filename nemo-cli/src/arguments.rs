@@ -130,11 +130,13 @@ pub struct Arguments {
     #[arg(long, alias = "trace-input-file", value_name = "FILE")]
     pub trace_input: Vec<PathBuf>,
 
-    /// Trace every fact of every derived predicate. Each fact is printed
-    /// once, after its premises: a derived fact as the rule instance that
-    /// derives it, a loaded one as a fact statement. With `--trace-output`,
-    /// the trace goes into that file as one trace response.
-    #[arg(long, alias = "trace-all-idb-facts")]
+    /// Trace every fact of every output: of the `@output` and exported
+    /// predicates, or of every derived predicate if the program declares
+    /// none. Each fact is printed once, after its premises: a derived fact
+    /// as the rule instance that derives it, a loaded one as a fact
+    /// statement. With `--trace-output`, the trace goes into that file as
+    /// one trace response.
+    #[arg(long)]
     pub trace_all: bool,
 
     /// Answer a `treeForTable` query of the explanation view, given as
@@ -201,9 +203,6 @@ impl Arguments {
     }
 
     /// Returns whether the run exports or prints the extensional predicates.
-    ///
-    /// Their imported tables are then written as they were read,
-    /// so the imports must be loaded whole.
     pub fn selects_extensional(&self) -> bool {
         matches!(self.export, Mode::All | Mode::Extensional)
             || matches!(self.print, Some(Mode::All | Mode::Extensional))
@@ -233,9 +232,11 @@ pub enum Mode {
     #[value(name = "idb")]
     Derived,
     /// Every predicate with input facts, from facts, imports or `@input`.
+    /// Every import is loaded in full, so a SPARQL import fetches the
+    /// whole result of its query.
     #[value(name = "edb")]
     Extensional,
-    /// Every predicate.
+    /// Every predicate, with every import loaded in full, as for `edb`.
     All,
     /// Nothing.
     None,

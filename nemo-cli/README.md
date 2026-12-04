@@ -65,7 +65,7 @@ the loaded and imported facts.
 |---|---|
 | `--trace <FACTS>` | the facts to trace, `;`-separated, as `--trace "reach(a, b);reach(a, c)"`. |
 | `--trace-input <FILE>` | read facts to trace from a file (`;`-separated); repeatable. |
-| `--trace-all` | trace every fact of every derived predicate, streaming: each fact once, after the lines of its premises, a derived fact as the rule instance that derives it and a loaded one as a fact statement, which together make the ground program of the derivations. |
+| `--trace-all` | trace every fact of every output (the `@output` and exported predicates, or every derived predicate if the program declares none), streaming: each fact once, after the lines of its premises, a derived fact as the rule instance that derives it and a loaded one as a fact statement, which together make the ground program of the derivations. |
 | `--trace-tree <FILE\|JSON>` | answer the explanation view's `treeForTable` query — the facts it selects, their derivation expanded by the engine — read from the file, or given inline as JSON text. It cannot be combined with the other trace flags, which would write the same output. |
 | `--trace-node <FILE\|JSON>` | answer the explanation view's `tableEntriesForTreeNodes` query — the facts of every node of the tree it shapes — given and answered as `--trace-tree`. |
 | `--trace-output <FILE>` | write JSON instead of printing: for `--trace` and `--trace-all` the trace response, its derivations as one graph (`facts`, each naming its node; `nodes`, each a fact with its rule, step, assignment and premises by node id, premises first; `rules`, each listed once); for `--trace-tree` and `--trace-node` the query's response. The file's directory is created, an existing file is replaced only with `--overwrite`, and the option needs one of the trace options above. |
@@ -74,7 +74,7 @@ A trace is the last thing a run shows, below its summary. The summary's times en
 the trace: `--report timing` and `full` print the trace's time after it, and the JSON and
 HTML reports list it as the stage `trace`, beside the `total` that does not include it.
 
-Any trace keeps every import whole (see below).
+Any trace keeps every column of the imports (see below).
 
 ## Exit codes
 
@@ -88,8 +88,17 @@ Any trace keeps every import whole (see below).
 
 ## What the loader leaves out
 
-By default the compiler pushes what the rules read into the imports:
-columns no rule reads are skipped, rows no rule can use are excluded.
-The program observes no difference, but a run that looks at tables
-directly — `-e all`, `-e edb`, `--print=all`, `--print=edb`, and every
-trace flag — keeps every import whole.
+By default an import keeps only what the rules can use: columns no
+rule reads are skipped, and rows no rule can use are left out. A SPARQL
+import that only rules read may not be loaded at all: its endpoint is
+asked during reasoning for just the facts that the rules look up. The
+rules derive the same facts either way.
+
+`-e all`, `-e edb`, `--print=all` and `--print=edb` write the imported
+predicates, so they load every import in full: a SPARQL import fetches
+the whole result of its query. A trace names facts by all their
+columns, so it keeps every column of the imports, but still leaves out
+the rows that no rule can use. `--trace-tree` and `--trace-node` keep
+every fact of the predicate that their query starts at, so that a query
+can select any of them by entry id; for a SPARQL import, that is the
+whole result of its query.

@@ -88,7 +88,10 @@ impl WrittenProgram {
         let texts = || pipeline.statements(written).map(|(_, statement)| statement);
         let scope = NameScope::of(texts());
         let outputs = scope.declared_outputs(texts());
-        let protected = scope.protected_predicates(&texts().collect::<Vec<_>>());
+        let protected = scope.protected_predicates(
+            &texts().collect::<Vec<_>>(),
+            pipeline.treated_as_outputs(written),
+        );
         let mut predicates = HashMap::new();
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
@@ -145,9 +148,15 @@ impl WrittenProgram {
     /// Returns whether a predicate is protected: every pipeline stage keeps all of its facts.
     ///
     /// The protected predicates are those that the written statements declare `@output` or
-    /// export, or, if they declare none, those that the written rules derive.
+    /// export, or, if they declare none, those that the written rules derive,
+    /// and those that the engine [treats as outputs](crate::engine::Engine::treat_as_outputs).
     pub(crate) fn is_protected(&self, predicate: &str) -> bool {
         self.protected.contains(predicate)
+    }
+
+    /// Returns the protected predicates (see [is_protected](Self::is_protected)).
+    pub(crate) fn protected(&self) -> impl Iterator<Item = &str> {
+        self.protected.iter().map(String::as_str)
     }
 
     /// Returns whether a written rule derives into a predicate.

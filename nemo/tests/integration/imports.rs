@@ -3,7 +3,7 @@
 
 use nemo::{
     codes,
-    engine::{Engine, remote::Progress},
+    engine::{Engine, PredicateSelection, remote::Progress},
     model::{Fact, Program},
     values::TypeSyntax,
 };
@@ -16,7 +16,7 @@ use crate::common::{
 /// An extension that reads rows the import left out reads the import again:
 /// the stages run over the extended program, and its import then selects these rows too.
 ///
-/// With imports retained, the import is not read again.
+/// With the predicate treated as an output, the import is not read again.
 #[test]
 fn an_extension_relaxing_a_pushed_filter_reads_the_import_again() {
     let temporary = TempDirectory::new();
@@ -43,7 +43,7 @@ q(?a) :- p(?a, 5) .
     assert_eq!(count(&mut engine, "r"), 1);
 
     let mut engine = Engine::new();
-    engine.retain_imports();
+    engine.treat_as_outputs(PredicateSelection::Named(vec![String::from("p")]));
     engine.set_import_directory(directory);
     engine.load(parse(source)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -161,7 +161,7 @@ fn limits_and_term_column_formats_apply() {
     let path = directory.join("nemo_engine_limit.csv");
     std::fs::write(&path, "1\n2\n3\n4\n").expect("the temp file writes");
     let mut engine = Engine::new();
-    engine.retain_imports();
+    engine.retain_import_columns();
     engine.add_resource(
         "graph.nt",
         "<http://x/a> <http://x/p> <http://x/1> .
@@ -216,7 +216,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
     );
     assert_eq!(
         refusal.hints(),
-        ["declare it `@output`, or call `retain_imports()` before loading"]
+        ["declare it `@output`, or call `retain_import_columns()` before loading"]
     );
     assert_eq!(
         engine.count("p").map_err(|refusal| refusal.code()),

@@ -30,6 +30,38 @@ fn a_fact_named_and_derived_prints_once_under_trace_all() {
     assert_eq!(roots, 1, "{}", outcome.stdout);
 }
 
+/// A program that declares an output has only that one traced, with the facts it rests on.
+#[test]
+fn trace_all_traces_the_declared_outputs() {
+    let directory = workspace("trace-all-outputs");
+    write(
+        &directory,
+        "program.rls",
+        &format!("{ROLES}@output reach .\n"),
+    );
+
+    let outcome = run(&directory, &["program.rls", "-e", "none", "--trace-all"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    let mut lines: Vec<&str> = outcome
+        .stdout
+        .lines()
+        .map(|line| line.split(" :- ").next().expect("a rule instance"))
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "edge(1, 2) .",
+            "edge(2, 3) .",
+            "reach(1, 2)",
+            "reach(1, 3)",
+            "reach(2, 3)",
+        ],
+        "{}",
+        outcome.stdout
+    );
+}
+
 #[test]
 fn tracing_every_derived_fact_streams_one_inference_per_fact() {
     let directory = workspace("trace-all");
@@ -63,14 +95,14 @@ fn tracing_every_derived_fact_streams_one_inference_per_fact() {
         outcome.stdout
     );
 
-    // The alias `--trace-all-idb-facts` works too, and one trace response goes into the file.
+    // With `--trace-output`, one trace response goes into the file.
     let outcome = run(
         &directory,
         &[
             "program.rls",
             "-e",
             "none",
-            "--trace-all-idb-facts",
+            "--trace-all",
             "--trace-output",
             "trace.json",
         ],
@@ -349,6 +381,39 @@ fn a_trace_is_the_last_thing_a_run_shows() {
         )),
         "{shown}"
     );
+}
+
+/// A query that starts at an import can select every fact of it by entry id,
+/// though the rules can use only some of them.
+#[test]
+fn a_trace_query_selects_any_fact_of_the_import_it_starts_at() {
+    let directory = workspace("trace-query-import");
+    write(&directory, "data.csv", "1,10\n2,20\n3,1\n");
+    write(
+        &directory,
+        "program.rls",
+        "@import p from csv { resource = \"data.csv\", format = (int, int) } .\n\
+         q(?a) :- p(?a, ?b), ?b > 5 .\n\
+         @output q .\n",
+    );
+
+    let outcome = run(
+        &directory,
+        &[
+            "program.rls",
+            "-e",
+            "none",
+            "--trace-tree",
+            r#"{"predicate": "p", "tableEntries": {"queries": [0, 1, 2]}}"#,
+        ],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    let response: serde_json::Value =
+        serde_json::from_str(outcome.stdout.trim()).expect("the response is JSON");
+    let entries = response["tableEntries"]["entries"]
+        .as_array()
+        .expect("a list of entries");
+    assert_eq!(entries.len(), 3, "{response}");
 }
 
 #[test]

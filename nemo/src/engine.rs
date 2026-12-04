@@ -63,7 +63,7 @@ pub use check::{CheckReport, InferredTypes, RuleTypes};
 pub use results::{
     PredicateCursor, RowChunk,
     export::{ExportFormat, ExportSpec},
-    predicates::{PredicateInfo, PredicateRole},
+    predicates::{PredicateInfo, PredicateRole, PredicateSelection},
 };
 
 use std::{
@@ -89,7 +89,6 @@ use crate::{
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
         settings::Settings,
         stores::Stores,
-        transform::filter_pushdown::FilterPushdown,
     },
     model::{Directive, Fact, FileId, Identifier, Program, Statement, Term},
     pipeline::{Pipeline, RegisteredSource, ReportMark, RevisionText, Stages, StatementId},
@@ -380,7 +379,7 @@ impl Engine {
             .is_some()
     }
 
-    /// Makes imports store every declared column and every row.
+    /// Makes imports store every declared column, including those that no rule reads.
     ///
     /// By default, imports are loaded partially:
     /// the columns no rule reads are skipped, and the rows no rule can use are discarded.
@@ -388,20 +387,39 @@ impl Engine {
     /// A skipped column is still read, so a row that is malformed there is dropped and
     /// reported as in a whole load,
     /// but rows that differ only in skipped columns are stored as one.
-    /// Call this before writing imported tables out unchanged,
-    /// or before tracing facts by all their source columns.
+    /// Call this before tracing, which names facts by all their columns.
+    ///
+    /// The rows that no rule can use are still discarded,
+    /// and if only rules read a SPARQL import, the engine may still leave it unloaded,
+    /// and ask the endpoint during reasoning for just the facts that the rules look up.
+    /// [treat_as_outputs](Self::treat_as_outputs) keeps every fact of an import.
     ///
     /// It takes effect for programs loaded afterwards.
-    pub fn retain_imports(&mut self) {
-        self.settings.retain_imports = true;
-        self.settings.stages.0.remove(FilterPushdown::NAME);
+    pub fn retain_import_columns(&mut self) {
+        self.settings.retain_import_columns = true;
+    }
+
+    /// Makes the engine keep every fact of the selected predicates,
+    /// as it does for those that the program declares `@output` or exports.
+    ///
+    /// An imported predicate that is selected keeps every column and every row,
+    /// and a SPARQL import of one is fetched whole, by its query as written, and kept.
+    /// So [rows](Self::rows), [count](Self::count), tracing and exports cover every fact of a
+    /// selected predicate.
+    /// [outputs](Self::outputs) still returns only the declared outputs,
+    /// and a name that the program does not use selects nothing.
+    ///
+    /// Each call adds to the selection.
+    /// It takes effect for programs loaded afterwards,
+    /// and a selection by role selects by the roles that each program gives its predicates.
+    pub fn treat_as_outputs(&mut self, selection: PredicateSelection) {
+        self.settings.treated_as_outputs.push(selection);
     }
 
     /// Returns the pipeline stages that run over every loaded program,
     /// so that more stages can be added.
     ///
-    /// The list starts with the engine's own stages, `sparql` and `filter`,
-    /// of which [retain_imports](Self::retain_imports) removes `filter`.
+    /// The list starts with the engine's own stages, `sparql` and `filter`.
     /// The engine's stage `parameters` runs before the list,
     /// so no stage of the list may have that name, as no two stages of the list may share one.
     /// A stage rewrites the program through a [Commit](crate::pipeline::Commit),

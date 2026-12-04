@@ -22,7 +22,7 @@ use std::{
 
 use nemo::{
     diagnostics::render::{Renderer, SourceTexts},
-    engine::{Engine, ExportSpec},
+    engine::{Engine, ExportSpec, PredicateSelection},
     model::{Directive, FileId, Program, Statement},
     telemetry::{EngineEvent, EventSink, LogSink, Recorder},
 };
@@ -31,7 +31,9 @@ use nemo_physical::diagnostics::{Diagnostic, Severity};
 use crate::{
     arguments::{Arguments, Report},
     error::CliError,
-    explain, logging, stdout,
+    explain, logging,
+    run::selection::Selection,
+    stdout,
 };
 
 /// The exit code of a run that completed with warnings.
@@ -190,6 +192,12 @@ impl<'a> Run<'a> {
         // fails the run here rather than after the work.
         self.vacant_trace_file()?;
         let traced = self.traced()?;
+        // A query can select the facts of the predicate it starts at by entry id,
+        // which needs every fact of it kept.
+        let roots = traced.roots();
+        if !roots.is_empty() {
+            engine.treat_as_outputs(PredicateSelection::Named(roots));
+        }
         let recorder = self.observe(&mut engine, level)?;
         let dashboard = self.dashboard(recorder.as_ref())?;
 
@@ -224,8 +232,9 @@ impl<'a> Run<'a> {
     /// Creates the engine with the settings of the arguments.
     ///
     /// These are the number of worker threads, the import directory, the module roots,
-    /// and whether imports are loaded whole, which they are if the run writes or prints the
-    /// extensional predicates, or traces.
+    /// whether imports keep the columns that no rule reads, which they do if the run traces,
+    /// and the predicates that `--export` and `--print` select by role,
+    /// which the engine treats as outputs.
     /// Returns an error for a module root that is not written as `name=directory` with a
     /// nonempty name, or whose name the engine rejects.
     fn engine(&self) -> Result<Engine, Diagnostic> {
@@ -251,11 +260,18 @@ impl<'a> Run<'a> {
             };
             engine.add_module_root(name.trim(), directory)?;
         }
-        if self.arguments.selects_extensional() || self.arguments.traces() {
-            // Writing the extensional predicates shows the imported tables as they were
-            // read, and a trace names facts by all their columns. So the imports must keep
-            // the columns and rows that no rule reads.
-            engine.retain_imports();
+        if self.arguments.traces() {
+            // A trace names facts by all their columns, so the imports keep the columns
+            // that no rule reads.
+            engine.retain_import_columns();
+        }
+        // A selection by role writes or prints every fact of the predicates it selects,
+        // so the engine keeps all of them, as it keeps those of the outputs.
+        let modes = [Some(self.arguments.export), self.arguments.printing()];
+        for mode in modes.into_iter().flatten() {
+            if let Some(selection) = Selection::of(mode).as_outputs() {
+                engine.treat_as_outputs(selection);
+            }
         }
         Ok(engine)
     }
