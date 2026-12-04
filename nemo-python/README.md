@@ -1,4 +1,6 @@
-# nmo — Python bindings for the Nemo rule engine
+# nemo-python
+
+Python bindings for the Nemo rule engine, as the module `nmo`.
 
 ```python
 import nmo
@@ -12,91 +14,69 @@ program = nmo.Program.parse("""
 assert program.ok
 
 engine = nmo.Engine()
-engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])  # rows from Python
+engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
 engine.load(program)
-engine.reason()            # GIL released; Ctrl-C cancels at a rule boundary
+engine.reason()
 
-engine.rows("ancestor")                 # list of tuples of typed values
-for row in engine.cursor("ancestor"):    # bounded-memory paging
-    ...
-engine.to_arrow("ancestor")             # pyarrow.Table (also: arrow_stream,
-                                        # to_pandas)
+print(engine.rows("ancestor"))
 ```
-
-## Values
-
-One conversion table, both directions, with the rule that **Python
-equality mirrors term identity**: `str`, `bool`, `int`, `float`
-(doubles), `decimal.Decimal`, `datetime.datetime`, `datetime.date`,
-`datetime.time`, `datetime.timedelta` (dayTimeDurations), `tuple`, and
-`dict` cross as themselves, as far as the Python type holds the value; IRIs, language-tagged strings, 32-bit floats,
-typed literals, labeled structures, and nulls cross as the small
-wrapper classes `Iri`, `LanguageString`, `Float`, `Literal`, `Labeled`,
-`Null`. `Iri("a") != "a"` — the engine treats them as distinct terms,
-so the binding does too. `str()` of any wrapper is canonical Nemo term
-syntax.
-
-## Errors
-
-A failure of the engine raises `NemoError` or a subclass, a value that
-does not convert raises `ValueError` or `TypeError`, and a panic, a bug
-in Nemo, raises pyo3's `PanicException`. Parse/load/type failures
-raise `DiagnosticsError`, whose `diagnostics` carry structured entries
-(`code`, `severity`, `message`, resolved `labels`, `notes`, `hints`)
-and whose message is the full terminal-style rendering with quoted
-source snippets. `Program.parse` never raises — it is total, and
-reports through `program.diagnostics`.
-
-## Data in, data out
-
-- `engine.import_rows(predicate, rows)` — rows from Python for a
-  predicate that the program declares with `@input`, before or after
-  `load`, checked like the program's facts;
-  `engine.discard_rows(predicate)` drops those still waiting for `load`.
-- `engine.add_resource(name, text_or_bytes)` — an `@import` whose
-  resource matches reads these bytes instead of the filesystem.
-- `engine.set_parameter(name, value)` — the value of a `@parameter` of
-  the programs loaded afterwards; `engine.unset_parameter(name)` removes it.
-- `engine.add_module(name, text)` — a `@use` of the module `name`
-  (as in `lib::tc`) reads this text instead of its file;
-  `engine.add_module_root(name, dir)` makes `@use name::tc` read
-  `tc.rls` in `dir`.
-- A relative `@import` resource resolves beside the program file
-  (`Program.parse_file`), or beside the working directory for parsed
-  text; `engine.set_import_directory(dir)` resolves every one against
-  `dir` instead.
-- Loading keeps only the columns and rows of an import that the rules
-  can use, and a SPARQL import that only rules read may not be stored at
-  all: its endpoint is asked during reasoning for just the facts that
-  the rules look up. Reading such an import raises, and its facts have
-  no entry ids for a tree query to select. Before `load`,
-  `engine.retain_import_columns()` keeps every column of the imports,
-  which a trace names facts by, and `engine.treat_as_outputs(["p"])`
-  keeps every fact of `p`, as for an `@output`, fetching a SPARQL import
-  whole. It also takes a role: `"derived"`, `"extensional"` or `"all"`.
-- Remote imports (HTTP and SPARQL) are fetched by `load` and `reason`,
-  which retry rate limits (429) and overloaded servers (502/503/504).
-  Ctrl-C cancels a call while it waits. A cancelled load changes nothing.
-  A cancelled run stays suspended, and `reason()` continues it, or
-  `engine.discard_pending()` drops it so that `load` and the others work
-  again. A resource registered with `add_resource` is read in place of the
-  network.
-- `engine.rows` / `engine.cursor` — typed values; `engine.export(dir)` —
-  the program's own export directives.
-- `engine.arrow_stream` — the Arrow C stream interface
-  (`__arrow_c_stream__`), consumed by polars/duckdb/pyarrow directly;
-  uniform integer/double/boolean columns are native arrays, everything
-  else is text (the *dataframe projection*; the typed API keeps
-  exactness).
 
 ## Building
 
+In `nemo-python/`, inside a virtualenv:
+
 ```
 pip install maturin
-maturin develop --release    # in nemo-python/, inside a virtualenv
+maturin develop --release
 pytest tests/
 ```
 
-The scripts in `examples/` each show one part of the API (`quickstart`,
-`values`, `diagnostics`, `incremental`, `dataframes`) and run against
-the built module, as `python examples/quickstart.py`.
+The scripts in `examples/` (`quickstart`, `values`, `diagnostics`, `incremental`, `dataframes`)
+run against the built module, for example `python examples/quickstart.py`.
+
+## The engine
+
+- Input: `import_rows` gives rows to a predicate declared with `@input`, before or after `load`.
+  `add_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
+  and `add_module` and `add_module_root` provide the modules of `@use`.
+- Running: `load`, `extend`, `reload`, `check` and `reason`. `reason` releases the GIL. Ctrl-C, or
+  `cancel()` from another thread, stops a run, and calling `reason()` again continues it.
+- Results: `rows`, `cursor` (in bounded memory), `count`, `predicates`, and `export(directory)` for
+  the program's exports. `arrow_stream`, `to_arrow` and `to_pandas` return a predicate as a
+  dataframe, in which columns of only integers, doubles or booleans are native arrays and all
+  other columns are text.
+- Tracing: `trace`, `trace_ascii`, `tree_for_table` and `table_entries_for_tree_nodes`.
+
+A relative `@import` resource is resolved against the directory of the program file
+(`Program.parse_file`), or the working directory for a parsed text. `set_import_directory`
+changes this.
+
+Remote imports (HTTP and SPARQL) are fetched by `load` and `reason`, which retry on 429, 502, 503
+and 504. A cancelled load changes nothing. A run cancelled while it waits for the network stays
+suspended: `reason()` continues it, and `discard_pending()` drops it.
+
+Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
+exported predicates, or, if the program declares none, every predicate that rules or facts give
+facts. An import keeps only the columns and rows that the rules can use, and a SPARQL import that
+only rules read may not be stored at all. Reading a predicate that was skipped or not stored
+raises an error. To keep more, call before `load`:
+
+- `retain_import_columns()` to keep every column of the imports;
+- `treat_as_outputs(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a
+  role: `"intensional"`, `"extensional"` or `"all"`.
+
+## Values
+
+`str`, `bool`, `int`, `float` (double), `decimal.Decimal`, `datetime.datetime`, `datetime.date`,
+`datetime.time`, `datetime.timedelta` (dayTimeDuration), `tuple` and `dict` convert to Nemo values
+and back. Other values use the classes `Iri`, `LanguageString`, `Float` (32-bit float), `Literal`
+(other typed literals), `Labeled` (labeled structures) and `Null`. An IRI is not equal to a string
+with the same text: `Iri("a") != "a"`. `str()` of these classes gives the value in Nemo syntax.
+
+## Errors
+
+The engine raises `NemoError`, or its subclass `DiagnosticsError` for errors in the program or its
+data. Its `diagnostics` list each diagnostic with `code`, `severity`, `message`, `labels`, `notes`
+and `hints`, and its message is the rendered diagnostics. `Program.parse` does not raise: it
+reports problems in `program.diagnostics`. A value that cannot be converted raises `ValueError` or
+`TypeError`, and a bug in Nemo raises pyo3's `PanicException`.

@@ -1,4 +1,7 @@
-# nemo-wasm — WebAssembly bindings for the Nemo rule engine
+# nemo-wasm
+
+WebAssembly bindings for the Nemo rule engine, for browsers and Node.js. The package also contains
+the Nemo language server.
 
 ```js
 import { NemoProgram, NemoEngine } from "nemo-wasm";
@@ -9,169 +12,123 @@ const program = NemoProgram.parse(`
     q(?x) :- p(?x, ?y) .
     q(?x) :- extra(?x, ?y) .
 `);
-console.log(program.ok, program.predicates);   // inspection fetches nothing
+console.log(program.ok, program.predicates);
 
 const engine = new NemoEngine();
-engine.addResource("data.csv", bytesOrString); // a browser has no filesystem
-engine.addModule("lib::tc", text);             // read by `@use lib::tc`
-engine.importRows("extra", [["a", 1]]);        // rows of an `@input`, from JS
-engine.setParameter("limit", 3);               // the value of `@parameter $limit`
-await engine.loadAsync(program);               // remote imports fetched
-await engine.reasonAsync();                    // bound imports fetched
+engine.addResource("data.csv", csvText);
+engine.importRows("extra", [["a", 1]]);
+await engine.loadAsync(program);
+await engine.reasonAsync();
 
-engine.rows("q");                              // Array of Arrays of values
-const cursor = engine.cursor("q");              // bounded paging
-while (!cursor.done) engine.readChunk(cursor);     // [{entryId, values, terms}, …]
-engine.exportTables();                         // { "out.csv": Uint8Array, … }
-engine.exportPredicate("q");                   // CSV bytes of any predicate
+console.log(engine.rows("q"));
 ```
 
-The engine is synchronous: a call returns when it is done, so run it
-in a web worker and the main thread stays live. Results are plain
-structured-cloneable data, so `postMessage` carries them. Only fetching
-remote data is asynchronous.
+## Building
+
+```
+wasm-pack build --target web nemo-wasm     # or --target bundler / nodejs
+wasm-pack test --node nemo-wasm
+```
+
+The Node scripts in `examples/` (`quickstart`, `resources`, `fetch`) run against the `nodejs`
+build, for example `node nemo-wasm/examples/quickstart.mjs`.
+
+## The engine
+
+- Input: `addResource` provides the bytes or text of an `@import` resource, as there is no file
+  system in a browser. `importRows` gives rows to a predicate declared with `@input`,
+  `setParameter` sets a `@parameter`, and `addModule` provides a module for `@use`.
+- Running: `load`, `extend`, `reload`, `check` and `reason`, and the async forms described below.
+  `check` reports the diagnostics of a program without loading any data.
+- Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's
+  exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
+- Tracing: `trace`, `traceAscii`, `rule`, and the explanation-view queries `treeForTable` and
+  `tableEntriesForTreeNodes`.
+
+The engine is synchronous, so run it in a web worker to keep a page responsive. Results are plain
+data and can be sent with `postMessage`.
+
+Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
+exported predicates, or, if the program declares none, every predicate that rules or facts give
+facts. An import keeps only the columns and rows that the rules can use, and a SPARQL import that
+only rules read may not be stored at all. Reading a predicate that was skipped or not stored
+throws. To keep more, call before `load`:
+
+- `retainImportColumns()` to keep every column of the imports;
+- `treatAsOutputs(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
+  `"intensional"`, `"extensional"` or `"all"`.
 
 ## Remote imports
 
-The synchronous methods do not fetch. A method that needs data from
-the network (`load`, `extend` or `reload` with remote imports, `reason`
-with a bound SPARQL import) throws code N6302 and changes nothing.
+The synchronous methods do not fetch. If `load`, `extend`, `reload` or `reason` needs data from the
+network, it throws with code N6302 and changes nothing.
 
-The async methods `loadAsync`, `extendAsync`, `reloadAsync` and
-`reasonAsync` fetch it: they send the requests through the global
-`fetch` (a window's, a worker's, or Node's), at most five at a time,
-send a request again if the server asks to wait (429, 503) or is
-overloaded (502, 504), up to five times, and pass the responses to the
-engine until the method completes. They resolve when it does, and
-reject with what the method throws otherwise. While requests are out,
-the engine still serves reads (`count`, `rows`, cursors), and the
-methods that would change it throw.
+`loadAsync`, `extendAsync`, `reloadAsync` and `reasonAsync` fetch the data with the global `fetch`,
+up to five requests at a time, and retry on 429, 502, 503 and 504. While they wait, the engine
+can be read, and the methods that change it throw.
 
-To fetch another way, through a proxy or with credentials, call the
-method's `start` form (`startLoad`, `startExtend`, `startReload`,
-`startReason`). It returns `null` once done, or the requests the method
-is suspended for (`id`, `url`, `method`, `headers`, `accept`,
-`parameters`, `form`), which `pendingRequests()` also lists. Fetch them
-and pass the responses to `resume([{id, body}, …])`, a failed one as
-`{id, status, message}`. It returns the requests the method is suspended
-for next, or `null`, and throws for an id that `pendingRequests()` does
-not list. A failure is final, so retry before passing it in. A 413, or a
-response the endpoint cut off partway, makes the engine split a bound
-import's request if it can. So does a successful response holding only
-part of the result, which Virtuoso marks with status 206 or the headers
-`X-SQL-State` and `X-SPARQL-MaxRows`: pass it as
-`{id, status, message, partial: true}` rather than with its body, so
-that no partial result is imported. The built-in fetch does this itself.
-In a browser, Virtuoso's headers are visible only if the endpoint
-exposes them to scripts (CORS).
-While a method is suspended, the methods that would change the program
-or the data throw code N6304, until it completes or `discardPending()`
-drops it. A resource registered with `addResource` is read without a request.
+To fetch the data yourself, for example through a proxy or with credentials, use `startLoad`,
+`startExtend`, `startReload` or `startReason`. Each returns the requests the engine needs (`id`,
+`url`, `method`, `headers`, `accept`, `parameters`, `form`), or `null` when it is done. Pass the
+responses to `resume([{id, body}, …])`, and a failed one as `{id, status, message}`. `resume`
+returns the next requests, or `null`. A failure is final, so retry before passing it in.
+`pendingRequests()` lists the open requests, and `discardPending()` abandons the method.
 
-## The explanation viewer
+A response that holds only part of the result must be passed as
+`{id, status, message, partial: true}`, without its body. Virtuoso marks such responses with
+status 206 or the headers `X-SQL-State` and `X-SPARQL-MaxRows`, which a browser can read only if
+the endpoint allows it through CORS. The engine then splits the request if it can, as it does
+after a 413 or a truncated response. The built-in fetch handles this itself.
 
-The queries of the explanation viewer of nemo-web (nev) use that
-viewer's protocol: plain camelCase objects, terms in term syntax, rules
-by statement index.
+Until a started method completes or is discarded, the methods that change the program or the data
+throw with code N6304.
 
-- `treeForTable({predicate, tableEntries?})` — the selected facts, their
-  derivation expanded by the engine: a node per fact set, connected by
-  the rule deriving it (`childInformation: {rule, children}`).
-- `tableEntriesForTreeNodes({predicate, tableEntries?, childInformation?})`
-  — the tree the query shapes, one entry per node (`addressInTree`)
-  with the facts consistent with all of its constraints.
+## Values
 
-A selection (`tableEntries.queries`) holds entry ids — the `entryId` of
-a cursor row — or term lists in term syntax, as `"<a>, 3"`;
-`tableEntries.pagination` slices a node. An expanded node's children
-are its rule's positive premises, then one per negated literal listing
-the negated predicate's facts.
+Strings, booleans and doubles are JS strings, booleans and numbers. Integers are numbers up to
+±2⁵³ and `BigInt`s beyond. Tuples without a label are arrays. Every other value is an object with a
+`kind`:
 
-`rule(id)` returns the rule a statement index names — `{rule, text, name,
-source: {file, start, end, line, column}}` — so an editor can jump to
-it. `trace(facts)` explains facts by their derivations: per fact its
-node, whose `rule` is the rule and whose `premises` are the premises'
-nodes, so a derivation walks like a tree; `traceAscii(facts)` renders
-them as trees.
+```
+{kind: "iri", value}                 {kind: "literal", lexical, datatype}
+{kind: "lang", text, language}      {kind: "tuple", label, elements}
+{kind: "float", value}               {kind: "map", label?, pairs}
+{kind: "decimal", lexical}           {kind: "null", id}
+{kind: "datetime", lexical}          {kind: "date", lexical}
+{kind: "time", lexical}              {kind: "duration", lexical}
+```
 
-Loading keeps only the columns and rows of an import that the rules can
-use, and a SPARQL import that only rules read may not be stored at all:
-its endpoint is asked during reasoning for just the facts that the rules
-look up. Reading such an import throws, and its facts have no entry ids
-for a tree query to select. Before `load`, `retainImportColumns()` keeps
-every column of the imports, which a trace names facts by, and
-`treatAsOutputs(["p"])` keeps every fact of `p`, as for an `@output`,
-fetching a SPARQL import whole. It also takes a role: `"derived"`,
-`"extensional"` or `"all"`.
+The same forms are accepted as input, except nulls. A number with an integral value is read as an
+integer, so an integral double is written `{kind: "double", value}`.
 
-## The language server in the browser
+A cursor row is `{entryId, values, terms}`: the entry id that explanation-view queries use, the
+values in these forms, and the values in Nemo syntax.
 
-`createNemoLanguageServer()` returns three handles — `[channel,
-requests, responses]` — carrying the Language Server Protocol over
-plain objects instead of standard streams, so an editor in a web worker
-gets diagnostics, completion, hover, rename, and formatting with no
-native process:
+## Errors
+
+Methods throw an `Error` whose message is the rendered diagnostics and whose `diagnostics`
+property lists them with `code`, `severity`, `message`, `labels` (`source`, `line`, `column`),
+`notes` and `hints`. `NemoProgram.parse` does not throw: it reports problems in
+`program.diagnostics`.
+
+Running out of memory throws a `RuntimeError` (`unreachable`), after which the module cannot be
+used. `setPanicHook()` logs panics to the console.
+
+## The language server
+
+`createNemoLanguageServer()` runs the language server over JS objects instead of standard input
+and output, so an editor can use it in a web worker:
 
 ```js
 const [channel, requests, responses] = createNemoLanguageServer();
 const reply = await channel.sendRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: { capabilities: {} } });
-for (;;) {                                     // the server's own messages
+for (;;) {
     const message = await requests.getNextRequest();
-    if (message === null) break;               // the server exited
+    if (message === null) break;   // the server has exited
     if (message.id !== undefined) await responses.sendResponse({ jsonrpc: "2.0", id: message.id, result: null });
-    else handleNotification(message);          // textDocument/publishDiagnostics, ...
+    else handleNotification(message);
 }
 ```
 
-A document is what the editor sends in `textDocument/didOpen`; a
-program's `@use` of another file resolves only if that file was opened
-too, since the browser has no filesystem to read it from. The VS Code
-extension in `nemo-vscode` runs it as its browser entry.
-
-## Values
-
-Lossless primitives cross bare: `string`, `boolean`, doubles as
-`number`, integers as `number` within ±2⁵³ and `BigInt` beyond,
-unlabeled tuples as `Array`s. Everything else is a plain tagged object:
-`{kind: "iri", value}`, `{kind: "lang", text, language}`,
-`{kind: "float", value}`, `{kind: "decimal", lexical}`,
-`{kind: "datetime", lexical}`, `{kind: "date", lexical}`,
-`{kind: "time", lexical}`, `{kind: "duration", lexical}` (any of the
-three duration types), `{kind: "literal", lexical, datatype}`,
-`{kind: "tuple", label, elements}`, `{kind: "map", label?, pairs}`,
-`{kind: "null", id}`, its id the null's number as `_:0` writes it.
-The same forms feed back in, except a null, which no term denotes,
-with one JS-forced rule: a bare `number` with an integral value is an
-*integer* term. An
-integral double is written `{kind: "double", value}`, since JS cannot
-tell `5` from `5.0`.
-
-A cursor row is `{entryId, values, terms}`: its entry id, its values in
-these forms, and the same values in term syntax, the text a results
-table shows.
-
-## Errors
-
-`load`/`reason`/reads throw an `Error` whose message is the full
-rendering (source snippets included) and whose `diagnostics` property
-carries structured entries: `code`, `severity`, `message`, resolved
-`labels` (`source`, `line`, `column`), `notes`, `hints`.
-`NemoProgram.parse` never throws — it is total, reporting through
-`program.diagnostics`; `engine.check(program)` collects everything
-without loading data.
-
-Running out of memory traps: the call throws a `RuntimeError`
-(`unreachable`), or the worker's `error` event fires where nothing
-catches it, and the module must not be used again. Stable Rust has no
-hook to report it more precisely. `setPanicHook()` routes panics to the
-console with their message.
-
-## Building and testing
-
-```
-wasm-pack build --target web nemo-wasm     # or --target bundler / nodejs
-wasm-pack test --node nemo-wasm            # the real test suite
-```
-
-The Node scripts in `examples/` (`quickstart`, `resources`, `fetch`)
-run against the `nodejs` target, as `node nemo-wasm/examples/quickstart.mjs`.
+A `@use` of another file resolves only if the editor has opened that file. The VS Code extension
+in [nemo-vscode](../nemo-vscode/README.md) uses this server in the browser.

@@ -1,10 +1,10 @@
 # nemo-language-server
 
-The Nemo language server. It speaks the Language Server Protocol and provides diagnostics with
-their codes, an outline of a file's statements, navigation over predicates, completion, hover,
-rename, and formatting.
+A Language Server Protocol server for Nemo programs. It provides diagnostics, an outline, go to
+definition, find references, highlighting of occurrences, completion, hover, rename and
+formatting.
 
-The `nemo-language-server` binary serves one session over standard input and output (the default
-`stdio` feature). In a browser, the `wasm` feature provides the service without a runtime, driven
-through the page's own message loop; [nemo-wasm](../nemo-wasm/README.md) builds it in.
-The editor extension in [nemo-vscode](../nemo-vscode/README.md) uses either.
+The `nemo-language-server` binary communicates over standard input and output (`stdio` feature,
+the default). The `wasm` feature builds the server without an async runtime, for use in a browser;
+[nemo-wasm](../nemo-wasm/README.md) includes it. The VS Code extension in
+[nemo-vscode](../nemo-vscode/README.md) uses both.
