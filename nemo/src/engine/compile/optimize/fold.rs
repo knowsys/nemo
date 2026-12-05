@@ -40,13 +40,15 @@ pub(crate) fn fold_constants(
                     *never_fires = true;
                     let warning = TypeError::NeverFires.diagnostic();
                     reports.push(match (filter.origin.span(), span) {
-                        (Some(condition), _) => warning
-                            .with_label(condition, format!("this condition has no value: {error}")),
+                        (Some(condition), _) => warning.with_label(
+                            condition,
+                            format!("this condition is never true: {error}"),
+                        ),
                         (None, Some(rule)) => {
-                            warning.with_label(rule, format!("a condition has no value: {error}"))
+                            warning.with_label(rule, format!("a condition is never true: {error}"))
                         }
                         (None, None) => {
-                            warning.with_note(format!("a condition has no value: {error}"))
+                            warning.with_note(format!("a condition is never true: {error}"))
                         }
                     });
                 }

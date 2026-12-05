@@ -292,7 +292,7 @@ fn a_condition_that_cannot_hold_is_warned() {
 
     assert_eq!(
         warning.labels()[0].message,
-        "this condition never has a value",
+        "this condition is never true",
         "{warning:?}"
     );
 }
@@ -1135,15 +1135,15 @@ fn never_firing_rules_are_labeled_at_their_cause() {
     );
     assert_eq!(
         label("p(1) .\nr(?y) :- p(?x), ?y = STRLEN(?x) ."),
-        "`?y` never has a value"
+        "`?y` is always undefined"
     );
     assert_eq!(
         label("p(1) .\nr(?x + \"a\") :- p(?x) ."),
-        "an expression in the head never has a value"
+        "an expression in the head is always undefined"
     );
     assert_eq!(
         label("p(1) . q(\"b\") .\nr(?x) :- p(?x), q(STRLEN(?x)) ."),
-        "this argument never has a value"
+        "this argument is always undefined"
     );
     assert_eq!(
         label("p(1) .\nr(?x) :- p(?x), q(_) ."),
