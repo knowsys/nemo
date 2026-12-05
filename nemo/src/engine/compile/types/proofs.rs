@@ -102,9 +102,7 @@ pub(super) fn never_fires_warning(
         };
     }
 
-    // A rule that never fires and has a tuple labeled close to a builtin's name,
-    // or reads an empty predicate named like a builtin in another case,
-    // probably misspells the builtin, so the builtin is offered as a hint.
+    // A label or an empty predicate named close to a builtin probably misspells a call.
     let hint = columns.iter().find_map(builtin_hint).or_else(|| {
         rule.body.iter().find_map(|atom| {
             let empty = context.types[&atom.table].iter().any(Type::is_empty);

@@ -38,8 +38,8 @@ fn listed(grammar: &str, rule: &str) -> Vec<String> {
     // The names sit in the last parenthesised group, before the
     // trailing lookahead, which requires that no name character follows
     // them. The lookahead may also refuse a hyphen. A case-insensitive
-    // group, `(?i:…)`, leaves its flag on the first name, so that the
-    // names do not match: the names are reserved exactly as written.
+    // group, `(?i:…)`, would keep its flag on the first name and fail
+    // the comparison, as the names are reserved exactly as written.
     let alternation = pattern
         .rsplit_once("(?![")
         .map_or(pattern, |(head, _)| head)

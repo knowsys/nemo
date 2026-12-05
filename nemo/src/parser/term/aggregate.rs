@@ -29,7 +29,6 @@ impl Parser<'_> {
             }
             .at(Some(token.span));
 
-            // An aggregate written in another case, as `#SUM`, is probably meant.
             if let Some(kind) = AggregateKind::from_name(&name.to_ascii_lowercase()) {
                 problem = problem.with_hint(format!(
                     "write `{kind}`, since aggregate names are in lower case"
