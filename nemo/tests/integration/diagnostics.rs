@@ -227,7 +227,7 @@ fn a_failing_constant_expression_says_why() {
     let report = warning("q(1) . p(?x) :- q(?x), 1/0 > 0 .", codes::NEVER_FIRES);
     assert_eq!(
         report.labels()[0].message,
-        "this condition can never be computed: division by zero",
+        "this condition has no value: division by zero",
         "{report:?}"
     );
 }

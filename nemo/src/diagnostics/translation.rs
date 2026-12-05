@@ -131,9 +131,9 @@ diagnostic_kinds! {
                hint "split the expression into several conditions or assignments";
         ConstantExpressionErrors
             => CONSTANT_EXPRESSION_ERRORS = 2305, error,
-               "this expression cannot be computed",
-               explain "An expression without variables cannot be computed, for example \
-                        because it divides by zero. The label gives the reason.";
+               "this expression has no value",
+               explain "An expression without variables has no value, for example because \
+                        it divides by zero. The label gives the reason.";
         InvalidLanguageTag { language: String }
             => INVALID_LANGUAGE_TAG = 2306, error, "`{language}` is not a valid language tag",
                explain "A language-tagged string has a tag that is not a valid language \
@@ -270,9 +270,9 @@ diagnostic_kinds! {
                "invalid {option} `{value}`, expected one of: {accepted}",
                explain "A directive option has a value outside the set it accepts.";
         OptionUnevaluable
-            => OPTION_UNEVALUABLE = 5009, error, "the value of this option cannot be computed",
-               explain "The value of a directive option is an expression that cannot be \
-                        computed.";
+            => OPTION_UNEVALUABLE = 5009, error, "the expression of this option has no value",
+               explain "A directive option is given an expression that has no value, for \
+                        example because it divides by zero.";
         ReadOptionOnExport { option: String }
             => READ_OPTION_ON_EXPORT = 5010, error, "option `{option}` only applies to imports",
                explain "An export was given an option that only affects reading, such as \

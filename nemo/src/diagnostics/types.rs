@@ -12,8 +12,8 @@ diagnostic_kinds! {
             => NEVER_FIRES = 2501, warning, "this rule can never fire",
                explain "No facts can satisfy the body of the rule, or none yield a value its \
                         head aggregates. This follows from the types of values its \
-                        predicates can hold, or from a condition without variables that \
-                        cannot be computed, for example because it divides by zero. The \
+                        predicates can hold, or from a condition without variables that has \
+                        no value, for example because it divides by zero. The \
                         labels and notes show what rules out every match.";
         DeclaredArity { name: String, declared: Count, arity: Count }
             => DECLARED_ARITY = 3201, error,

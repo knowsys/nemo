@@ -181,10 +181,10 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
                 .all(|&input| !columns[input].is_empty() && !dead_patterns.contains(&input))
         {
             let text = match source_name(context.source, column) {
-                Some(name) => format!("{name} can never be computed"),
+                Some(name) => format!("{name} never has a value"),
                 // Every unnamed computed column that can be empty is an
                 // expression in the head or in its aggregate.
-                None => String::from("an expression in the head can never be computed"),
+                None => String::from("an expression in the head never has a value"),
             };
             proofs.push(Proof::at(None, text));
         }
@@ -236,9 +236,9 @@ fn filter_proof(
 ) -> Proof {
     let fails = |what: &str| match failure {
         FilterFailure::False => format!("{what} is always false"),
-        FilterFailure::Fails => format!("{what} can never be computed"),
+        FilterFailure::Fails => format!("{what} never has a value"),
         FilterFailure::Never(result) => format!(
-            "{what} always evaluates to {}, which is never true",
+            "{what} always has a value of type {}, which is never true",
             TypeSyntax::of(result)
         ),
     };
@@ -249,8 +249,7 @@ fn filter_proof(
             "this pattern never matches a value of type {}",
             TypeSyntax::of(&inputs[0])
         ),
-        FilterOrigin::Pattern(_) if is_false => String::from("this pattern never matches"),
-        FilterOrigin::Pattern(_) => fails("this pattern"),
+        FilterOrigin::Pattern(_) => String::from("this pattern never matches"),
         FilterOrigin::Constant(_) if is_false && inputs.len() == 1 => {
             match atom_column(rule, context, filter.inputs[0]) {
                 Some((predicate, column)) => format!(
@@ -264,7 +263,7 @@ fn filter_proof(
                 ),
             }
         }
-        FilterOrigin::Constant(_) => fails("this constant"),
+        FilterOrigin::Constant(_) => String::from("this constant never matches"),
         // The filter compares the later occurrence with the earlier one.
         FilterOrigin::Repeated(_) if is_false && inputs.len() == 2 => format!(
             "{} would have to be {} and {} at once",
@@ -272,7 +271,7 @@ fn filter_proof(
             TypeSyntax::of(&inputs[1]),
             TypeSyntax::of(&inputs[0])
         ),
-        FilterOrigin::Repeated(_) => fails("this repeated variable"),
+        FilterOrigin::Repeated(_) => String::from("this repeated variable never matches"),
         FilterOrigin::Expression(_) if is_false => {
             String::from("this argument never equals a value at its position")
         }
@@ -300,7 +299,7 @@ fn atom_column<'a>(
 /// Returns why a variable can have no value:
 /// the first atom column at which the intersection of its types becomes empty.
 ///
-/// If no atom column empties it, the expression of its binding can never be computed.
+/// If no atom column empties it, the expression of its binding never has a value.
 fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usize) -> Proof {
     let source = context.source;
     let name = source_name(source, variable);
@@ -343,14 +342,14 @@ fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usi
 
     // The atoms agree, so the expression bound to the column can have no value.
     match name {
-        Some(name) => Proof::at(None, format!("{name} can never be computed")),
+        Some(name) => Proof::at(None, format!("{name} never has a value")),
         None => {
             let span = rule
                 .bindings
                 .iter()
                 .find(|binding| binding.target == variable)
                 .and_then(|binding| binding.span);
-            Proof::at(span, "this argument can never be computed")
+            Proof::at(span, "this argument never has a value")
         }
     }
 }
