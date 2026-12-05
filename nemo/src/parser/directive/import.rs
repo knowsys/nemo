@@ -305,22 +305,13 @@ impl Parser<'_> {
         }
 
         self.map(start, None, |parser| {
-            if parser.is_bare_constant(parser.lookahead(0)) {
-                let name = match parser.label() {
-                    Some(name) => Some(name),
-                    None if parser.peek_second() == &TokenKind::Equal => {
-                        let name = parser.advance();
-                        parser.advance();
-                        Some(name)
-                    }
-                    None => None,
-                };
-                if let Some(name) = name {
-                    return Ok(Term {
-                        kind: TermKind::String(parser.text(&name).to_owned()),
-                        span: Some(name.span),
-                    });
-                }
+            if parser.is_bare_constant(parser.lookahead(0))
+                && let Some(name) = parser.label()
+            {
+                return Ok(Term {
+                    kind: TermKind::String(parser.text(&name).to_owned()),
+                    span: Some(name.span),
+                });
             }
 
             parser.pair_key()

@@ -500,7 +500,7 @@ impl<'a> Reader<'a, '_> {
                     None => {
                         let key = self.nested(Self::value)?;
                         self.skip_whitespace();
-                        if !self.pair_colon() && !self.eat(b'=') {
+                        if !self.pair_colon() {
                             return None;
                         }
 
@@ -776,6 +776,7 @@ mod tests {
 
     /// A `:` separates a key from its value, except where it makes a prefixed name, as in a
     /// program: directly between a bare name and a local name.
+    /// A `=` separates none.
     #[test]
     fn a_colon_separates_a_key_from_its_value() {
         let map = |key: DataValue, value: DataValue| {
@@ -807,6 +808,7 @@ mod tests {
             "{a::b: 1}",
             "{a:-1}",
             "{\"a\":-1}",
+            "{a = 1}",
         ] {
             assert_eq!(read(text), None, "{text}");
         }

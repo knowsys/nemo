@@ -168,6 +168,7 @@ fn both_readers_read_the_same_constants() {
         "{a:1}",
         "{a:b}",
         "{a:}",
+        "{a = 1}",
         // Terms that are no constants.
         "?x",
         "!x",

@@ -101,19 +101,21 @@ impl Parser<'_> {
     /// Consumes the `:` between a key and its value,
     /// or returns an error in which `expected` describes it.
     ///
-    /// The error hints at a space if the key is the prefixed name `tight` from
-    /// [tight_name](Self::tight_name).
+    /// The error hints at the `:` if a `=` stands in its place,
+    /// and at a space if the key is the prefixed name `tight` from [tight_name](Self::tight_name).
     pub(in crate::parser) fn separator(
         &mut self,
         expected: &str,
         tight: Option<(String, String)>,
     ) -> Result<(), Diagnostic> {
-        if self.eat(&TokenKind::Colon).is_some() || self.eat(&TokenKind::Equal).is_some() {
+        if self.eat(&TokenKind::Colon).is_some() {
             return Ok(());
         }
 
         let mut problem = self.unexpected(expected);
-        if let Some((name, value)) = tight {
+        if self.at(&TokenKind::Equal) {
+            problem = problem.with_hint("write `:` instead of `=` between a key and its value");
+        } else if let Some((name, value)) = tight {
             problem = problem.with_hint(format!(
                 "write `{name}: {value}` with a space, since `{name}:{value}` is a prefixed name"
             ));

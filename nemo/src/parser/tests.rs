@@ -971,7 +971,7 @@ fn a_pair_or_a_label_takes_a_prefixed_name_as_its_value() {
         ]
     );
 
-    // A key that is spelled like a boolean or the anonymous variable is one.
+    // A key spelled like a boolean is the boolean.
     assert_eq!(Term::parse("{true: 1}"), Term::parse("{(true): 1}"));
 }
 
@@ -998,6 +998,36 @@ fn a_key_without_a_space_before_its_value_is_a_prefixed_name() {
             [format!(
                 "write `{written}` with a space, since `{tight}` is a prefixed name"
             )],
+            "{source}"
+        );
+    }
+}
+
+/// A pair written with a `=` is an error at the `=`, with a hint at the `:`.
+#[test]
+fn a_pair_with_an_equals_sign_is_refused_with_a_hint() {
+    for source in [
+        "p({a = 1}) .",
+        "p(?x) :- q(?x, {\"a\" = 1}) .",
+        "@import p from csv { resource = \"p.csv\" } .",
+        "@import p from csv { http_headers: { Accept = \"text/csv\" } } .",
+        "@use m { edge = link } as m .",
+        "@use m { $limit = 3 } as m .",
+        "q(#map(?k = ?v)) :- p(?k, ?v) .",
+    ] {
+        let (_, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].code(), codes::EXPECTED, "{source}");
+        assert_eq!(
+            diagnostics[0].hints(),
+            ["write `:` instead of `=` between a key and its value"],
+            "{source}"
+        );
+
+        let span = diagnostics[0].labels()[0].span;
+        assert_eq!(
+            &source[span.start as usize..span.end as usize],
+            "=",
             "{source}"
         );
     }
