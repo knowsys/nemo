@@ -7,7 +7,10 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     model::{Variable, VariableKind},
-    parser::{cursor::Parser, lexer::TokenKind},
+    parser::{
+        cursor::Parser,
+        lexer::{Token, TokenKind},
+    },
 };
 
 impl Parser<'_> {
@@ -84,6 +87,37 @@ impl Parser<'_> {
             kind,
             name: self.marked_text(&token).to_owned(),
         })
+    }
+
+    /// Returns whether the next tokens are a name and a `:` that label what follows,
+    /// and do not start a prefixed name.
+    ///
+    /// Such a label names an argument, or is the key of a map, an option or a binding,
+    /// as `age` in `age: 30` or `age :30`.
+    /// In a prefixed name, the prefix directly touches its `:`.
+    /// The `:` directly touches the local name, as in `xsd:integer` or `wd:42`,
+    /// or ends the term, as in `ex:` or `ex: = ?x`.
+    /// A `+` or `-` after the `:` starts the labeled value, as in `ex: +1`.
+    pub(super) fn at_label(&self) -> bool {
+        let (name, colon, second) = (self.lookahead(0), self.lookahead(1), self.lookahead(2));
+        if name.kind != TokenKind::Ident || colon.kind != TokenKind::Colon {
+            return false;
+        }
+
+        let local_name = second.kind == TokenKind::Ident && Self::adjacent(colon.span, second.span);
+        !(Self::adjacent(name.span, colon.span) && (local_name || second.kind.ends_term()))
+    }
+
+    /// Consumes a [label](Self::at_label) and its `:` if one is next,
+    /// and returns the label's name token.
+    pub(super) fn label(&mut self) -> Option<Token> {
+        if !self.at_label() {
+            return None;
+        }
+
+        let name = self.advance();
+        self.advance();
+        Some(name)
     }
 
     /// Consumes a bare name and returns its text, or returns an error if no bare name is next.

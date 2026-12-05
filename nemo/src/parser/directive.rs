@@ -11,7 +11,7 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{
-        BaseDirective, DeclareDirective, DefineDirective, Directive, ExternDirective,
+        BaseDirective, DeclareDirective, DefineDirective, Directive, ExternDirective, Identifier,
         InputDirective, OutputDirective, ParameterDirective, PrefixDirective, TypeDirective,
         UseDirective, Variable, VariableKind,
     },
@@ -143,7 +143,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Parses `@use lib::tc { input = actual, $x = value, … } as alias`.
+    /// Parses `@use lib::tc { input: actual, $x: value, … } as alias`.
     fn use_directive(&mut self) -> Result<UseDirective, Diagnostic> {
         let module = self.module_name()?;
         let mut bindings = Vec::new();
@@ -155,11 +155,18 @@ impl Parser<'_> {
                 |parser| {
                     // The `$` distinguishes a parameter binding from an input binding.
                     if let Some(name) = parser.eat_variable(VariableKind::Global) {
-                        parser.expect(&TokenKind::Equal, "`=` binding the parameter")?;
+                        parser.separator("`:` binding the parameter", None)?;
                         values.push((name, parser.term()?));
                     } else {
-                        let input = parser.identifier()?;
-                        parser.expect(&TokenKind::Equal, "`=` binding the input")?;
+                        let input = match parser.label() {
+                            Some(name) => Identifier::Bare(parser.text(&name).to_owned()),
+                            None => {
+                                let tight = parser.tight_name();
+                                let input = parser.identifier()?;
+                                parser.separator("`:` binding the input", tight)?;
+                                input
+                            }
+                        };
                         bindings.push((input, parser.identifier()?));
                     }
 

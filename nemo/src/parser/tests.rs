@@ -911,6 +911,97 @@ fn a_dot_joins_a_local_name_only_inside_it() {
     assert!(matches!(fact.terms[0].kind, TermKind::Number(_)));
 }
 
+/// A `:` after a key that is no bare name separates the key from its value,
+/// with or without spaces.
+#[test]
+fn a_pair_reads_the_same_without_spaces() {
+    for (tight, spaced) in [
+        ("{\"a\":1}", "{\"a\": 1}"),
+        ("{1:2}", "{1: 2}"),
+        ("{?k:1}", "{?k: 1}"),
+        ("{ex:a:1}", "{ex:a: 1}"),
+        ("{m::a:1}", "{m::a: 1}"),
+        ("{f(1):2}", "{f(1): 2}"),
+        ("{?t[0]:1}", "{?t[0]: 1}"),
+        ("{(?x + 1):2}", "{(?x + 1): 2}"),
+        ("{a :1}", "{a: 1}"),
+    ] {
+        assert_eq!(Term::parse(tight), Term::parse(spaced), "{tight}");
+    }
+
+    let tight = Program::parse("@use m { $limit:3, ex:in:mine } as m .");
+    let spaced = Program::parse("@use m { $limit: 3, ex:in: mine } as m .");
+    assert!(tight.1.is_empty(), "{:?}", tight.1);
+    assert_eq!(tight.0.to_string(), spaced.0.to_string());
+}
+
+/// A key or a label leaves a prefixed name after it whole, and a `:` where a term starts is the
+/// empty prefix.
+#[test]
+fn a_pair_or_a_label_takes_a_prefixed_name_as_its_value() {
+    let prefixed = |prefix: &str, name: &str| {
+        TermKind::Constant(Identifier::Prefixed {
+            prefix: prefix.to_owned(),
+            name: name.to_owned(),
+        })
+    };
+
+    let fact = Fact::parse("in(id :wd:42, kind: :b) .").expect("the fact parses");
+    assert_eq!(fact.labels, Some(vec!["id".to_owned(), "kind".to_owned()]));
+    assert_eq!(fact.terms[0].kind, prefixed("wd", "42"));
+    assert_eq!(fact.terms[1].kind, prefixed("", "b"));
+
+    let TermKind::Map { pairs, .. } = Term::parse("{a: :b, ex:c: wd:42}").expect("a map").kind
+    else {
+        panic!("a map");
+    };
+    let kinds: Vec<_> = pairs
+        .iter()
+        .map(|(key, value)| (key.kind.clone(), value.kind.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (
+                TermKind::Constant(Identifier::Bare("a".to_owned())),
+                prefixed("", "b")
+            ),
+            (prefixed("ex", "c"), prefixed("wd", "42")),
+        ]
+    );
+
+    // A key that is spelled like a boolean or the anonymous variable is one.
+    assert_eq!(Term::parse("{true: 1}"), Term::parse("{(true): 1}"));
+}
+
+/// A bare name, a `:` and a name without spaces between them are a prefixed name,
+/// so a key written so lacks its value, with a hint at the space.
+#[test]
+fn a_key_without_a_space_before_its_value_is_a_prefixed_name() {
+    for (source, written) in [
+        ("p({a:1}) .", "a: 1"),
+        (
+            "@import p from csv { resource: \"p.csv\", limit:10 } .",
+            "limit: 10",
+        ),
+        ("@import p from csv { format:int } .", "format: int"),
+        ("@use m { edge:link } as m .", "edge: link"),
+    ] {
+        let (_, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].code(), codes::EXPECTED, "{source}");
+
+        let tight = written.replace(": ", ":");
+        assert_eq!(
+            diagnostics[0].hints(),
+            [format!(
+                "write `{written}` with a space, since `{tight}` is a prefixed name"
+            )],
+            "{source}"
+        );
+    }
+}
+
 /// Escapes in strings are decoded as in Turtle, except `\b`, which is kept as written,
 /// and escapes in IRIs are decoded too.
 #[test]
@@ -998,7 +1089,7 @@ fn an_option_name_is_a_bare_name() {
         );
         assert_eq!(
             problem.hints(),
-            ["write the option name bare, as `resource = …`"],
+            ["write the option name bare, as `resource: …`"],
             "{problem:?}"
         );
 
@@ -1013,7 +1104,7 @@ fn an_option_name_is_a_bare_name() {
 #[test]
 fn a_bare_header_name_is_read_as_a_string() {
     let source = "@import p from csv { resource = \"https://e/p.csv\", \
-                  http_headers = { Accept = \"text/csv\", \"X-Id\" = \"1\" }, \
+                  http_headers = { Accept: \"text/csv\", \"X-Id\" = \"1\" }, \
                   limit = {Accept = 1}[Accept] } .";
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");

@@ -44,7 +44,7 @@ impl Parser<'_> {
             }
 
             self.advance();
-            return self.map(start, Some(identifier), Self::plain_term);
+            return self.map(start, Some(identifier), Self::pair_key);
         }
 
         if self.eat(&TokenKind::ParenOpen).is_none() {
@@ -103,7 +103,7 @@ impl Parser<'_> {
             &TokenKind::ParenClose,
             "`,` or `)` after the argument",
             |parser| {
-                labels.push(parser.argument_label());
+                labels.push(parser.label().map(|name| parser.text(&name).to_owned()));
                 parser.term()
             },
         )?;
@@ -138,28 +138,5 @@ impl Parser<'_> {
         }
 
         Ok((terms, Some(labels.into_iter().flatten().collect())))
-    }
-
-    /// Consumes and returns the label of an argument,
-    /// if the next tokens are a name and a `:` that do not start a prefixed name.
-    ///
-    /// In a prefixed name, the prefix directly touches its `:`.
-    /// The `:` directly touches the local name, as in `xsd:integer` or `wd:42`,
-    /// or ends the term, as in `ex:` or `ex: = ?x`.
-    /// A `+` or `-` after the `:` starts the value of a named argument, as in `ex: +1`.
-    fn argument_label(&mut self) -> Option<String> {
-        let (name, colon, second) = (self.lookahead(0), self.lookahead(1), self.lookahead(2));
-        if name.kind != TokenKind::Ident || colon.kind != TokenKind::Colon {
-            return None;
-        }
-
-        let local_name = second.kind == TokenKind::Ident && Self::adjacent(colon.span, second.span);
-        if Self::adjacent(name.span, colon.span) && (local_name || second.kind.ends_term()) {
-            return None;
-        }
-
-        let name = self.advance();
-        self.advance();
-        Some(self.text(&name).to_owned())
     }
 }

@@ -96,7 +96,7 @@ impl Parser<'_> {
         self.scope_variables()
     }
 
-    /// Parses the aggregated terms of an aggregate, which are `?v`, or `?k = ?v` for a `#map`.
+    /// Parses the aggregated terms of an aggregate, which are `?v`, or `?k: ?v` for a `#map`.
     ///
     /// Returns the aggregate's input and, for a `#map`, its value.
     fn aggregated_terms(
@@ -104,10 +104,7 @@ impl Parser<'_> {
         kind: AggregateKind,
     ) -> Result<(Term, Option<Box<Term>>), Diagnostic> {
         if kind == AggregateKind::Map {
-            // `#map(?k = ?v)` is written like a pair of a map,
-            // so its `=` separates the key from the value and does not compare them.
-            let key = self.plain_term()?;
-            self.expect(&TokenKind::Equal, "`=` between the map key and its value")?;
+            let key = self.pair_key()?;
             Ok((key, Some(Box::new(self.plain_term()?))))
         } else {
             Ok((self.term()?, None))

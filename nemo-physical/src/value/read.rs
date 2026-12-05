@@ -32,7 +32,7 @@ impl<'a> ReadValue<'a> {
     /// - a string in quotes, also in the forms `"…"@lang` and `"…"^^datatype`,
     ///   where the datatype is an IRI in angle brackets or a bare name;
     /// - a null, written `_:` followed by its label;
-    /// - a tuple such as `(1, 2)` or `point(1, 2)`, or a map such as `{a = 1}`, of constants.
+    /// - a tuple such as `(1, 2)` or `point(1, 2)`, or a map such as `{a: 1}`, of constants.
     ///   A label is a bare name that is not the [name of a builtin](is_builtin_name),
     ///   or an IRI in angle brackets.
     ///
@@ -486,7 +486,7 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
-    /// Reads the rest of a map after its `{`: pairs `key = value` separated by commas,
+    /// Reads the rest of a map after its `{`: pairs `key: value` separated by commas,
     /// through the closing `}`.
     ///
     /// A map with two pairs of the same key is not read.
@@ -495,11 +495,18 @@ impl<'a> Reader<'a, '_> {
         self.skip_whitespace();
         if !self.eat(b'}') {
             loop {
-                let key = self.nested(Self::value)?;
-                self.skip_whitespace();
-                if !self.eat(b'=') {
-                    return None;
-                }
+                let key = match self.name_key() {
+                    Some(key) => key,
+                    None => {
+                        let key = self.nested(Self::value)?;
+                        self.skip_whitespace();
+                        if !self.pair_colon() && !self.eat(b'=') {
+                            return None;
+                        }
+
+                        key
+                    }
+                };
 
                 self.skip_whitespace();
                 let value = self.nested(Self::value)?;
@@ -522,6 +529,50 @@ impl<'a> Reader<'a, '_> {
         };
 
         map.map(DataValue::map)
+    }
+
+    /// Reads a key that is a bare name, and the `:` after it, if they are next,
+    /// and returns `None` without reading anything otherwise.
+    ///
+    /// As in a program, a `:` that directly follows the name and directly precedes a local
+    /// name makes a prefixed name, so `{a:1}` is not read while `{a: 1}` and `{a :1}` are.
+    /// `true` and `false` are booleans.
+    fn name_key(&mut self) -> Option<DataValue> {
+        let start = self.position;
+        let rest = self.rest();
+        let length = NameKind::Bare.length(rest);
+        if length == 0 || &rest[..length] == "_" {
+            return None;
+        }
+
+        self.position += length;
+        let touching = self.peek() == Some(b':');
+        self.skip_whitespace();
+        let prefixed = touching && NameKind::Local.length(&self.rest()[1..]) > 0;
+        if prefixed || !self.pair_colon() {
+            self.position = start;
+            return None;
+        }
+
+        let end = self.position;
+        self.position = start + length;
+        let key = self
+            .named(Cow::Borrowed(&rest[..length]), true)?
+            .into_owned();
+        self.position = end;
+        Some(key)
+    }
+
+    /// Consumes the `:` between a key and its value, if it is next.
+    ///
+    /// As in a program, the `:` of `::` and of `:-` is none.
+    fn pair_colon(&mut self) -> bool {
+        let colon = self.peek() == Some(b':') && !matches!(self.peek_at(1), Some(b':' | b'-'));
+        if colon {
+            self.position += 1;
+        }
+
+        colon
     }
 
     /// Reads a part of a tuple or a map with `read`, one level of nesting deeper,
@@ -720,6 +771,44 @@ mod tests {
 
         for (text, value) in cases {
             assert_eq!(read(text), Some(value), "{text}");
+        }
+    }
+
+    /// A `:` separates a key from its value, except where it makes a prefixed name, as in a
+    /// program: directly between a bare name and a local name.
+    #[test]
+    fn a_colon_separates_a_key_from_its_value() {
+        let map = |key: DataValue, value: DataValue| {
+            DataValue::map(MapValue::new([(key, value)]).expect("one key"))
+        };
+        let cases = [
+            ("{a: 1}", map(DataValue::iri("a"), DataValue::integer(1))),
+            ("{a :1}", map(DataValue::iri("a"), DataValue::integer(1))),
+            (
+                "{\"a\":1}",
+                map(DataValue::string("a"), DataValue::integer(1)),
+            ),
+            ("{1:2}", map(DataValue::integer(1), DataValue::integer(2))),
+            ("{<a>:b}", map(DataValue::iri("a"), DataValue::iri("b"))),
+            (
+                "{true: 1}",
+                map(DataValue::boolean(true), DataValue::integer(1)),
+            ),
+            ("{_:b: 1}", map(DataValue::null(0), DataValue::integer(1))),
+        ];
+        for (text, value) in cases {
+            assert_eq!(read(text), Some(value), "{text}");
+        }
+
+        for text in [
+            "{a:1}",
+            "{a:b}",
+            "{a:}",
+            "{a::b: 1}",
+            "{a:-1}",
+            "{\"a\":-1}",
+        ] {
+            assert_eq!(read(text), None, "{text}");
         }
     }
 

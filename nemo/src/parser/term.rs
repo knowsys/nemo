@@ -64,8 +64,7 @@ impl Parser<'_> {
 
     /// Parses a term without comparisons at its top level.
     ///
-    /// A `=` after the term is left unconsumed,
-    /// so that it can separate a key from its value, as in a map pair `key = value`.
+    /// The keys and values of pairs are such terms, as in a map `{key: value}`.
     pub(super) fn plain_term(&mut self) -> Result<Term, Diagnostic> {
         self.term_with_power(PLAIN)
     }
@@ -175,7 +174,7 @@ impl Parser<'_> {
             }
             TokenKind::BraceOpen => {
                 self.advance();
-                self.map(start, None, Self::plain_term)
+                self.map(start, None, Self::pair_key)
             }
             _ => Err(self.unexpected("a term")),
         }

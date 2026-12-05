@@ -66,7 +66,7 @@ impl Parser<'_> {
     }
 
     /// Parses an import or export specification,
-    /// such as `predicate from format { key = value, … }`.
+    /// such as `predicate from format { key: value, … }`.
     ///
     /// `connective` is the word before the format,
     /// which is `from` for an import and `to` for an export.
@@ -152,7 +152,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Parses one option of a directive, as `resource = "p.csv"`.
+    /// Parses one option of a directive, as `resource: "p.csv"`.
     ///
     /// The option's name decides how its value is read:
     /// - The value of `format` and of `on_error` is keywords
@@ -162,8 +162,6 @@ impl Parser<'_> {
     /// - Any other value is a term.
     fn directive_option(&mut self) -> Result<DirectiveOption, Diagnostic> {
         let (name, span) = self.option_name()?;
-        self.expect(&TokenKind::Equal, "`=` between option key and value")?;
-
         let keywords = match name.as_str() {
             "format" => self.keywords(true),
             "on_error" => self.keywords(false),
@@ -178,13 +176,27 @@ impl Parser<'_> {
         Ok(DirectiveOption { name, value, span })
     }
 
-    /// Parses the name of an option, which is a bare name, and returns it with its position.
+    /// Parses the name of an option, which is a bare name, and the `:` after it,
+    /// and returns the name with its position.
     ///
     /// Any other key is read as a term, so that the error points at all of it.
     fn option_name(&mut self) -> Result<(String, Option<Span>), Diagnostic> {
+        const SEPARATOR: &str = "`:` between option key and value";
+        if self.is_bare_constant(self.lookahead(0))
+            && let Some(name) = self.label()
+        {
+            return Ok((self.text(&name).to_owned(), Some(name.span)));
+        }
+
+        let tight = self.tight_name();
         let key = self.plain_term()?;
         if let TermKind::Constant(Identifier::Bare(name)) = &key.kind {
+            self.separator(SEPARATOR, None)?;
             return Ok((name.clone(), key.span));
+        }
+        // A key such as `limit:10` is most likely an option written without a space.
+        if tight.is_some() {
+            self.separator(SEPARATOR, tight)?;
         }
 
         Err(ParseError::Expected {
@@ -192,7 +204,7 @@ impl Parser<'_> {
             found: format!("`{}`", excerpt(&key.to_string())),
         }
         .at(key.span)
-        .with_hint("write the option name bare, as `resource = …`"))
+        .with_hint("write the option name bare, as `resource: …`"))
     }
 
     /// Parses a value of keywords if the next tokens are one,
@@ -284,7 +296,7 @@ impl Parser<'_> {
 
     /// Parses the value of an `http_headers` option.
     ///
-    /// A bare key of a map written there, as in `{ Accept = "text/csv" }`,
+    /// A bare key of a map written there, as in `{ Accept: "text/csv" }`,
     /// is the header's name as written, so it is read as a string and not as a name.
     fn headers(&mut self) -> Result<Term, Diagnostic> {
         let start = self.peek_span();
@@ -293,17 +305,25 @@ impl Parser<'_> {
         }
 
         self.map(start, None, |parser| {
-            if parser.is_bare_constant(parser.lookahead(0))
-                && parser.peek_second() == &TokenKind::Equal
-            {
-                let token = parser.advance();
-                return Ok(Term {
-                    kind: TermKind::String(parser.text(&token).to_owned()),
-                    span: Some(token.span),
-                });
+            if parser.is_bare_constant(parser.lookahead(0)) {
+                let name = match parser.label() {
+                    Some(name) => Some(name),
+                    None if parser.peek_second() == &TokenKind::Equal => {
+                        let name = parser.advance();
+                        parser.advance();
+                        Some(name)
+                    }
+                    None => None,
+                };
+                if let Some(name) = name {
+                    return Ok(Term {
+                        kind: TermKind::String(parser.text(&name).to_owned()),
+                        span: Some(name.span),
+                    });
+                }
             }
 
-            parser.plain_term()
+            parser.pair_key()
         })
     }
 }

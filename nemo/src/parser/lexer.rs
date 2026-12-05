@@ -66,6 +66,8 @@ struct Lexer<'a> {
     line_comments: bool,
     /// The number of embedded expressions of format strings around the current position.
     embedding: usize,
+    /// The index of the token of the last local name that a `:` separated from its prefix.
+    local_name: Option<usize>,
 }
 
 impl<'a> Lexer<'a> {
@@ -81,6 +83,7 @@ impl<'a> Lexer<'a> {
             diagnostics: Vec::new(),
             line_comments: true,
             embedding: 0,
+            local_name: None,
         }
     }
 
@@ -212,16 +215,21 @@ impl<'a> Lexer<'a> {
     /// Lexes the token that starts with `:`, which is `::`, `:-` or a colon alone.
     ///
     /// A colon alone separates a prefix from a local name
-    /// if it directly follows a name, or if the token before it is not a name,
+    /// if it directly follows a bare name, as in `ex:a`, or where a term starts,
     /// as for the empty prefix in `:a`.
     /// The local name directly after such a colon is lexed as one name token,
     /// so that `wd:42` and `ex:v1.2` are prefixed names.
-    /// A colon that follows a name after a space, as in `age :30`,
-    /// instead separates the label of a named argument from its value.
+    /// Any other colon separates a label or a key from its value:
+    /// a colon after a space, as in `age :30`, after a term, as in `"a":1`,
+    /// and after a prefixed or qualified name, as in `ex:a:1`.
     fn colon(&mut self, start: usize) {
-        let separates_prefix = self.tokens.last().is_none_or(|token| {
-            token.kind != TokenKind::Ident || token.span.end as usize == self.offset + start
-        });
+        let separates_prefix = match self.tokens.last() {
+            None => true,
+            Some(token) if token.kind == TokenKind::Ident => {
+                token.span.end as usize == self.offset + start && !self.ends_longer_name()
+            }
+            Some(_) => !self.follows_term(),
+        };
         self.position += 1;
         let kind = if self.eat_byte(b':') {
             TokenKind::DoubleColon
@@ -236,8 +244,30 @@ impl<'a> Lexer<'a> {
             let local = self.position;
             if self.take_name(NameKind::Local) {
                 self.push(TokenKind::Ident, local);
+                self.local_name = Some(self.tokens.len() - 1);
             }
         }
+    }
+
+    /// Returns whether the previous token, a name, is the last part of a longer name:
+    /// the local name of a prefixed name, or the name after the `::` of a qualified name.
+    fn ends_longer_name(&self) -> bool {
+        let last = self.tokens.len() - 1;
+        self.local_name == Some(last)
+            || last
+                .checked_sub(1)
+                .is_some_and(|before| self.tokens[before].kind == TokenKind::DoubleColon)
+    }
+
+    /// Returns whether the previous token ends a term, so that a `:` after it separates the
+    /// term from a value.
+    ///
+    /// These are the tokens after which a `<` compares, and a closing `}` or `]`.
+    fn follows_term(&self) -> bool {
+        self.follows_operand()
+            || self.tokens.last().is_some_and(|token| {
+                matches!(token.kind, TokenKind::BraceClose | TokenKind::BracketClose)
+            })
     }
 
     /// Lexes the token that starts with `!`, which is `!=`, `!==` or an existential variable.
