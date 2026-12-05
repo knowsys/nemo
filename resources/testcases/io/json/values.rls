@@ -6,6 +6,6 @@
 % integer. An object with an unknown `@` key makes its row malformed,
 % and `null` is a missing value, which a column admits only by a `?`.
 
-@import value from json { resource = "sources/values.json" } .
+@import value from json { resource: "sources/values.json" } .
 
 @output value .

@@ -9,4 +9,4 @@ unnamed(2) .
 entry(?id, ?name) :- named(?id, ?name) .
 entry(?id, !name) :- unnamed(?id) .
 
-@export entry to csv { resource = "entries.csv", format = (int, string?) } .
+@export entry to csv { resource: "entries.csv", format: (int, string?) } .

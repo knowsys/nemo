@@ -20,7 +20,7 @@ encoded(Hello%20World) .
 % Structured values: tuples, labelled tuples, and maps.
 point((1, 2)) .
 city("Dresden", location(51.05, 13.74)) .
-config({host = "localhost", port = 8080}) .
+config({host: "localhost", port: 8080}) .
 
 % ── Rules ────────────────────────────────────────────────────────────
 reach(?x, ?y) :- edge(?x, ?y) .
@@ -49,8 +49,8 @@ ex:hasParent(?x, !p) :- ex:Person(?x) .
 % answer(?x, ?y) :- t::reach(?x, ?y) .
 
 % ── Reading and writing ──────────────────────────────────────────────
-@import extra from csv { resource = "extra.csv", format = (int, int), ignore_headers = true } .
-@export reach to csv { resource = "reach.csv", compression = "gzip" } .
+@import extra from csv { resource: "extra.csv", format: (int, int), ignore_headers: true } .
+@export reach to csv { resource: "reach.csv", compression: "gzip" } .
 @output reach .
 
 @declare edge(int, int) .

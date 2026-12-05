@@ -95,7 +95,7 @@ impl InputReader<'_> {
     /// The result has one entry per import, which is `None` if nothing was fetched for it.
     /// Standard input is read here too, once.
     /// A failed fetch fails its import,
-    /// or, with `on_error = warn`, leaves the import reading nothing, with a warning.
+    /// or, with `on_error: warn`, leaves the import reading nothing, with a warning.
     ///
     /// # Panics
     ///

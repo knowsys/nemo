@@ -95,7 +95,7 @@ pub(crate) struct PendingImport {
     /// by which its remote resource is fetched, if it reads one.
     pub(crate) statement: usize,
     /// Whether the import reads nothing: its data is already stored,
-    /// or the fetch of its resource failed under `on_error = warn`.
+    /// or the fetch of its resource failed under `on_error: warn`.
     ///
     /// Its options are still validated and its predicate is registered.
     pub(crate) reads_nothing: bool,
@@ -202,7 +202,7 @@ impl DroppedRows<'_> {
             if self.marker {
                 warning = warning.with_hint(
                     "to read a missing value as a null, write a `?` after the column's format, \
-                     as in `format = (int?, string)`",
+                     as in `format: (int?, string)`",
                 );
             }
 

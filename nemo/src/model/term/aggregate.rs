@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::model::{Span, Term, Variable, fmt_list, span_ignoring_eq};
+use crate::model::{Span, Term, Variable, fmt_list, span_ignoring_eq, term::fmt_pair};
 
 /// The aggregate functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,7 +20,7 @@ pub enum AggregateKind {
     Average,
     /// The values of the group as a tuple, in ascending term order.
     Tuple,
-    /// The key-value pairs of the group as a map, as in `#map(?k = ?v)`.
+    /// The key-value pairs of the group as a map, as in `#map(?k: ?v)`.
     Map,
 }
 
@@ -93,7 +93,7 @@ pub struct Aggregate {
     /// `#count()` counts the body matches,
     /// and `#count(per ?w, …)` counts the distinct combinations of its scope variables.
     pub input: Option<Box<Term>>,
-    /// The value term of a `#map`, as in `#map(?k = ?v)`, or `None` for every other kind.
+    /// The value term of a `#map`, as in `#map(?k: ?v)`, or `None` for every other kind.
     pub value: Option<Box<Term>>,
     /// The scope variables, which are written after `per`, or empty if there are none.
     pub scope: Vec<Variable>,
@@ -119,10 +119,10 @@ impl Display for Aggregate {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}(", self.kind)?;
         if let Some(input) = &self.input {
-            write!(f, "{input}")?;
-        }
-        if let Some(value) = &self.value {
-            write!(f, " = {value}")?;
+            match &self.value {
+                Some(value) => fmt_pair(f, input, value)?,
+                None => write!(f, "{input}")?,
+            }
         }
         if !self.scope.is_empty() {
             // `per` is the canonical form, so a scope written as a comma list

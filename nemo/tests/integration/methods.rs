@@ -303,7 +303,7 @@ fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
     let mut engine = Engine::new();
     engine
         .load(parse(
-            "@import p from csv { resource = \"missing.csv\" } . q(1) . @output q .",
+            "@import p from csv { resource: \"missing.csv\" } . q(1) . @output q .",
         ))
         .expect("the import is not read");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -321,11 +321,11 @@ fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
 #[test]
 fn an_export_rejects_the_options_that_describe_reading() {
     for (format, option) in [
-        ("csv", "ignore_headers = true"),
-        ("csv", "quoting = false"),
-        ("csv", "on_error = warn"),
-        ("json", "http_headers = { Accept = \"application/json\" }"),
-        ("json", "on_error = warn"),
+        ("csv", "ignore_headers: true"),
+        ("csv", "quoting: false"),
+        ("csv", "on_error: warn"),
+        ("json", "http_headers: { Accept: \"application/json\" }"),
+        ("json", "on_error: warn"),
     ] {
         let source = format!(
             "p(1) .
@@ -566,7 +566,7 @@ fn a_discarded_load_withdraws_its_reports() {
     let program = || {
         parse(
             "r(1) . never(?x) :- r(?x), 1/0 > 0 .
-             @import p from csv { resource = \"http://example.org/p.csv\" } .
+             @import p from csv { resource: \"http://example.org/p.csv\" } .
              seen(?x) :- p(?x) .",
         )
     };

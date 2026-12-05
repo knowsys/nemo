@@ -4,7 +4,7 @@
 
 @use sources::witness {} as one .
 @use sources::witness {} as two .
-@use sources::pick { $value = _:a } as picker .
+@use sources::pick { $value: _:a } as picker .
 
 mine(_:a) .
 

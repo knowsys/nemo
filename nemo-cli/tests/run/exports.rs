@@ -47,7 +47,7 @@ fn a_run_writes_what_the_program_exports() {
     write(
         &directory,
         "piped.rls",
-        "p(1) .\n@export p to csv { resource = \"\" } .\n",
+        "p(1) .\n@export p to csv { resource: \"\" } .\n",
     );
     for arguments in [
         &["program.rls", "-D", "out", "-e", "none"][..],
@@ -85,8 +85,8 @@ fn two_exports_cannot_be_written_to_one_file() {
         &directory,
         "program.rls",
         "p(1) . q(2) .\n\
-         @export p to csv { resource = \"same.csv\" } .\n\
-         @export q to csv { resource = \"same.csv\" } .\n",
+         @export p to csv { resource: \"same.csv\" } .\n\
+         @export q to csv { resource: \"same.csv\" } .\n",
     );
 
     let outcome = run(&directory, &["program.rls", "-D", "out"]);
@@ -108,8 +108,8 @@ fn two_exports_cannot_be_written_to_one_file() {
         &directory,
         "spelled.rls",
         "p(1) . q(2) .\n\
-         @export p to csv { resource = \"same.csv\" } .\n\
-         @export q to csv { resource = \"./sub/../same.csv\" } .\n",
+         @export p to csv { resource: \"same.csv\" } .\n\
+         @export q to csv { resource: \"./sub/../same.csv\" } .\n",
     );
     let outcome = run(&directory, &["spelled.rls", "-D", "out"]);
     assert!(
@@ -123,8 +123,8 @@ fn two_exports_cannot_be_written_to_one_file() {
         &directory,
         "twice.rls",
         "p(1) .\n\
-         @export p to csv { resource = \"same.csv\" } .\n\
-         @export p to csv { resource = \"same.csv\" } .\n",
+         @export p to csv { resource: \"same.csv\" } .\n\
+         @export p to csv { resource: \"same.csv\" } .\n",
     );
     let outcome = run(&directory, &["twice.rls", "-D", "out"]);
     assert!(
@@ -153,7 +153,7 @@ fn gzipping_leaves_a_resource_that_is_already_gzipped_alone() {
     write(
         &directory,
         "program.rls",
-        "p(1) .\n@export p to csv { resource = \"mine.csv.gz\" } .\n",
+        "p(1) .\n@export p to csv { resource: \"mine.csv.gz\" } .\n",
     );
 
     let outcome = run(&directory, &["program.rls", "-D", "out", "--gzip"]);
@@ -207,7 +207,7 @@ fn extensional_exports_write_imports_whole() {
     write(
         &directory,
         "program.rls",
-        "@import p from csv { resource = \"data.csv\", format = (int, int, int) } .\n\
+        "@import p from csv { resource: \"data.csv\", format: (int, int, int) } .\n\
          q(?a) :- p(?a, ?b, _), ?b > 5 .\n\
          @output q .\n",
     );
@@ -257,8 +257,8 @@ fn an_export_to_a_closed_standard_output_ends_quietly() {
     write(
         &directory,
         "program.rls",
-        "@import p from csv { resource = \"data.csv\" } .\n\
-         @export p to csv { resource = \"\" } .\n",
+        "@import p from csv { resource: \"data.csv\" } .\n\
+         @export p to csv { resource: \"\" } .\n",
     );
 
     let mut child = command(&directory, &["program.rls", "-q"])

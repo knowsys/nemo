@@ -29,4 +29,4 @@ q((1, 5)) .
 q((2, (2, 8))) .
 
 inner(?y) :- q((1, (2, ?y))) .
-innerMap(?h) :- q((1, {host = ?h})) .
+innerMap(?h) :- q((1, {host: ?h})) .

@@ -18,7 +18,8 @@ fn unread_import_columns_prune_unless_retained() {
 ",
     )
     .expect("the temp file writes");
-    let source = "@import p from csv{resource=\"nemo_engine_prune.csv\", format=(int,string,int)} .
+    let source =
+        "@import p from csv{resource: \"nemo_engine_prune.csv\", format: (int,string,int)} .
 q(?a) :- p(?a, _, ?b), ?b > 5 .
 @output q .
 ";
@@ -58,7 +59,8 @@ fn kept_imports_are_stored_whole() {
     let directory = temporary.path();
     let path = directory.join("nemo_engine_kept.csv");
     std::fs::write(&path, "1,x,10\n2,y,20\n2,z,20\n3,w,1\n").expect("the temp file writes");
-    let source = "@import p from csv{resource=\"nemo_engine_kept.csv\", format=(int,string,int)} .
+    let source =
+        "@import p from csv{resource: \"nemo_engine_kept.csv\", format: (int,string,int)} .
 q(?a) :- p(?a, _, ?b), ?b > 5 .
 @output q .
 ";
@@ -98,7 +100,7 @@ fn named_unused_variables_prune_like_anonymous_ones() {
     let path = directory.join("nemo_engine_prune_named.csv");
     std::fs::write(&path, "1,x,10\n2,y,20\n2,z,20\n").expect("the temp file writes");
     let source =
-        "@import p from csv{resource=\"nemo_engine_prune_named.csv\", format=(int,string,int)} .
+        "@import p from csv{resource: \"nemo_engine_prune_named.csv\", format: (int,string,int)} .
 q(?a) :- p(?a, ?label, ?b), ?b > 5 .
 @output q .
 ";
@@ -143,7 +145,7 @@ fn constrained_readers_push_their_filter_into_the_import() {
         engine.reason().expect("reasoning reaches the fixpoint");
         engine
     };
-    let import = "@import p from csv{resource=\"nemo_engine_filter.csv\", format=(int,int)} .";
+    let import = "@import p from csv{resource: \"nemo_engine_filter.csv\", format: (int,int)} .";
 
     let mut engine = load(&format!(
         "{import}
@@ -215,8 +217,8 @@ fn rdf_and_json_imports_prune_and_filter_too() {
             .as_bytes()
             .to_vec(),
     );
-    let source = r#"@import g from ntriples { resource = "graph.nt" } .
-@import j from json { resource = "doc.json" } .
+    let source = r#"@import g from ntriples { resource: "graph.nt" } .
+@import j from json { resource: "doc.json" } .
 subject(?s) :- g(?s, <http://x/p>, ?o) .
 kind(?t) :- j(?id, "kind", ?t) .
 @output subject, kind .
@@ -244,7 +246,7 @@ kind(?t) :- j(?id, "kind", ?t) .
 #[test]
 fn import_conditions_keep_the_columns_they_test() {
     let mut engine = load_resources(
-        "@import p(?a, ?b, ?c) from csv { resource = \"p.csv\" } where ?b > 1 .
+        "@import p(?a, ?b, ?c) from csv { resource: \"p.csv\" } where ?b > 1 .
          q(?a) :- p(?a, _, _) .
          @output q .",
         &[(

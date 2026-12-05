@@ -18,8 +18,8 @@ const PROGRAM: &str = "
     road(dresden, leipzig) . road(leipzig, halle) .
     rail(dresden, prague) . rail(prague, vienna) .
 
-    @use graph::closure { edge = road } as by_road .
-    @use graph::closure { edge = rail } as by_rail .
+    @use graph::closure { edge: road } as by_road .
+    @use graph::closure { edge: rail } as by_rail .
 
     reachable(?from, ?to) :- by_road::reach(?from, ?to) .
     reachable(?from, ?to) :- by_rail::reach(?from, ?to) .

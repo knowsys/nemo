@@ -8,7 +8,7 @@ import { NemoEngine, NemoProgram } from "../pkg/nemo_wasm.js";
 
 const program = NemoProgram.parse(
     `
-    @import city from csv { resource = "https://example.org/cities.csv" } .
+    @import city from csv { resource: "https://example.org/cities.csv" } .
     large(?name) :- city(?name, ?people), ?people > 1000000 .
     `,
     "cities.rls",

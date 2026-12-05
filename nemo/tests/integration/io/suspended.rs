@@ -31,8 +31,8 @@ fn suspended(progress: Progress) -> Vec<PendingRequest> {
 #[test]
 fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
     let program = parse(
-        r#"@import p from csv { resource = "https://example.org/data.csv",
-             http_headers = { Authorization = "Bearer token-123" } } .
+        r#"@import p from csv { resource: "https://example.org/data.csv",
+             http_headers: { Authorization: "Bearer token-123" } } .
 @output p ."#,
     );
     let mut engine = Engine::new();
@@ -86,7 +86,7 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
 #[should_panic(expected = "which `pending()` does not list")]
 fn a_response_under_an_id_pending_does_not_list_panics() {
     let program =
-        parse(r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#);
+        parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
     let pending = suspended(
         engine
@@ -102,7 +102,7 @@ fn a_response_under_an_id_pending_does_not_list_panics() {
 #[should_panic(expected = "two responses under the id")]
 fn two_responses_under_one_id_panic() {
     let program =
-        parse(r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#);
+        parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
     let pending = suspended(
         engine
@@ -122,7 +122,7 @@ fn a_load_without_a_client_changes_nothing() {
     engine.set_client(None);
     let problem = engine
         .load(parse(
-            r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#,
+            r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
         ))
         .expect_err("nothing sends the request");
     assert_eq!(problem.code(), codes::NO_CLIENT, "{problem:?}");
@@ -136,7 +136,7 @@ fn a_load_without_a_client_changes_nothing() {
 fn a_failed_response_fails_the_load() {
     let mut engine = Engine::new();
     let program = parse(
-        r#"@import p from csv { resource = "https://example.org/missing.csv" } . @output p ."#,
+        r#"@import p from csv { resource: "https://example.org/missing.csv" } . @output p ."#,
     );
     let problem = Responder::canned(&[])
         .serve(&mut engine, |engine| engine.load(program))
@@ -155,14 +155,14 @@ fn a_failed_response_fails_the_load() {
     assert!(engine.pending().is_empty());
 }
 
-/// Under `on_error = warn`, a failed import reads nothing and warns,
+/// Under `on_error: warn`, a failed import reads nothing and warns,
 /// and the rest of the program runs.
 #[test]
 fn a_failed_import_that_warns_reads_nothing() {
     let mut engine = Engine::new();
     let program = parse(
-        r#"@import p from csv { resource = "https://example.org/missing.csv", on_error = warn } .
-@import q from csv { resource = "https://example.org/data.csv", on_error = warn } .
+        r#"@import p from csv { resource: "https://example.org/missing.csv", on_error: warn } .
+@import q from csv { resource: "https://example.org/data.csv", on_error: warn } .
 r(?x) :- p(?x) .
 s(?x) :- q(?x, ?y) ."#,
     );
@@ -205,10 +205,10 @@ fn a_load_asks_for_its_unregistered_remote_resources() {
     engine.add_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec());
     let program = parse(
         r#"@prefix ex: <https://example.org/> .
-@import p from csv { resource = "https://example.org/data.csv" } .
-@import q from ntriples { resource = "https://example.org/graph.nt" } .
-@import known from csv { resource = "https://example.org/known.csv" } .
-@import local from csv { resource = "local.csv" } .
+@import p from csv { resource: "https://example.org/data.csv" } .
+@import q from ntriples { resource: "https://example.org/graph.nt" } .
+@import known from csv { resource: "https://example.org/known.csv" } .
+@import local from csv { resource: "local.csv" } .
 r(?x) :- p(?x, ?y), known(?x), local(?x) .
 s(?o) :- q(?s, ?p, ?o) ."#,
     );
@@ -266,7 +266,7 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let remote = parse(
         r#"@input h .
-@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#,
+@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
     );
     let pending = suspended(
         engine
@@ -322,7 +322,7 @@ fn extensions_and_reloads_are_suspended_like_loads() {
         ("https://example.org/b2.csv", "1\n3\n"),
     ]);
     let extension = parse(
-        r#"@import b from csv { resource = "https://example.org/b.csv" } .
+        r#"@import b from csv { resource: "https://example.org/b.csv" } .
 c(?x) :- b(?x) ."#,
     );
     let progress = engine
@@ -354,7 +354,7 @@ c(?x) :- b(?x) ."#,
 
     let reloaded = parse(
         r#"a(1) .
-@import b from csv { resource = "https://example.org/b2.csv" } .
+@import b from csv { resource: "https://example.org/b2.csv" } .
 c(?x) :- b(?x), a(?x) ."#,
     );
     canned
@@ -388,7 +388,7 @@ fn a_computed_resource_name_is_requested_once() {
     });
     let mut engine = Engine::new();
     let program = parse(
-        r#"@import p from csv { resource = f"https://example.org/data.csv?nonce={?n}" }, ?n = STRUUID() . @output p ."#,
+        r#"@import p from csv { resource: f"https://example.org/data.csv?nonce={?n}" }, ?n = STRUUID() . @output p ."#,
     );
     canned
         .serve(&mut engine, |engine| engine.load(program))
@@ -406,8 +406,8 @@ fn a_computed_resource_name_is_requested_once() {
 fn sparql_imports_are_suspended_for_their_query() {
     let program = parse(
         r#"@prefix ex: <http://example.org/> .
-@import q from sparql { endpoint = "https://example.org/sparql",
-    query = """SELECT ?a ?b WHERE { ?a ex:p ?b }""" } .
+@import q from sparql { endpoint: "https://example.org/sparql",
+    query: """SELECT ?a ?b WHERE { ?a ex:p ?b }""" } .
 @output q ."#,
     );
     let mut engine = Engine::new();
@@ -466,7 +466,7 @@ fn queries_with_fresh_names_are_requested_once() {
         let endpoint = Responder::endpoint(move |_| body.to_owned());
         let mut engine = Engine::new();
         let program = parse(&format!(
-            r#"@import q from sparql {{ endpoint = <https://example.org/sparql>, query = "{query}" }} . @output q ."#
+            r#"@import q from sparql {{ endpoint: <https://example.org/sparql>, query: "{query}" }} . @output q ."#
         ));
         endpoint
             .serve(&mut engine, |engine| engine.load(program))
@@ -493,10 +493,10 @@ fn the_same_text_under_two_bases_is_two_queries() {
         format!("?x\n{iri}\n")
     });
     let program = parse(
-        r#"@import first from sparql { endpoint = <https://example.org/sparql>,
-    base = <http://a.example/>, query = "SELECT ?x WHERE { ?x <p> ?y }" } .
-@import second from sparql { endpoint = <https://example.org/sparql>,
-    base = <http://b.example/>, query = "SELECT ?x WHERE { ?x <p> ?y }" } .
+        r#"@import first from sparql { endpoint: <https://example.org/sparql>,
+    base: <http://a.example/>, query: "SELECT ?x WHERE { ?x <p> ?y }" } .
+@import second from sparql { endpoint: <https://example.org/sparql>,
+    base: <http://b.example/>, query: "SELECT ?x WHERE { ?x <p> ?y }" } .
 @output first, second ."#,
     );
     let mut engine = Engine::new();

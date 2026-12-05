@@ -1,6 +1,6 @@
 % Aggregates grouped by two head variables.
 
-@import sourceA from csv{resource="sources/dataA.csv"}.
+@import sourceA from csv{resource: "sources/dataA.csv"}.
 
 r0(?X, ?Y, #min(?Z)) :- sourceA(?X, ?Y, ?Z).
 r1(?X, ?Y, #max(?Z)) :- sourceA(?X, ?Y, ?Z).

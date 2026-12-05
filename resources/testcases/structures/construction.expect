@@ -1,8 +1,8 @@
 asLabeled(link(a, b)) .
 asLabeled(link(b, c)) .
 
-asMap({from = a, to = b, weight = 3}) .
-asMap({from = b, to = c, weight = 4}) .
+asMap({from: a, to: b, weight: 3}) .
+asMap({from: b, to: c, weight: 4}) .
 
 asTuple((a, b)) .
 asTuple((b, c)) .

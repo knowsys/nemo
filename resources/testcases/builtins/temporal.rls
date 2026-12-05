@@ -15,8 +15,8 @@ span(quarter, "P3M"^^xsd:yearMonthDuration).
 span(mixed, "P1Y2M3DT4H"^^xsd:duration).
 shift(early, "PT8H"^^xsd:dayTimeDuration).
 shift(late, "PT7H30M"^^xsd:duration).
-@import offsets from csv{resource="sources/offsets.csv"}.
-@import deadlines from turtle{resource="sources/deadlines.ttl"}.
+@import offsets from csv{resource: "sources/offsets.csv"}.
+@import deadlines from turtle{resource: "sources/deadlines.ttl"}.
 
 % Arithmetic
 result(days_between, ?R) :- milestone(end, ?E), milestone(start, ?S), ?R = ?E - ?S.

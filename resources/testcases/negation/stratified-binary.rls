@@ -2,8 +2,8 @@
 % imports and rules before it is negated
 % (https://github.com/knowsys/nemo/pull/220).
 
-@import equal from csv { resource = "sources/equal.csv" }.
-@import data from csv { resource = "sources/data.csv" }.
+@import equal from csv { resource: "sources/equal.csv" }.
+@import data from csv { resource: "sources/data.csv" }.
 
 equal(b, b) .
 equal(c, c) .

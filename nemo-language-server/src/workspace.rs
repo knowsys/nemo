@@ -146,7 +146,7 @@ mod tests {
         );
         let document = workspace.set(
             "file:///nowhere/main.rls",
-            "link(1, 2) .\n@use tc { edge = link } as t .\nout(?x) :- t::reach(?x, ?y) .\n"
+            "link(1, 2) .\n@use tc { edge: link } as t .\nout(?x) :- t::reach(?x, ?y) .\n"
                 .to_string(),
         );
         assert!(

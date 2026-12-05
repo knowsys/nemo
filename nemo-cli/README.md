@@ -19,7 +19,7 @@ nmo [OPTIONS] <PROGRAM>...
 
 Several program files are combined into one program, in the order given. A relative import is
 resolved against the directory of the file that contains it, or against `-I <DIR>` if given. An
-import with `resource = ""` reads standard input, and an export with `resource = ""` writes to
+import with `resource: ""` reads standard input, and an export with `resource: ""` writes to
 standard output.
 
 Reports, logs and diagnostics go to standard error. Standard output is used only for data: printed

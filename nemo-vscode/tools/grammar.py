@@ -164,7 +164,7 @@ def grammar():
             # everywhere else. So each directive that reads such words
             # is a region of its own.
             #
-            # `@import p from format { key = value, … }`, and `@export p to …`.
+            # `@import p from format { key: value, … }`, and `@export p to …`.
             "import-statement": {
                 "begin": rf"(@(?:import|export)){NOT_MARKED_NAME}{PREDICATE}",
                 "beginCaptures": {"1": DIRECTIVE, **PREDICATE_CAPTURES},
@@ -203,18 +203,18 @@ def grammar():
                 "patterns": [
                     {"include": "#comment"},
                     {"include": "#column-formats"},
-                    {"match": rf"{AFTER_NAME}{NAME}(?=\s*=(?!=))", **OPTION},
+                    {"match": rf"{AFTER_NAME}{NAME}(?=\s*:(?!{CONTINUES}|:)(?!{ENDS_TERM}))", **OPTION},
                     {"include": "#braced"},
                     {"include": "#parenthesized"},
                     {"include": "#any"},
                 ],
             },
-            # `format = (int, term)`, or a single format.
+            # `format: (int, term)`, or a single format.
             "column-formats": {
-                "begin": rf"{AFTER_NAME}(format)\s*(=)(?!=)",
+                "begin": rf"{AFTER_NAME}(format)\s*(:)(?!{CONTINUES}|[:-])",
                 "beginCaptures": {
                     "1": OPTION,
-                    "2": {"name": "keyword.operator.comparison.nemo"},
+                    "2": {"name": "punctuation.separator.namespace.nemo"},
                 },
                 "end": r"(?=[,}])",
                 "patterns": [
@@ -295,7 +295,6 @@ def grammar():
                     {"include": "#variable"},
                     {"include": "#boolean"},
                     {"include": "#builtin"},
-                    {"include": "#label"},
                     {"include": "#qualified-call"},
                     {"include": "#qualified"},
                     {"include": "#prefixed-call"},

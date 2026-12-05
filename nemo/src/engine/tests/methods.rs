@@ -11,14 +11,14 @@ use super::*;
 fn outputs_are_declared_or_intensional() {
     let data = [("p.csv", "1,x\n2,y\n")];
     let declared = load_resources(
-        "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, _) .\n\
+        "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .\n\
          r(?a) :- q(?a) .\n@output r .\n@export q to csv {} .",
         &data,
     );
     assert_eq!(declared.outputs(), ["r", "q"]);
 
     let mut undeclared = load_resources(
-        "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, _) .",
+        "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .",
         &data,
     );
     assert_eq!(undeclared.outputs(), ["q"]);
@@ -32,7 +32,7 @@ fn outputs_are_declared_or_intensional() {
 /// instant to the next one, while a failure after a successful load keeps the load's instant.
 #[test]
 fn only_a_successful_loading_call_chooses_the_instant() {
-    let missing = || parse("@import p from csv { resource = \"no-such-file.csv\" } . @output p .");
+    let missing = || parse("@import p from csv { resource: \"no-such-file.csv\" } . @output p .");
     let mut engine = Engine::new();
     assert!(engine.load(missing()).is_err(), "the resource is missing");
     assert!(
@@ -42,7 +42,7 @@ fn only_a_successful_loading_call_chooses_the_instant() {
 
     let progress = engine
         .start_load(parse(
-            "@import p from csv { resource = \"http://example.org/p.csv\" } . @output p .",
+            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(
@@ -90,7 +90,7 @@ fn an_abandoned_loading_method_leaves_no_statements_behind() {
 
     let progress = engine
         .start_load(parse(
-            "@import p from csv { resource = \"http://example.org/p.csv\" } . @output p .",
+            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));

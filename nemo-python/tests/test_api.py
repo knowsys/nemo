@@ -149,7 +149,7 @@ def test_map_keys_that_collapse_in_python_raise():
     # holding both cannot cross without losing a pair, so it raises
     # instead of returning the wrong map.
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse('m({1 = "a", true = "b"}) .'))
+    engine.load(nmo.Program.parse('m({1: "a", true: "b"}) .'))
     engine.reason()
     with pytest.raises(ValueError, match="`true` and `1`"):
         engine.rows("m")
@@ -190,7 +190,7 @@ def test_registered_resources_shadow_the_filesystem():
     engine = nmo.Engine()
     engine.add_resource("data.csv", "a,1\nb,2\nc,3\n")
     engine.load(
-        nmo.Program.parse('@import p from csv { resource = "data.csv" } . q(?x) :- p(?x, ?y) .')
+        nmo.Program.parse('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x, ?y) .')
     )
     engine.reason()
     assert engine.count("q") == 3
@@ -205,7 +205,7 @@ CLOSURE = """
 
 USING_CLOSURE = """
     link(1, 2) . link(2, 3) .
-    @use {name} {{ edge = link }} as t .
+    @use {name} {{ edge: link }} as t .
     out(?x, ?y) :- t::reach(?x, ?y) .
 """
 
@@ -262,7 +262,7 @@ def test_remote_imports_are_fetched_by_the_load(server):
     engine = nmo.Engine()
     engine.load(
         nmo.Program.parse(
-            f'@import p from csv {{ resource = "{server}/data.csv" }} . q(?x) :- p(?x, ?y) .'
+            f'@import p from csv {{ resource: "{server}/data.csv" }} . q(?x) :- p(?x, ?y) .'
         )
     )
     engine.reason()
@@ -270,7 +270,7 @@ def test_remote_imports_are_fetched_by_the_load(server):
 
 
 def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
-    missing = f'resource = "{server}/missing.csv"'
+    missing = f'resource: "{server}/missing.csv"'
     program = nmo.Program.parse(f"@import p from csv {{ {missing} }} . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError) as raised:
         nmo.Engine().load(program)
@@ -278,7 +278,7 @@ def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
 
     engine = nmo.Engine()
     engine.load(
-        nmo.Program.parse(f"@import p from csv {{ {missing}, on_error = warn }} . q(?x) :- p(?x) .")
+        nmo.Program.parse(f"@import p from csv {{ {missing}, on_error: warn }} . q(?x) :- p(?x) .")
     )
     engine.reason()
     assert engine.count("q") == 0
@@ -287,7 +287,7 @@ def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
 def test_relative_imports_resolve_beside_the_program_file(tmp_path):
     (tmp_path / "data.csv").write_text("1\n2\n")
     path = tmp_path / "program.rls"
-    path.write_text('@import p from csv { resource = "data.csv" } . q(?x) :- p(?x) .')
+    path.write_text('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x) .')
     engine = nmo.Engine()
     engine.load(nmo.Program.parse_file(str(path)))
     engine.reason()
@@ -298,7 +298,7 @@ def test_the_import_directory_resolves_every_relative_import(tmp_path):
     (tmp_path / "rows.csv").write_text("1\n")
     engine = nmo.Engine()
     engine.set_import_directory(str(tmp_path))
-    program = '@import p from csv { resource = "rows.csv" } . q(?x) :- p(?x) .'
+    program = '@import p from csv { resource: "rows.csv" } . q(?x) :- p(?x) .'
     engine.load(nmo.Program.parse(program))
     engine.reason()
     assert engine.count("q") == 1
@@ -308,7 +308,7 @@ def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
     (tmp_path / "link.csv").write_text("1,2\n")
     path = tmp_path / "program.rls"
     path.write_text(
-        '@import link from csv { resource = "link.csv" } . edge(2, 3) .\n'
+        '@import link from csv { resource: "link.csv" } . edge(2, 3) .\n'
         "reach(?x, ?y) :- link(?x, ?y) . reach(?x, ?y) :- edge(?x, ?y) ."
     )
     program = nmo.Program.parse_file(str(path))
@@ -418,8 +418,8 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     endpoint = f"http://127.0.0.1:{httpd.server_address[1]}/sparql"
     program = nmo.Program.parse(
-        f'@import parent(?c, ?p) from sparql {{ endpoint = <{endpoint}>, '
-        f'query = "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }} where anc(?c) . '
+        f'@import parent(?c, ?p) from sparql {{ endpoint: <{endpoint}>, '
+        f'query: "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }} where anc(?c) . '
         "anc(<urn:a>) . anc(?p) :- parent(?c, ?p) ."
     )
 
@@ -504,8 +504,8 @@ def test_ctrl_c_interrupts_a_call_while_it_waits():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     endpoint = f"http://127.0.0.1:{httpd.server_address[1]}/sparql"
     parents = (
-        f'@import parent(?c, ?p) from sparql {{ endpoint = <{endpoint}>, '
-        f'query = "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }}'
+        f'@import parent(?c, ?p) from sparql {{ endpoint: <{endpoint}>, '
+        f'query: "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }}'
     )
     rule = "anc(?p) :- parent(?c, ?p) ."
     # A process started in the background may ignore SIGINT, and `interrupt_main` then
@@ -651,7 +651,7 @@ def test_node_queries_return_every_node_of_the_given_shape():
 
 def test_retained_import_columns_trace_at_their_written_width():
     program = nmo.Program.parse(
-        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
+        '@import p from csv { resource: "data.csv", format: (string, string, int) } .\n'
         "big(?x) :- p(?x, ?label, ?n), ?n > 5 . @output big ."
     )
     query = {"predicate": "p", "tableEntries": {"queries": [0]}}
@@ -682,7 +682,7 @@ def test_retained_import_columns_trace_at_their_written_width():
 
 def test_kept_predicates_are_stored_whole():
     program = nmo.Program.parse(
-        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
+        '@import p from csv { resource: "data.csv", format: (string, string, int) } .\n'
         "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
     )
     engine = nmo.Engine()
@@ -697,8 +697,8 @@ def test_kept_predicates_are_stored_whole():
 
 def test_keep_after_load_stores_what_the_load_left_out():
     program = nmo.Program.parse(
-        '@import p from csv { resource = "data.csv", format = (string, string, int) } .\n'
-        '@import m from csv { resource = "missing.csv", format = (int) } .\n'
+        '@import p from csv { resource: "data.csv", format: (string, string, int) } .\n'
+        '@import m from csv { resource: "missing.csv", format: (int) } .\n'
         "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
     )
     engine = nmo.Engine()

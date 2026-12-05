@@ -1,7 +1,7 @@
 % Connectivity over a symmetric relation between known cities.
 
-@import city from csv { resource = "sources/city.csv" }.
-@import conn from csv { resource = "sources/conn.csv" }.
+@import city from csv { resource: "sources/city.csv" }.
+@import conn from csv { resource: "sources/conn.csv" }.
 
 connected(?X,?Y) :- city(?X), city(?Y), conn(?X,?Y).
 conn(?X,?Y) :- conn(?Y,?X).

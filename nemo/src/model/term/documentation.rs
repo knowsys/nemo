@@ -602,8 +602,8 @@ impl AggregateKind {
                 "The distinct values of the group as a tuple, in ascending order.",
             ),
             AggregateKind::Map => doc(
-                &["#map(key: any = value: any) -> map"],
-                "The key–value pairs of the group as a map.",
+                &["#map(key: value) -> map"],
+                "The key–value pairs of the group as a map. Keys and values may be of any type.",
             ),
         }
     }

@@ -1,6 +1,6 @@
 % Comparisons of a variable with constants, and of two arithmetic terms.
 
-@import data from csv { resource = "sources/data.csv" } .
+@import data from csv { resource: "sources/data.csv" } .
 
 x_less_than_three(?X, ?Y) :- data(?X, ?Y), ?X < 3 .
 y_less_than_eq_five(?X, ?Y) :- data(?X, ?Y), ?Y <= 5 .

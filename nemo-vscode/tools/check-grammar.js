@@ -75,7 +75,7 @@ const CASES = [
   },
   {
     name: "directives, variables and rules",
-    source: "@import edge from csv { resource = \"e.csv\" } .\nreach(?x) :- edge(?x) .",
+    source: "@import edge from csv { resource: \"e.csv\" } .\nreach(?x) :- edge(?x) .",
     expect: [
       { text: "@import", scope: "keyword.control.directive" },
       { text: "csv", scope: "support.type", not: "property-name" },
@@ -198,7 +198,7 @@ const CASES = [
   },
   {
     name: "an import names its predicate, then its format",
-    source: '@import date from csv { resource = "d.csv" } .',
+    source: '@import date from csv { resource: "d.csv" } .',
     expect: [
       { text: "date", scope: "entity.name.function", not: "support.type" },
       { text: "csv", scope: "support.type" },
@@ -206,7 +206,7 @@ const CASES = [
   },
   {
     name: "an option block's keys are options and format's value is types",
-    source: '@export p to dsv { delimiter = ";", format = (int, term), limit = 10 } .',
+    source: '@export p to dsv { delimiter: ";", format: (int, term), limit: 10 } .',
     expect: [
       { text: "to", scope: "keyword.control.connective" },
       { text: "dsv", scope: "support.type", not: "property-name" },
@@ -219,23 +219,23 @@ const CASES = [
   },
   {
     name: "a single column format is a type",
-    source: '@import p from csv { format = date } .',
+    source: '@import p from csv { format: date } .',
     expect: [{ text: "date", scope: "support.type", not: "property-name" }],
   },
   {
     name: "a multi-line option block keeps its keys, and a nested map holds terms",
     source:
-      '@import v from turtle {\n    http_headers = { "X-A" = "b", date = 1 },\n    resource = "v.ttl"\n} .',
+      '@import v from turtle {\n    http_headers: { "X-A": "b", date: 1 },\n    resource: "v.ttl"\n} .',
     expect: [
       { text: "turtle", scope: "support.type" },
       { text: "http_headers", scope: "support.type.property-name" },
       { text: "resource", scope: "support.type.property-name" },
-      { text: "date", not: "support.type" },
+      { text: "date", scope: "variable.parameter", not: "support.type" },
     ],
   },
   {
     name: "an import's where clause holds atoms, with names as terms",
-    source: "@import q(?x) from sparql { endpoint = <http://e.org/> } where b(?x, to) .",
+    source: "@import q(?x) from sparql { endpoint: <http://e.org/> } where b(?x, to) .",
     expect: [
       { text: "sparql", scope: "support.type" },
       { text: "where", scope: "keyword.control.connective" },
@@ -307,7 +307,7 @@ const CASES = [
   {
     name: "directive predicates are predicates",
     source:
-      '@output result .\n@input edge(source: any, any) .\n@import person from csv { resource = "p.csv" } .',
+      '@output result .\n@input edge(source: any, any) .\n@import person from csv { resource: "p.csv" } .',
     expect: [
       { text: "@output", scope: "keyword.control.directive" },
       { text: "@input", scope: "keyword.control.directive" },
@@ -320,7 +320,7 @@ const CASES = [
   },
   {
     name: "a use binds predicates and names its alias as a namespace",
-    source: "@use lib::tc { edge = link, $limit = 3 } as t .",
+    source: "@use lib::tc { edge: link, $limit: 3 } as t .",
     expect: [
       { text: "@use", scope: "keyword.control.directive" },
       { text: "lib", scope: "entity.name.namespace" },

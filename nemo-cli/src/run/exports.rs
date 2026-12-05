@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// An export with a file of its own, which hints about an export's file show as an example.
-const OWN_FILE: &str = "`@export p to csv { resource = \"p.csv\" } .`";
+const OWN_FILE: &str = "`@export p to csv { resource: \"p.csv\" } .`";
 
 impl Run<'_> {
     /// Returns the exports of the run, checked before reasoning.

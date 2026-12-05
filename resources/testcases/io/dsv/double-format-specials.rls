@@ -4,6 +4,6 @@
 % Other spellings, such as `inf` and `nan`, are malformed, and their
 % rows are skipped with a warning.
 
-@import cells from csv { resource = "sources/specials.csv", format = (term, double) } .
+@import cells from csv { resource: "sources/specials.csv", format: (term, double) } .
 
 cell(?k, ?v) :- cells(?k, ?v) .

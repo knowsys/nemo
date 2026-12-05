@@ -194,14 +194,14 @@ fn terms_display_every_constant_form() {
                 label: None,
                 pairs: vec![(Term::constant("port"), Term::integer(80))],
             }),
-            "{port = 80}",
+            "{port: 80}",
         ),
         (
             Term::new(TermKind::Map {
                 label: Some(Identifier::bare("config")),
                 pairs: vec![(Term::constant("port"), Term::integer(80))],
             }),
-            "config{port = 80}",
+            "config{port: 80}",
         ),
         (
             Term::new(TermKind::Function {
@@ -289,7 +289,7 @@ fn directives_display_as_nemo_syntax() {
                 "csv",
                 vec![DirectiveOption::term("resource", Term::string("edge.csv"))],
             )),
-            "@import edge from csv { resource = \"edge.csv\" } .",
+            "@import edge from csv { resource: \"edge.csv\" } .",
         ),
         (
             Directive::Import(ImportDirective {
@@ -304,7 +304,7 @@ fn directives_display_as_nemo_syntax() {
                     )],
                 )
             }),
-            "@import q(?x, ?y) from sparql { endpoint = \"https://e/sparql\" } where b(?x), c(?y) .",
+            "@import q(?x, ?y) from sparql { endpoint: \"https://e/sparql\" } where b(?x), c(?y) .",
         ),
         (
             Directive::Output(OutputDirective {
@@ -373,7 +373,7 @@ fn directives_display_as_nemo_syntax() {
                 alias: String::from("t"),
                 span: None,
             }),
-            "@use super::lib::tc { edge = link, $limit = 3 } as t .",
+            "@use super::lib::tc { edge: link, $limit: 3 } as t .",
         ),
         (
             Directive::Define(DefineDirective {

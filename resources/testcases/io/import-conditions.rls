@@ -2,12 +2,12 @@
 % reads the column they test. A JSON import without formats holds any
 % value in its columns, and with conditions they fit a declaration.
 
-@import person(?name, ?age) from csv { resource = "sources/ages.csv" } where ?age >= 18 .
+@import person(?name, ?age) from csv { resource: "sources/ages.csv" } where ?age >= 18 .
 
 adult(?name) :- person(?name, _) .
 
 @declare j(node: int, key: iri, value: string) .
-@import j(?node, ?key, ?value) from json { resource = "sources/document.json" }
+@import j(?node, ?key, ?value) from json { resource: "sources/document.json" }
     where ISINTEGER(?node), ISIRI(?key), ISSTRING(?value) .
 
 @output adult .

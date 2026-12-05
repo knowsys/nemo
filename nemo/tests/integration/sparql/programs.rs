@@ -32,8 +32,8 @@ fn reloads_replace_a_bound_imports_scratch_with_its_width() {
     });
     let wide = r#"
         @import q(?x, ?y) from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
         } where b(?x) .
         b(<urn:a>) .
         r(?y) :- q(?x, ?y) .
@@ -41,8 +41,8 @@ fn reloads_replace_a_bound_imports_scratch_with_its_width() {
     "#;
     let narrow = r#"
         @import q(?x) from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?x WHERE { ?x <urn:p> ?y }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?x WHERE { ?x <urn:p> ?y }"
         } where b(?x) .
         b(<urn:a>) .
         r(?x) :- q(?x) .
@@ -84,8 +84,8 @@ fn negated_remote_atoms_do_not_close_a_negative_cycle() {
         &mut engine,
         r#"
         @import t from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
         edge(<urn:a>, <urn:b>) . edge(<urn:b>, <urn:c>) .
         reach(<urn:a>) .
@@ -113,8 +113,8 @@ fn rewritten_imports_carry_their_declarations() {
             r#"
         @declare t(s: iri, p: iri, o: iri) .
         @import t from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
         known(?o) :- t(<urn:a>, <urn:knows>, ?o) .
         @output known .
@@ -151,8 +151,8 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
         &mut engine,
         r#"
         @import t from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
         next(?o) :- t(<urn:a>, <urn:p>, ?o) .
         @output next .
@@ -194,8 +194,8 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
 fn an_import_that_no_output_needs_is_not_fetched() {
     let import = r#"
         @import t from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
     "#;
     let refusing =
@@ -235,8 +235,8 @@ fn an_import_that_no_output_needs_is_not_fetched() {
 fn an_import_that_no_output_needs_has_no_other_fetched_whole() {
     let unneeded = r#"
 @import named(?s, ?n) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?n WHERE { ?s <urn:name> ?n }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?n WHERE { ?s <urn:name> ?n }"
 } where triple(?s, _, _) .
 "#;
     let endpoint = parents_generic();
@@ -309,8 +309,8 @@ fn a_warning_a_binding_rule_copies_is_reported_once() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 word("a") . value(1) .
 dead(?x, ?y) :- word(?x), value(?x), triple(?x, <urn:parent>, ?y) .
@@ -399,8 +399,8 @@ fn a_derived_predicate_a_fold_imports_is_stored_whole() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 event(?e, ?t) :- triple(?e, <urn:type>, ?t) .
 kind(?t) :- event(_, ?t) .
@@ -442,7 +442,7 @@ fn an_import_the_stage_answers_at_its_endpoint_is_checked_as_written() {
     // whose options are still checked.
     let source = ANCESTORS_GENERIC.replace(
         "?s ?p ?o WHERE { ?s ?p ?o }\"",
-        "?s ?p ?o WHERE { ?s ?p ?o }\",\n    page = 0",
+        "?s ?p ?o WHERE { ?s ?p ?o }\",\n    page: 0",
     );
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &source);
@@ -463,7 +463,7 @@ fn a_rewritten_program_reports_what_reading_finds() {
     // The file's width is found by reading it, in a program the stage
     // rewrote.
     let source = format!(
-        "{ANCESTORS_GENERIC}@import extra from csv {{ resource = \"missing.csv\" }} .\n\
+        "{ANCESTORS_GENERIC}@import extra from csv {{ resource: \"missing.csv\" }} .\n\
          @output extra .\n"
     );
     let mut engine = Engine::new();
@@ -486,7 +486,7 @@ fn an_extension_after_the_rewrite_keeps_the_stored_imports() {
     let mut engine = Engine::new();
     let program = parse_into(
         &mut engine,
-        r#"@import t from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+        r#"@import t from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
 next(?o) :- t(<urn:a>, <urn:p>, ?o) .
 subject(?s) :- t(?s, _, _) .
 @output next, subject ."#,
@@ -522,7 +522,7 @@ fn a_folded_derived_predicate_stays_readable() {
     let mut engine = Engine::new();
     let program = parse_into(
         &mut engine,
-        r#"@import triple from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+        r#"@import triple from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
 typed(?e, ?t) :- triple(?e, <urn:type>, ?t) .
 event(?e) :- typed(?e, <urn:Event>) .
 @output event ."#,

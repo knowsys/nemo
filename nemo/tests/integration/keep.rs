@@ -33,9 +33,9 @@ fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     engine.add_resource("narrow.csv", b"1,5\n2,7\n".to_vec());
     engine
         .load(parse(
-            r#"@import spare from csv { resource = "spare.csv", format = (int) } .
-               @import wide from csv { resource = "wide.csv", format = (int, string) } .
-               @import narrow from csv { resource = "narrow.csv", format = (int, int) } .
+            r#"@import spare from csv { resource: "spare.csv", format: (int) } .
+               @import wide from csv { resource: "wide.csv", format: (int, string) } .
+               @import narrow from csv { resource: "narrow.csv", format: (int, int) } .
                base(1) . base(2) .
                left(?x) :- base(?x), spare(?x) .
                q(?x) :- wide(?x, _), narrow(?x, 5) .
@@ -74,7 +74,7 @@ fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
 /// the loaded program reads as before, and a reload leaves the import out again.
 #[test]
 fn a_keep_that_fails_selects_nothing() {
-    let source = r#"@import p from csv { resource = "missing.csv", format = (int) } .
+    let source = r#"@import p from csv { resource: "missing.csv", format: (int) } .
                     q(1) .
                     @output q ."#;
     let mut engine = Engine::new();
@@ -102,7 +102,7 @@ fn a_keep_reports_only_what_it_reads() {
     engine.add_resource("odd.csv", b"1\nx\n".to_vec());
     engine
         .load(parse(
-            r#"@import odd from csv { resource = "odd.csv", format = (int) } .
+            r#"@import odd from csv { resource: "odd.csv", format: (int) } .
                q(1) .
                never(?x) :- q(?x), STRLEN(?x) > 2 .
                @output q, never ."#,
@@ -149,7 +149,7 @@ fn a_keep_evaluates_no_parameter_again() {
 /// Discarding it withdraws its selection, and resuming it stores the import.
 #[test]
 fn a_keep_is_suspended_for_remote_resources_like_an_extension() {
-    let source = r#"@import p from csv { resource = "https://example.org/p.csv", format = (int) } .
+    let source = r#"@import p from csv { resource: "https://example.org/p.csv", format: (int) } .
                     q(1) .
                     @output q ."#;
     let canned = Responder::canned(&[("https://example.org/p.csv", "1\n2\n")]);
@@ -213,7 +213,7 @@ fn a_keep_leaves_parameters_and_linked_sources_to_the_next_loading_method() {
     let linked = engine
         .link(parse(
             "@parameter $limit = 0 .
-             @use m { above = large } as m .
+             @use m { above: large } as m .
              large(?x) :- p(?x), ?x > $limit .
              @output m::r .",
         ))

@@ -60,7 +60,7 @@ impl Operation {
 
     /// Returns whether the operation is displayed with its operator between the arguments,
     /// which is the case for two arguments and an operator with an infix symbol.
-    fn is_infix(&self) -> bool {
+    pub(crate) fn is_infix(&self) -> bool {
         self.operator.infix().is_some() && self.arguments.len() == 2
     }
 

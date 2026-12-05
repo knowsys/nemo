@@ -110,7 +110,7 @@ fn an_aggregate_inside_an_aggregate_is_reported_as_nested() {
     for source in [
         "q(1, 2) . p(?x, #sum(#count(?y))) :- q(?x, ?y) .",
         "q(1, 2) . p(?x, #max(?y + #count()) * 2) :- q(?x, ?y) .",
-        "q(1, 2) . p(#map(?x = #sum(?y))) :- q(?x, ?y) .",
+        "q(1, 2) . p(#map(?x: #sum(?y))) :- q(?x, ?y) .",
     ] {
         let problem = refusal(source);
         assert_eq!(
@@ -169,8 +169,8 @@ fn a_parameter_cycle_names_a_parameter_on_it() {
 #[test]
 fn a_map_naming_a_known_key_twice_is_refused_even_if_built_per_row() {
     for source in [
-        "bad({a = 1, a = 2}) .",
-        "n(1) . bad({a = ?x, a = 2}) :- n(?x) .",
+        "bad({a: 1, a: 2}) .",
+        "n(1) . bad({a: ?x, a: 2}) :- n(?x) .",
         "@declare bad(x: {a: int, a: string}) .",
     ] {
         let problem = refusal(source);
@@ -240,7 +240,7 @@ fn import_directives_written_wrongly_are_reported_by_what_is_wrong() {
     assert_eq!(problem.code(), codes::OPTION_MISSING, "{problem:?}");
     assert_eq!(problem.field("option"), Some("resource"), "{problem:?}");
 
-    let problem = refusal("@import p from <http://example.org/csv> { resource = \"p.csv\" } .");
+    let problem = refusal("@import p from <http://example.org/csv> { resource: \"p.csv\" } .");
     assert_eq!(problem.code(), codes::UNKNOWN_FORMAT, "{problem:?}");
 }
 
@@ -321,7 +321,7 @@ const UNSAFE: &str = "p(1) .\nq(?x, ?y) :- p(?x) .\n";
 
 /// A program whose second line imports a resource from the network.
 const REMOTE: &str =
-    "p(1) .\n@import q from csv { resource = \"http://example.org/q.csv\" } .\n@output q .\n";
+    "p(1) .\n@import q from csv { resource: \"http://example.org/q.csv\" } .\n@output q .\n";
 
 /// A loading method, in the form that [Engine::with_source] calls.
 type Method = fn(&mut Engine, Program) -> Result<(), Diagnostic>;
@@ -380,7 +380,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
     let refused = engine
         .load_source(
             "main.rls",
-            "base(1) .\n@use lib::broken { p = base } as b .\n",
+            "base(1) .\n@use lib::broken { p: base } as b .\n",
         )
         .expect_err("the module's rule is unsafe");
     let [problem] = refused.as_slice() else {
@@ -490,7 +490,7 @@ fn a_check_locates_its_diagnostics() {
 
     // A program that is not linked ends the check early, with a label at its `@use`.
     let file = engine
-        .add_source("main.rls", "base(1) .\n@use lib::m { p = base } as m .\n")
+        .add_source("main.rls", "base(1) .\n@use lib::m { p: base } as m .\n")
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -587,7 +587,7 @@ fn a_problem_with_a_statement_built_in_code_quotes_the_statement() {
         (columns, "in `p(1, 2) .`"),
         (
             option,
-            "in `@import p from csv { resource = \"p.csv\", bogus = 1 } .`",
+            "in `@import p from csv { resource: \"p.csv\", bogus: 1 } .`",
         ),
     ];
     for (program, quote) in cases {

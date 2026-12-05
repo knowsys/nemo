@@ -66,7 +66,7 @@ pub enum TermKind {
     },
     /// A tuple like `(1, 2)`.
     Tuple(Vec<Term>),
-    /// A map like `{a = 1, b = 2}`, with an optional label, as in `point{x = 1}`.
+    /// A map like `{a: 1, b: 2}`, with an optional label, as in `point{x: 1}`.
     ///
     /// The label must directly precede the brace,
     /// since a name followed by a space and a brace, like `csv { … }`,
@@ -125,6 +125,41 @@ impl Term {
 impl From<TermKind> for Term {
     fn from(kind: TermKind) -> Self {
         Self::new(kind)
+    }
+}
+
+/// Writes a pair of a map or of a `#map`, as `key: value`.
+///
+/// A key is written in parentheses where its end and the `:` would read as one name:
+/// a prefixed name with an empty local name, as `ex:`, a literal whose datatype is a bare name,
+/// as `"5"^^meters`, and an infix operation, which may end in either, as `?x + a`.
+/// A comparison as the value is written in parentheses too, since a pair takes none without them.
+pub(crate) fn fmt_pair(f: &mut Formatter<'_>, key: &Term, value: &Term) -> fmt::Result {
+    let empty_local =
+        |name: &Identifier| matches!(name, Identifier::Prefixed { name, .. } if name.is_empty());
+    let enclosed_key = match &key.kind {
+        TermKind::Operation(operation) => operation.is_infix(),
+        TermKind::Constant(name) => empty_local(name),
+        TermKind::RdfLiteral { datatype, .. } => {
+            matches!(datatype, Identifier::Bare(_)) || empty_local(datatype)
+        }
+        _ => false,
+    };
+    let enclosed_value = matches!(
+        &value.kind,
+        TermKind::Operation(operation)
+            if operation.is_infix() && operation.operator.precedence() == Some(3)
+    );
+
+    if enclosed_key {
+        write!(f, "({key}): ")?;
+    } else {
+        write!(f, "{key}: ")?;
+    }
+    if enclosed_value {
+        write!(f, "({value})")
+    } else {
+        write!(f, "{value}")
     }
 }
 
@@ -200,7 +235,7 @@ impl Display for Term {
                         f.write_str(", ")?;
                     }
 
-                    write!(f, "{key} = {value}")?;
+                    fmt_pair(f, key, value)?;
                 }
 
                 f.write_str("}")

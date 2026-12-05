@@ -286,7 +286,7 @@ diagnostic_kinds! {
                "`?{name}` has no value: nothing after the options assigns it",
                explain "A directive option uses a variable that no guard of the directive \
                         assigns. Guards are the assignments after the options, as in \
-                        `@import p from csv { resource = ?f }, ?f = \"p.csv\" .`";
+                        `@import p from csv { resource: ?f }, ?f = \"p.csv\" .`";
         ColumnFormatNotName
             => COLUMN_FORMAT_NOT_NAME = 5101, error,
                "expected a column format name, such as int, string, iri, term, or skip",
@@ -360,7 +360,7 @@ diagnostic_kinds! {
         LimitNotACount { value: String }
             => LIMIT_NOT_A_COUNT = 5114, error, "`{value}` is not a valid row limit",
                explain "The `limit` option is not a non-negative integer.",
-               hint "give `limit` a non-negative integer, such as `limit = 100`";
+               hint "give `limit` a non-negative integer, such as `limit: 100`";
         BindingsOnFormat { format: String }
             => BINDINGS_ON_FORMAT = 5201, error,
                "a `{format}` import cannot have atoms in its `where` clause, only conditions",
@@ -442,14 +442,14 @@ diagnostic_kinds! {
         ImportFailed { resource: String, reason: String }
             => IMPORT_FAILED = 5403, warning,
                "could not fetch all of `{resource}`, so its import is empty: {reason}",
-               explain "An import marked `on_error = warn` could not fetch its remote \
+               explain "An import marked `on_error: warn` could not fetch its remote \
                         resource, or the endpoint returned only part of the result. The run \
                         continues without the import's data.";
         RequestsFailed { failed: Count, sent: Count, resource: String, unasked: Count }
             => REQUESTS_FAILED = 5404, warning,
                "{failed} of {sent} request{sent:#} to `{resource}` failed, so {unasked} \
                 binding{unasked:#} of the `where` clause got no answer",
-               explain "Requests of an import marked `on_error = warn` failed. The \
+               explain "Requests of an import marked `on_error: warn` failed. The \
                         responses to the other requests are kept, but the bindings sent \
                         with the failed requests are not asked again, so the import is \
                         incomplete.";

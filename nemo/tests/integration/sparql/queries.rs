@@ -47,8 +47,8 @@ fn a_query_calling_a_service_keeps_its_variable_names() {
         &mut engine,
         r#"
 @import wdLabel from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?qid ?qidLabel WHERE { SERVICE <http://wikiba.se/ontology#label> { <http://www.bigdata.com/rdf#serviceParam> <http://wikiba.se/ontology#language> 'en' } }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?qid ?qidLabel WHERE { SERVICE <http://wikiba.se/ontology#label> { <http://www.bigdata.com/rdf#serviceParam> <http://wikiba.se/ontology#language> 'en' } }"
 } .
 item(<urn:a>) . item(<urn:b>) .
 named(?item, ?name) :- item(?item), wdLabel(?item, ?name) .
@@ -92,8 +92,8 @@ fn a_computed_argument_reaches_the_endpoint_as_a_binding() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 org("Shell") .
 business(?id, ?org) :- org(?org), triple(?id, <urn:name>, STRLANG(?org, "en")) .
@@ -157,8 +157,8 @@ fn pushed_conditions_reach_the_endpoint_as_filters() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 thing(<urn:a>) . thing(<urn:b>) .
 caption(?c, ?l) :- thing(?c), triple(?c, <urn:label>, ?l), LANG(?l) = "en" .
@@ -197,8 +197,8 @@ fn type_tests_reach_the_endpoint_as_datatype_tests() {
         &mut engine,
         r#"
 @import t(?s, ?o) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?o WHERE { ?s <urn:p> ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?o WHERE { ?s <urn:p> ?o }"
 } where ISSTRING(?o), NOT(ISNULL(?s)) .
 @output t .
 "#,
@@ -232,8 +232,8 @@ fn pushed_conditions_name_delivered_columns_past_pruned_ones() {
         &mut engine,
         r#"
         @import triple from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
         caption(?l) :- triple(?a, ?b, ?l), LANG(?l) = "en" .
         @output caption .
@@ -276,12 +276,12 @@ fn imports_read_by_binding_atoms_are_kept() {
         &mut engine,
         r#"
         @import t from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
         } .
         @import q(?s) from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?s WHERE { ?s <urn:a> <urn:b> }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?s WHERE { ?s <urn:a> <urn:b> }"
         } where t(?s, _, _) .
         h(?s) :- t(?s, <urn:p>, <urn:o>) .
         @output q, h .
@@ -314,8 +314,8 @@ fn repeated_binding_variables_are_asked_once() {
         &mut engine,
         r#"
         @import q(?x) from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?x WHERE { ?x <urn:p> ?y }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?x WHERE { ?x <urn:p> ?y }"
         } where b(?x, ?x) .
         b(<urn:a>, <urn:a>) . b(<urn:a>, <urn:b>) .
         @output q .
@@ -354,8 +354,8 @@ fn known_binding_keys_are_not_asked_again() {
         &mut engine,
         r#"
         @import q(?x, ?n) from sparql {
-            endpoint = <http://example.org/sparql>,
-            query = "SELECT ?x ?n WHERE { ?x <urn:p> ?n }"
+            endpoint: <http://example.org/sparql>,
+            query: "SELECT ?x ?n WHERE { ?x <urn:p> ?n }"
         } where b(?x, _) .
         @input b .
         b(<urn:a>, 1) .

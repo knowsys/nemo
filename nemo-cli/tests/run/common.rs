@@ -151,10 +151,10 @@ pub(crate) const REACH: &str = "edge(1, 2) . edge(2, 3) .\n\
 pub(crate) fn write_roles(directory: &Path, extra: &str) {
     write(directory, "edge.csv", "1,2\n2,3\n");
     write(directory, "both.csv", "0\n");
-    let program = "@import edge from csv { resource = \"edge.csv\" } .\n\
+    let program = "@import edge from csv { resource: \"edge.csv\" } .\n\
         reach(?x, ?y) :- edge(?x, ?y) .\n\
         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .\n\
-        @import both from csv { resource = \"both.csv\" } .\n\
+        @import both from csv { resource: \"both.csv\" } .\n\
         both(?x) :- edge(?x, _) .\n";
     write(directory, "program.rls", &format!("{program}{extra}"));
 }

@@ -4,9 +4,9 @@
 link(1, 2) .
 link(2, 3) .
 
-@use sources::pass { edge = link } as direct .
-@use sources::util::closure { edge = link } as closed .
-@use sources::pass { edge = closed::reach } as passed .
+@use sources::pass { edge: link } as direct .
+@use sources::util::closure { edge: link } as closed .
+@use sources::pass { edge: closed::reach } as passed .
 
 seen(?x, ?y) :- direct::edge(?x, ?y) .
 reached(?x, ?y) :- passed::edge(?x, ?y) .

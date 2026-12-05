@@ -23,7 +23,7 @@ p(2, "beta") .
     assert!(file.exists(), "the conventional name is predicate.parquet");
 
     let mut reader = Engine::new();
-    let source = r#"@import q from parquet { resource = "p.parquet" } . @output q ."#;
+    let source = r#"@import q from parquet { resource: "p.parquet" } . @output q ."#;
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     reader.set_import_directory(directory);
@@ -55,7 +55,7 @@ p(3, "gamma", 20) .
 
     let mut reader = Engine::new();
     let program = parse(
-        r#"@import q from parquet { resource = "p.parquet" } .
+        r#"@import q from parquet { resource: "p.parquet" } .
 big(?n) :- q(?id, ?name, ?n), ?n > 15 .
 @output big ."#,
     );
@@ -99,7 +99,7 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: int, s: string) .
-@import q from parquet { resource = "p.parquet" } .
+@import q from parquet { resource: "p.parquet" } .
 @output q ."#,
     );
     reader.set_import_directory(directory);
@@ -111,7 +111,7 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: any, s: any) .
-@import q from parquet { resource = "p.parquet" } .
+@import q from parquet { resource: "p.parquet" } .
 @output q ."#,
     );
     reader.set_import_directory(directory);
@@ -123,7 +123,7 @@ p(2, "beta") .
     let mut reader = Engine::new();
     let program = parse(
         r#"@declare q(n: int, s: string) .
-@import q(?n, ?s) from parquet { resource = "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) .
+@import q(?n, ?s) from parquet { resource: "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) .
 @output q ."#,
     );
     reader.set_import_directory(directory);
@@ -136,7 +136,7 @@ p(2, "beta") .
 /// A gzip request on a Parquet export is an error, since the format compresses internally.
 #[test]
 fn parquet_rejects_stream_compression() {
-    let source = "p(1) .\n@export p to parquet { compression = \"gzip\" } .\n";
+    let source = "p(1) .\n@export p to parquet { compression: \"gzip\" } .\n";
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
@@ -155,7 +155,7 @@ fn named_columns_are_counted_against_the_file() {
     engine.export(directory).expect("the export writes");
 
     let mut reader = Engine::new();
-    let program = parse(r#"@import q(?n) from parquet { resource = "p.parquet" } . @output q ."#);
+    let program = parse(r#"@import q(?n) from parquet { resource: "p.parquet" } . @output q ."#);
     reader.set_import_directory(directory);
     let problem = reader.load(program).expect_err("the file has two columns");
     assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
@@ -180,7 +180,7 @@ fn a_file_of_another_width_is_refused_alike_when_a_stage_names_its_columns() {
             reader.retain_import_columns();
         }
         let program = parse(
-            r#"@import q from parquet { resource = "p.parquet" } .
+            r#"@import q from parquet { resource: "p.parquet" } .
 r(?a) :- q(?a, ?b, 5) .
 @output r ."#,
         );

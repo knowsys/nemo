@@ -117,7 +117,7 @@ diagnostic_kinds! {
         InputsUnbound { count: Count, inputs: String }
             => INPUTS_UNBOUND = 4304, error, "unbound module input{count:#}: {inputs}",
                explain "A `@use` leaves some inputs of the module unbound.",
-               hint "bind every input to a predicate, as in `@use lib::tc { p = q } as a .`";
+               hint "bind every input to a predicate, as in `@use lib::tc { p: q } as a .`";
         NoSuchParameter { module: String, name: String }
             => NO_SUCH_PARAMETER = 4305, error,
                "module `{module}` has no parameter `${name}`",

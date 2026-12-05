@@ -3,8 +3,8 @@
 % dropped with a warning, unless the format reads the empty text, as
 % `string` does.
 
-@import strict from csv { resource = "sources/gaps.csv", format = (int, int, string) } .
-@import lenient from csv { resource = "sources/gaps.csv", format = (int, int?, string?) } .
+@import strict from csv { resource: "sources/gaps.csv", format: (int, int, string) } .
+@import lenient from csv { resource: "sources/gaps.csv", format: (int, int?, string?) } .
 
 complete(?id, ?n, ?s) :- strict(?id, ?n, ?s) .
 withGaps(?id, ?n, ?s) :- lenient(?id, ?n, ?s) .

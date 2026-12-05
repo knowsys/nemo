@@ -8,4 +8,4 @@ comma,"""a,b"""
 tagged,"""hallo""@de"
 typed,"""5cm""^^<http://example.org/length>"
 tuple,"(1, ""a"")"
-map,{key = alice}
+map,{key: alice}

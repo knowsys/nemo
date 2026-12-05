@@ -7,7 +7,7 @@ the Nemo language server.
 import { NemoProgram, NemoEngine } from "nemo-wasm";
 
 const program = NemoProgram.parse(`
-    @import p from csv { resource = "data.csv" } .
+    @import p from csv { resource: "data.csv" } .
     @input extra .
     q(?x) :- p(?x, ?y) .
     q(?x) :- extra(?x, ?y) .

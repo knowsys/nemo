@@ -311,7 +311,7 @@ fn the_registered_stages_see_the_values_of_the_parameters() {
     let mut engine = Engine::new();
     let program = parse(
         r#"@parameter $kind = <urn:q1> .
-@import t from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+@import t from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
 event(?e) :- t(?e, <urn:p31>, $kind) .
 @output event ."#,
     );
@@ -349,7 +349,7 @@ fn an_extension_parameter_reads_the_loaded_value() {
 fn a_parameter_in_an_import_condition_has_its_value() {
     let mut engine = load_resources(
         "@parameter $min = 3 .\n\
-         @import p(?a, ?b) from csv { resource = \"p.csv\", format = (int, int) } where ?b > $min .\n\
+         @import p(?a, ?b) from csv { resource: \"p.csv\", format: (int, int) } where ?b > $min .\n\
          q(?a) :- p(?a, ?b) .\n\
          @output q .",
         &[("p.csv", "1,5\n2,1\n")],
@@ -362,7 +362,7 @@ fn a_parameter_in_an_import_condition_has_its_value() {
 #[test]
 fn a_rule_that_a_parameter_switches_off_reads_no_import() {
     let source = "@parameter $enabled: bool .
-        @import extra from csv { resource = \"nemo-missing-extra.csv\" } .
+        @import extra from csv { resource: \"nemo-missing-extra.csv\" } .
         n(1) .
         out(?x) :- n(?x) .
         out(?x) :- extra(?x), $enabled = true .

@@ -3,6 +3,6 @@
 % checked against it. A declaration alone chooses no format.
 
 @declare p(x: iri) .
-@import p from csv { resource = "sources/codes.csv", format = (iri) } .
+@import p from csv { resource: "sources/codes.csv", format: (iri) } .
 
 q(?x) :- p(?x) .

@@ -74,7 +74,7 @@ fn directory_with(files: &[(&str, &str)]) -> TempDirectory {
 /// and offers what that module derives.
 fn forwarding(name: &str) -> String {
     format!(
-        "@input edge .\n@output reach .\n@use {name} {{ edge = edge }} as c .\n\
+        "@input edge .\n@output reach .\n@use {name} {{ edge: edge }} as c .\n\
          reach(?x, ?y) :- c::reach(?x, ?y) ."
     )
 }
@@ -110,8 +110,8 @@ fn a_warning_in_a_module_used_twice_names_each_instance() {
     let engine = load(
         "
         word(\"a\") . value(1) .
-        @use dead { w = word, v = value } as one .
-        @use dead { w = word, v = value } as two .
+        @use dead { w: word, v: value } as one .
+        @use dead { w: word, v: value } as two .
         ",
         &[(
             "dead",
@@ -147,7 +147,7 @@ fn a_name_a_module_keeps_to_itself_cannot_be_reached() {
     let problem = run(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         answer(?x, ?y) :- t::hidden(?x, ?y) .
         ",
         &[(
@@ -181,7 +181,7 @@ fn a_private_name_cannot_be_reached_by_writing_it_either() {
     let problem = load(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         spy(?x, ?y) :- <t::secret>(?x, ?y) .
         ",
         &[("tc", module)],
@@ -193,7 +193,7 @@ fn a_private_name_cannot_be_reached_by_writing_it_either() {
     let injected = load(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         <t::reach>(7, 7) .
         ",
         &[("tc", module)],
@@ -213,7 +213,7 @@ fn a_prefix_cannot_form_a_module_name_either() {
         "
         @prefix t: <t::> .
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         spy(?x, ?y) :- t:secret(?x, ?y) .
         ",
         &[("tc", SECRETIVE)],
@@ -227,7 +227,7 @@ fn a_prefix_cannot_form_a_module_name_either() {
         "
         @prefix zz: <t::> .
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         spy(?x, ?y) :- zz:secret(?x, ?y) .
         ",
         &[("tc", SECRETIVE)],
@@ -247,7 +247,7 @@ fn a_base_cannot_put_the_program_inside_a_module() {
         "
         @base <t::> .
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         spy(?x, ?y) :- secret(?x, ?y) .
         ",
         &[("tc", SECRETIVE)],
@@ -266,8 +266,8 @@ fn what_a_use_passes_in_is_owned_like_anything_else() {
     let problem = load(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
-        @use id { src = <t::secret> } as leak .
+        @use tc { edge: link } as t .
+        @use id { src: <t::secret> } as leak .
         answer(?x, ?y) :- leak::copy(?x, ?y) .
         ",
         &[
@@ -308,7 +308,7 @@ fn a_module_parameter_without_a_value_is_an_error() {
 #[test]
 fn a_value_binding_must_name_a_declared_parameter() {
     let problem = run(
-        "n(1) . @use small { number = n, $nonsense = 3 } as s .",
+        "n(1) . @use small { number: n, $nonsense: 3 } as s .",
         &[(
             "small",
             "@input number . @output small . small(?x) :- number(?x) .",
@@ -323,7 +323,7 @@ fn a_value_binding_must_name_a_declared_parameter() {
 #[test]
 fn an_input_declared_twice_is_an_error() {
     let problem = run(
-        "@use two { edge = d } as t . d(1, 2) .",
+        "@use two { edge: d } as t . d(1, 2) .",
         &[(
             "two",
             "@input edge .
@@ -347,7 +347,7 @@ fn a_modules_import_does_not_take_the_using_programs_base() {
     engine
         .add_module(
             "lib::loader",
-            "@output rows . @import rows from csv { resource = \"data.csv\" } .",
+            "@output rows . @import rows from csv { resource: \"data.csv\" } .",
         )
         .expect("the text is small");
     let source = "@use lib::loader {} as l .
@@ -381,7 +381,7 @@ fn a_module_cannot_write_the_names_of_the_module_it_uses() {
     let problem = load(
         "
         link(1, 2) .
-        @use outer { source = link } as o .
+        @use outer { source: link } as o .
         answer(?x) :- o::out(?x) .
         ",
         &[
@@ -391,7 +391,7 @@ fn a_module_cannot_write_the_names_of_the_module_it_uses() {
                 "
                 @input source .
                 @output out .
-                @use inner { src = source } as sub .
+                @use inner { src: source } as sub .
                 <sub::p>(1000) .
                 out(?x) :- sub::p(?x) .
                 ",
@@ -437,7 +437,7 @@ fn an_owned_name_is_quoted_as_the_file_writes_it() {
     let problem = load(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         spy(?x, ?y) :- <t::secret>(?x, ?y) .
         ",
         &[("tc", SECRETIVE)],
@@ -453,7 +453,7 @@ fn a_module_cannot_read_the_using_programs_globals() {
         "
         @parameter $limit = 100 .
         n(1) .
-        @use leaky { number = n } as s .
+        @use leaky { number: n } as s .
         ",
         &[(
             "leaky",
@@ -475,14 +475,14 @@ fn a_module_that_uses_itself_is_an_error() {
     let problem = run(
         "
         d(1) .
-        @use loop { x = d } as l .
+        @use loop { x: d } as l .
         ",
         &[(
             "loop",
             "
             @input x .
             @output p .
-            @use loop { x = q } as self .
+            @use loop { x: q } as self .
             p(?a) :- self::p(?a) .
             q(1) .
             ",
@@ -500,7 +500,7 @@ fn an_input_bound_to_its_own_offer_is_a_cycle() {
     // so following the name never reaches a predicate.
     let problem = run(
         "
-        @use pass { inp = a::inp } as a .
+        @use pass { inp: a::inp } as a .
         q(?x) :- a::inp(?x) .
         ",
         &[("pass", "@input inp . @output inp .")],
@@ -516,8 +516,8 @@ fn an_input_bound_to_its_own_offer_is_a_cycle() {
 fn inputs_bound_to_each_others_offers_are_a_cycle() {
     let problem = run(
         "
-        @use pass { inp = b::inp } as a .
-        @use pass { inp = a::inp } as b .
+        @use pass { inp: b::inp } as a .
+        @use pass { inp: a::inp } as b .
         q(?x) :- a::inp(?x) .
         ",
         &[("pass", "@input inp . @output inp .")],
@@ -555,7 +555,7 @@ fn a_reference_to_an_alias_the_program_does_not_have_is_reported() {
     let problem = run(
         "
         link(1, 2) .
-        @use tc { edge = link } as t .
+        @use tc { edge: link } as t .
         answer(?x, ?y) :- other::reach(?x, ?y) .
         ",
         &[("tc", CLOSURE)],
@@ -579,7 +579,7 @@ fn a_module_registered_in_memory_is_used_instead_of_the_disk() {
     let engine = run(
         "
         link(1, 2) . link(2, 3) .
-        @use nowhere::tc { edge = link } as t .
+        @use nowhere::tc { edge: link } as t .
         ",
         &[("nowhere::tc", CLOSURE)],
     )
@@ -612,7 +612,7 @@ fn a_modules_import_reads_from_where_the_module_is() {
     engine
         .add_module(
             "lib::loader",
-            "@output rows . @import rows from csv { resource = \"data.csv\" } .",
+            "@output rows . @import rows from csv { resource: \"data.csv\" } .",
         )
         .expect("the text is small");
     let source = "@use lib::loader {} as l .\nseen(?x) :- l::rows(?x) .";
@@ -762,7 +762,7 @@ fn a_module_with_two_base_iris_is_an_error() {
 fn an_unlinked_program_is_an_error() {
     let mut engine = Engine::new();
     engine.add_module("tc", CLOSURE).expect("the text is small");
-    let source = "link(1, 2) .\n@use tc { edge = link } as t .";
+    let source = "link(1, 2) .\n@use tc { edge: link } as t .";
     let file = engine
         .add_source("main.rls", source)
         .expect("the text is small");
@@ -788,13 +788,13 @@ fn a_warning_in_a_nested_module_names_every_instance() {
     let engine = load(
         "
         word(\"a\") . value(1) .
-        @use outer { w = word, v = value } as one .
+        @use outer { w: word, v: value } as one .
         ",
         &[
             (
                 "outer",
                 "@input w . @input v . @output dead .
-@use dead { w = w, v = v } as two .
+@use dead { w: w, v: v } as two .
 dead(?x) :- two::dead(?x) .",
             ),
             (
@@ -840,7 +840,7 @@ fn super_can_lead_above_the_programs_directory() {
     let engine = run(
         "
         link(1, 2) .
-        @use super::shared::tc { edge = link } as t .
+        @use super::shared::tc { edge: link } as t .
         ",
         &[("super::shared::tc", CLOSURE)],
     )
@@ -863,7 +863,7 @@ fn a_root_names_its_modules_from_anywhere() {
         .expect("the name is a module name");
     let engine = run_in(
         engine,
-        "link(1, 2) . link(2, 3) .\n@use lib::tc { edge = link } as t .",
+        "link(1, 2) . link(2, 3) .\n@use lib::tc { edge: link } as t .",
     )
     .expect("the modules link");
     assert_eq!(count(&engine, "t::reach"), 3);
@@ -922,7 +922,7 @@ fn a_root_and_a_directory_of_its_name_are_ambiguous() {
             .expect("the name is a module name");
     }
 
-    let problem = run_in(engine, "link(1, 2) .\n@use lib::tc { edge = link } as t .")
+    let problem = run_in(engine, "link(1, 2) .\n@use lib::tc { edge: link } as t .")
         .expect_err("`shared` is the root and a directory next to `lib/tc.rls`");
     assert_eq!(problem.code(), codes::AMBIGUOUS_ROOT, "{problem:?}");
     assert_eq!(problem.field("root"), Some("shared"));
@@ -990,7 +990,7 @@ fn module_names_match_file_names_exactly() {
     for (name, found) in [("lib::Tc", "`tc.rls`"), ("Lib::tc", "`lib`")] {
         let problem = link_in(
             directory,
-            &format!("link(1, 2) .\n@use {name} {{ edge = link }} as t ."),
+            &format!("link(1, 2) .\n@use {name} {{ edge: link }} as t ."),
         )
         .expect_err(name);
         assert_eq!(problem.code(), codes::NO_SUCH_MODULE, "{problem:?}");
@@ -1003,7 +1003,7 @@ fn module_names_match_file_names_exactly() {
     // Named exactly, the module is found.
     link_in(
         directory,
-        "link(1, 2) .\n@use lib::tc { edge = link } as t .",
+        "link(1, 2) .\n@use lib::tc { edge: link } as t .",
     )
     .expect("the module is there");
 
@@ -1039,7 +1039,7 @@ fn a_root_reads_its_modules_from_its_directory() {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         engine.link(parsed)
     };
-    let source = "link(1, 2) .\n@use shared::graph::tc { edge = link } as t .";
+    let source = "link(1, 2) .\n@use shared::graph::tc { edge: link } as t .";
     link(source).expect("the root's modules link");
 
     // A directory of the root's name next to the program makes the name ambiguous.
@@ -1061,7 +1061,7 @@ fn an_unregistered_program_shares_no_file_id_with_its_modules() {
 
     // The program is parsed with the file id 0, and its text is not registered.
     let (parsed, diagnostics) = Program::parse(
-        "link(1, 2) .\n@use sub::a { edge = link } as x .\n@use sub::b { edge = link } as y .",
+        "link(1, 2) .\n@use sub::a { edge: link } as x .\n@use sub::b { edge: link } as y .",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     engine.link(parsed).expect("the modules link");
@@ -1080,8 +1080,8 @@ fn an_instance_renames_the_where_clause_of_its_imports() {
 anc(<urn:a>) .
 anc(?p) :- parent(?c, ?p) .
 @import parent(?c, ?p) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
 } where anc(?c) .
 "#;
     let mut engine = Engine::new();
@@ -1105,10 +1105,10 @@ fn an_instance_keeps_the_keywords_of_its_import_options() {
     let module = r#"@base <http://example.org/module/> .
 @output rows .
 @import rows from csv {
-    resource = "https://example.org/rows.csv",
-    format = (string, int, skip),
-    on_error = warn,
-    http_headers = { Accept = "text/csv" }
+    resource: "https://example.org/rows.csv",
+    format: (string, int, skip),
+    on_error: warn,
+    http_headers: { Accept: "text/csv" }
 } .
 "#;
     let mut engine = Engine::new();
@@ -1150,7 +1150,7 @@ fn an_instance_resolves_the_field_names_of_a_map_type() {
 @output out .
 @type conf{ host: string } .
 @declare out(conf) .
-out(conf{host = \"a\"}) .
+out(conf{host: \"a\"}) .
 ";
     let engine = run(
         "@use lib::confs {} as l .\nseen(?x) :- l::out(?x) .",

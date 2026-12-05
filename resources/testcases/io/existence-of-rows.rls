@@ -1,8 +1,8 @@
 % Rules that read no column of an import still test whether it has a row,
 % so the import keeps one of its columns for them.
 
-@import triple from ntriples { resource = "sources/data.nt" } .
-@import person from csv { resource = "sources/ages.csv" } .
+@import triple from ntriples { resource: "sources/data.nt" } .
+@import person from csv { resource: "sources/ages.csv" } .
 
 n(1) .
 

@@ -5,7 +5,7 @@
 @parameter $b = 2 .
 
 q($a) .
-m({k = $b}) .
+m({k: $b}) .
 
 @output q .
 @output m .

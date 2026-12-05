@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn walks_reach_into_every_nesting() {
         let rule =
-            Rule::parse("p(?a, #sum(?b per ?c)) :- q(?d, (?e, f(?g)), {k = ?h}), ?i > ABS(?j) .")
+            Rule::parse("p(?a, #sum(?b per ?c)) :- q(?d, (?e, f(?g)), {k: ?h}), ?i > ABS(?j) .")
                 .expect("the rule parses");
         let mut names: Vec<String> = rule
             .variables()
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn directives_walk_the_terms_of_their_options_only() {
         let program = Program::parse(
-            "@import p from csv { resource = \"p.csv\", format = (int, skip), limit = $n } .",
+            "@import p from csv { resource: \"p.csv\", format: (int, skip), limit: $n } .",
         )
         .0;
         let mut seen = Vec::new();

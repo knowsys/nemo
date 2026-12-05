@@ -4,8 +4,8 @@
 % of strings and a tuple of maps. A work without an author has a missing
 % value, so its row is dropped with a warning.
 
-@import work from json { resource = "sources/works.json",
-    path = "/message/items", columns = ("title", "author") } .
+@import work from json { resource: "sources/works.json",
+    path: "/message/items", columns: ("title", "author") } .
 
 first(?name) :- work(?title, ?author), ?name = ?author[0]["family"] .
 titled(?name, ?first) :- work(?title, ?author), ?name = ?author[0]["family"], ?first = ?title[0] .

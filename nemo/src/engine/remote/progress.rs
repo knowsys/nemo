@@ -16,7 +16,7 @@ use crate::engine::remote::PendingRequest;
 /// use nemo::{engine::{Engine, remote::Progress}, model::Program};
 ///
 /// let (program, _) = Program::parse(
-///     r#"@import p from csv { resource = "https://example.org/p.csv" } . @output p ."#,
+///     r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
 /// );
 /// let mut engine = Engine::new();
 /// let Progress::Suspended(pending) = engine.start_load(program)? else {

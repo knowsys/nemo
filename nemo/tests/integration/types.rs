@@ -96,7 +96,7 @@ fn a_name_in_another_case_than_a_builtin_hints_at_it() {
 
     // In the `where` clause of an import other than SPARQL, it is an atom, which is refused.
     let (program, _) = Program::parse(
-        "@import age(?who, ?years) from csv { resource = \"a.csv\" } where isinteger(?years) .",
+        "@import age(?who, ?years) from csv { resource: \"a.csv\" } where isinteger(?years) .",
     );
     let problem = Engine::new()
         .load(program)
@@ -425,7 +425,7 @@ fn an_unlabeled_tuple_type_is_exactly_unlabeled() {
 /// The bare types `tuple` and `map` accept any value of their kind and no other.
 #[test]
 fn bare_structure_types_declare_the_kind() {
-    let (program, _) = Program::parse("@declare p(tuple) . p({a = 1}) .");
+    let (program, _) = Program::parse("@declare p(tuple) . p({a: 1}) .");
     let problem = Engine::new()
         .load(program)
         .expect_err("a map is not a tuple");
@@ -437,7 +437,7 @@ fn bare_structure_types_declare_the_kind() {
 
     let mut engine = run("
         @declare q(map) .
-        q({a = 1}) .
+        q({a: 1}) .
     ");
     assert_eq!(count(&mut engine, "q"), 1);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
@@ -484,7 +484,7 @@ fn a_type_declaration_checks_rule_constructions() {
             codes::TUPLE_FIELD_OUTSIDE_TYPE,
         ),
         (
-            "@type config{ port: int } . n(1) . q(config{host = ?x}) :- n(?x) .",
+            "@type config{ port: int } . n(1) . q(config{host: ?x}) :- n(?x) .",
             codes::UNKNOWN_FIELD,
         ),
     ] {
@@ -513,7 +513,7 @@ fn a_type_declaration_checks_what_variables_build() {
     for bad in [
         "@type angle(decimal) . p(\"x\") . q(angle(?v)) :- p(?v) .",
         "@type angle(decimal) . p(\"x\") . q((angle(?v), 1)) :- p(?v) .",
-        "@type config{ port: int } . p(\"x\") . q(config{port = ?v}) :- p(?v) .",
+        "@type config{ port: int } . p(\"x\") . q(config{port: ?v}) :- p(?v) .",
     ] {
         let (program, _) = Program::parse(bad);
         let problem = Engine::new()
@@ -931,7 +931,7 @@ fn a_declaration_fixes_the_arity() {
 fn a_declared_arity_counts_the_columns_that_no_rule_reads() {
     let program = parse(
         "@declare p(int, int) .
-@import p from csv { resource = \"p.csv\", format = (int, int, int) } .
+@import p from csv { resource: \"p.csv\", format: (int, int, int) } .
 q(?x, ?y) :- p(?x, ?y, _) .",
     );
     let mut engine = Engine::new();
@@ -963,7 +963,7 @@ fn an_arity_mismatch_counts_the_arguments_of_a_pruned_predicate() {
     // The rule's atom has two arguments, of which the load stores one.
     for (formats, arity) in [("(int, int, int)", "3"), ("(int)", "1")] {
         let program = parse(&format!(
-            "@import p from csv {{ resource = \"p.csv\", format = {formats} }} .
+            "@import p from csv {{ resource: \"p.csv\", format: {formats} }} .
 q(?x) :- p(?x, _) ."
         ));
         let mut engine = Engine::new();
@@ -1052,7 +1052,7 @@ fn origin_notes_name_the_written_column_of_a_pruned_import() {
     engine.add_resource("c.csv", "a,1,b\n".as_bytes().to_vec());
     let problem = engine
         .load(parse(
-            "@declare q(v: int) .\n@import c from csv { resource = \"c.csv\" } .\n\
+            "@declare q(v: int) .\n@import c from csv { resource: \"c.csv\" } .\n\
              q(?z) :- c(_, _, ?z) .",
         ))
         .expect_err("the third column may hold anything");

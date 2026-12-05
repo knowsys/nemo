@@ -1,8 +1,8 @@
 % A module declaring a type, used twice: each instance declares the same
 % type again, which is no conflict.
 
-@use sources::points { e = small } as low .
-@use sources::points { e = large } as high .
+@use sources::points { e: small } as low .
+@use sources::points { e: large } as high .
 
 small(1) .
 large(100) .

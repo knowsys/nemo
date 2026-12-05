@@ -184,7 +184,7 @@ impl InstantiatedModule {
                 }
                 .at(parameter.span.or(directive.span))
                 .with_hint(format!(
-                    "give it a default value, or set it in the `@use`, as `{{ ${name} = value }}`"
+                    "give it a default value, or set it in the `@use`, as `{{ ${name}: value }}`"
                 )));
             }
         }

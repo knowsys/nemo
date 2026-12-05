@@ -3,5 +3,5 @@
 % used to crash the `term` format. They are not terms, so their rows are
 % malformed. A `string` column reads them as they are.
 
-@import sign from csv { resource="sources/sign.csv", format=(term,)} .
-@import signText from csv { resource="sources/sign.csv", format=(string,)} .
+@import sign from csv { resource: "sources/sign.csv", format: (term,)} .
+@import signText from csv { resource: "sources/sign.csv", format: (string,)} .

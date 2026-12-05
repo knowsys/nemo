@@ -12,7 +12,7 @@ use nemo::engine::{
 
 /// A program that imports from a URL.
 const PROGRAM: &str = r#"
-    @import city from csv { resource = "https://example.org/cities.csv" } .
+    @import city from csv { resource: "https://example.org/cities.csv" } .
     large(?name) :- city(?name, ?people), ?people > 1000000 .
 "#;
 

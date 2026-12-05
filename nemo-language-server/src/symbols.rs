@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn an_imported_predicate_is_derived_by_its_import() {
         let source =
-            "@import edge from csv { resource = \"e.csv\" } .\nreach(?x) :- edge(?x, 1) .\n";
+            "@import edge from csv { resource: \"e.csv\" } .\nreach(?x) :- edge(?x, 1) .\n";
         let symbols = symbols(source);
         // The rows come from the import, so the import is the definition.
         assert_eq!(symbols.definitions("edge").count(), 1);

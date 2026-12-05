@@ -4,4 +4,4 @@
 person("Alice", 30) .
 person("Bob", 17) .
 
-@export person to csv { resource = "people.csv", columns = ("name", "age"), format = (string, int) } .
+@export person to csv { resource: "people.csv", columns: ("name", "age"), format: (string, int) } .

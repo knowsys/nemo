@@ -4,7 +4,7 @@
 
 @declare phone(id: int, number: string) .
 @import phone(?id, ?name, ?number) from csv
-    { resource = "sources/phones.csv", format = (int, skip, string?) }
+    { resource: "sources/phones.csv", format: (int, skip, string?) }
     where ISSTRING(?number) .
 
 hasPhone(?id) :- phone(?id, _) .

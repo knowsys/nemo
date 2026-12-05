@@ -1,10 +1,10 @@
 % Aggregates listing more variables after the aggregated one: each
 % distinct combination of them counts once.
 
-@import sourceA from csv{ resource = "sources/dataA.csv" }.
-@import sourceB from csv{ resource = "sources/dataB.csv" }.
-@import sourceC from csv{ resource = "sources/dataC.csv" }.
-@import sourceD from csv{ resource = "sources/dataD.csv" }.
+@import sourceA from csv{ resource: "sources/dataA.csv" }.
+@import sourceB from csv{ resource: "sources/dataB.csv" }.
+@import sourceC from csv{ resource: "sources/dataC.csv" }.
+@import sourceD from csv{ resource: "sources/dataD.csv" }.
 
 r0(#count(?X, ?Y)) :- sourceA(?X, ?Y, ?Z).
 r1(#count(?X, ?Y, ?Z)) :- sourceA(?X, ?Y, ?Z).

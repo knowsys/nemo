@@ -7,4 +7,4 @@ edge(ex:b, ex:c) .
 
 triple(?x, ex:reaches, ?z) :- edge(?x, ?y), edge(?y, ?z) .
 
-@export triple to ntriples { resource = "reaches.nt" } .
+@export triple to ntriples { resource: "reaches.nt" } .

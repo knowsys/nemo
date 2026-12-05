@@ -281,7 +281,7 @@ fn two_extensions_without_reasoning_between_them() {
     engine.add_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec());
     engine
         .load(parse(
-            "@import p from csv { resource = \"p.csv\", format = (int, int) } .
+            "@import p from csv { resource: \"p.csv\", format: (int, int) } .
              q(?a) :- p(?a, 5) .
              @output q .",
         ))
@@ -523,7 +523,7 @@ fn reload_keeps_unchanged_imports_unread() {
     let directory = temporary.path();
     let path = directory.join("nemo_multistage_reload.csv");
     std::fs::write(&path, "1\n2\n").expect("the temp file writes");
-    let source = "@import p from csv{resource=\"nemo_multistage_reload.csv\", format=(int)} .
+    let source = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
                   q(?x) :- p(?x) .";
     let mut engine = Engine::new();
     engine.set_import_directory(directory);
@@ -533,7 +533,7 @@ fn reload_keeps_unchanged_imports_unread() {
     std::fs::remove_file(&path).expect("the temp file deletes");
 
     // Only a rule changes: the import stays unread, the data stands.
-    let changed = "@import p from csv{resource=\"nemo_multistage_reload.csv\", format=(int)} .
+    let changed = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
                    q(?x) :- p(?x) . r(?x) :- p(?x) .";
     engine
         .reload(parse(changed))
@@ -542,7 +542,7 @@ fn reload_keeps_unchanged_imports_unread() {
     assert_eq!(engine.rows("r").expect("r").len(), 2);
 
     // A changed fact of `p` rebuilds the predicate, which must read again.
-    let rebuilt = "@import p from csv{resource=\"nemo_multistage_reload.csv\", format=(int)} .
+    let rebuilt = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
                    p(3) . q(?x) :- p(?x) .";
     engine
         .reload(parse(rebuilt))
@@ -689,10 +689,10 @@ fn reloads_reread_imports_the_new_rules_read_past() {
     let directory = temporary.path();
     let path = directory.join("nemo_multistage_reread.csv");
     std::fs::write(&path, "1,5\n2,7\n").expect("the temp file writes");
-    let first = "@import p from csv{resource=\"nemo_multistage_reread.csv\", format=(int,int)} .
+    let first = "@import p from csv{resource: \"nemo_multistage_reread.csv\", format: (int,int)} .
 q(?a) :- p(?a, 5) .
 ";
-    let second = "@import p from csv{resource=\"nemo_multistage_reread.csv\", format=(int,int)} .
+    let second = "@import p from csv{resource: \"nemo_multistage_reread.csv\", format: (int,int)} .
 q(?a) :- p(?a, 5) .
 s(?a, ?v) :- p(?a, ?v) .
 ";
@@ -724,8 +724,8 @@ fn reloads_reread_every_import_the_new_rules_read_past() {
         .expect("the temp file writes");
     std::fs::write(directory.join("nemo_multistage_second.csv"), "1,8\n2,9\n")
         .expect("the temp file writes");
-    let imports = "@import p from csv{resource=\"nemo_multistage_first.csv\", format=(int,int)} .
-@import r from csv{resource=\"nemo_multistage_second.csv\", format=(int,int)} .
+    let imports = "@import p from csv{resource: \"nemo_multistage_first.csv\", format: (int,int)} .
+@import r from csv{resource: \"nemo_multistage_second.csv\", format: (int,int)} .
 ";
     let first = format!("{imports}q(?a) :- p(?a, 5), r(?a, ?v) .\n@output q .\n");
     let second = format!("{imports}s(?a, ?v, ?w) :- p(?a, ?v), r(?a, ?w) .\n");
@@ -749,7 +749,7 @@ fn failed_extensions_leave_no_registrations_behind() {
     let mut engine = run("p(1) . q(?x) :- p(?x) .");
     let failing = parse(
         "r(?x) :- n(?x, ?y) .
-         @import n from csv { resource = \"nemo_multistage_missing.csv\" } .",
+         @import n from csv { resource: \"nemo_multistage_missing.csv\" } .",
     );
     engine
         .extend(failing)

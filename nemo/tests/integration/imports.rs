@@ -24,7 +24,7 @@ fn an_extension_relaxing_a_pushed_filter_reads_the_import_again() {
     let path = directory.join("nemo_engine_filter_extend.csv");
     std::fs::write(&path, "1,5\n2,7\n").expect("the temp file writes");
     let source =
-        "@import p from csv{resource=\"nemo_engine_filter_extend.csv\", format=(int,int)} .
+        "@import p from csv{resource: \"nemo_engine_filter_extend.csv\", format: (int,int)} .
 q(?a) :- p(?a, 5) .
 @output q .
 ";
@@ -61,7 +61,7 @@ q(?a) :- p(?a, 5) .
 #[test]
 fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
     let mut engine = load_resources(
-        "@import p from csv { resource = \"p.csv\", format = (int, int, int) } .\n\
+        "@import p from csv { resource: \"p.csv\", format: (int, int, int) } .\n\
          q(?a) :- p(?a, 5, _) .\n\
          @output q .",
         &[("p.csv", "1,5,10\n2,7,20\n")],
@@ -78,7 +78,7 @@ fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
 #[test]
 fn an_extension_reading_a_left_out_column_reads_the_import_again() {
     let mut engine = load_resources(
-        "@import p from csv { resource = \"p.csv\", format = (int, int) } .
+        "@import p from csv { resource: \"p.csv\", format: (int, int) } .
          q(?a) :- p(?a, ?b) .
          @output q .",
         &[(
@@ -106,7 +106,7 @@ fn an_extension_reading_a_left_out_column_reads_the_import_again() {
 fn an_import_with_too_many_readers_is_loaded_whole() {
     let (readers, columns) = (2_300, 30);
     let mut source = format!(
-        "@import p from csv {{ resource = \"p.csv\", format = ({}) }} .\n",
+        "@import p from csv {{ resource: \"p.csv\", format: ({}) }} .\n",
         vec!["int"; columns].join(", ")
     );
     for reader in 0..readers {
@@ -132,8 +132,8 @@ fn an_option_given_twice_is_refused() {
     engine.add_resource("p.csv", b"1,5,6\n".to_vec());
     let refusal = engine
         .load(parse(
-            "@import p from csv { resource = \"p.csv\", format = (int, skip, int), \
-             format = (int, int, skip) } .\n\
+            "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
+             format: (int, int, skip) } .\n\
              q(?a) :- p(?a, 5) .\n\
              @output q .",
         ))
@@ -141,7 +141,7 @@ fn an_option_given_twice_is_refused() {
     assert_eq!(refusal.code(), codes::DUPLICATE_OPTION, "{refusal:?}");
     assert_eq!(refusal.field("option"), Some("format"));
 
-    let problems = check("@export q to json { resource = \"a.json\", resource = \"b.json\" } .");
+    let problems = check("@export q to json { resource: \"a.json\", resource: \"b.json\" } .");
     assert!(
         problems
             .iter()
@@ -169,9 +169,9 @@ fn limits_and_term_column_formats_apply() {
         .as_bytes()
         .to_vec(),
     );
-    let source = r#"@import p from csv { resource = "nemo_engine_limit.csv", limit = 2 } .
-@import g from ntriples { resource = "graph.nt", format = (term, skip, term), limit = 2 } .
-@export p to csv { resource = "limited.csv", limit = 1 } .
+    let source = r#"@import p from csv { resource: "nemo_engine_limit.csv", limit: 2 } .
+@import g from ntriples { resource: "graph.nt", format: (term, skip, term), limit: 2 } .
+@export p to csv { resource: "limited.csv", limit: 1 } .
 @output g .
 "#;
     let program = parse(source);
@@ -187,7 +187,7 @@ fn limits_and_term_column_formats_apply() {
     let written = std::fs::read_to_string(out.join("limited.csv")).expect("written");
     assert_eq!(written.lines().count(), 1, "the export stops at its limit");
 
-    let bad = r#"@import g from ntriples { resource = "graph.nt", format = (int, term, term) } ."#;
+    let bad = r#"@import g from ntriples { resource: "graph.nt", format: (int, term, term) } ."#;
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
     engine.add_resource("graph.nt", "".as_bytes().to_vec());
@@ -202,7 +202,7 @@ fn limits_and_term_column_formats_apply() {
 fn reading_an_import_stored_partially_names_what_is_left_out() {
     let data = [("p.csv", "1,x\n2,y\n")];
     let mut engine = load_resources(
-        "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, _) .\n@output q .",
+        "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .\n@output q .",
         &data,
     );
     assert!(arities(&engine).contains(&(String::from("p"), 2)));
@@ -233,7 +233,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
 
     // With a filter pushed into the import, the rows it rejects are left out too.
     let mut engine = load_resources(
-        "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, ?b), ?b = \"x\" .\n@output q .",
+        "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, ?b), ?b = \"x\" .\n@output q .",
         &data,
     );
     let refusal = engine.rows("p").expect_err("p is stored partially");
@@ -244,7 +244,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
 
     // Declared `@output`, the import is stored whole.
     let mut engine = load_resources(
-        "@import p from csv { resource = \"p.csv\" } .\nq(?a) :- p(?a, _) .\n@output p .",
+        "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .\n@output p .",
         &data,
     );
     assert_eq!(count(&mut engine, "p"), 2);
@@ -259,7 +259,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
     let source = |format: &str| {
         format!(
             "@declare p(n: int, b: bool) .
-             @import p from csv {{ resource = \"data.csv\", quoting = false{format} }} .
+             @import p from csv {{ resource: \"data.csv\", quoting: false{format} }} .
              @output p ."
         )
     };
@@ -279,7 +279,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
     // Line 2 has no int in its first column, line 3 no bool in its second,
     // and line 4 has the wrong width.
     let mut engine = load_resources(
-        &source(", format = (int, bool)"),
+        &source(", format: (int, bool)"),
         &[("data.csv", "1,true\nx,true\n2,7\n3\n")],
     );
     assert_eq!(
@@ -308,7 +308,7 @@ fn formats_check_pruned_import_columns() {
         let mut engine = load_resources(
             &format!(
                 "@declare p(x: int, y: bool) .
-                 @import p from csv {{ resource = \"data.csv\", format = (int, bool) }} .
+                 @import p from csv {{ resource: \"data.csv\", format: (int, bool) }} .
                  {rule}
                  @output q ."
             ),
@@ -331,7 +331,7 @@ fn a_format_must_lie_within_the_declaration() {
     for (declared, format) in [("string", "term"), ("int", "decimal")] {
         let (program, _) = Program::parse(&format!(
             "@declare n(x: {declared}) .
-             @import n from csv {{ resource = \"n.csv\", format = ({format}) }} .
+             @import n from csv {{ resource: \"n.csv\", format: ({format}) }} .
              @output n ."
         ));
         let mut engine = Engine::new();
@@ -349,7 +349,7 @@ fn a_format_must_lie_within_the_declaration() {
     // The `string` format reads `42` as a string, which the declaration admits.
     let mut engine = load_resources(
         "@declare s(x: string) .
-         @import s from csv { resource = \"s.csv\", format = (string) } .
+         @import s from csv { resource: \"s.csv\", format: (string) } .
          @output s .",
         &[("s.csv", "42\nalice\n")],
     );
@@ -371,7 +371,7 @@ fn a_format_must_lie_within_the_declaration() {
 fn rows_with_a_missing_value_are_reported_apart() {
     let source = |format: &str| {
         format!(
-            "@import p from csv {{ resource = \"data.csv\", format = (int, {format}) }} . \n             @output p ."
+            "@import p from csv {{ resource: \"data.csv\", format: (int, {format}) }} . \n             @output p ."
         )
     };
     let data = [("data.csv", "1,2\n3,\nx,4\n")];
@@ -405,7 +405,7 @@ fn rows_with_a_missing_value_are_reported_apart() {
 /// and a source of terms, such as RDF, has no missing values.
 #[test]
 fn the_marker_is_refused_where_no_value_can_be_missing() {
-    let problems = check("@import p from csv { resource = \"p.csv\", format = (int, skip?) } .");
+    let problems = check("@import p from csv { resource: \"p.csv\", format: (int, skip?) } .");
     assert_eq!(
         problems[0].code(),
         codes::UNKNOWN_OPTION_VALUE,
@@ -413,7 +413,7 @@ fn the_marker_is_refused_where_no_value_can_be_missing() {
     );
 
     let problems =
-        check("@import g from ntriples { resource = \"g.nt\", format = (term?, term, term) } .");
+        check("@import g from ntriples { resource: \"g.nt\", format: (term?, term, term) } .");
     assert_eq!(
         problems[0].code(),
         codes::TERM_COLUMN_FORMAT,
@@ -434,7 +434,7 @@ fn a_format_wider_than_the_declaration_is_an_error_at_check() {
     ] {
         let problems = check(&format!(
             "@declare p(x: {declared}) .
-             @import p from csv {{ resource = \"nowhere.csv\", format = ({format}) }} ."
+             @import p from csv {{ resource: \"nowhere.csv\", format: ({format}) }} ."
         ));
         let [problem] = &problems[..] else {
             panic!("expected the one refusal for {format} into {declared}: {problems:?}");
@@ -450,7 +450,7 @@ fn a_format_wider_than_the_declaration_is_an_error_at_check() {
     // A column no rule reads is checked too, so what is refused does not depend on the rules.
     let problems = check(
         "@declare t(a: string, b: string) .
-         @import t from csv { resource = \"nowhere.csv\", format = (string, int) } .
+         @import t from csv { resource: \"nowhere.csv\", format: (string, int) } .
          q(?x) :- t(?x, _) .",
     );
     assert!(
@@ -461,7 +461,7 @@ fn a_format_wider_than_the_declaration_is_an_error_at_check() {
     );
 
     // A name outside the vocabulary says what the vocabulary is.
-    let problems = check("@import p from csv { resource = \"nowhere.csv\", format = (integer) } .");
+    let problems = check("@import p from csv { resource: \"nowhere.csv\", format: (integer) } .");
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(
         problems[0].code(),
@@ -485,7 +485,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     // A declaration of the statements' shape loads every one.
     let mut engine = load_resources(
         "@declare g(s: iri | null, p: iri, o: any) .
-         @import g from ntriples { resource = \"graph.nt\" } .
+         @import g from ntriples { resource: \"graph.nt\" } .
          @output g .",
         &[("graph.nt", GRAPH)],
     );
@@ -500,10 +500,10 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
         let format = if declaration.contains("p: iri") {
             ""
         } else {
-            ", format = (term, skip, term)"
+            ", format: (term, skip, term)"
         };
         let problems = check(&format!(
-            "{declaration} @import g from ntriples {{ resource = \"graph.nt\"{format} }} ."
+            "{declaration} @import g from ntriples {{ resource: \"graph.nt\"{format} }} ."
         ));
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(
@@ -516,14 +516,14 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
 
     // Format only: every statement loads.
     let mut engine = load_resources(
-        "@import g from ntriples { resource = \"graph.nt\", format = (term, skip, term) } . \n         @output g .",
+        "@import g from ntriples { resource: \"graph.nt\", format: (term, skip, term) } . \n         @output g .",
         &[("graph.nt", GRAPH)],
     );
     assert_eq!(count(&mut engine, "g"), 3);
 
     // `string` is a format for reading cells, and RDF columns contain terms.
     let (program, _) = Program::parse(
-        "@import g from ntriples { resource = \"graph.nt\", format = (string, term, term) } . \n         @output g .",
+        "@import g from ntriples { resource: \"graph.nt\", format: (string, term, term) } . \n         @output g .",
     );
     let mut engine = Engine::new();
     engine.add_resource("graph.nt", GRAPH.as_bytes().to_vec());
@@ -540,7 +540,7 @@ fn json_imports_are_typed_by_their_formats() {
     let source = |options: &str| {
         format!(
             "@declare j(name: string, age: int) .
-             @import j from json {{ resource = \"data.json\"{options} }} .
+             @import j from json {{ resource: \"data.json\"{options} }} .
              @output j ."
         )
     };
@@ -555,7 +555,7 @@ fn json_imports_are_typed_by_their_formats() {
     );
 
     let mut engine = load_resources(
-        &source(", columns = (\"name\", \"age\"), format = (string, int)"),
+        &source(", columns: (\"name\", \"age\"), format: (string, int)"),
         &[(
             "data.json",
             r#"[{"name": "alice", "age": 42}, {"name": "bob", "age": "old"}]"#,
@@ -581,7 +581,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     let mut engine = load_resources(
         "@declare age(who: iri, years: int) .
          @import age(?who, ?p, ?years) from ntriples {
-             resource = \"graph.nt\", format = (term, skip, term)
+             resource: \"graph.nt\", format: (term, skip, term)
          } where ISIRI(?who), ISINTEGER(?years) .
          @output age .",
         &[("graph.nt", GRAPH)],
@@ -604,7 +604,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     // Without the conditions, the declaration is refused.
     let problems = check(
         "@declare age(who: iri, years: int) .
-         @import age from ntriples { resource = \"graph.nt\", format = (term, skip, term) } .",
+         @import age from ntriples { resource: \"graph.nt\", format: (term, skip, term) } .",
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].code(), codes::IMPORT_OUTSIDE_DECLARATION);
@@ -613,7 +613,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     let problems = check(
         "@declare age(who: iri, years: int) .
          @import age(?who, ?p, ?years) from ntriples {
-             resource = \"nowhere.nt\", format = (term, skip, term)
+             resource: \"nowhere.nt\", format: (term, skip, term)
          } where ISIRI(?who), ISINTEGER(?years) .",
     );
     assert!(problems.is_empty(), "{problems:?}");
@@ -624,30 +624,30 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
 fn import_conditions_read_the_columns_the_import_names() {
     for (program, code) in [
         (
-            "@import p(?a, ?b) from csv { resource = \"p.csv\" } where ?c > 1 .",
+            "@import p(?a, ?b) from csv { resource: \"p.csv\" } where ?c > 1 .",
             codes::BINDING_VARIABLE_UNKNOWN,
         ),
         (
-            "@import p(?a, ?b) from csv { resource = \"p.csv\", format = (term, skip) } \
+            "@import p(?a, ?b) from csv { resource: \"p.csv\", format: (term, skip) } \
              where ?b > 1 .",
             codes::CONDITION_ON_SKIPPED_COLUMN,
         ),
         (
-            "@import p(?a) from csv { resource = \"p.csv\", format = (term, term) } \
+            "@import p(?a) from csv { resource: \"p.csv\", format: (term, term) } \
              where ?a > 1 .",
             codes::IMPORT_COLUMN_COUNT,
         ),
         (
-            "@import p(?a) from csv { resource = \"p.csv\" } where q(?a) .",
+            "@import p(?a) from csv { resource: \"p.csv\" } where q(?a) .",
             codes::BINDINGS_ON_FORMAT,
         ),
         // The column variables are checked without a `where` clause too.
         (
-            "@import p(?a) from csv { resource = \"p.csv\", format = (term, term) } .",
+            "@import p(?a) from csv { resource: \"p.csv\", format: (term, term) } .",
             codes::IMPORT_COLUMN_COUNT,
         ),
         (
-            "@import p(?n, ?n) from csv { resource = \"p.csv\", format = (term, term) } \
+            "@import p(?n, ?n) from csv { resource: \"p.csv\", format: (term, term) } \
              where ?n = alice .",
             codes::DUPLICATE_COLUMN_VARIABLE,
         ),
@@ -666,28 +666,28 @@ fn import_conditions_read_the_columns_the_import_names() {
 fn directive_options_are_refused_rather_than_ignored() {
     for (program, code) in [
         (
-            "@import p from csv { resource = \"p.csv\", delimiter = \";\" } .",
+            "@import p from csv { resource: \"p.csv\", delimiter: \";\" } .",
             codes::UNKNOWN_OPTION,
         ),
         (
-            "@export p to tsv { resource = \"p.tsv\", delimiter = \";\" } . p(1) .",
+            "@export p to tsv { resource: \"p.tsv\", delimiter: \";\" } . p(1) .",
             codes::UNKNOWN_OPTION,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", ignore_headers = \"true\" } .",
+            "@import p from csv { resource: \"p.csv\", ignore_headers: \"true\" } .",
             codes::OPTION_VALUE_TYPE,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", quoting = 1 } .",
+            "@import p from csv { resource: \"p.csv\", quoting: 1 } .",
             codes::OPTION_VALUE_TYPE,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", compression = gzip } .",
+            "@import p from csv { resource: \"p.csv\", compression: gzip } .",
             codes::OPTION_VALUE_TYPE,
         ),
         // For a format that accepts a base, a base of the wrong type is named as such.
         (
-            "@import p from turtle { resource = \"p.ttl\", base = 3 } .",
+            "@import p from turtle { resource: \"p.ttl\", base: 3 } .",
             codes::OPTION_VALUE_TYPE,
         ),
         // The generic RDF format has no resource name to pick a serialization by.
@@ -698,34 +698,34 @@ fn directive_options_are_refused_rather_than_ignored() {
         // The column formats of an export are counted before any row is written,
         // also for a predicate that holds none.
         (
-            "@export p to csv { format = (int) } . p(?x, ?y) :- q(?x, ?y) .",
+            "@export p to csv { format: (int) } . p(?x, ?y) :- q(?x, ?y) .",
             codes::EXPORT_FORMAT_ARITY,
         ),
         // A column format is a keyword, never a value.
         (
-            "@import p from csv { resource = \"p.csv\", format = \"int\" } .",
+            "@import p from csv { resource: \"p.csv\", format: \"int\" } .",
             codes::COLUMN_FORMAT_NOT_NAME,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", format = (int, \"int\") } .",
+            "@import p from csv { resource: \"p.csv\", format: (int, \"int\") } .",
             codes::COLUMN_FORMAT_NOT_NAME,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", format = in } .",
+            "@import p from csv { resource: \"p.csv\", format: in } .",
             codes::UNKNOWN_OPTION_VALUE,
         ),
         // `on_error` takes one of its keywords.
         (
-            "@import p from csv { resource = \"https://e/p.csv\", on_error = (warn, fail) } .",
+            "@import p from csv { resource: \"https://e/p.csv\", on_error: (warn, fail) } .",
             codes::UNKNOWN_OPTION_VALUE,
         ),
         (
-            "@import p from csv { resource = \"https://e/p.csv\", on_error = \"warn\" } .",
+            "@import p from csv { resource: \"https://e/p.csv\", on_error: \"warn\" } .",
             codes::UNKNOWN_OPTION_VALUE,
         ),
         // An RDF export takes no column formats.
         (
-            "@export p to turtle { resource = \"p.ttl\", format = (iri, iri, iri) } . \
+            "@export p to turtle { resource: \"p.ttl\", format: (iri, iri, iri) } . \
              p(<a>, <b>, <c>) .",
             codes::UNKNOWN_OPTION,
         ),
@@ -743,15 +743,15 @@ fn directive_options_are_refused_rather_than_ignored() {
 fn an_option_that_the_format_does_not_accept_is_refused_before_its_value_is_evaluated() {
     for (program, code) in [
         (
-            "@import p from dsv { resource = \"p.csv\", delimiter = 1/0 } .",
+            "@import p from dsv { resource: \"p.csv\", delimiter: 1/0 } .",
             codes::OPTION_UNEVALUABLE,
         ),
         (
-            "@import p from csv { resource = \"p.csv\", delimiter = 1/0 } .",
+            "@import p from csv { resource: \"p.csv\", delimiter: 1/0 } .",
             codes::UNKNOWN_OPTION,
         ),
         (
-            "@import p from json { resource = \"p.json\", limit = 1/0 } .",
+            "@import p from json { resource: \"p.json\", limit: 1/0 } .",
             codes::UNKNOWN_OPTION,
         ),
     ] {
@@ -772,8 +772,8 @@ fn request_headers_are_sent_as_written_or_refused() {
         .start_load(parse(
             "@base <http://example.org/> .
 @import p from csv {
-    resource = \"http://example.org/p.csv\",
-    http_headers = { Accept = \"text/csv\" }
+    resource: \"http://example.org/p.csv\",
+    http_headers: { Accept: \"text/csv\" }
 } .
 @output p .
 ",
@@ -794,14 +794,14 @@ fn request_headers_are_sent_as_written_or_refused() {
     );
 
     for (headers, code) in [
-        ("{ \"Bad Name\" = \"x\" }", codes::HEADER_NAME),
-        ("{ 3 = \"x\" }", codes::HEADER_NAME),
-        ("{ Accept = \"caf\u{e9}\" }", codes::HEADER_VALUE),
-        ("{ Accept = 1 }", codes::HEADER_VALUE),
+        ("{ \"Bad Name\": \"x\" }", codes::HEADER_NAME),
+        ("{ 3: \"x\" }", codes::HEADER_NAME),
+        ("{ Accept: \"caf\u{e9}\" }", codes::HEADER_VALUE),
+        ("{ Accept: 1 }", codes::HEADER_VALUE),
     ] {
         let program = format!(
-            "@import p from csv {{ resource = \"http://example.org/p.csv\", \
-             http_headers = {headers} }} ."
+            "@import p from csv {{ resource: \"http://example.org/p.csv\", \
+             http_headers: {headers} }} ."
         );
         let problems = check(&program);
         assert!(
@@ -817,10 +817,10 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
     let mut engine = Engine::new();
     let progress = engine
         .start_load(parse(
-            "@parameter $headers = { Accept = \"text/csv\" } .
+            "@parameter $headers = { Accept: \"text/csv\" } .
 @import p from csv {
-    resource = \"http://example.org/p.csv\",
-    http_headers = $headers
+    resource: \"http://example.org/p.csv\",
+    http_headers: $headers
 } .
 @output p .
 ",
@@ -845,7 +845,7 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
 #[test]
 fn registered_resources_shadow_the_filesystem() {
     // No `data.csv` exists on disk.
-    let program = parse("@import p from csv { resource = \"data.csv\" } . q(?x) :- p(?x, ?y) .");
+    let program = parse("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) .");
     let mut engine = Engine::new();
     engine.add_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec());
     engine.load(program).expect("the import reads the bytes");
@@ -881,24 +881,24 @@ fn invented_columns_stay_out_of_diagnostics() {
 fn the_columns_option_is_checked_against_the_other_options() {
     let import = |options: &str| {
         let problems = check(&format!(
-            "@import p from csv {{ resource = \"p.csv\", {options} }} ."
+            "@import p from csv {{ resource: \"p.csv\", {options} }} ."
         ));
 
         problems.first().map(Diagnostic::code)
     };
 
-    assert_eq!(import("columns = (\"a\", \"b\")"), None);
+    assert_eq!(import("columns: (\"a\", \"b\")"), None);
     assert_eq!(
-        import("columns = (\"a\", \"b\"), ignore_headers = true"),
+        import("columns: (\"a\", \"b\"), ignore_headers: true"),
         Some(codes::HEADER_OPTIONS)
     );
     assert_eq!(
-        import("columns = (\"a\", \"b\"), format = (int)"),
+        import("columns: (\"a\", \"b\"), format: (int)"),
         Some(codes::COLUMN_NAME_COUNT)
     );
     for names in ["(\"a\", \"a\")", "(\"a\", 1)", "true"] {
         assert_eq!(
-            import(&format!("columns = {names}")),
+            import(&format!("columns: {names}")),
             Some(codes::OPTION_VALUE_TYPE),
             "{names}"
         );
@@ -907,7 +907,7 @@ fn the_columns_option_is_checked_against_the_other_options() {
     // An export without formats has one name per column of its predicate.
     let problems = check(
         "p(1, 2) .
-         @export p to csv { resource = \"p.csv\", columns = (\"a\") } .",
+         @export p to csv { resource: \"p.csv\", columns: (\"a\") } .",
     );
     assert_eq!(problems[0].code(), codes::COLUMN_NAME_COUNT, "{problems:?}");
 }
@@ -916,7 +916,7 @@ fn the_columns_option_is_checked_against_the_other_options() {
 #[test]
 fn a_header_without_a_named_column_fails_the_import() {
     let (program, _) = Program::parse(
-        "@import p from csv { resource = \"p.csv\", columns = (\"name\", \"age\") } . @output p .",
+        "@import p from csv { resource: \"p.csv\", columns: (\"name\", \"age\") } . @output p .",
     );
     let mut engine = Engine::new();
     engine.add_resource("p.csv", b"name,years\nalice,30\n".to_vec());
@@ -934,7 +934,7 @@ fn a_header_without_a_named_column_fails_the_import() {
 /// The `text` format only writes, so an import refuses it and points at `string`.
 #[test]
 fn the_text_format_is_refused_on_an_import() {
-    let problems = check("@import p from csv { resource = \"p.csv\", format = (int, text) } .");
+    let problems = check("@import p from csv { resource: \"p.csv\", format: (int, text) } .");
     assert_eq!(problems[0].code(), codes::WRITE_ONLY_FORMAT, "{problems:?}");
     assert!(
         problems[0]
@@ -945,7 +945,7 @@ fn the_text_format_is_refused_on_an_import() {
 
     let problems = check(
         "p(1, \"a\") .
-         @export p to csv { resource = \"p.csv\", format = (int, text) } .",
+         @export p to csv { resource: \"p.csv\", format: (int, text) } .",
     );
     assert!(problems.is_empty(), "{problems:?}");
 }
@@ -957,7 +957,7 @@ fn the_text_format_is_refused_on_an_import() {
 fn json_directives_check_their_options() {
     let import = |format: &str, options: &str| {
         let problems = check(&format!(
-            "@import p from {format} {{ resource = \"p.{format}\", {options} }} ."
+            "@import p from {format} {{ resource: \"p.{format}\", {options} }} ."
         ));
 
         problems.first().map(Diagnostic::code)
@@ -966,22 +966,22 @@ fn json_directives_check_their_options() {
     assert_eq!(
         import(
             "json",
-            "path = \"/items\", columns = (\"a\", \"b\"), format = (int?, term)"
+            "path: \"/items\", columns: (\"a\", \"b\"), format: (int?, term)"
         ),
         None
     );
     assert_eq!(
-        import("json", "columns = (\"a\", \"b\"), format = (int)"),
+        import("json", "columns: (\"a\", \"b\"), format: (int)"),
         Some(codes::COLUMN_NAME_COUNT)
     );
     assert_eq!(
-        import("json", "format = (text)"),
+        import("json", "format: (text)"),
         Some(codes::WRITE_ONLY_FORMAT)
     );
-    assert_eq!(import("json", "path = 5"), Some(codes::OPTION_VALUE_TYPE));
-    assert_eq!(import("jsonl", "limit = 2"), None);
+    assert_eq!(import("json", "path: 5"), Some(codes::OPTION_VALUE_TYPE));
+    assert_eq!(import("jsonl", "limit: 2"), None);
     assert_eq!(
-        import("jsonl", "path = \"/items\""),
+        import("jsonl", "path: \"/items\""),
         Some(codes::UNKNOWN_OPTION)
     );
 }
@@ -991,7 +991,7 @@ fn json_directives_check_their_options() {
 fn the_column_format_any_is_pointed_to_term() {
     for (format, hint) in [("any", "write `term`"), ("any?", "write `term?`")] {
         let problems = check(&format!(
-            "@import p from csv {{ resource = \"p.csv\", format = (int, {format}) }} ."
+            "@import p from csv {{ resource: \"p.csv\", format: (int, {format}) }} ."
         ));
         assert_eq!(
             problems[0].code(),

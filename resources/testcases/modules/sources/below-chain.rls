@@ -3,6 +3,6 @@
 @input number .
 @output result .
 @parameter $limit: int .
-@use below { number = number, $limit = $limit } as i .
+@use below { number: number, $limit: $limit } as i .
 
 result(?x) :- i::small(?x) .

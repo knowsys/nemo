@@ -4,7 +4,7 @@ use std::fmt::{self, Display, Formatter};
 
 use crate::model::{Identifier, ModuleName, Span, Term, span_ignoring_eq};
 
-/// A use of a module, such as `@use lib::tc { edge = link, $file = "e.csv" } as t .`.
+/// A use of a module, such as `@use lib::tc { edge: link, $file: "e.csv" } as t .`.
 ///
 /// It makes a copy of the module for the using program, and does three things:
 /// - It binds the module's `@input` predicates to predicates of the using program.
@@ -40,7 +40,7 @@ impl Display for UseDirective {
                 }
 
                 first = false;
-                write!(f, " {input} = {actual}")?;
+                write!(f, " {input}: {actual}")?;
             }
 
             for (name, value) in &self.values {
@@ -49,7 +49,7 @@ impl Display for UseDirective {
                 }
 
                 first = false;
-                write!(f, " ${name} = {value}")?;
+                write!(f, " ${name}: {value}")?;
             }
 
             f.write_str(" }")?;

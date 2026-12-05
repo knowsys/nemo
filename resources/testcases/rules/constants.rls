@@ -1,8 +1,8 @@
 % Regression test for https://github.com/knowsys/nemo/issues/392:
 % constants in body and head atoms, including ones no data holds.
 
-@import sourceA from csv { resource = "sources/constants-dataA.csv" }.
-@import sourceB from csv { resource = "sources/constants-dataB.csv" }.
+@import sourceA from csv { resource: "sources/constants-dataA.csv" }.
+@import sourceB from csv { resource: "sources/constants-dataB.csv" }.
 
 ConstantBodyXY(?X, ?Y) :- sourceA(?X, ?Y, D) .
 ConstantBodyYZ(?Y, ?Z) :- sourceA(A, ?Y, ?Z) .

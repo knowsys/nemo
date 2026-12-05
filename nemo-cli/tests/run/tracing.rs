@@ -406,7 +406,7 @@ fn a_trace_query_selects_any_fact_of_the_import_it_starts_at() {
     write(
         &directory,
         "program.rls",
-        "@import p from csv { resource = \"data.csv\", format = (int, int) } .\n\
+        "@import p from csv { resource: \"data.csv\", format: (int, int) } .\n\
          q(?a) :- p(?a, ?b), ?b > 5 .\n\
          @output q .\n",
     );

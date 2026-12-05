@@ -90,7 +90,7 @@ pub(super) struct Fetched {
     ///
     /// They are dropped, as the rule would have dropped them.
     pub(super) errors: ErrorCounts,
-    /// The number of requests that failed and were skipped under `on_error = warn`.
+    /// The number of requests that failed and were skipped under `on_error: warn`.
     pub(super) failed: u64,
     /// The number of binding combinations that the failed requests carried, which are
     /// not queried again.
@@ -140,7 +140,7 @@ pub(super) enum FetchOutcome {
 /// When it continues with them (`resumed`), it splits the requests that the endpoint could not
 /// respond to in full (see [split_too_large](PendingFetch::split_too_large)),
 /// is suspended again for the halves, and then reads every response.
-/// A failed request fails the application, or, under `on_error = warn`, is counted and skipped.
+/// A failed request fails the application, or, under `on_error: warn`, is counted and skipped.
 /// The import's conditions are evaluated in the run's context, which `environment` has.
 /// `index` is the rule's index, and `ids` the last request id given, which this advances.
 pub(super) fn apply(
@@ -342,7 +342,7 @@ fn requests(
 /// Only the solutions that match a request's binding rows, as Nemo compares values, are kept
 /// ([with_values](nemo_io::sparql::SparqlReader::with_values)).
 /// A failed request, or a response that cannot be read, fails the application,
-/// unless the import sets `on_error = warn`.
+/// unless the import sets `on_error: warn`.
 fn solutions(
     fetch: &CompiledFetch,
     arity: usize,

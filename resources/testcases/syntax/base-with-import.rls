@@ -4,6 +4,6 @@
 
 @base <https://example.org/> .
 
-@import input from csv { resource = "sources/input.csv" }.
+@import input from csv { resource: "sources/input.csv" }.
 
 result(?x, ?y) :- input(?x, ?y).

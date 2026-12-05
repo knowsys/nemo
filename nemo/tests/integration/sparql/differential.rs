@@ -84,8 +84,8 @@ const PREFIXES: &str = r#"
 /// The plain import of every triple, which the programs over the whole graph read.
 const TRIPLES: &str = r#"
 @import t from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 "#;
 
@@ -243,7 +243,7 @@ fn check(program: &str, outputs: &[&str], fetch: ExpectedFetch) {
 fn check_bound_import(query: &str, columns: &str, facts: &str, bindings: &str, head: &str) {
     let import = |name: &str, signature: &str| {
         format!(
-            "@import {name}{signature} from sparql {{\n    endpoint = <http://endpoint.test/sparql>,\n    query = \"{query}\"\n}}"
+            "@import {name}{signature} from sparql {{\n    endpoint: <http://endpoint.test/sparql>,\n    query: \"{query}\"\n}}"
         )
     };
     let bound = format!(
@@ -417,8 +417,8 @@ fn compare_condition(property: &str, condition: &str) -> Vec<String> {
     let program = format!(
         r#"
 @import values from sparql {{
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?v ?o WHERE {{ ?x <http://ex.org/{property}> ?v OPTIONAL {{ ?x <http://ex.org/other> ?o }} }}"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?v ?o WHERE {{ ?x <http://ex.org/{property}> ?v OPTIONAL {{ ?x <http://ex.org/other> ?o }} }}"
 }} .
 out(?x, ?v) :- values(?x, ?v, ?o), {condition} .
 @output out .
@@ -486,13 +486,13 @@ fn an_import_condition_testing_for_nulls_keeps_unbound_values() {
     // as the rule's filter is.
     let query = "SELECT ?x ?v ?o WHERE { ?x <http://ex.org/value> ?v OPTIONAL { ?x <http://ex.org/other> ?o } }";
     let conditioned = format!(
-        "@import values(?x, ?v, ?o) from sparql {{ endpoint = <http://endpoint.test/sparql>, query = \"{query}\" }} where ISNULL(?o) .
+        "@import values(?x, ?v, ?o) from sparql {{ endpoint: <http://endpoint.test/sparql>, query: \"{query}\" }} where ISNULL(?o) .
 out(?x, ?v) :- values(?x, ?v, ?o) .
 @output out .
 "
     );
     let filtered = format!(
-        "@import values from sparql {{ endpoint = <http://endpoint.test/sparql>, query = \"{query}\" }} .
+        "@import values from sparql {{ endpoint: <http://endpoint.test/sparql>, query: \"{query}\" }} .
 out(?x, ?v) :- values(?x, ?v, ?o), ISNULL(?o) .
 all(?x, ?v, ?o) :- values(?x, ?v, ?o) .
 @output out, all .
@@ -797,8 +797,8 @@ fn two_imports_in_one_rule() {
     check(
         r#"
 @import names from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?s ?n WHERE { ?s <http://ex.org/name> ?n }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?s ?n WHERE { ?s <http://ex.org/name> ?n }"
 } .
 start(ex:alice) . start(ex:bob) .
 parentName(?x, ?n) :- start(?x), t(?x, ex:parent, ?y), names(?y, ?n) .
@@ -812,8 +812,8 @@ parentName(?x, ?n) :- start(?x), t(?x, ex:parent, ?y), names(?y, ?n) .
 /// A query with an `OPTIONAL`, over which a filter requires its variable bound.
 const WITH_EMAIL: &str = r#"
 @import withEmail from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?h ?e WHERE { ?h a <http://ex.org/Person> OPTIONAL { ?h <http://ex.org/email> ?e } FILTER(BOUND(?e)) }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?h ?e WHERE { ?h a <http://ex.org/Person> OPTIONAL { ?h <http://ex.org/email> ?e } FILTER(BOUND(?e)) }"
 } .
 "#;
 
@@ -837,8 +837,8 @@ fn an_optional_variable_keeps_the_import_unbound() {
     check(
         r#"
 @import emails from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?h ?e WHERE { ?h a <http://ex.org/Person> OPTIONAL { ?h <http://ex.org/email> ?e } }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?h ?e WHERE { ?h a <http://ex.org/Person> OPTIONAL { ?h <http://ex.org/email> ?e } }"
 } .
 known(ex:alice) . known(ex:dave) .
 mailOf(?h, ?e) :- known(?h), emails(?h, ?e) .
@@ -856,8 +856,8 @@ fn a_union_binding_its_variables_in_both_branches_binds() {
     check(
         r#"
 @import contacts from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?c WHERE { { ?x <http://ex.org/email> ?c } UNION { ?x <http://ex.org/name> ?c } }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?c WHERE { { ?x <http://ex.org/email> ?c } UNION { ?x <http://ex.org/name> ?c } }"
 } .
 known(ex:alice) . known(ex:carol) .
 contact(?x, ?c) :- known(?x), contacts(?x, ?c) .
@@ -873,8 +873,8 @@ fn a_union_leaving_a_variable_unbound_stays_unbound() {
     check(
         r#"
 @import contacts from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?c WHERE { { ?x <http://ex.org/email> ?c } UNION { ?x <http://ex.org/knows> ?y } }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?c WHERE { { ?x <http://ex.org/email> ?c } UNION { ?x <http://ex.org/knows> ?y } }"
 } .
 known(ex:alice) . known(ex:dave) .
 contact(?x, ?c) :- known(?x), contacts(?x, ?c) .
@@ -890,8 +890,8 @@ fn a_computed_value_that_may_fail_stays_unbound() {
     check(
         r#"
 @import next from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?n WHERE { ?x <http://ex.org/age> ?a BIND(?a + 1 AS ?n) }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?n WHERE { ?x <http://ex.org/age> ?a BIND(?a + 1 AS ?n) }"
 } .
 known(ex:alice) . known(ex:dave) .
 nextAge(?x, ?n) :- known(?x), next(?x, ?n) .
@@ -907,8 +907,8 @@ fn an_aggregate_stays_unbound() {
     check(
         r#"
 @import degrees from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x (COUNT(?y) AS ?n) WHERE { ?x <http://ex.org/knows> ?y } GROUP BY ?x"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x (COUNT(?y) AS ?n) WHERE { ?x <http://ex.org/knows> ?y } GROUP BY ?x"
 } .
 known(ex:alice) . known(ex:frank) .
 degree(?x, ?n) :- known(?x), degrees(?x, ?n) .
@@ -924,8 +924,8 @@ fn a_subquery_stays_unbound() {
     check(
         r#"
 @import knowsPeople from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <http://ex.org/knows> ?y { SELECT ?y WHERE { ?y a <http://ex.org/Person> } } }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <http://ex.org/knows> ?y { SELECT ?y WHERE { ?y a <http://ex.org/Person> } } }"
 } .
 known(ex:alice) . known(ex:dave) .
 friend(?x, ?y) :- known(?x), knowsPeople(?x, ?y) .
@@ -941,8 +941,8 @@ fn solution_modifiers_keep_the_binding() {
     check(
         r#"
 @import parents from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT DISTINCT ?x ?y WHERE { ?x <http://ex.org/parent> ?y } ORDER BY ?x"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT DISTINCT ?x ?y WHERE { ?x <http://ex.org/parent> ?y } ORDER BY ?x"
 } .
 start(ex:bob) . start(ex:erin) .
 parentOf(?x, ?y) :- start(?x), parents(?x, ?y) .
@@ -958,8 +958,8 @@ fn a_filter_of_the_query_keeps_the_binding() {
     check(
         r#"
 @import ages from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?a WHERE { ?x <http://ex.org/age> ?a FILTER(isNumeric(?a)) }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?a WHERE { ?x <http://ex.org/age> ?a FILTER(isNumeric(?a)) }"
 } .
 known(ex:alice) . known(ex:dave) . known(ex:erin) .
 age(?x, ?a) :- known(?x), ages(?x, ?a) .
@@ -975,8 +975,8 @@ fn a_property_path_binds() {
     check(
         r#"
 @import ancestors from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <http://ex.org/parent>+ ?y }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <http://ex.org/parent>+ ?y }"
 } .
 start(ex:alice) .
 ancestor(?y) :- start(?x), ancestors(?x, ?y) .
@@ -992,8 +992,8 @@ fn a_query_with_a_base_and_prefixes_binds() {
     check(
         r#"
 @import parents from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "BASE <http://ex.org/> PREFIX e: <http://ex.org/> SELECT ?x ?y WHERE { ?x <parent> ?y . ?y a e:Person }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "BASE <http://ex.org/> PREFIX e: <http://ex.org/> SELECT ?x ?y WHERE { ?x <parent> ?y . ?y a e:Person }"
 } .
 start(ex:alice) . start(ex:erin) .
 parentOf(?x, ?y) :- start(?x), parents(?x, ?y) .
@@ -1103,13 +1103,13 @@ fn pushed_conditions_keep_the_integers_an_endpoint_holds_as_decimals() {
 fn compare_import_condition(condition: &str) -> Vec<String> {
     let query = "SELECT ?x ?v ?o WHERE { ?x <http://ex.org/value> ?v OPTIONAL { ?x <http://ex.org/other> ?o } }";
     let conditioned = format!(
-        "@import values(?x, ?v, ?o) from sparql {{ endpoint = <http://endpoint.test/sparql>, query = \"{query}\" }} where {condition} .
+        "@import values(?x, ?v, ?o) from sparql {{ endpoint: <http://endpoint.test/sparql>, query: \"{query}\" }} where {condition} .
 out(?x, ?v) :- values(?x, ?v, ?o) .
 @output out .
 "
     );
     let filtered = format!(
-        "@import values from sparql {{ endpoint = <http://endpoint.test/sparql>, query = \"{query}\" }} .
+        "@import values from sparql {{ endpoint: <http://endpoint.test/sparql>, query: \"{query}\" }} .
 out(?x, ?v) :- values(?x, ?v, ?o), {condition} .
 all(?x, ?v, ?o) :- values(?x, ?v, ?o) .
 @output out, all .
@@ -1199,8 +1199,8 @@ fn type_tests_compare_datatypes_without_same_term() {
 fn a_negation_bound_by_a_local_atom_stays_with_it_beside_a_query_computed_in_full() {
     let program = r#"
 @import knows from sparql {
-    endpoint = <http://endpoint.test/sparql>,
-    query = "PREFIX ex: <http://ex.org/> SELECT ?s ?o WHERE { { SELECT ?s ?o WHERE { ?s ex:knows ?o } } }"
+    endpoint: <http://endpoint.test/sparql>,
+    query: "PREFIX ex: <http://ex.org/> SELECT ?s ?o WHERE { { SELECT ?s ?o WHERE { ?s ex:knows ?o } } }"
 } .
 local(ex:alice, ex:carol) .
 local(ex:bob, ex:bob) .

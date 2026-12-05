@@ -13,7 +13,7 @@ fn a_key_with_two_values_is_a_malformed_group() {
     let mut engine = run("
         setting(api, port, 8080). setting(api, port, 9090).
         setting(db, port, 5432). setting(db2, port, 5432). setting(db2, port, 5432).
-        config(?service, #map(?key = ?value)) :- setting(?service, ?key, ?value).
+        config(?service, #map(?key: ?value)) :- setting(?service, ?key, ?value).
     ");
     assert_eq!(count(&mut engine, "config"), 2);
     let errors = engine.evaluation_errors();

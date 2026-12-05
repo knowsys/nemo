@@ -11,4 +11,4 @@ value(4, 2.5E0) .
 value(5, alice) .
 value(6, (1, "a")) .
 
-@export value to csv { resource = "text.csv", format = (int, text) } .
+@export value to csv { resource: "text.csv", format: (int, text) } .

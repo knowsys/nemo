@@ -2,7 +2,7 @@
 % from a file. #count() counts every match, even where the matches
 % differ only in columns no rule reads.
 
-@import imported from csv { resource = "sources/dataA.csv" } .
+@import imported from csv { resource: "sources/dataA.csv" } .
 
 given(-30, 2, 3) .
 given(1, 2, 7) .

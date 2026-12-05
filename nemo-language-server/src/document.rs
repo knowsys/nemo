@@ -659,7 +659,7 @@ mod tests {
         // `?y` is never bound, which only the check finds. The import's missing file is not
         // reported, because nothing reads it.
         let document = Document::new(
-            "@import p from csv { resource = \"nowhere.csv\", format = (int) } .\n\
+            "@import p from csv { resource: \"nowhere.csv\", format: (int) } .\n\
              q(?y) :- p(?x) .\n"
                 .to_string(),
             None,
@@ -825,7 +825,7 @@ mod tests {
             ("/nowhere/lib/tc.rls", "super::lib::tc"),
         ] {
             let document = Document::new(
-                format!("link(1, 2) .\n@use {name} {{ edge = link }} as t .\n"),
+                format!("link(1, 2) .\n@use {name} {{ edge: link }} as t .\n"),
                 Some(PathBuf::from("/nowhere/app/main.rls")),
                 &[(PathBuf::from(path), module)],
             );

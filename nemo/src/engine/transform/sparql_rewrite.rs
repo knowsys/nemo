@@ -394,7 +394,7 @@ mod tests {
     /// A plain import of every triple of an endpoint.
     const TRIPLES: &str = r#"@prefix wdt: <http://www.wikidata.org/prop/direct/> .
 @prefix wd: <http://www.wikidata.org/entity/> .
-@import t from sparql { endpoint = <https://query.wikidata.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+@import t from sparql { endpoint: <https://query.wikidata.org/sparql>, query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
 "#;
 
     /// A constant in a remote atom becomes part of the query,
@@ -405,7 +405,7 @@ mod tests {
             "{TRIPLES}event(?e) :- t(?e, wdt:P31, wd:Q1) .\n@output event .\n"
         ));
         assert!(
-            text.contains("@import event(?e) from sparql { endpoint = <https://query.wikidata.org/sparql>, query = \"SELECT ?e WHERE { ?e <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q1> . }\" } ."),
+            text.contains("@import event(?e) from sparql { endpoint: <https://query.wikidata.org/sparql>, query: \"SELECT ?e WHERE { ?e <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q1> . }\" } ."),
             "{text}"
         );
         assert!(
@@ -449,7 +449,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("@import t_query1(?e, ?n) from sparql { endpoint = <https://query.wikidata.org/sparql>, query = \"SELECT ?e ?n WHERE { ?e <http://www.wikidata.org/prop/direct/P1> ?stmt . ?stmt <http://www.wikidata.org/prop/direct/P2> ?n . }\" } where t_bindings1(?e) ."),
+            text.contains("@import t_query1(?e, ?n) from sparql { endpoint: <https://query.wikidata.org/sparql>, query: \"SELECT ?e ?n WHERE { ?e <http://www.wikidata.org/prop/direct/P1> ?stmt . ?stmt <http://www.wikidata.org/prop/direct/P2> ?n . }\" } where t_bindings1(?e) ."),
             "{text}"
         );
         assert!(
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn a_query_calling_a_service_keeps_its_variable_names() {
         // Wikidata's label service binds `?qidLabel` because the query names `?qid`.
-        let labels = "@import wdLabel from sparql { endpoint = <https://query.wikidata.org/sparql>, query = \"SELECT ?qid ?qidLabel WHERE { SERVICE <http://wikiba.se/ontology#label> { <http://www.bigdata.com/rdf#serviceParam> <http://wikiba.se/ontology#language> 'en' } }\" } .\n";
+        let labels = "@import wdLabel from sparql { endpoint: <https://query.wikidata.org/sparql>, query: \"SELECT ?qid ?qidLabel WHERE { SERVICE <http://wikiba.se/ontology#label> { <http://www.bigdata.com/rdf#serviceParam> <http://wikiba.se/ontology#language> 'en' } }\" } .\n";
         let text = rewrite(&format!(
             "{labels}item(<urn:a>) .\nnamed(?item, ?name) :- item(?item), wdLabel(?item, ?name) .\none(?name) :- wdLabel(<urn:b>, ?name) .\n@output named .\n@output one .\n"
         ));
@@ -586,7 +586,7 @@ mod tests {
         );
         assert!(text.contains("@import t from sparql"), "{text}");
 
-        let source = "@import t from sparql { endpoint = <https://e/sparql>, query = \"SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 5\" } .\nq(?s) :- t(?s, <urn:p>, <urn:o>) .\n";
+        let source = "@import t from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 5\" } .\nq(?s) :- t(?s, <urn:p>, <urn:o>) .\n";
         let text = rewrite(source);
         assert!(
             text.contains("q(?s) :- t(?s, <urn:p>, <urn:o>) ."),
@@ -640,7 +640,7 @@ mod tests {
     fn a_query_that_may_leave_a_variable_unbound_stays_one_import() {
         // Rewritten, each reader would see its own null for the same unbound ?c,
         // and a fetch bound on ?c would lose the solutions without one.
-        let source = "@import solutions from sparql { endpoint = <https://e/sparql>, query = \"SELECT ?h ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }\" } .\n\
+        let source = "@import solutions from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?h ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }\" } .\n\
              shown(<urn:c>) .\n\
              seen(?c) :- solutions(_, ?c) .\n\
              joined(?h) :- shown(?c), solutions(?h, ?c) .\n\
@@ -662,7 +662,7 @@ mod tests {
     /// A query whose filter requires its optional variable to be bound is rewritten.
     #[test]
     fn a_query_requiring_its_optional_variable_is_rewritten() {
-        let source = "@import solutions from sparql { endpoint = <https://e/sparql>, query = \"SELECT ?h ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } FILTER(BOUND(?c)) }\" } .\n\
+        let source = "@import solutions from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?h ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } FILTER(BOUND(?c)) }\" } .\n\
              shown(<urn:c>) .\n\
              joined(?h) :- shown(?c), solutions(?h, ?c) .\n\
              @output joined .\n";
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn an_aggregating_query_is_never_bound() {
         // Bound, the endpoint would count every class again for each page of bindings.
-        let source = "@import sizes from sparql { endpoint = <https://e/sparql>, query = \"SELECT ?c (COUNT(?s) AS ?n) WHERE { ?s a ?c } GROUP BY ?c\" } .\n\
+        let source = "@import sizes from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?c (COUNT(?s) AS ?n) WHERE { ?s a ?c } GROUP BY ?c\" } .\n\
              class(<urn:c>) .\n\
              size(?c, ?n) :- class(?c), sizes(?c, ?n) .\n\
              @output size .\n";

@@ -1,6 +1,6 @@
 % Two nulls in one head, each in its own atom.
 
-@import data from csv { resource = "sources/data.csv" }.
+@import data from csv { resource: "sources/data.csv" }.
 
 result(?X, ?X) :- data(?X, ?X) .
 result(!W, ?X), result(?X, !V) :- data(?X, ?Y) .

@@ -736,7 +736,7 @@ mod tests {
                 DataValue::tuple(TupleValue::labeled("point", vec![DataValue::integer(1)])),
             ),
             (
-                "<http://e.org/p>{ a = 1 }",
+                "<http://e.org/p>{ a: 1 }",
                 DataValue::map(
                     MapValue::labeled(
                         "http://e.org/p",
@@ -761,7 +761,7 @@ mod tests {
                 )),
             ),
             (
-                "Year{a = 1}",
+                "Year{a: 1}",
                 DataValue::map(
                     MapValue::labeled("Year", [(DataValue::iri("a"), DataValue::integer(1))])
                         .expect("one key"),
@@ -855,16 +855,16 @@ mod tests {
             "(,)",
             "(1 2)",
             "point(1,)",
-            "{a = 1,}",
-            "{a = 1, a = 2}",
+            "{a: 1,}",
+            "{a: 1, a: 2}",
             "{a}",
-            "{a = }",
-            "label {a = 1}",
+            "{a: }",
+            "label {a: 1}",
             // The bare name of a builtin labels nothing.
             "STRLEN(\"abc\")",
             "isInteger(1)",
             "ISINTEGER(1)",
-            "YEAR{a = 1}",
+            "YEAR{a: 1}",
             "(1, SUM(2, 3))",
             "alice,",
             "alice)",

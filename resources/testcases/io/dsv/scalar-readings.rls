@@ -4,7 +4,7 @@
 % declaration is checked against the formats, and chooses none of them.
 
 @declare reading(flag: bool, day: date, amount: number, greeting: langstring, span: daytimeduration) .
-@import reading from csv { resource = "sources/scalars.csv", quoting = false,
-    format = (bool, date, number, langstring, daytimeduration) } .
+@import reading from csv { resource: "sources/scalars.csv", quoting: false,
+    format: (bool, date, number, langstring, daytimeduration) } .
 
 @output reading .

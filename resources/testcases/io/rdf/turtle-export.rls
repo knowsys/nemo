@@ -6,4 +6,4 @@ triple(ex:alice, ex:knows, ex:bob) .
 triple(ex:alice, ex:age, 34) .
 triple(ex:bob, ex:name, "Bob") .
 
-@export triple to turtle { resource = "triples.ttl" } .
+@export triple to turtle { resource: "triples.ttl" } .

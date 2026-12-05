@@ -125,8 +125,8 @@ mod tests {
     #[test]
     fn what_no_output_reads_is_removed() {
         let removed = removed(
-            "@import triple from sparql { endpoint = <https://example.org/sparql>, \
-             query = \"SELECT ?s ?p ?o WHERE { ?s ?p ?o }\" } .\n\
+            "@import triple from sparql { endpoint: <https://example.org/sparql>, \
+             query: \"SELECT ?s ?p ?o WHERE { ?s ?p ?o }\" } .\n\
              prize(a, p1) . prize(a, p2) . person(a) .\n\
              twoPrizes(?x) :- prize(?x, ?p), prize(?x, ?q), ?p != ?q .\n\
              named(?x, ?l) :- person(?x), triple(?x, name, ?l) .\n\
@@ -136,8 +136,8 @@ mod tests {
         );
         assert_eq!(
             removed,
-            "@import triple from sparql { endpoint = <https://example.org/sparql>, \
-             query = \"SELECT ?s ?p ?o WHERE { ?s ?p ?o }\" } .\n\
+            "@import triple from sparql { endpoint: <https://example.org/sparql>, \
+             query: \"SELECT ?s ?p ?o WHERE { ?s ?p ?o }\" } .\n\
              person(a) .\n\
              named(?x, ?l) :- person(?x), triple(?x, name, ?l) .\n\
              winner(?x) :- prize(?x, ?p) ."
@@ -165,8 +165,8 @@ mod tests {
     fn a_needed_import_reads_its_bindings() {
         let removed = removed(
             "seed(a) . other(b) .\n\
-             @import t(?s) from sparql { endpoint = <https://example.org/sparql>, \
-             query = \"SELECT ?s WHERE { ?s ?p ?o }\" } where seed(?s) .\n\
+             @import t(?s) from sparql { endpoint: <https://example.org/sparql>, \
+             query: \"SELECT ?s WHERE { ?s ?p ?o }\" } where seed(?s) .\n\
              @output t .",
             &[],
         );
@@ -178,7 +178,7 @@ mod tests {
     /// facts, but not its imports.
     #[test]
     fn what_the_engine_is_told_to_keep_is_needed() {
-        let import = "@import b from csv { resource = \"b.csv\" } .";
+        let import = "@import b from csv { resource: \"b.csv\" } .";
         let source = format!("{import}\na(1) .\nq(?x) :- a(?x) .\n");
         assert_eq!(removed(&source, &[]), import);
         assert_eq!(removed(&source, &["b"]), "");

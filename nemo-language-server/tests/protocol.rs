@@ -357,7 +357,7 @@ fn an_imported_predicate_is_derived_where_it_is_imported() {
     let mut session = Session::start();
     session.open(
         URI,
-        "@import edge from csv { resource = \"e.csv\" } .\nreach(?x) :- edge(?x, 1) .\n",
+        "@import edge from csv { resource: \"e.csv\" } .\nreach(?x) :- edge(?x, 1) .\n",
     );
     // The rows come from the import, so that is the definition.
     let response = session.ask("textDocument/definition", URI, 1, 14);

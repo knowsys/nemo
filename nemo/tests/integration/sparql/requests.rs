@@ -1,5 +1,5 @@
 //! The requests of a run: suspending and resuming, halving requests that are too large or cut
-//! off, failures under `on_error = warn`, and the same run over HTTP.
+//! off, failures under `on_error: warn`, and the same run over HTTP.
 
 use std::sync::{
     Arc,
@@ -84,16 +84,16 @@ fn a_run_cancelled_while_its_client_waits_continues_with_reason() {
 
 #[test]
 fn a_discarded_run_reports_the_requests_it_skipped() {
-    // Two imports bound by the ancestors: the parents fail under `on_error = warn`, so only
+    // Two imports bound by the ancestors: the parents fail under `on_error: warn`, so only
     // the mothers derive new ancestors and keep the run fetching.
     let source = r#"
 @import parent(?c, ?p) from sparql {
-    endpoint = <http://example.org/parents>, on_error = warn,
-    query = "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
+    endpoint: <http://example.org/parents>, on_error: warn,
+    query: "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
 } where anc(?c) .
 @import mother(?c, ?m) from sparql {
-    endpoint = <http://example.org/mothers>,
-    query = "SELECT ?c ?m WHERE { ?c <urn:mother> ?m }"
+    endpoint: <http://example.org/mothers>,
+    query: "SELECT ?c ?m WHERE { ?c <urn:mother> ?m }"
 } where anc(?c) .
 anc(<urn:a>) .
 anc(?p) :- parent(?c, ?p) .
@@ -354,7 +354,7 @@ fn a_client_giving_too_few_responses_fails_the_rest() {
     engine.set_client(Some(Box::new(Silent)));
     let program = parse_into(
         &mut engine,
-        r#"@import q from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?x WHERE { ?x <urn:p> ?y }" } . @output q ."#,
+        r#"@import q from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?x WHERE { ?x <urn:p> ?y }" } . @output q ."#,
     );
     let problem = engine.load(program).expect_err("no response came");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
@@ -383,8 +383,8 @@ fn requests_with_partial_responses_split_until_they_are_whole() {
         &mut engine,
         r#"
 @import seen(?x, ?y) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) .
 @output seen .
@@ -422,8 +422,8 @@ fn too_large_requests_split_until_they_fit() {
         &mut engine,
         r#"
 @import seen(?x, ?y) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
 @output seen .
@@ -479,8 +479,8 @@ fn cut_off_responses_split_until_they_fit() {
         &mut engine,
         r#"
 @import seen(?x, ?y) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
 @output seen .
@@ -535,8 +535,8 @@ fn responses_ending_partway_through_a_row_split_until_they_fit() {
         &mut engine,
         r#"
 @import seen(?x, ?y) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <urn:p> ?y }"
 } where item(?x) .
 item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
 @output seen .
@@ -587,8 +587,8 @@ fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
     let program = parse_into(
         &mut engine,
         &ANCESTORS_GENERIC.replace(
-            "endpoint = <http://example.org/sparql>,",
-            "endpoint = <http://example.org/sparql>, on_error = warn,",
+            "endpoint: <http://example.org/sparql>,",
+            "endpoint: <http://example.org/sparql>, on_error: warn,",
         ),
     );
     endpoint
@@ -620,7 +620,7 @@ fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
     );
 }
 
-/// Under `on_error = warn`, a bound import keeps the solutions of the
+/// Under `on_error: warn`, a bound import keeps the solutions of the
 /// requests that succeeded, never asks a failed request's bindings
 /// again, and warns once with the counts.
 #[test]
@@ -647,8 +647,8 @@ fn failed_requests_under_warn_keep_what_arrived() {
     let program = parse_into(
         &mut engine,
         &ANCESTORS.replace(
-            "endpoint = <http://example.org/sparql>,",
-            "endpoint = <http://example.org/sparql>, on_error = warn,",
+            "endpoint: <http://example.org/sparql>,",
+            "endpoint: <http://example.org/sparql>, on_error: warn,",
         ),
     );
     endpoint
@@ -692,10 +692,10 @@ fn imports_merge_only_under_one_failure_behavior() {
     let source = |second: &str| {
         format!(
             r#"
-@import t from sparql {{ endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?o WHERE {{ ?s <urn:p> ?o }}" }} .
-@import u from sparql {{ endpoint = <http://example.org/sparql>, {second}
-    query = "SELECT ?s ?o WHERE {{ ?s <urn:q> ?o }}" }} .
+@import t from sparql {{ endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?o WHERE {{ ?s <urn:p> ?o }}" }} .
+@import u from sparql {{ endpoint: <http://example.org/sparql>, {second}
+    query: "SELECT ?s ?o WHERE {{ ?s <urn:q> ?o }}" }} .
 item(<urn:1>) .
 r(?x, ?z) :- item(?x), t(?x, ?y), u(?y, ?z) .
 @output r .
@@ -715,8 +715,8 @@ r(?x, ?z) :- item(?x), t(?x, ?y), u(?y, ?z) .
         endpoint.queries().len()
     };
     assert_eq!(queries(""), 1, "one endpoint, one query");
-    assert_eq!(queries("on_error = fail,"), 1, "fail is the default");
-    assert!(queries("on_error = warn,") > 1, "the behaviors keep apart");
+    assert_eq!(queries("on_error: fail,"), 1, "fail is the default");
+    assert!(queries("on_error: warn,") > 1, "the behaviors keep apart");
 }
 
 /// A run whose responses the test passes to `resume` ends with the same store as a run whose
@@ -728,12 +728,12 @@ fn a_run_resumed_with_responses_ends_as_a_run_over_http() {
     let endpoint_url = serve_endpoint(ancestry);
     let source = format!(
         r#"
-@import root from sparql {{ endpoint = <{endpoint_url}>,
-    query = "SELECT ?r WHERE {{ ?r <urn:root> ?t }}" }} .
-@import parent(?c, ?p) from sparql {{ endpoint = <{endpoint_url}>,
-    query = "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }} where anc(?c) .
-@import triple from sparql {{ endpoint = <{endpoint_url}>,
-    query = "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o }}" }} .
+@import root from sparql {{ endpoint: <{endpoint_url}>,
+    query: "SELECT ?r WHERE {{ ?r <urn:root> ?t }}" }} .
+@import parent(?c, ?p) from sparql {{ endpoint: <{endpoint_url}>,
+    query: "SELECT ?c ?p WHERE {{ ?c <urn:parent> ?p }}" }} where anc(?c) .
+@import triple from sparql {{ endpoint: <{endpoint_url}>,
+    query: "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o }}" }} .
 anc(?r) :- root(?r) .
 anc(?p) :- parent(?c, ?p) .
 desc(?c) :- anc(?p), triple(?c, <urn:parent>, ?p) .

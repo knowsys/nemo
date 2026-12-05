@@ -35,7 +35,7 @@ fn formats_drop_rows_that_do_not_fit() {
         &directory,
         "program.rls",
         "@declare p(int) .\n\
-         @import p from csv { resource = \"data.csv\", format = (int) } .\n\
+         @import p from csv { resource: \"data.csv\", format: (int) } .\n\
          q(?x) :- p(?x) .\n\
          @export q to csv {} .\n",
     );
@@ -107,7 +107,7 @@ fn warnings_set_the_exit_code_unless_silenced() {
         &directory,
         "program.rls",
         "@declare p(int) .\n\
-         @import p from csv { resource = \"data.csv\", format = (int) } .\n\
+         @import p from csv { resource: \"data.csv\", format: (int) } .\n\
          q(?x) :- p(?x) .\n\
          @output q .\n",
     );

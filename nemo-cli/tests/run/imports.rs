@@ -45,9 +45,9 @@ fn the_empty_resource_is_the_standard_streams() {
     write(
         &directory,
         "program.rls",
-        "@import p from csv { resource = \"\" } .\n\
+        "@import p from csv { resource: \"\" } .\n\
          q(?x) :- p(?x, ?y) .\n\
-         @export q to csv { resource = \"\" } .\n",
+         @export q to csv { resource: \"\" } .\n",
     );
     let outcome = run_with_stdin(&directory, &["program.rls", "-q"], "1,a\n2,b\n");
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
@@ -65,7 +65,7 @@ fn remote_imports_are_fetched_and_their_failures_reported() {
         &directory,
         "program.rls",
         &format!(
-            "@import p from csv {{ resource = \"{base}/data.csv\" }} .\n\
+            "@import p from csv {{ resource: \"{base}/data.csv\" }} .\n\
              q(?x) :- p(?x) .\n\
              @output q .\n"
         ),
@@ -80,7 +80,7 @@ fn remote_imports_are_fetched_and_their_failures_reported() {
         &directory,
         "missing.rls",
         &format!(
-            "@import p from csv {{ resource = \"{base}/missing.csv\" }} .\n\
+            "@import p from csv {{ resource: \"{base}/missing.csv\" }} .\n\
              q(?x) :- p(?x) .\n\
              @output q .\n"
         ),
@@ -93,7 +93,7 @@ fn remote_imports_are_fetched_and_their_failures_reported() {
         &directory,
         "warned.rls",
         &format!(
-            "@import p from csv {{ resource = \"{base}/missing.csv\", on_error = warn }} .\n\
+            "@import p from csv {{ resource: \"{base}/missing.csv\", on_error: warn }} .\n\
              q(?x) :- p(?x) .\n\
              @output q .\n"
         ),
@@ -115,12 +115,12 @@ fn each_program_file_reads_its_imports_beside_itself() {
     write(
         &directory.join("first"),
         "a.rls",
-        "@import p from csv { resource = \"rows.csv\" } .\n@output p .\n",
+        "@import p from csv { resource: \"rows.csv\" } .\n@output p .\n",
     );
     write(
         &directory.join("second"),
         "b.rls",
-        "@import q from csv { resource = \"rows.csv\" } .\n@output q .\n",
+        "@import q from csv { resource: \"rows.csv\" } .\n@output q .\n",
     );
 
     let outcome = run(&directory, &["first/a.rls", "second/b.rls", "-P"]);
@@ -137,7 +137,7 @@ fn the_import_directory_resolves_every_relative_import() {
     write(
         &directory,
         "program.rls",
-        "@import p from csv { resource = \"rows.csv\" } .\n@output p .\n",
+        "@import p from csv { resource: \"rows.csv\" } .\n@output p .\n",
     );
 
     let outcome = run(&directory, &["program.rls", "-I", "data", "-P"]);

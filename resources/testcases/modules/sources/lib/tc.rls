@@ -2,6 +2,6 @@
 
 @input edge .
 @output reach .
-@use closure { edge = edge } as c .
+@use closure { edge: edge } as c .
 
 reach(?x, ?y) :- c::reach(?x, ?y) .

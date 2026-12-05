@@ -503,13 +503,13 @@ mod tests {
     #[test]
     fn a_constant_of_the_only_reader_becomes_a_condition() {
         let narrowed = narrowed_imports(
-            "@import p from csv { resource = \"p.csv\", format = (int, int) } .\n\
+            "@import p from csv { resource: \"p.csv\", format: (int, int) } .\n\
              q(?a) :- p(?a, 5) .\n\
              @output q .",
         );
         assert_eq!(
             narrowed,
-            "@import p(?column1, ?column2) from csv { resource = \"p.csv\", format = (int, int) } \
+            "@import p(?column1, ?column2) from csv { resource: \"p.csv\", format: (int, int) } \
              where ?column2 = 5 ."
         );
     }
@@ -519,14 +519,14 @@ mod tests {
     #[test]
     fn several_readers_give_a_disjunction() {
         let narrowed = narrowed_imports(
-            "@import p from csv { resource = \"p.csv\" } .\n\
+            "@import p from csv { resource: \"p.csv\" } .\n\
              q(?a) :- p(?a, ?b), ?b > 3 .\n\
              r(?a) :- p(7, ?a) .\n\
              @output q, r .",
         );
         assert_eq!(
             narrowed,
-            "@import p(?column1, ?column2) from csv { resource = \"p.csv\" } \
+            "@import p(?column1, ?column2) from csv { resource: \"p.csv\" } \
              where OR(?column2 > 3, ?column1 = 7) ."
         );
     }
@@ -536,14 +536,14 @@ mod tests {
     #[test]
     fn a_condition_uses_the_names_of_the_columns_that_the_import_keeps() {
         let narrowed = narrowed_imports(
-            "@import p(?x, ?y, ?z) from csv { resource = \"p.csv\", format = (int, skip, int) } \
+            "@import p(?x, ?y, ?z) from csv { resource: \"p.csv\", format: (int, skip, int) } \
              where ?x > 0 .\n\
              q(?a) :- p(?a, 5) .\n\
              @output q .",
         );
         assert_eq!(
             narrowed,
-            "@import p(?x, ?y, ?z) from csv { resource = \"p.csv\", format = (int, skip, int) } \
+            "@import p(?x, ?y, ?z) from csv { resource: \"p.csv\", format: (int, skip, int) } \
              where ?x > 0, ?z = 5 ."
         );
     }
@@ -552,7 +552,7 @@ mod tests {
     /// if a reader constrains nothing or negates it, or if a fact gives it rows too.
     #[test]
     fn an_import_whose_rows_may_all_be_read_stays_as_it_is() {
-        let import = "@import p from csv { resource = \"p.csv\" } .\n";
+        let import = "@import p from csv { resource: \"p.csv\" } .\n";
         for rest in [
             "q(?a) :- p(?a, 5) .\n@output q, p .",
             "q(?a) :- p(?a, 5) .\nr(?a, ?b) :- p(?a, ?b) .\n@output q, r .",
@@ -568,7 +568,7 @@ mod tests {
     #[test]
     fn a_program_without_outputs_has_its_imports_narrowed() {
         let narrowed = narrowed_imports(
-            "@import p from csv { resource = \"p.csv\" } .\n\
+            "@import p from csv { resource: \"p.csv\" } .\n\
              q(?a) :- p(?a, 5) .",
         );
         assert!(narrowed.ends_with("where ?column2 = 5 ."), "{narrowed}");
@@ -580,7 +580,7 @@ mod tests {
     fn an_import_with_a_computed_format_stays_as_it_is() {
         let narrowed = narrowed_imports(
             "@parameter $formats = (int, int) .\n\
-             @import p from csv { resource = \"p.csv\", format = $formats } .\n\
+             @import p from csv { resource: \"p.csv\", format: $formats } .\n\
              q(?a) :- p(?a, 5) .\n\
              @output q .",
         );

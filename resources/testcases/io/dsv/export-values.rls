@@ -16,6 +16,6 @@ value(comma, "a,b") .
 value(tagged, "hallo"@de) .
 value(typed, "5cm"^^<http://example.org/length>) .
 value(tuple, (1, "a")) .
-value(map, {key = alice}) .
+value(map, {key: alice}) .
 
-@export value to csv { resource = "values.csv" } .
+@export value to csv { resource: "values.csv" } .

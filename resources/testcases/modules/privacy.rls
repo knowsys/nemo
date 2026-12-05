@@ -1,7 +1,7 @@
 % A module's own predicates are private: a predicate of the same name in
 % the using program is another one.
 
-@use sources::hops { edge = road, $limit = 2 } as routes .
+@use sources::hops { edge: road, $limit: 2 } as routes .
 
 road(a, b) .
 road(b, c) .

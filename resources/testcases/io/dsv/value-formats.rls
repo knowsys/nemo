@@ -3,6 +3,6 @@
 %   - `string` reads the field as it is,
 %   - `skip` leaves the column out.
 
-@import typed from csv { resource = "sources/typed.csv", format = (int, string, skip) } .
+@import typed from csv { resource: "sources/typed.csv", format: (int, string, skip) } .
 
 row(?n, ?s) :- typed(?n, ?s) .

@@ -8,9 +8,9 @@
 %
 % The case reads `double` columns too.
 
-@import asTerm from csv { resource = "sources/formats.csv", format = (term, term) } .
-@import asNumbers from csv { resource = "sources/numbers-only.csv", format = (decimal, double) } .
-@import asIris from csv { resource = "sources/names.csv", format = (iri) } .
+@import asTerm from csv { resource: "sources/formats.csv", format: (term, term) } .
+@import asNumbers from csv { resource: "sources/numbers-only.csv", format: (decimal, double) } .
+@import asIris from csv { resource: "sources/names.csv", format: (iri) } .
 
 term(?a, ?b) :- asTerm(?a, ?b) .
 numbers(?a, ?b) :- asNumbers(?a, ?b) .

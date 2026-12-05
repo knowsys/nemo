@@ -6,9 +6,9 @@
 
 @prefix ex: <http://example.org/> .
 
-@import terms from csv { resource = "sources/not-terms.csv" } .
-@import texts from csv { resource = "sources/not-terms.csv", format = (int, string) } .
-@import iris from csv { resource = "sources/not-terms.csv", format = (int, iri) } .
+@import terms from csv { resource: "sources/not-terms.csv" } .
+@import texts from csv { resource: "sources/not-terms.csv", format: (int, string) } .
+@import iris from csv { resource: "sources/not-terms.csv", format: (int, iri) } .
 
 asTerm(?n, ?v) :- terms(?n, ?v) .
 asString(?n, ?v) :- texts(?n, ?v) .

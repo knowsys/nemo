@@ -15,7 +15,7 @@ use crate::{
 
 /// An owned map from data values to data values with an optional label.
 ///
-/// Term syntax writes it as `{host = "localhost"}` or `server{host = "localhost"}`.
+/// Term syntax writes it as `{host: "localhost"}` or `server{host: "localhost"}`.
 /// Its borrowed view is [MapRef].
 ///
 /// The keys are unique, and the pairs are sorted by key in term order.
@@ -132,7 +132,7 @@ impl fmt::Display for MapValue {
 
 /// A borrowed map from data values to data values with an optional label.
 ///
-/// Term syntax writes it as `{host = "localhost"}` or `server{host = "localhost"}`.
+/// Term syntax writes it as `{host: "localhost"}` or `server{host: "localhost"}`.
 /// Its owned form is [MapValue].
 ///
 /// The keys are unique, and the pairs are sorted by key in term order.
@@ -328,7 +328,7 @@ impl MapRef<'_> {
                 f.write_str(", ")?;
             }
             key.write_term(f, bare)?;
-            f.write_str(" = ")?;
+            f.write_str(": ")?;
             value.write_term(f, bare)?;
         }
         f.write_str("}")

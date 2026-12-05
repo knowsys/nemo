@@ -77,7 +77,7 @@ fn structures_are_built_from_the_stack() {
         Ok(DataValue::tuple(TupleValue::labeled("point", vec![int(7)])))
     );
 
-    // {?0 = ?1}
+    // {?0: ?1}
     let compiled = program(
         vec![OpCode::Input(0), OpCode::Input(1), OpCode::Map(1)],
         vec![],
@@ -90,7 +90,7 @@ fn structures_are_built_from_the_stack() {
         ))
     );
 
-    // {?0 = 1, ?0 = 2}: a key given twice describes no map.
+    // {?0: 1, ?0: 2}: a key given twice describes no map.
     let compiled = program(
         vec![
             OpCode::Input(0),

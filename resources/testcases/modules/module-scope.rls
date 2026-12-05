@@ -3,7 +3,7 @@
 
 link(1, 2) .
 
-@use sources::vocabulary { edge = link } as v .
+@use sources::vocabulary { edge: link } as v .
 @use sources::constants {} as c .
 
 answer(?x, ?y) :- v::reach(?x, ?y) .

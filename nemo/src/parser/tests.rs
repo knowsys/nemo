@@ -25,28 +25,28 @@ const ROUND_TRIPS: &[&str] = &[
     "kinds(#count(), #count(?v)) :- data(?g, ?v) .",
     "pairs(?g, #count(per ?x, ?y)) :- data(?g, ?x, ?y) .",
     "roster(?t, #tuple(?p)) :- member(?t, ?p) .",
-    "config(?s, #map(?k = ?v)) :- setting(?s, ?k, ?v) .",
+    "config(?s, #map(?k: ?v)) :- setting(?s, ?k, ?v) .",
     "listing(?t, STRJOIN(#tuple(?p), \", \")) :- member(?t, ?p) .",
     "nothing(()) .",
     "labels(\"hallo\"@de, \"P1Y\"^^xsd:duration) .",
-    "structured((1, 2), {a = 1}) .",
+    "structured((1, 2), {a: 1}) .",
     "constants(alice, foaf:Person, <https://example.org/a>, geo::area) .",
     "numbers(5, -5, 1.5, -1.5, true) .",
     "exists(?x) :- q(?x, !v) .",
     "#[name(\"adults\")]\nadult(?p) :- person(?p) .",
     "@base <https://example.org/> .",
     "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .",
-    "@import edge from csv { resource = \"edge.csv\" } .",
-    "@import q(?x, ?y) from sparql { endpoint = <https://e/sparql>, query = \"SELECT ?x ?y WHERE { ?x ?p ?y }\" } where b(?x), c(?y, 5) .",
-    "@import q(?x) from sparql { endpoint = <https://e/sparql> }, ?g = 1 where b(?x, _) .",
-    "@import age(?who, ?years) from csv { resource = \"a.csv\" } where isInteger(?years), ?years >= 0 .",
-    "@import q(?x, ?y) from sparql { endpoint = <https://e/sparql> } where b(?x), ?y > 3 .",
-    "@export reach to csv { resource = \"reach.csv\" } .",
-    "@import age from csv { resource = \"a.csv\", format = (iri, int?, skip) } .",
+    "@import edge from csv { resource: \"edge.csv\" } .",
+    "@import q(?x, ?y) from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?x ?y WHERE { ?x ?p ?y }\" } where b(?x), c(?y, 5) .",
+    "@import q(?x) from sparql { endpoint: <https://e/sparql> }, ?g = 1 where b(?x, _) .",
+    "@import age(?who, ?years) from csv { resource: \"a.csv\" } where isInteger(?years), ?years >= 0 .",
+    "@import q(?x, ?y) from sparql { endpoint: <https://e/sparql> } where b(?x), ?y > 3 .",
+    "@export reach to csv { resource: \"reach.csv\" } .",
+    "@import age from csv { resource: \"a.csv\", format: (iri, int?, skip) } .",
     "casts(int, iri, <true>) .",
-    "@export age to csv { resource = \"a.csv\", format = string? } .",
-    "@import p from csv { resource = \"https://e/p.csv\", on_error = warn, http_headers = {\"Accept\" = \"text/csv\"} } .",
-    "@import p from csv { resource = \"p.csv\", format = (int, \"x\") } .",
+    "@export age to csv { resource: \"a.csv\", format: string? } .",
+    "@import p from csv { resource: \"https://e/p.csv\", on_error: warn, http_headers: {\"Accept\": \"text/csv\"} } .",
+    "@import p from csv { resource: \"p.csv\", format: (int, \"x\") } .",
     "@output reach .",
     "person(name: \"alice\", age: 34) .",
     "adult(?p) :- person(name: ?p, age: ?a), ?a >= 18 .",
@@ -61,14 +61,16 @@ const ROUND_TRIPS: &[&str] = &[
     "@parameter $limit: int = 10 .",
     "@input edge .",
     "@input person(name: string, age: int) .",
-    "@use tc { edge = link } as t .",
-    "@use super::super::lib::tc { edge = link, $limit = 3 } as u .",
+    "@use tc { edge: link } as t .",
+    "@use tc { ex:in: mine, $limit: 3 } as t .",
+    "@use super::super::lib::tc { edge: link, $limit: 3 } as u .",
     "@define is_adult(?p) = ?p >= 18 .",
     "@extern geodistance(any, any) -> double .",
     "q(?x) :- p(?t), ?x = ?t[1][0] .",
     "q(?x) :- p(?t), ?x = ?t[host], LENGTH(?t) = 2 .",
     "q(?x) :- p((1, ?x)) .",
-    "q(?h) :- p({host = ?h}) .",
+    "q(?h) :- p({host: ?h}) .",
+    "q(?x) :- p(?x, {(ex:): 1, (\"5\"^^meters): b, (?x + a): b, c: (?x < 2), d: -1}) .",
     "@declare p(_(int, int), kinds: tuple, opts: map) .",
     "@declare q(point{ x: int }, _{ y: int }) .",
     "@type point(double, double) .",
@@ -76,8 +78,8 @@ const ROUND_TRIPS: &[&str] = &[
     "@declare city(location: point, name: string) .",
     "@declare owner(iri | null, number, int | (int, int) | point) .",
     "@type tree(int, tree | leaf) .",
-    "m(config{port = 80}) .",
-    "q(?v) :- p(config{port = ?v}) .",
+    "m(config{port: 80}) .",
+    "q(?v) :- p(config{port: ?v}) .",
 ];
 
 /// Block comments are skipped, and blank nodes are terms that are displayed as written.
@@ -212,8 +214,8 @@ fn line_breaks_in_literals_normalize_in_every_form() {
 fn imports_and_exports_take_only_their_own_connective() {
     // The rule arrow connects neither direction.
     for (source, connective) in [
-        ("@import edge :- csv { resource = \"e.csv\" } .", "from"),
-        ("@export reach :- csv { resource = \"r.csv\" } .", "to"),
+        ("@import edge :- csv { resource: \"e.csv\" } .", "from"),
+        ("@export reach :- csv { resource: \"r.csv\" } .", "to"),
     ] {
         let (program, diagnostics) = Program::parse(source);
         assert!(program.statements.is_empty(), "{source:?}");
@@ -237,7 +239,7 @@ fn imports_and_exports_take_only_their_own_connective() {
     }
 
     // An import with `to` is an error too.
-    let (_, diagnostics) = Program::parse("@import edge to csv { resource = \"e.csv\" } .");
+    let (_, diagnostics) = Program::parse("@import edge to csv { resource: \"e.csv\" } .");
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert_eq!(
         diagnostics[0].code(),
@@ -666,7 +668,7 @@ fn strings_process_escapes_and_language_subtags() {
 #[test]
 fn a_where_clause_holds_atoms_and_conditions_but_no_negation() {
     let (program, diagnostics) = Program::parse(
-        "@import q(?x, ?y) from sparql { endpoint = <https://e/sparql> } where b(?x), ?y > 3 .",
+        "@import q(?x, ?y) from sparql { endpoint: <https://e/sparql> } where b(?x), ?y > 3 .",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let Some(Statement::Directive(Directive::Import(import))) = program.statements.first() else {
@@ -676,9 +678,8 @@ fn a_where_clause_holds_atoms_and_conditions_but_no_negation() {
     assert_eq!(import.bindings.len(), 1);
     assert_eq!(import.conditions.len(), 1);
 
-    let (_, diagnostics) = Program::parse(
-        "@import q(?x) from sparql { endpoint = <https://e/sparql> } where ~b(?x) .",
-    );
+    let (_, diagnostics) =
+        Program::parse("@import q(?x) from sparql { endpoint: <https://e/sparql> } where ~b(?x) .");
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert_eq!(diagnostics[0].code(), codes::NEGATION_IN_WHERE);
 }
@@ -1068,11 +1069,11 @@ fn a_parse_diagnostic_has_its_line_and_column() {
 fn an_option_name_is_a_bare_name() {
     for (source, key) in [
         (
-            "@import p from csv { \"resource\" = \"p.csv\" } .",
+            "@import p from csv { \"resource\": \"p.csv\" } .",
             "\"resource\"",
         ),
         (
-            "@export p to csv { ex:resource = \"p.csv\" } .",
+            "@export p to csv { ex:resource: \"p.csv\" } .",
             "ex:resource",
         ),
     ] {
@@ -1103,16 +1104,16 @@ fn an_option_name_is_a_bare_name() {
 /// A bare key of any other map is a name.
 #[test]
 fn a_bare_header_name_is_read_as_a_string() {
-    let source = "@import p from csv { resource = \"https://e/p.csv\", \
-                  http_headers = { Accept: \"text/csv\", \"X-Id\" = \"1\" }, \
-                  limit = {Accept = 1}[Accept] } .";
+    let source = "@import p from csv { resource: \"https://e/p.csv\", \
+                  http_headers: { Accept: \"text/csv\", \"X-Id\": \"1\" }, \
+                  limit: {Accept: 1}[Accept] } .";
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
         program.to_string(),
-        "@import p from csv { resource = \"https://e/p.csv\", \
-         http_headers = {\"Accept\" = \"text/csv\", \"X-Id\" = \"1\"}, \
-         limit = {Accept = 1}[Accept] } ."
+        "@import p from csv { resource: \"https://e/p.csv\", \
+         http_headers: {\"Accept\": \"text/csv\", \"X-Id\": \"1\"}, \
+         limit: {Accept: 1}[Accept] } ."
     );
 }
 
@@ -1139,15 +1140,15 @@ fn format_and_on_error_take_keywords_where_the_value_has_their_shape() {
     };
 
     for (source, keywords, written) in [
-        ("format = int", vec!["int"], "int"),
+        ("format: int", vec!["int"], "int"),
         (
-            "format = (int?, string)",
+            "format: (int?, string)",
             vec!["int?", "string"],
             "(int?, string)",
         ),
-        ("format = (int,)", vec!["int"], "(int,)"),
-        ("format = ()", vec![], "()"),
-        ("on_error = warn", vec!["warn"], "warn"),
+        ("format: (int,)", vec!["int"], "(int,)"),
+        ("format: ()", vec![], "()"),
+        ("on_error: warn", vec!["warn"], "warn"),
     ] {
         let (value, span) = value(source);
         let OptionValue::Keywords { keywords: read, .. } = &value else {
@@ -1160,20 +1161,20 @@ fn format_and_on_error_take_keywords_where_the_value_has_their_shape() {
     }
 
     for source in [
-        "format = \"int\"",
-        "format = (int, \"x\")",
-        "format = $formats",
-        "format = true",
-        "format = ex:int",
-        "on_error = (warn, \"fail\")",
-        "limit = int",
+        "format: \"int\"",
+        "format: (int, \"x\")",
+        "format: $formats",
+        "format: true",
+        "format: ex:int",
+        "on_error: (warn, \"fail\")",
+        "limit: int",
     ] {
         let (value, _) = value(source);
         assert!(matches!(value, OptionValue::Term(_)), "{source}: {value:?}");
     }
 
     // Only a column format carries the marker.
-    let (_, diagnostics) = Program::parse("@import p from csv { on_error = warn? } .");
+    let (_, diagnostics) = Program::parse("@import p from csv { on_error: warn? } .");
     assert_eq!(diagnostics[0].code(), codes::MARKER_WITHOUT_NAME);
 }
 
@@ -1184,9 +1185,9 @@ fn the_marker_of_a_missing_value_belongs_to_column_formats() {
     for source in [
         "p(int?) .",
         "p(?x) :- q(?x, name?) .",
-        "@import p from csv { resource = name? } .",
-        "@import p from csv { format = (int ?) } .",
-        "@import p from csv { format = (<int>?) } .",
+        "@import p from csv { resource: name? } .",
+        "@import p from csv { format: (int ?) } .",
+        "@import p from csv { format: (<int>?) } .",
     ] {
         let (_, diagnostics) = Program::parse(source);
         assert!(!diagnostics.is_empty(), "{source}");

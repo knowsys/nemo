@@ -704,14 +704,14 @@ mod tests {
     #[test]
     fn what_no_atom_reads_is_left_out() {
         let written = written(
-            "@import p from csv { resource = \"p.csv\", format = (int, string, int, int, int) } .\n\
+            "@import p from csv { resource: \"p.csv\", format: (int, string, int, int, int) } .\n\
              q(?x) :- p(?x, _, ?once, ?z, ?z), ?x > 0 .\n\
              @output q .",
         );
         assert_eq!(
             written,
-            "@import p_columns_# from csv { resource = \"p.csv\", \
-             format = (int, string, int, int, int), skip_checked = (2, 3) } .\n\
+            "@import p_columns_# from csv { resource: \"p.csv\", \
+             format: (int, string, int, int, int), skip_checked: (2, 3) } .\n\
              q(?x) :- p_columns_#(?x, ?z, ?z), ?x > 0 ."
         );
     }
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn a_column_that_any_atom_reads_is_kept() {
         let written = written(
-            "@import p from csv { resource = \"p.csv\", format = (int, int, int, int) } .\n\
+            "@import p from csv { resource: \"p.csv\", format: (int, int, int, int) } .\n\
              a(1) .\n\
              q(?x) :- p(?x, _, _, _) .\n\
              r(?x) :- a(?x), ~p(?x, ?y, _, ?w) .\n\
@@ -731,8 +731,8 @@ mod tests {
         );
         assert_eq!(
             written,
-            "@import p_columns_# from csv { resource = \"p.csv\", \
-             format = (int, int, int, int), skip_checked = (2, 4) } .\n\
+            "@import p_columns_# from csv { resource: \"p.csv\", \
+             format: (int, int, int, int), skip_checked: (2, 4) } .\n\
              q(?x) :- p_columns_#(?x, _) .\n\
              r(?x) :- a(?x), ~p_columns_#(?x, _) .\n\
              s(?x) :- p_columns_#(?x, ?y), ?y > 2 ."
@@ -744,22 +744,22 @@ mod tests {
     #[test]
     fn a_where_clause_reads_columns() {
         let written = written(
-            "@import seed from csv { resource = \"seed.csv\", format = (int, int) } .\n\
-             @import t(?s, ?o) from sparql { endpoint = <https://e/sparql>, \
-             query = \"SELECT ?s ?o WHERE { ?s ?p ?o }\" } where seed(?s, _) .\n\
-             @import c(?a, ?b, ?k) from csv { resource = \"c.csv\" } where ?k > 1 .\n\
+            "@import seed from csv { resource: \"seed.csv\", format: (int, int) } .\n\
+             @import t(?s, ?o) from sparql { endpoint: <https://e/sparql>, \
+             query: \"SELECT ?s ?o WHERE { ?s ?p ?o }\" } where seed(?s, _) .\n\
+             @import c(?a, ?b, ?k) from csv { resource: \"c.csv\" } where ?k > 1 .\n\
              q(?o) :- t(_, ?o) .\n\
              r(?a) :- c(?a, _, _) .\n\
              @output q, r .",
         );
         assert_eq!(
             written,
-            "@import seed_columns_# from csv { resource = \"seed.csv\", format = (int, int), \
-             skip_checked = (2) } .\n\
-             @import t(?s, ?o) from sparql { endpoint = <https://e/sparql>, \
-             query = \"SELECT ?s ?o WHERE { ?s ?p ?o }\" } where seed_columns_#(?s) .\n\
-             @import c_columns_#(?a, ?b, ?k) from csv { resource = \"c.csv\", \
-             skip_checked = (2) } where ?k > 1 .\n\
+            "@import seed_columns_# from csv { resource: \"seed.csv\", format: (int, int), \
+             skip_checked: (2) } .\n\
+             @import t(?s, ?o) from sparql { endpoint: <https://e/sparql>, \
+             query: \"SELECT ?s ?o WHERE { ?s ?p ?o }\" } where seed_columns_#(?s) .\n\
+             @import c_columns_#(?a, ?b, ?k) from csv { resource: \"c.csv\", \
+             skip_checked: (2) } where ?k > 1 .\n\
              r(?a) :- c_columns_#(?a, _) ."
         );
     }
@@ -770,15 +770,15 @@ mod tests {
     fn named_arguments_are_placed_by_the_declaration() {
         let written = written(
             "@declare p(name: string, age: int, city: string) .\n\
-             @import p from csv { resource = \"p.csv\", format = (string, int, string) } .\n\
+             @import p from csv { resource: \"p.csv\", format: (string, int, string) } .\n\
              q(?n) :- p(name: ?n, city: _) .\n\
              @output q .",
         );
         assert_eq!(
             written,
             "@declare p_columns_#(string) .\n\
-             @import p_columns_# from csv { resource = \"p.csv\", \
-             format = (string, int, string), skip_checked = (2, 3) } .\n\
+             @import p_columns_# from csv { resource: \"p.csv\", \
+             format: (string, int, string), skip_checked: (2, 3) } .\n\
              q(?n) :- p_columns_#(?n) ."
         );
     }
@@ -790,7 +790,7 @@ mod tests {
     /// and after `retain_import_columns`.
     #[test]
     fn what_needs_every_column_is_left_whole() {
-        let import = "@import p from csv { resource = \"p.csv\", format = (int, int) } .\n";
+        let import = "@import p from csv { resource: \"p.csv\", format: (int, int) } .\n";
         for rest in [
             "q(?x) :- p(?x, _) .\n@output q, p .",
             "p(1, 2) .\nq(?x) :- p(?x, _) .\n@output q .",

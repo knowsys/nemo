@@ -4,7 +4,7 @@
 @prefix dc: <http://purl.org/dc/terms/>.
 @prefix foaf: <http://xmlns.com/foaf/0.1/>.
 
-@import quads from rdf{resource = "sources/example2.trig"}.
+@import quads from rdf{resource: "sources/example2.trig"}.
 
 goal(42) :- quads(?default_graph, eg:bob, dc:publisher, "Bob"),
             quads(?default_graph, eg:alice, dc:publisher, "Alice"),

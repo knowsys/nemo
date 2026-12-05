@@ -47,7 +47,7 @@ fn a_derived_value_outside_the_inferred_types_panics_in_debug_builds() {
 
 /// A program that reads two columns of a three-column import, so the middle one is not
 /// stored.
-const PRUNED_IMPORT: &str = "@import c from csv { resource = \"c.csv\", format = (string, int, \
+const PRUNED_IMPORT: &str = "@import c from csv { resource: \"c.csv\", format: (string, int, \
                              string) } .\nq(?s, ?z) :- c(?s, _, ?z) .\n@output q .";
 
 /// A declaration that an extension gives an import stored without a column is checked at the

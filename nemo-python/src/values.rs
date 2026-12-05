@@ -276,7 +276,7 @@ impl std::fmt::Display for Literal {
 /// A labeled structure: a label, and the `tuple` or `dict` that it labels.
 ///
 /// For example, `point(1, 2)` is the label `point` with a tuple,
-/// and `config{port = 80}` is the label `config` with a dict.
+/// and `config{port: 80}` is the label `config` with a dict.
 #[pyclass(frozen, str, module = "nmo")]
 #[derive(Debug)]
 pub struct Labeled {

@@ -21,7 +21,8 @@ struct Signature {
     result: String,
 }
 
-/// Parses a signature: `NAME(x: t, …) -> r`, `#name(x: t) -> r`, or `t op t -> r`.
+/// Parses a signature: `NAME(x: t, …) -> r`, `#name(x: t) -> r`, `#map(key: value) -> map`,
+/// or `t op t -> r`.
 ///
 /// A trailing `…` repeats the argument before it once.
 fn signature(written: &str) -> Signature {
@@ -52,12 +53,12 @@ fn signature(written: &str) -> Signature {
         .strip_suffix(')')
         .unwrap_or_else(|| panic!("`{written}` closes its arguments"));
 
-    // A map aggregate accepts a key and a value.
-    if let Some((key, value)) = inside.split_once(" = ") {
-        let types = [key, value].map(|part| part.split_once(": ").expect("a typed part").1);
+    // A map aggregate takes a key and a value of any types.
+    if name == "#map" {
+        assert_eq!(inside, "key: value", "`{written}` shows a pair");
         return Signature {
-            call: format!("{name}(?a0 = ?a1)"),
-            arguments: types.iter().map(|&datatype| datatype.to_owned()).collect(),
+            call: format!("{name}(?a0: ?a1)"),
+            arguments: vec![String::from("any"); 2],
             result,
         };
     }

@@ -7,7 +7,7 @@ import { NemoEngine, NemoProgram } from "../pkg/nemo_wasm.js";
 
 const program = NemoProgram.parse(
     `
-    @import city from csv { resource = "cities.csv" } .
+    @import city from csv { resource: "cities.csv" } .
     @input trip .
     @export large to csv .
     @output visited .

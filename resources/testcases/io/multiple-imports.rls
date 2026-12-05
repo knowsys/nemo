@@ -1,8 +1,8 @@
 % Three imports and three facts feeding one predicate.
 
-@import source from csv { resource = "sources/dataA.csv" }.
-@import source from csv { resource = "sources/dataB.csv" }.
-@import source from csv { resource = "sources/dataC.csv" }.
+@import source from csv { resource: "sources/dataA.csv" }.
+@import source from csv { resource: "sources/dataB.csv" }.
+@import source from csv { resource: "sources/dataC.csv" }.
 
 source(A, B, C) .
 source(B, C, D) .

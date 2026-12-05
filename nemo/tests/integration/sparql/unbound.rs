@@ -27,8 +27,8 @@ fn readers_of_one_import_share_its_unbound_values() {
     let (mut engine, fetcher) = run_against(
         r#"
 @import solutions from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?h ?c ?x WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?h ?c ?x WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
 } .
 withoutX(?h, ?c) :- solutions(?h, ?c, _) .
 whole(?h, ?c, ?x) :- solutions(?h, ?c, ?x) .
@@ -49,8 +49,8 @@ fn a_join_with_a_predicate_derived_from_the_import_keeps_unbound_values() {
     let (mut engine, fetcher) = run_against(
         r#"
 @import solutions from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?h ?c ?x WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?h ?c ?x WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
 } .
 seen(?c) :- solutions(_, ?c, _) .
 shown(?c, ?c) :- seen(?c), NOT(ISNULL(?c)) .
@@ -77,8 +77,8 @@ fn one_column_results_keep_their_unbound_solutions() {
     let (mut engine, _) = run_against(
         r#"
 @import comments from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?c WHERE { ?h <urn:p> ?x OPTIONAL { ?h <urn:q> ?c } }"
 } .
 kind("comment", ?c) :- comments(?c), NOT(ISNULL(?c)) .
 kind("none", "none") :- comments(?c), ISNULL(?c) .
@@ -99,8 +99,8 @@ fn solutions_an_endpoint_folds_into_a_binding_are_left_out() {
     let (mut engine, fetcher) = run_against(
         r#"
 @import q(?x, ?v) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?v WHERE { ?x <urn:value> ?v }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?v WHERE { ?x <urn:value> ?v }"
 } where wanted(?v) .
 wanted(3) .
 @output q .
@@ -118,8 +118,8 @@ fn a_variable_no_pattern_binds_keeps_the_query_as_written_and_warns() {
     let (mut engine, fetcher) = run_against(
         r#"
 @import t from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?x WHERE { ?s <urn:p> <urn:o> }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?x WHERE { ?s <urn:p> <urn:o> }"
 } .
 c(<urn:v>) .
 b(?s, ?x) :- c(?x), t(?s, ?x) .

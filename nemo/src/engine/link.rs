@@ -12,7 +12,7 @@
 //! Its `@input` directives name the predicates that the using program binds,
 //! its `@parameter` directives the values, and its `@output` directives the predicates it
 //! offers.
-//! Instantiating it with `@use lib::tc { edge = link, $x = 5 } as alias .`
+//! Instantiating it with `@use lib::tc { edge: link, $x: 5 } as alias .`
 //! copies its statements into the using program,
 //! and renames every name it owns to belong to *that instantiation*:
 //! `alias::name` for the names it offers, and the same prefix for the names it keeps to

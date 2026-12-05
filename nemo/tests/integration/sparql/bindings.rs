@@ -167,9 +167,9 @@ fn two_binding_atoms_send_one_values_block_each_and_page() {
         &mut engine,
         r#"
 @import pair(?x, ?y) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }",
-    page = 1
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }",
+    page: 1
 } where left(?x), right(?y, _) .
 left(<urn:1>) . left(<urn:2>) .
 right(<urn:3>, 0) . right(<urn:4>, 0) . right(<urn:4>, 1) .
@@ -220,8 +220,8 @@ fn checks_validate_bound_imports_without_fetching() {
     // The binding atoms speak of the named columns.
     let mut engine = Engine::new();
     let (program, _) = Program::parse(
-        r#"@import q(?a) from sparql { endpoint = <http://e/sparql>,
-            query = "SELECT ?a WHERE { ?a ?b ?c }" } where b(?zzz) ."#,
+        r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
+            query: "SELECT ?a WHERE { ?a ?b ?c }" } where b(?zzz) ."#,
     );
     let problems = engine.check(program).into_diagnostics();
     assert!(
@@ -234,8 +234,8 @@ fn checks_validate_bound_imports_without_fetching() {
     // A bounded query has no restriction that means the same.
     let mut engine = Engine::new();
     let (program, _) = Program::parse(
-        r#"@import q(?a) from sparql { endpoint = <http://e/sparql>,
-            query = "SELECT ?a WHERE { ?a ?b ?c } LIMIT 10" } where b(?a) ."#,
+        r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
+            query: "SELECT ?a WHERE { ?a ?b ?c } LIMIT 10" } where b(?a) ."#,
     );
     let problems = engine.check(program).into_diagnostics();
     assert!(
@@ -248,8 +248,8 @@ fn checks_validate_bound_imports_without_fetching() {
     // A binding atom's constant is one value, which a nondeterministic function is not.
     let mut engine = Engine::new();
     let (program, _) = Program::parse(
-        r#"@import q(?a) from sparql { endpoint = <http://e/sparql>,
-            query = "SELECT ?a WHERE { ?a ?b ?c }" } where b(?a, INT(RAND() * 2)) ."#,
+        r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
+            query: "SELECT ?a WHERE { ?a ?b ?c }" } where b(?a, INT(RAND() * 2)) ."#,
     );
     let problems = engine.check(program).into_diagnostics();
     assert!(
@@ -262,8 +262,8 @@ fn checks_validate_bound_imports_without_fetching() {
     // Column names count the projection.
     let mut engine = Engine::new();
     let (program, _) = Program::parse(
-        r#"@import q(?a, ?b) from sparql { endpoint = <http://e/sparql>,
-            query = "SELECT ?a WHERE { ?a ?b ?c }" } ."#,
+        r#"@import q(?a, ?b) from sparql { endpoint: <http://e/sparql>,
+            query: "SELECT ?a WHERE { ?a ?b ?c }" } ."#,
     );
     let problems = engine.check(program).into_diagnostics();
     assert!(

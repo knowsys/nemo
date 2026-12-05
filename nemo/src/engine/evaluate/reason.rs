@@ -81,7 +81,7 @@ impl SuspendedReasoning {
 
 /// The tally of one fetch rule's requests during a run.
 ///
-/// It counts the requests, those that failed and were skipped under `on_error = warn`,
+/// It counts the requests, those that failed and were skipped under `on_error: warn`,
 /// and the rows of the responses that were not valid solutions.
 /// They are reported when the run ends, with one warning of each kind per import.
 #[derive(Debug)]

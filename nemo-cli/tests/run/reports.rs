@@ -45,7 +45,7 @@ fn the_json_report_owns_the_standard_output() {
     write(
         &directory,
         "piped.rls",
-        "p(1) .\n@export p to csv { resource = \"\" } .\n",
+        "p(1) .\n@export p to csv { resource: \"\" } .\n",
     );
 
     // Nothing else may write there: not the printed results, not a
@@ -363,7 +363,7 @@ fn a_program_declaring_no_outputs_has_what_its_rules_and_facts_give_as_outputs()
     write(
         &directory,
         "program.rls",
-        "@import start from csv { resource = \"start.csv\" } .\n\
+        "@import start from csv { resource: \"start.csv\" } .\n\
          edge(1, 2) . edge(2, 3) .\n\
          reach(?y) :- start(?x), edge(?x, ?y) .\n\
          reach(?z) :- reach(?y), edge(?y, ?z) .\n",

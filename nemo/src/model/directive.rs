@@ -51,7 +51,7 @@ pub enum Directive {
     /// `@parameter $x: string = "a" .`, which declares a global parameter,
     /// with an optional type and an optional default value.
     Parameter(ParameterDirective),
-    /// `@use lib::tc { input = actual, $x = 5 } as alias .`, which uses a module.
+    /// `@use lib::tc { input: actual, $x: 5 } as alias .`, which uses a module.
     Use(UseDirective),
     /// `@define f(?x) = … .`, which defines a function by an expression.
     Define(DefineDirective),

@@ -692,10 +692,10 @@ mod tests {
                 DataValue::integer(1),
             ],
         ));
-        assert_eq!(value.to_string(), "pt(a, {k = v}, 1)");
+        assert_eq!(value.to_string(), "pt(a, {k: v}, 1)");
         assert_eq!(
             value.as_ref().bracketed().to_string(),
-            "<pt>(<a>, {<k> = <v>}, 1)"
+            "<pt>(<a>, {<k>: <v>}, 1)"
         );
     }
 
@@ -715,7 +715,7 @@ mod tests {
 
         let map = MapValue::labeled("STRLEN", [(DataValue::iri("a"), DataValue::integer(1))]);
         let map = DataValue::map(map.expect("one key"));
-        assert_eq!(map.to_string(), "<STRLEN>{a = 1}");
+        assert_eq!(map.to_string(), "<STRLEN>{a: 1}");
     }
 
     /// Adding or subtracting a duration moves a dateTime, date or time as XPath's operators do.

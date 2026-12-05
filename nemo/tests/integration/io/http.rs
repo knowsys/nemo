@@ -93,8 +93,8 @@ fn serve_responses(responses: Vec<String>) -> (String, Receiver<String>) {
 fn csv_imports_fetch_over_http() {
     let (base, requests) = serve("1,alpha\n2,beta\n", "200 OK", 1);
     let engine = run(&format!(
-        r#"@import p from csv {{ resource = "{base}/data.csv",
-             http_headers = {{ Authorization = "Bearer token-123" }} }} .
+        r#"@import p from csv {{ resource: "{base}/data.csv",
+             http_headers: {{ Authorization: "Bearer token-123" }} }} .
 @output p .
 "#
     ));
@@ -129,7 +129,7 @@ fn csv_imports_fetch_over_http() {
 fn a_failed_fetch_is_an_error() {
     let (base, _requests) = serve("gone", "404 Not Found", 1);
     let source =
-        format!(r#"@import p from csv {{ resource = "{base}/missing.csv" }} . @output p ."#);
+        format!(r#"@import p from csv {{ resource: "{base}/missing.csv" }} . @output p ."#);
     let (program, diagnostics) = Program::parse(&source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let problem = Engine::new().load(program).expect_err("the fetch failed");
@@ -158,7 +158,7 @@ fn registered_bytes_beat_the_network() {
     engine.add_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec());
     load_into(
         &mut engine,
-        r#"@import p from csv { resource = "http://127.0.0.1:1/never.csv" } . @output p ."#,
+        r#"@import p from csv { resource: "http://127.0.0.1:1/never.csv" } . @output p ."#,
     );
     assert_eq!(
         engine.rows("p").expect("the predicate loaded"),
@@ -177,8 +177,8 @@ fn sparql_imports_query_their_endpoint() {
     );
     let mut engine = run(&format!(
         r#"@prefix ex: <http://example.org/> .
-@import q from sparql {{ endpoint = "{base}/sparql",
-    query = """SELECT ?a ?b WHERE {{ ?a ex:p ?b }}""" }} .
+@import q from sparql {{ endpoint: "{base}/sparql",
+    query: """SELECT ?a ?b WHERE {{ ?a ex:p ?b }}""" }} .
 @output q .
 "#
     ));
@@ -218,9 +218,9 @@ fn sparql_imports_query_their_endpoint() {
 fn sparql_imports_take_a_base_and_column_formats() {
     let (base, requests) = serve("?a\t?b\n<http://example.org/x>\t42\n", "200 OK", 1);
     let mut engine = run(&format!(
-        r#"@import q from sparql {{ endpoint = "{base}/sparql", base = <http://example.org/>,
-    format = (skip, term),
-    query = """SELECT ?a ?b WHERE {{ ?a <p> ?b }}""" }} .
+        r#"@import q from sparql {{ endpoint: "{base}/sparql", base: <http://example.org/>,
+    format: (skip, term),
+    query: """SELECT ?a ?b WHERE {{ ?a <p> ?b }}""" }} .
 @output q .
 "#
     ));
@@ -246,8 +246,8 @@ fn sparql_imports_hold_any_term() {
         .check_source(
             "declared.rls",
             r#"@declare q(a: iri, b: int) .
-@import q from sparql { endpoint = <http://example.org/sparql>,
-    query = """SELECT ?a ?b WHERE { ?a <http://example.org/p> ?b }""" } .
+@import q from sparql { endpoint: <http://example.org/sparql>,
+    query: """SELECT ?a ?b WHERE { ?a <http://example.org/p> ?b }""" } .
 "#,
         )
         .into_diagnostics();
@@ -264,8 +264,8 @@ fn sparql_imports_hold_any_term() {
         1,
     );
     let mut engine = run(&format!(
-        r#"@import q from sparql {{ endpoint = "{base}/sparql",
-    query = """SELECT ?a ?b WHERE {{ ?a <http://example.org/p> ?b }}""" }} .
+        r#"@import q from sparql {{ endpoint: "{base}/sparql",
+    query: """SELECT ?a ?b WHERE {{ ?a <http://example.org/p> ?b }}""" }} .
 @output q .
 "#
     ));
@@ -290,8 +290,8 @@ fn sparql_import_conditions_reach_the_endpoint() {
     );
     let mut engine = run(&format!(
         r#"@declare q(a: iri, b: int) .
-@import q(?a, ?b) from sparql {{ endpoint = "{base}/sparql",
-    query = """SELECT ?a ?b WHERE {{ ?a <http://example.org/p> ?b }}""" }}
+@import q(?a, ?b) from sparql {{ endpoint: "{base}/sparql",
+    query: """SELECT ?a ?b WHERE {{ ?a <http://example.org/p> ?b }}""" }}
     where ISIRI(?a), ISINTEGER(?b) .
 @output q .
 "#
@@ -335,7 +335,7 @@ fn the_client_retries_overload_and_rate_limits() {
         response("429 Too Many Requests", "Retry-After: 0\r\n", "slow down"),
         response("200 OK", "", "1\n2\n"),
     ]);
-    let source = format!(r#"@import p from csv {{ resource = "{base}/data.csv" }} . @output p ."#);
+    let source = format!(r#"@import p from csv {{ resource: "{base}/data.csv" }} . @output p ."#);
     let mut engine = fast();
     engine
         .load(parse(&source))
@@ -349,7 +349,7 @@ fn the_client_retries_overload_and_rate_limits() {
     );
 
     let (base, requests) = serve_responses(vec![response("502 Bad Gateway", "", "down"); 4]);
-    let source = format!(r#"@import p from csv {{ resource = "{base}/data.csv" }} . @output p ."#);
+    let source = format!(r#"@import p from csv {{ resource: "{base}/data.csv" }} . @output p ."#);
     let problem = fast()
         .load(parse(&source))
         .expect_err("the server stays down");
@@ -369,7 +369,7 @@ fn the_client_retries_overload_and_rate_limits() {
 
 /// A response the endpoint says holds only part of the result, by Virtuoso's status 206 or its
 /// headers, fails the import rather than importing the part, or leaves it empty with a warning
-/// under `on_error = warn`.
+/// under `on_error: warn`.
 #[test]
 fn a_partial_result_fails_its_import() {
     let partial = |status: &str, headers: &str| {
@@ -380,10 +380,10 @@ fn a_partial_result_fails_its_import() {
         )
     };
     let import = |base: &str, warn: bool| {
-        let on_error = if warn { ", on_error = warn" } else { "" };
+        let on_error = if warn { ", on_error: warn" } else { "" };
         parse(&format!(
-            r#"@import q from sparql {{ endpoint = "{base}/sparql",
-    query = "SELECT ?a WHERE {{ ?a <http://example.org/p> ?b }}"{on_error} }} . @output q ."#
+            r#"@import q from sparql {{ endpoint: "{base}/sparql",
+    query: "SELECT ?a WHERE {{ ?a <http://example.org/p> ?b }}"{on_error} }} . @output q ."#
         ))
     };
     for response in [
@@ -432,8 +432,8 @@ fn imports_of_one_document_fetch_it_once() {
         2,
     );
     let mut engine = run(&format!(
-        r#"@import first from ntriples {{ resource = "{base}/graph.nt" }} .
-@import second from ntriples {{ resource = "{base}/graph.nt" }} .
+        r#"@import first from ntriples {{ resource: "{base}/graph.nt" }} .
+@import second from ntriples {{ resource: "{base}/graph.nt" }} .
 joined(?a, ?c) :- first(?a, <urn:p>, ?b), second(?b, <urn:q>, ?c) .
 "#
     ));
@@ -458,7 +458,7 @@ fn a_load_cancelled_while_waiting_changes_nothing() {
         "http://{}/data.csv",
         silent.local_addr().expect("an address")
     );
-    let source = format!(r#"@import p from csv {{ resource = "{url}" }} . @output p ."#);
+    let source = format!(r#"@import p from csv {{ resource: "{url}" }} . @output p ."#);
     let mut engine = Engine::new();
     let token = engine.cancel_token();
     let canceller = std::thread::spawn(move || {

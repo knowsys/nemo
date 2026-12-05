@@ -10,7 +10,7 @@ use std::{
 
 use crate::model::{Atom, Identifier, Operation, Span, Term, fmt_list, span_ignoring_eq};
 
-/// One option of an import or export directive, as in `resource = "p.csv"`.
+/// One option of an import or export directive, as in `resource: "p.csv"`.
 #[derive(Debug, Clone)]
 pub struct DirectiveOption {
     /// The option's name, such as `resource`.
@@ -48,7 +48,7 @@ impl DirectiveOption {
 
 impl Display for DirectiveOption {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{} = {}", self.name, self.value)
+        write!(f, "{}: {}", self.name, self.value)
     }
 }
 
@@ -182,7 +182,7 @@ impl Display for Keyword {
     }
 }
 
-/// Writes a format specification `format { name = value, … }`,
+/// Writes a format specification `format { name: value, … }`,
 /// followed by the guards `, ?x = value`.
 fn fmt_specification(
     f: &mut Formatter<'_>,
@@ -207,7 +207,7 @@ fn fmt_specification(
     Ok(())
 }
 
-/// An import directive, such as `@import p from csv { resource = "p.csv" } .`.
+/// An import directive, such as `@import p from csv { resource: "p.csv" } .`.
 ///
 /// In any format, an import may name its columns after the predicate,
 /// and keep only the rows for which the conditions of a `where` clause hold, as in
@@ -351,7 +351,7 @@ impl Display for ImportDirective {
             .map(|(column, _)| (column + 1).to_string())
             .collect();
         let options = self.options.iter().map(ToString::to_string).chain(
-            (!checked.is_empty()).then(|| format!("skip_checked = ({})", checked.join(", "))),
+            (!checked.is_empty()).then(|| format!("skip_checked: ({})", checked.join(", "))),
         );
         f.write_str(" from ")?;
         fmt_specification(f, &self.format, options, &self.guards)?;
@@ -371,7 +371,7 @@ impl Display for ImportDirective {
     }
 }
 
-/// An export directive, such as `@export p to csv { resource = "p.csv" } .`.
+/// An export directive, such as `@export p to csv { resource: "p.csv" } .`.
 #[derive(Debug, Clone)]
 pub struct ExportDirective {
     /// The predicate whose rows are written.

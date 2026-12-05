@@ -309,7 +309,7 @@ fn registered_modules_are_what_a_use_reads() {
         .expect("the module registers");
     let program = NemoProgram::parse(
         String::from(
-            "link(1, 2) . link(2, 3) . @use lib::tc { edge = link } as t . \
+            "link(1, 2) . link(2, 3) . @use lib::tc { edge: link } as t . \
              out(?x, ?y) :- t::reach(?x, ?y) .",
         ),
         None,
@@ -326,7 +326,7 @@ fn registered_resources_feed_imports() {
         .add_resource("data.csv", &JsValue::from_str("a,1\nb,2\nc,3\n"))
         .expect("the resource registers");
     let program = NemoProgram::parse(
-        String::from("@import p from csv { resource = \"data.csv\" } . q(?x) :- p(?x, ?y) ."),
+        String::from("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) ."),
         None,
     );
     engine.load(&program).expect("the import reads the bytes");
@@ -360,8 +360,8 @@ fn a_started_load_is_suspended_until_resume_has_the_responses() {
     let mut engine = NemoEngine::new();
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/data.csv\", \
-             http_headers = { Authorization = \"Bearer t\" } } . q(?x) :- p(?x, ?y) .",
+            "@import p from csv { resource: \"https://example.org/data.csv\", \
+             http_headers: { Authorization: \"Bearer t\" } } . q(?x) :- p(?x, ?y) .",
         ),
         None,
     );
@@ -407,7 +407,7 @@ fn a_failed_response_fails_the_load() {
     let mut engine = NemoEngine::new();
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/data.csv\" } . \
+            "@import p from csv { resource: \"https://example.org/data.csv\" } . \
              q(?x) :- p(?x, ?y) .",
         ),
         None,
@@ -434,7 +434,7 @@ fn a_status_that_is_no_http_status_is_refused() {
     let mut engine = NemoEngine::new();
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/data.csv\" } . \
+            "@import p from csv { resource: \"https://example.org/data.csv\" } . \
              q(?x) :- p(?x, ?y) .",
         ),
         None,
@@ -466,7 +466,7 @@ fn resume_throws_for_ids_the_pending_requests_do_not_list() {
     let mut engine = NemoEngine::new();
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/data.csv\" } . \
+            "@import p from csv { resource: \"https://example.org/data.csv\" } . \
              q(?x) :- p(?x, ?y) .",
         ),
         None,
@@ -677,7 +677,7 @@ fn tracing_returns_trees_and_query_responses() {
 fn retained_import_columns_trace_at_their_written_width() {
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
+            "@import p from csv { resource: \"data.csv\", format: (string, string, int) } .
              big(?x) :- p(?x, ?label, ?n), ?n > 5 . @output big .",
         ),
         None,
@@ -718,7 +718,7 @@ fn retained_import_columns_trace_at_their_written_width() {
 fn kept_predicates_are_stored_whole() {
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
+            "@import p from csv { resource: \"data.csv\", format: (string, string, int) } .
              big(?x) :- p(?x, _, ?n), ?n > 5 . @output big .",
         ),
         None,
@@ -743,8 +743,8 @@ fn kept_predicates_are_stored_whole() {
 fn a_keep_after_the_load_stores_what_the_load_left_out() {
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"data.csv\", format = (string, string, int) } .
-             @import m from csv { resource = \"missing.csv\", format = (int) } .
+            "@import p from csv { resource: \"data.csv\", format: (string, string, int) } .
+             @import m from csv { resource: \"missing.csv\", format: (int) } .
              big(?x) :- p(?x, _, ?n), ?n > 5 . @output big .",
         ),
         None,
@@ -805,8 +805,8 @@ async fn async_methods_fetch_what_a_bound_import_requests() {
     let program = NemoProgram::parse(
         String::from(
             r#"@import parent(?c, ?p) from sparql {
-                endpoint = <http://example.org/sparql>,
-                query = "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
+                endpoint: <http://example.org/sparql>,
+                query: "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
             } where anc(?c) .
             anc(<urn:a>) .
             anc(?p) :- parent(?c, ?p) ."#,
@@ -846,8 +846,8 @@ async fn async_methods_send_a_long_query_as_a_form() {
     let filler = "x".repeat(2_000);
     let program = NemoProgram::parse(
         format!(
-            "@import p from sparql {{ endpoint = <http://example.org/sparql>, \
-             query = \"SELECT ?c WHERE {{ ?c <urn:p> '{filler}' }}\" }} . @output p ."
+            "@import p from sparql {{ endpoint: <http://example.org/sparql>, \
+             query: \"SELECT ?c WHERE {{ ?c <urn:p> '{filler}' }}\" }} . @output p ."
         ),
         None,
     );
@@ -873,7 +873,7 @@ async fn async_methods_retry_an_overloaded_server_and_reject_a_missing_resource(
     );
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/data.csv\" } . \
+            "@import p from csv { resource: \"https://example.org/data.csv\" } . \
              q(?x) :- p(?x, ?y) .",
         ),
         None,
@@ -889,7 +889,7 @@ async fn async_methods_retry_an_overloaded_server_and_reject_a_missing_resource(
 
     let program = NemoProgram::parse(
         String::from(
-            "@import p from csv { resource = \"https://example.org/missing.csv\" } . \
+            "@import p from csv { resource: \"https://example.org/missing.csv\" } . \
              q(?x) :- p(?x, ?y) .",
         ),
         None,

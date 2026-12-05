@@ -172,8 +172,8 @@ fn values_the_endpoint_never_returned_show_as_written() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 event(<urn:e>) .
 next(?e, ?n) :- event(?e), triple(?e, <urn:p1>, ?stmt), triple(?stmt, <urn:p2>, ?n) .
@@ -225,8 +225,8 @@ fn a_rule_folded_into_its_import_traces_as_a_derivation() {
         &mut engine,
         r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 event(?e) :- triple(?e, <urn:type>, <urn:Event>) .
 @output event .
@@ -454,7 +454,7 @@ fn load_served(source: &str, endpoint: &Responder) -> Engine {
 fn a_narrowed_bound_import_traces_as_written() {
     let endpoint = Responder::endpoint(|_| String::from("?x\t?y\n<urn:1>\t<urn:3>\n"));
     let mut engine = load_served(
-        r#"@import pair(?x, ?y) from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }" } where left(?x) .
+        r#"@import pair(?x, ?y) from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }" } where left(?x) .
 left(<urn:1>) .
 linked(?x) :- pair(?x, <urn:3>) .
 @output linked ."#,
@@ -488,7 +488,7 @@ fn a_fact_beside_a_rule_over_an_import_traces_as_input() {
         }
     });
     let mut engine = load_served(
-        r#"@import t from sparql { endpoint = <http://example.org/sparql>, query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
+        r#"@import t from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }" } .
 event(<urn:x>) .
 event(?e) :- t(?e, <urn:P31>, <urn:Q1>) .
 @output event ."#,

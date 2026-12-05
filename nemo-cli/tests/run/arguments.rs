@@ -203,7 +203,7 @@ fn a_module_root_names_modules_in_its_directory() {
         &directory,
         "program.rls",
         "link(1, 2) . link(2, 3) .\n\
-         @use shared::closure { edge = link } as c .\n\
+         @use shared::closure { edge: link } as c .\n\
          path(?x, ?y) :- c::reach(?x, ?y) .\n\
          @output path .\n",
     );

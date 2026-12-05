@@ -5,9 +5,9 @@
 link(1, 2) .
 link(2, 3) .
 
-@use sources::lib::tc { edge = link } as beside .
-@use sources::lib::tc-above { edge = link } as above .
-@use sources::graph-tools::closure { edge = link } as my-closure .
+@use sources::lib::tc { edge: link } as beside .
+@use sources::lib::tc-above { edge: link } as above .
+@use sources::graph-tools::closure { edge: link } as my-closure .
 
 besideReach(?x, ?y) :- beside::reach(?x, ?y) .
 aboveReach(?x, ?y) :- above::reach(?x, ?y) .

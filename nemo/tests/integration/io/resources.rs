@@ -10,8 +10,8 @@ use crate::common::{TempDirectory, parse};
 /// span, not a runtime surprise.
 #[test]
 fn a_broken_query_is_diagnosed_before_any_fetch() {
-    let source = r#"@import q from sparql { endpoint = "http://127.0.0.1:1/sparql",
-        query = "SELECT ?a WHERE { broken" } ."#;
+    let source = r#"@import q from sparql { endpoint: "http://127.0.0.1:1/sparql",
+        query: "SELECT ?a WHERE { broken" } ."#;
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
@@ -23,8 +23,8 @@ fn a_broken_query_is_diagnosed_before_any_fetch() {
 #[test]
 fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
     let program = parse(
-        r#"@import q from sparql { endpoint = "http://127.0.0.1:1/sparql",
-        query = "SELECT * WHERE { }" } ."#,
+        r#"@import q from sparql { endpoint: "http://127.0.0.1:1/sparql",
+        query: "SELECT * WHERE { }" } ."#,
     );
     let mut engine = Engine::new();
     let problem = engine.load(program).expect_err("the query has no columns");
@@ -36,8 +36,8 @@ fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
 #[test]
 fn an_invalid_base_of_a_query_is_the_options_fault() {
     let program = parse(
-        r#"@import q from sparql { endpoint = "http://127.0.0.1:1/sparql",
-        base = "not an iri", query = "SELECT ?a WHERE { ?a ?b <x> }" } ."#,
+        r#"@import q from sparql { endpoint: "http://127.0.0.1:1/sparql",
+        base: "not an iri", query: "SELECT ?a WHERE { ?a ?b <x> }" } ."#,
     );
     let problem = Engine::new()
         .load(program)
@@ -50,8 +50,8 @@ fn an_invalid_base_of_a_query_is_the_options_fault() {
 /// since it describes a request nothing will make.
 #[test]
 fn headers_on_a_local_resource_are_an_error() {
-    let source = r#"@import p from csv { resource = "local.csv",
-        http_headers = { Authorization = "x" } } ."#;
+    let source = r#"@import p from csv { resource: "local.csv",
+        http_headers: { Authorization: "x" } } ."#;
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
@@ -64,13 +64,12 @@ fn headers_on_a_local_resource_are_an_error() {
 /// `on_error` on a local resource is an error, since no fetch can fail.
 #[test]
 fn on_error_on_a_local_resource_is_an_error() {
-    let program = parse(r#"@import p from csv { resource = "local.csv", on_error = warn } ."#);
+    let program = parse(r#"@import p from csv { resource: "local.csv", on_error: warn } ."#);
     let problem = Engine::new().load(program).expect_err("nothing is fetched");
     assert_eq!(problem.code(), codes::ON_ERROR_NOT_REMOTE, "{problem:?}");
 
-    let program = parse(
-        r#"@import p from csv { resource = "https://example.org/p.csv", on_error = maybe } ."#,
-    );
+    let program =
+        parse(r#"@import p from csv { resource: "https://example.org/p.csv", on_error: maybe } ."#);
     let problem = Engine::new()
         .load(program)
         .expect_err("the value is no behavior");
@@ -91,10 +90,10 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
     std::fs::write(directory.join("lib").join("rows.csv"), "4\n").expect("the data writes");
     std::fs::write(
         directory.join("lib").join("loader.rls"),
-        "@import rows from csv { resource = \"rows.csv\" } .\n@output rows .\n",
+        "@import rows from csv { resource: \"rows.csv\" } .\n@output rows .\n",
     )
     .expect("the module writes");
-    let source = "@import p from csv { resource = \"rows.csv\" } .\n\
+    let source = "@import p from csv { resource: \"rows.csv\" } .\n\
                   @use lib::loader {} as lib .\n\
                   q(?x) :- p(?x) .\n\
                   q(?x) :- lib::rows(?x) .\n";
@@ -135,9 +134,9 @@ fn imports_of_one_document_agree_on_its_blank_nodes() {
     super::load_into(
         &mut engine,
         r#"
-@import first from ntriples { resource = "https://example.org/graph.nt" } .
-@import second from ntriples { resource = "https://example.org/graph.nt" } .
-@import other from ntriples { resource = "https://example.org/other.nt" } .
+@import first from ntriples { resource: "https://example.org/graph.nt" } .
+@import second from ntriples { resource: "https://example.org/graph.nt" } .
+@import other from ntriples { resource: "https://example.org/other.nt" } .
 joined(?a, ?c) :- first(?a, <urn:p>, ?b), second(?b, <urn:q>, ?c) .
 joined(?a, ?c) :- first(?a, <urn:p>, ?b), other(?b, <urn:q>, ?c) .
 "#,

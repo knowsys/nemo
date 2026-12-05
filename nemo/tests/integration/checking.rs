@@ -27,7 +27,7 @@ fn checking_reads_no_import_data() {
     // The resource does not exist.
     let problems = check(
         "
-        @import p from csv { resource = \"nowhere.csv\", format = (int, int) } .
+        @import p from csv { resource: \"nowhere.csv\", format: (int, int) } .
         q(?x) :- p(?x, ?x) .
     ",
     );
@@ -39,7 +39,7 @@ fn checking_reads_no_import_data() {
 fn checking_still_reports_a_malformed_import() {
     let problems = check(
         "
-        @import p from csv { nonsense = 1, resource = \"data.csv\" } .
+        @import p from csv { nonsense: 1, resource: \"data.csv\" } .
     ",
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -110,8 +110,8 @@ fn an_import_reading_a_parameter_without_a_value_makes_its_predicate_an_input() 
     let problems = check(
         r#"
         @parameter $dir: string .
-        @import data from csv { resource = f"{$dir}/a.csv" } .
-        @import data from csv { resource = "b.csv" } .
+        @import data from csv { resource: f"{$dir}/a.csv" } .
+        @import data from csv { resource: "b.csv" } .
         seen(?x) :- data(?x) .
         @output seen .
     "#,
@@ -167,9 +167,9 @@ fn an_import_reading_a_parameter_without_a_value_holds_anything() {
     let problems = check(
         "
         @parameter $file: string .
-        @import data from csv { resource = $file } .
+        @import data from csv { resource: $file } .
         copy(?x) :- data(?x) .
-        @export copy to csv { resource = f\"{$file}.copy\" } .
+        @export copy to csv { resource: f\"{$file}.copy\" } .
     ",
     );
     assert!(problems.is_empty(), "{problems:?}");
@@ -298,7 +298,7 @@ fn a_run_needs_a_value_for_every_parameter() {
 #[test]
 fn an_input_cannot_also_be_imported() {
     let (program, _) =
-        Program::parse("@input p .\n@import p from csv { resource = \"data.csv\" } .");
+        Program::parse("@input p .\n@import p from csv { resource: \"data.csv\" } .");
     let problem = Engine::new()
         .load(program)
         .expect_err("an input is supplied from outside");
@@ -356,7 +356,7 @@ fn a_check_leaves_no_reports_behind() {
 #[test]
 fn a_blank_node_in_an_import_condition_checks() {
     let problems = check(
-        "@import p(?a, ?b) from csv { resource = \"p.csv\" } where ?b = _:n .
+        "@import p(?a, ?b) from csv { resource: \"p.csv\" } where ?b = _:n .
          q(?a) :- p(?a, ?b) .",
     );
     assert!(problems.is_empty(), "{problems:?}");
@@ -367,7 +367,7 @@ fn a_blank_node_in_an_import_condition_checks() {
 /// though only the data would fix its number of columns.
 #[test]
 fn a_condition_on_an_import_without_column_names_is_checked() {
-    let problems = check("@import p from csv { resource = \"p.csv\" } where ?x > 3 .");
+    let problems = check("@import p from csv { resource: \"p.csv\" } where ?x > 3 .");
     assert!(
         problems
             .iter()

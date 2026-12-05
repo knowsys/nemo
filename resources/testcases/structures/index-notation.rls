@@ -2,7 +2,7 @@
 % value by key.
 
 t((7, 8)) .
-m({host = "a", port = 80}) .
+m({host: "a", port: 80}) .
 
 element(?x) :- t(?t), ?x = ?t[1] .
 port(?p) :- m(?m), ?p = ?m[port] .

@@ -44,8 +44,8 @@ fn parent_of(iri: &str) -> Option<&'static str> {
 /// found so far.
 const ANCESTORS: &str = r#"
 @import parent(?c, ?p) from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?c ?p WHERE { ?c <urn:parent> ?p }"
 } where anc(?c) .
 anc(<urn:a>) .
 anc(?p) :- parent(?c, ?p) .
@@ -70,8 +70,8 @@ fn parents() -> Responder {
 /// triple import, with the rewrite stage doing the binding.
 const ANCESTORS_GENERIC: &str = r#"
 @import triple from sparql {
-    endpoint = <http://example.org/sparql>,
-    query = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?s ?p ?o WHERE { ?s ?p ?o }"
 } .
 anc(<urn:a>) .
 anc(?p) :- anc(?c), triple(?c, <urn:parent>, ?p) .

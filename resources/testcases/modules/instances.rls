@@ -1,8 +1,8 @@
 % One module instantiated twice with different bindings: each instance
 % derives on its own.
 
-@use sources::hops { edge = flight, $limit = 1 } as direct .
-@use sources::hops { edge = flight, $limit = 3 } as short .
+@use sources::hops { edge: flight, $limit: 1 } as direct .
+@use sources::hops { edge: flight, $limit: 3 } as short .
 
 flight(berlin, dresden) .
 flight(dresden, prague) .

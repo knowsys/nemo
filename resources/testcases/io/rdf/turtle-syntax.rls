@@ -1,7 +1,7 @@
 % Turtle abbreviations: prefixes, `a`, predicate and object lists, blank
 % node property lists, and numbers and booleans written bare.
 
-@import triples from turtle { resource = "sources/syntax.ttl" } .
+@import triples from turtle { resource: "sources/syntax.ttl" } .
 
 @prefix ex: <http://example.org/> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .

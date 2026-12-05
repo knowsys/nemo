@@ -476,7 +476,7 @@ fn module_rules_attribute_back_to_their_use() {
     let mut engine = Engine::new();
     let source = "
         edge(a, b) .
-        @use closure { edge = edge } as closure .
+        @use closure { edge: edge } as closure .
         path(?x, ?y) :- closure::reach(?x, ?y) .
         ";
 
@@ -700,7 +700,7 @@ fn imported_facts_trace_at_their_written_width_when_retained() {
     let path = directory.join("nemo_tracing_retained.csv");
     std::fs::write(&path, "a,label,7\nb,other,2\n").expect("the temp file writes");
     let source =
-        "@import p from csv{resource=\"nemo_tracing_retained.csv\", format=(string,string,int)} .
+        "@import p from csv{resource: \"nemo_tracing_retained.csv\", format: (string,string,int)} .
 big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 ";
     let mut engine = Engine::new();
@@ -741,7 +741,7 @@ b,other,2
     )
     .expect("the temp file writes");
     let source =
-        "@import p from csv{resource=\"nemo_tracing_pruned.csv\", format=(string,string,int)} .
+        "@import p from csv{resource: \"nemo_tracing_pruned.csv\", format: (string,string,int)} .
 big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 @output big .
 ";

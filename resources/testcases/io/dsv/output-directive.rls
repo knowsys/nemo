@@ -1,8 +1,8 @@
 % `@output` names imported and derived predicates as results.
 
-@import sourceA from csv{resource = "sources/dataA.csv"}.
-@import sourceB from dsv{resource = "sources/dataB.csv", delimiter = ","}.
-@import sourceC from csv{resource = "sources/dataC.csv"}.
+@import sourceA from csv{resource: "sources/dataA.csv"}.
+@import sourceB from dsv{resource: "sources/dataB.csv", delimiter: ","}.
+@import sourceC from csv{resource: "sources/dataC.csv"}.
 
 @output sourceA.
 @output sourceB.

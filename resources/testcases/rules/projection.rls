@@ -1,6 +1,6 @@
 % Projections and column reorderings, also through derived predicates.
 
-@import data from csv { resource = "sources/data.csv" }.
+@import data from csv { resource: "sources/data.csv" }.
 
 A(?X, ?Z) :- data(?X, ?Y, ?Z) .
 B(?Y, ?X) :- A(?X, ?Y) .

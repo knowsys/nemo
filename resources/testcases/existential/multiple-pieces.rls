@@ -1,6 +1,6 @@
 % A head of two independent pieces, each with its own null.
 
-@import data from csv { resource = "sources/data.csv" }.
+@import data from csv { resource: "sources/data.csv" }.
 
 result(?X, ?X) :- data(?X, ?X) .
 result(!W, ?X), result(?Y, !V) :- data(?X, ?Y) .

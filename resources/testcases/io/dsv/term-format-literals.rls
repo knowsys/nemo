@@ -4,6 +4,6 @@
 % A field that is not a valid term is malformed, and its row is skipped
 % with a warning.
 
-@import cells from csv { resource = "sources/literals.csv", format = (term, term) } .
+@import cells from csv { resource: "sources/literals.csv", format: (term, term) } .
 
 cell(?k, ?v) :- cells(?k, ?v) .
