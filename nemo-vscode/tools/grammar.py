@@ -53,6 +53,10 @@ NOT_NAME = f"(?!{CONTINUES}|-{CONTINUES_JOINED})"
 # it whole; looking behind for a `-` too would leave the `1` of `?x-1`
 # uncoloured.
 AFTER_NAME = f"(?<!{CONTINUES})"
+# What a term starts with after the word `not`: a name, a variable, a
+# literal, an IRI (a `<` without `=` or a space after it), or the `:` of
+# the empty prefix.
+STARTS_NEGATED = rf"[{LETTER}_0-9?$\"]|!(?!=)|<(?![=\s])|:(?=[{LETTER}_0-9])"
 
 DIRECTIVES = [
     "base", "declare", "define", "export", "extern", "import",
@@ -135,6 +139,7 @@ def grammar():
                     {"include": "#number"},
                     {"include": "#variable"},
                     {"include": "#boolean"},
+                    {"include": "#negation-word"},
                     {"include": "#builtin"},
                     {"include": "#qualified-call"},
                     {"include": "#qualified"},
@@ -508,6 +513,14 @@ def grammar():
             "boolean": {
                 "match": rf"{AFTER_NAME}(?:true|false){NOT_NAME}(?!\s*\()",
                 "name": "constant.language.boolean.nemo",
+            },
+            # `not p(?x)` and `NOT p(?x)` negate an atom, as `~` does: the
+            # word negates where a term follows it after a space, so that
+            # `NOT(…)` stays a call, `not = ?x` a constant and `not:p` a
+            # prefix.
+            "negation-word": {
+                "match": rf"{AFTER_NAME}(?:not|NOT){NOT_NAME}(?=\s+(?:{STARTS_NEGATED}))",
+                "name": "keyword.operator.negation.nemo",
             },
             # Builtin names are reserved exactly as written, like the
             # aggregates; scoped as keywords, they also stand apart from

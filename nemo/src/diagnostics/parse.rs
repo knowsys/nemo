@@ -63,7 +63,9 @@ diagnostic_kinds! {
             => EXPECTED_ATOM = 1201, error, "expected an atom",
                explain "Something other than an atom appears where a head or body atom is \
                         expected. An atom is a predicate applied to terms, as in \
-                        `edge(?x, ?y)`.";
+                        `edge(?x, ?y)`. Only a rule's body can negate an atom, as in \
+                        `not edge(?x, ?y)` or `~edge(?x, ?y)`, and a condition is negated \
+                        with the builtin `NOT`, as in `NOT(?x > 1)`.";
         FactWithSeveralHeads
             => FACT_WITH_SEVERAL_HEADS = 1202, error, "fact has more than one atom",
                explain "A statement without a body lists several atoms. A fact states \

@@ -121,7 +121,10 @@ impl Operator {
                 "Whether some argument is true. \
                  A true argument decides the result even if another is an error.",
             ),
-            Operator::Not => doc(&["NOT(a: bool) -> bool"], "The negation."),
+            Operator::Not => doc(
+                &["NOT(a: bool) -> bool"],
+                "The negation of a boolean. An atom is negated with `not p(…)` instead.",
+            ),
             Operator::IsIri => doc(&["isIri(x: any) -> bool"], "Whether the value is an IRI."),
             Operator::IsNumeric => doc(
                 &["isNumeric(x: any) -> bool"],

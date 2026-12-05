@@ -43,6 +43,27 @@ fn a_type_conflict_hints_at_a_near_builtin() {
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
+/// `not(p(?x))` reads a predicate `not`, which is probably meant to negate `p(?x)`,
+/// so where the predicate is always empty, the warning hints at the negation
+/// rather than at the builtin `NOT`.
+#[test]
+fn an_empty_predicate_not_hints_at_negation() {
+    let engine = run("
+        n(1) .
+        q(?x) :- n(?x), not(p(?x)) .
+    ");
+    let [warning] = engine.reports() else {
+        panic!("expected the one warning: {:?}", engine.reports());
+    };
+    assert_eq!(warning.code(), codes::NEVER_FIRES, "{warning:?}");
+    assert_eq!(
+        warning.hints(),
+        [
+            "write `not p(…)` without parentheses to negate an atom, since `not(…)` reads a predicate"
+        ]
+    );
+}
+
 /// A label or a predicate whose name differs from a builtin's only in case hints at the
 /// builtin, by the name that it is printed with, where a problem is reported anyway.
 /// A predicate with such a name that has facts gets no hint.

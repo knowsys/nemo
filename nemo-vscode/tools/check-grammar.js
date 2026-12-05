@@ -116,6 +116,27 @@ const CASES = [
     ],
   },
   {
+    name: "not and NOT before an atom negate it",
+    source: "p(?x) :- q(?x), not r(?x), NOT :s(?x), ~t(?x) .",
+    expect: [
+      { text: "not", scope: "keyword.operator.negation" },
+      { text: "NOT", scope: "keyword.operator.negation" },
+    ],
+  },
+  {
+    name: "NOT( calls the builtin and not( reads a predicate",
+    source: "p(?x) :- q(?x), not(?x), ?y = NOT(?x) .",
+    expect: [
+      { text: "not", scope: "entity.name.function", not: "negation" },
+      { text: "NOT", scope: "keyword.other.builtin", not: "negation" },
+    ],
+  },
+  {
+    name: "a not that compares or prefixes is a name",
+    source: "p(?x) :- q(?x), not = ?x, not:r(?x) .",
+    expect: [{ text: "not", not: "negation" }],
+  },
+  {
     name: "strings keep their escapes, and an unknown escape is not an error",
     source: 'p("say \\"hi\\"\\n", "(\\w+) (\\w+)") .',
     expect: [

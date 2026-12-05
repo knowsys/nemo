@@ -400,7 +400,16 @@ pub(crate) fn builtin_hint(written: &Type) -> Option<String> {
 /// which is probably meant to be a call of `isInteger`.
 /// The hint is given only where a problem is reported,
 /// since `log` or `sum` may well be the name of a predicate.
+///
+/// A predicate `not`, as in `not(p(?x))`, is probably meant to negate an atom instead.
 pub(crate) fn builtin_predicate_hint(predicate: &str) -> Option<String> {
+    if predicate.eq_ignore_ascii_case("not") {
+        return Some(format!(
+            "write `not p(…)` without parentheses to negate an atom, \
+             since `{predicate}(…)` reads a predicate"
+        ));
+    }
+
     let builtin = Operator::differing_in_case(predicate)?;
 
     Some(format!(

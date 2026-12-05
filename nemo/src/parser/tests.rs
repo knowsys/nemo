@@ -567,6 +567,68 @@ fn body_literals_classify_without_reparsing() {
     assert!(matches!(rule.body[3], Literal::Positive(_)));
 }
 
+/// `not` and `NOT` negate the atom after them, as `~` does, where a term follows the word.
+/// Before `(`, an operator or a `:` that touches it, the word keeps its other meanings.
+#[test]
+fn not_negates_where_a_term_follows_it() {
+    let literal = |source: &str| {
+        let rule = Rule::parse(&format!("h(?x) :- q(?x), {source} .")).expect(source);
+        rule.body[1].clone()
+    };
+
+    for (source, negated) in [
+        ("not p(?x)", "~p(?x)"),
+        ("NOT p(?x)", "~p(?x)"),
+        ("not ex:p(?x)", "~ex:p(?x)"),
+        ("not :p(?x)", "~:p(?x)"),
+        ("not <http://e.org/p>(?x)", "~<http://e.org/p>(?x)"),
+        ("not m::p(?x)", "~m::p(?x)"),
+    ] {
+        let literal = literal(source);
+        assert!(matches!(literal, Literal::Negative(_)), "{source}");
+        assert_eq!(literal.to_string(), negated, "{source}");
+    }
+
+    for (source, written) in [
+        ("not(?x)", "not(?x)"),
+        ("NOT (?x)", "NOT(?x)"),
+        ("not = ?x", "not = ?x"),
+        ("not:p(?x)", "not:p(?x)"),
+    ] {
+        let literal = literal(source);
+        assert!(!matches!(literal, Literal::Negative(_)), "{source}");
+        assert_eq!(literal.to_string(), written, "{source}");
+    }
+}
+
+/// A negated condition, a negated head, and `not` in another case are refused with hints.
+#[test]
+fn a_misplaced_negation_is_refused_with_a_hint() {
+    for (source, hint) in [
+        (
+            "h(?x) :- q(?x), not ?x > 3 .",
+            "write `NOT(?x > 3)` to negate a condition",
+        ),
+        (
+            "h(?x) :- q(?x), ~isInteger(?x) .",
+            "write `NOT(isInteger(?x))` to negate a condition",
+        ),
+        (
+            "h(?x) :- q(?x), Not p(?x) .",
+            "write `not` or `NOT` to negate an atom",
+        ),
+        (
+            "not h(?x) :- q(?x) .",
+            "only a rule's body can negate an atom",
+        ),
+        ("~h(?x) :- q(?x) .", "only a rule's body can negate an atom"),
+    ] {
+        let (_, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].hints(), [hint], "{source}");
+    }
+}
+
 /// A statement that does not parse becomes one diagnostic,
 /// and the statements around it still parse.
 #[test]
@@ -780,12 +842,10 @@ fn only_a_builtin_name_in_place_of_an_atom_is_called_a_call() {
     }
 
     // An expression names no predicate to rename.
-    for source in ["q(?x), ?x > 3 :- p(?x) .", "q(?x) :- p(?x), ~ ?x > 3 ."] {
-        let (_, diagnostics) = Program::parse(source);
-        assert_eq!(diagnostics.len(), 1, "{source:?}: {diagnostics:?}");
-        assert_eq!(diagnostics[0].code(), codes::EXPECTED_ATOM);
-        assert!(diagnostics[0].hints().is_empty(), "{:?}", diagnostics[0]);
-    }
+    let (_, diagnostics) = Program::parse("q(?x), ?x > 3 :- p(?x) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::EXPECTED_ATOM);
+    assert!(diagnostics[0].hints().is_empty(), "{:?}", diagnostics[0]);
 }
 
 /// An aggregate is named in lower case, and its name in another case is unknown,
