@@ -19,6 +19,7 @@ const ROUND_TRIPS: &[&str] = &[
     "adult(?p) :- person(?p, ?age), ~minor(?p), ?age >= 18 .",
     "big(?x) :- value(?x, ?v), ?v > 2 * ?y + 1 .",
     "p(?x) :- q(?x), CONTAINS(?x, \"a\") .",
+    "q(strlen(?x), <STRLEN>(?x), sum(?x)) :- p(?x) .",
     "total(?g, #sum(?v per ?g)) :- data(?g, ?v) .",
     "share(?g, #sum(?v) / 100) :- data(?g, ?v) .",
     "kinds(#count(), #count(?v)) :- data(?g, ?v) .",
@@ -757,13 +758,25 @@ fn a_percent_sign_in_an_embedded_expression_is_not_a_comment() {
 
 /// The error for a builtin's name in place of an atom says that it is a call,
 /// and the error for an expression in place of an atom has no hint to rename it.
+/// A name that differs from a builtin's only in case names a predicate.
 #[test]
 fn only_a_builtin_name_in_place_of_an_atom_is_called_a_call() {
-    let (_, diagnostics) = Program::parse("strlen(?x) :- p(?x) .");
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    assert_eq!(diagnostics[0].code(), codes::EXPECTED_ATOM);
-    let label = &diagnostics[0].labels()[0].message;
-    assert!(label.contains("`strlen` is a builtin"), "{label}");
+    for name in ["STRLEN", "isInteger", "ISINTEGER"] {
+        let (_, diagnostics) = Program::parse(&format!("{name}(?x) :- p(?x) ."));
+        assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].code(), codes::EXPECTED_ATOM);
+        let label = &diagnostics[0].labels()[0].message;
+        assert!(label.contains(&format!("`{name}` is a builtin")), "{label}");
+    }
+
+    for name in ["strlen", "isinteger", "IsInteger"] {
+        let (program, diagnostics) = Program::parse(&format!("{name}(?x) :- p(?x) ."));
+        assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
+        let Statement::Rule(rule) = &program.statements[0] else {
+            panic!("`{name}(?x) :- …` is a rule");
+        };
+        assert_eq!(rule.head[0].predicate, Identifier::Bare(name.to_owned()));
+    }
 
     // An expression names no predicate to rename.
     for source in ["q(?x), ?x > 3 :- p(?x) .", "q(?x) :- p(?x), ~ ?x > 3 ."] {
@@ -772,6 +785,34 @@ fn only_a_builtin_name_in_place_of_an_atom_is_called_a_call() {
         assert_eq!(diagnostics[0].code(), codes::EXPECTED_ATOM);
         assert!(diagnostics[0].hints().is_empty(), "{:?}", diagnostics[0]);
     }
+}
+
+/// An aggregate is named in lower case, and its name in another case is unknown,
+/// with a hint at the lower-case name.
+#[test]
+fn an_aggregate_in_another_case_is_unknown_with_a_hint() {
+    let (_, diagnostics) = Program::parse("total(#SUM(?v)) :- data(?v) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::UNKNOWN_AGGREGATE);
+    assert_eq!(
+        diagnostics[0].hints(),
+        ["write `#sum`, since aggregate names are in lower case"]
+    );
+
+    let (_, diagnostics) = Program::parse("total(#median(?v)) :- data(?v) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].hints().is_empty(), "{diagnostics:?}");
+}
+
+/// Both names of a builtin with a name in camel case call it, and it is printed by that name.
+#[test]
+fn a_builtin_is_printed_by_its_name_in_camel_case() {
+    let (program, diagnostics) = Program::parse("q(?x) :- p(?x), ISINTEGER(?x), isInteger(?x) .");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        program.to_string(),
+        "q(?x) :- p(?x), isInteger(?x), isInteger(?x) ."
+    );
 }
 
 /// Parsing a rule as a fact is an error that quotes the rule as written.

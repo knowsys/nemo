@@ -1,5 +1,11 @@
-lower(5) .
+camel(true) .
 
-mixed(5) .
+capitals(true) .
+
+lower(strlen("hello")) .
+
+sum(date(2024, 1)) .
+
+total(date(2024, 1)) .
 
 upper(5) .

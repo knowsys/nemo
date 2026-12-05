@@ -37,8 +37,9 @@ fn listed(grammar: &str, rule: &str) -> Vec<String> {
 
     // The names sit in the last parenthesised group, before the
     // trailing lookahead, which requires that no name character follows
-    // them. The group may be case-insensitive, and the lookahead may also
-    // refuse a hyphen.
+    // them. The lookahead may also refuse a hyphen. A case-insensitive
+    // group, `(?i:…)`, leaves its flag on the first name, so that the
+    // names do not match: the names are reserved exactly as written.
     let alternation = pattern
         .rsplit_once("(?![")
         .map_or(pattern, |(head, _)| head)
@@ -46,7 +47,6 @@ fn listed(grammar: &str, rule: &str) -> Vec<String> {
         .expect("the names are grouped")
         .1
         .trim_end_matches(')')
-        .trim_start_matches("?i:")
         .trim_start_matches("?:");
     alternation.split('|').map(str::to_owned).collect()
 }

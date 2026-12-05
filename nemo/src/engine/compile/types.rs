@@ -42,7 +42,7 @@ use self::{
     proofs::{ProofContext, never_fires_warning},
 };
 
-pub(crate) use self::proofs::builtin_hint;
+pub(crate) use self::proofs::{builtin_hint, builtin_predicate_hint};
 
 /// What the reports need to know of a rule as it was written:
 /// its position, and the names of its variables.

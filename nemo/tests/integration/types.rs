@@ -43,6 +43,71 @@ fn a_type_conflict_hints_at_a_near_builtin() {
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
+/// A label or a predicate whose name differs from a builtin's only in case hints at the
+/// builtin, by the name that it is printed with, where a problem is reported anyway.
+/// A predicate with such a name that has facts gets no hint.
+#[test]
+fn a_name_in_another_case_than_a_builtin_hints_at_it() {
+    // `strlen(?x)` builds a tuple, which is not an integer.
+    let (program, _) =
+        Program::parse("@declare out(v: int) . n(\"abc\") . out(strlen(?x)) :- n(?x) .");
+    let problem = Engine::new()
+        .load(program)
+        .expect_err("a tuple is not an integer");
+    assert!(
+        problem
+            .hints()
+            .iter()
+            .any(|hint| hint.contains("write `STRLEN(…)` to call the builtin")),
+        "{problem:?}"
+    );
+
+    // `isinteger(?x)` reads a predicate that is always empty.
+    let engine = run("
+        n(1) .
+        q(?x) :- n(?x), isinteger(?x) .
+    ");
+    let [warning] = engine.reports() else {
+        panic!("expected the one warning: {:?}", engine.reports());
+    };
+    assert_eq!(warning.code(), codes::NEVER_FIRES, "{warning:?}");
+    assert_eq!(
+        warning.hints(),
+        ["write `isInteger(…)` to call the builtin, since `isinteger` is read as a predicate"]
+    );
+
+    // An empty predicate with another name gets no hint.
+    let engine = run("
+        n(1) .
+        q(?x) :- n(?x), frobnicate(?x) .
+    ");
+    let [warning] = engine.reports() else {
+        panic!("expected the one warning: {:?}", engine.reports());
+    };
+    assert!(warning.hints().is_empty(), "{warning:?}");
+
+    // A predicate named like a builtin in another case is a predicate like any other.
+    let mut engine = run("
+        log(1) .
+        q(?x) :- log(?x) .
+    ");
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert_eq!(count(&mut engine, "q"), 1);
+
+    // In the `where` clause of an import other than SPARQL, it is an atom, which is refused.
+    let (program, _) = Program::parse(
+        "@import age(?who, ?years) from csv { resource = \"a.csv\" } where isinteger(?years) .",
+    );
+    let problem = Engine::new()
+        .load(program)
+        .expect_err("a csv import has no atoms in its `where` clause");
+    assert_eq!(problem.code(), codes::BINDINGS_ON_FORMAT, "{problem:?}");
+    assert_eq!(
+        problem.hints(),
+        ["write `isInteger(…)` to call the builtin, since `isinteger` is read as a predicate"]
+    );
+}
+
 /// `iri` and `langstring` can be declared like any base type,
 /// and the inferred types are written back under these names.
 #[test]
@@ -803,7 +868,8 @@ fn an_extension_that_breaks_a_declaration_is_refused() {
 fn type_declaration_names_are_checked() {
     for (bad, expected) in [
         ("@type int(string) .", codes::TYPE_LABEL_IS_BASE_TYPE),
-        ("@type strlen(string) .", codes::TYPE_LABEL_IS_BUILTIN),
+        ("@type STRLEN(string) .", codes::TYPE_LABEL_IS_BUILTIN),
+        ("@type isInteger(string) .", codes::TYPE_LABEL_IS_BUILTIN),
         ("@type _(int) .", codes::TYPE_UNNAMED),
         ("@type (int, int) .", codes::TYPE_UNNAMED),
         (
@@ -816,6 +882,11 @@ fn type_declaration_names_are_checked() {
         let problem = Engine::new().load(program).expect_err(bad);
         assert_eq!(problem.code(), expected, "{bad}: {problem:?}");
     }
+
+    // A name in another case than a builtin's is free for a label.
+    Engine::new()
+        .load(parse("@type strlen(string) ."))
+        .expect("`strlen` is not a builtin");
 }
 
 /// A rule that writes a tuple of the wrong arity into a declared column is an error.

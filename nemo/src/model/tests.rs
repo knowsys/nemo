@@ -29,11 +29,26 @@ fn hyphenated_names_render_bare_where_they_read_back() {
 /// is displayed in angle brackets, both in a program and in a traced fact.
 #[test]
 fn predicates_named_like_builtins_render_in_brackets() {
-    for name in ["strlen", "STRLEN", "_", "true", "http://example.org/edge"] {
+    for name in [
+        "STRLEN",
+        "isInteger",
+        "ISINTEGER",
+        "_",
+        "true",
+        "http://example.org/edge",
+    ] {
         let atom = Atom::new(Identifier::bare(name), vec![Term::integer(1)]);
         assert_eq!(atom.to_string(), format!("<{name}>(1)"));
         let fact = crate::trace::fact_text(name, &["1".to_owned()]);
         assert_eq!(fact, format!("<{name}>(1)"));
+    }
+
+    // A name in another case than a builtin's is no builtin.
+    for name in ["strlen", "IsInteger"] {
+        let atom = Atom::new(Identifier::bare(name), vec![Term::integer(1)]);
+        assert_eq!(atom.to_string(), format!("{name}(1)"));
+        let fact = crate::trace::fact_text(name, &["1".to_owned()]);
+        assert_eq!(fact, format!("{name}(1)"));
     }
 
     assert_eq!(
@@ -233,17 +248,19 @@ fn aggregates_display_their_scope() {
     );
 }
 
-/// [Term::apply] gives an operation only for the name of a builtin.
+/// [Term::apply] gives an operation only for the name of a builtin, written exactly.
 #[test]
 fn applications_resolve_known_builtins_only() {
     assert!(matches!(
         Term::apply("STRLEN", [var("s")]).kind,
         TermKind::Operation(_)
     ));
-    assert!(matches!(
-        Term::apply("FROBNICATE", [var("s")]).kind,
-        TermKind::Function { .. }
-    ));
+    for name in ["FROBNICATE", "strlen"] {
+        assert!(matches!(
+            Term::apply(name, [var("s")]).kind,
+            TermKind::Function { .. }
+        ));
+    }
     assert_eq!(Operator::from_name("SUM"), Some(Operator::Add));
 }
 

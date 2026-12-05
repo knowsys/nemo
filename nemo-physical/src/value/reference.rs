@@ -701,12 +701,17 @@ mod tests {
 
     /// A label that is the name of a builtin is written in angle brackets,
     /// since the bare name would make a call, while the same name as a constant stays bare.
+    /// A label named like a builtin in another case is written bare.
     #[test]
     fn a_label_that_names_a_builtin_is_written_in_brackets() {
         use crate::value::{MapValue, TupleValue};
 
+        let tuple = DataValue::tuple(TupleValue::labeled("YEAR", vec![DataValue::iri("YEAR")]));
+        assert_eq!(tuple.to_string(), "<YEAR>(YEAR)");
+        let tuple = DataValue::tuple(TupleValue::labeled("isInteger", vec![]));
+        assert_eq!(tuple.to_string(), "<isInteger>()");
         let tuple = DataValue::tuple(TupleValue::labeled("year", vec![DataValue::iri("year")]));
-        assert_eq!(tuple.to_string(), "<year>(year)");
+        assert_eq!(tuple.to_string(), "year(year)");
 
         let map = MapValue::labeled("STRLEN", [(DataValue::iri("a"), DataValue::integer(1))]);
         let map = DataValue::map(map.expect("one key"));

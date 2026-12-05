@@ -53,10 +53,9 @@ impl AggregateKind {
         }
     }
 
-    /// Returns the aggregate with the given name, written without the `#` marker and in any
+    /// Returns the aggregate with the given name, written without the `#` marker and in lower
     /// case, or `None` if there is none.
     pub fn from_name(name: &str) -> Option<Self> {
-        let name = name.to_ascii_lowercase();
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
@@ -155,7 +154,7 @@ mod tests {
         assert_eq!(listed.to_string(), marked.to_string());
     }
 
-    /// Every aggregate is found by its name in any case,
+    /// Every aggregate is found by its name in lower case only,
     /// and [names](AggregateKind::names) lists it.
     #[test]
     fn every_aggregate_resolves_by_its_own_name() {
@@ -163,8 +162,8 @@ mod tests {
             assert_eq!(AggregateKind::from_name(kind.name()), Some(kind));
             assert_eq!(
                 AggregateKind::from_name(&kind.name().to_ascii_uppercase()),
-                Some(kind),
-                "aggregates resolve case-insensitively"
+                None,
+                "aggregate names are in lower case"
             );
             assert!(
                 AggregateKind::names().contains(kind.name()),

@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn walks_reach_into_every_nesting() {
         let rule =
-            Rule::parse("p(?a, #sum(?b per ?c)) :- q(?d, (?e, f(?g)), {k = ?h}), ?i > abs(?j) .")
+            Rule::parse("p(?a, #sum(?b per ?c)) :- q(?d, (?e, f(?g)), {k = ?h}), ?i > ABS(?j) .")
                 .expect("the rule parses");
         let mut names: Vec<String> = rule
             .variables()

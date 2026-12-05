@@ -103,8 +103,17 @@ const CASES = [
   },
   {
     name: "a builtin is only a builtin when it is called",
-    source: "concat(1) . p(?x) :- concat(?x) .",
-    expect: [{ text: "concat", scope: "keyword.other.builtin" }],
+    source: "CONCAT(1) . p(?x) :- CONCAT(?x) .",
+    expect: [{ text: "CONCAT", scope: "keyword.other.builtin" }],
+  },
+  {
+    name: "a builtin is called by its names exactly as written",
+    source: "p(?x) :- q(?x), isInteger(?x), ISINTEGER(?x), concat(?x) .",
+    expect: [
+      { text: "isInteger", scope: "keyword.other.builtin" },
+      { text: "ISINTEGER", scope: "keyword.other.builtin" },
+      { text: "concat", scope: "entity.name.function", not: "keyword.other.builtin" },
+    ],
   },
   {
     name: "strings keep their escapes, and an unknown escape is not an error",

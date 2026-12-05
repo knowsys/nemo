@@ -311,13 +311,25 @@ impl LanguageServer for Server {
                         )
                     })
                     .collect();
-                items.extend(Operator::NAMES.iter().map(|name| {
-                    item(
-                        (*name).to_owned(),
-                        CompletionItemKind::FUNCTION,
-                        Some(String::from("builtin")),
-                    )
-                }));
+                // A builtin named in camel case is offered by that name,
+                // and not again in upper case.
+                items.extend(
+                    Operator::NAMES
+                        .iter()
+                        .filter(|name| {
+                            Operator::from_name(name).is_some_and(|operator| {
+                                operator.name() == **name
+                                    || !operator.name().eq_ignore_ascii_case(name)
+                            })
+                        })
+                        .map(|name| {
+                            item(
+                                (*name).to_owned(),
+                                CompletionItemKind::FUNCTION,
+                                Some(String::from("builtin")),
+                            )
+                        }),
+                );
                 items
             }
         };

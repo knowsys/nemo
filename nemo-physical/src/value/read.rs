@@ -701,6 +701,21 @@ mod tests {
                 "<strlen>(1)",
                 DataValue::tuple(TupleValue::labeled("strlen", vec![DataValue::integer(1)])),
             ),
+            // A name in another case than a builtin's is a label.
+            (
+                "strlen (\"abc\")",
+                DataValue::tuple(TupleValue::labeled(
+                    "strlen",
+                    vec![DataValue::string("abc")],
+                )),
+            ),
+            (
+                "Year{a = 1}",
+                DataValue::map(
+                    MapValue::labeled("Year", [(DataValue::iri("a"), DataValue::integer(1))])
+                        .expect("one key"),
+                ),
+            ),
         ];
 
         for (text, value) in cases {
@@ -756,11 +771,12 @@ mod tests {
             "{a}",
             "{a = }",
             "label {a = 1}",
-            // The bare name of a builtin labels nothing, in any case.
+            // The bare name of a builtin labels nothing.
             "STRLEN(\"abc\")",
-            "strlen (\"abc\")",
-            "Year{a = 1}",
-            "(1, sum(2, 3))",
+            "isInteger(1)",
+            "ISINTEGER(1)",
+            "YEAR{a = 1}",
+            "(1, SUM(2, 3))",
             "alice,",
             "alice)",
             "% comment",

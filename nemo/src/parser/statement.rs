@@ -134,10 +134,7 @@ impl Parser<'_> {
                             span,
                             format!("`{written}` is a builtin, so this is a call, not an atom"),
                         )
-                        .with_hint(
-                            "rename the predicate, since builtin names are reserved \
-                             (case-insensitively)",
-                        ));
+                        .with_hint("rename the predicate, since builtin names are reserved"));
                 }
 
                 Err(ParseError::ExpectedAtom

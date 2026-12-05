@@ -1,5 +1,5 @@
 //! The proofs that a rule can never fire,
-//! and the hint for a type conflict in which a label is close to a builtin's name.
+//! and the hints for a label or a predicate whose name is close to a builtin's.
 
 use std::collections::HashMap;
 
@@ -102,9 +102,18 @@ pub(super) fn never_fires_warning(
         };
     }
 
-    // A rule that never fires and has a tuple labeled close to a builtin's name
+    // A rule that never fires and has a tuple labeled close to a builtin's name,
+    // or reads an empty predicate named like a builtin in another case,
     // probably misspells the builtin, so the builtin is offered as a hint.
-    if let Some(hint) = columns.iter().find_map(builtin_hint) {
+    let hint = columns.iter().find_map(builtin_hint).or_else(|| {
+        rule.body.iter().find_map(|atom| {
+            let empty = context.types[&atom.table].iter().any(Type::is_empty);
+            empty
+                .then(|| builtin_predicate_hint(context.table_names[&atom.table].predicate))
+                .flatten()
+        })
+    });
+    if let Some(hint) = hint {
         warning = warning.with_hint(hint);
     }
 
@@ -364,20 +373,41 @@ pub(super) fn variable_name(source: RuleSourceInfo<'_>, variable: usize) -> Stri
     source_name(source, variable).unwrap_or_else(|| String::from("a shared value"))
 }
 
-/// Returns a hint if a type conflict involves a labeled tuple whose label is one edit away
-/// from a builtin's name and has at least three characters.
+/// Returns a hint if a type conflict involves a labeled tuple whose label differs from a
+/// builtin's name only in case,
+/// or is one edit away from a builtin's name and has at least three characters.
 ///
-/// `loh(?x)` where a number was expected is probably a misspelled `LOG(?x)`.
+/// `strlen(?x)` where a number was expected is probably meant to be `STRLEN(?x)`,
+/// and `loh(?x)` a misspelled `LOG(?x)`.
 /// The hint is given only for a conflict,
 /// since without type information a name close to a builtin's is just a name.
 pub(crate) fn builtin_hint(written: &Type) -> Option<String> {
     let label = tuple_label(written)?;
-    let builtin = Operator::NAMES
-        .iter()
-        .find(|builtin| label.len() >= 3 && one_edit_apart(label, builtin))?;
+    let builtin = Operator::differing_in_case(label).or_else(|| {
+        let near = Operator::NAMES
+            .iter()
+            .find(|builtin| label.len() >= 3 && one_edit_apart(label, builtin))?;
+        Operator::from_name(near)
+    })?;
 
     Some(format!(
-        "write `{builtin}(…)` to call the builtin, since `{label}(…)` builds a labeled tuple"
+        "write `{}(…)` to call the builtin, since `{label}(…)` builds a labeled tuple",
+        builtin.name()
+    ))
+}
+
+/// Returns a hint if a predicate's name differs from a builtin's name only in case.
+///
+/// `isinteger(?x)` in a rule's body reads a predicate,
+/// which is probably meant to be a call of `isInteger`.
+/// The hint is given only where a problem is reported,
+/// since `log` or `sum` may well be the name of a predicate.
+pub(crate) fn builtin_predicate_hint(predicate: &str) -> Option<String> {
+    let builtin = Operator::differing_in_case(predicate)?;
+
+    Some(format!(
+        "write `{}(…)` to call the builtin, since `{predicate}` is read as a predicate",
+        builtin.name()
     ))
 }
 
@@ -398,9 +428,8 @@ fn tuple_label(written: &Type) -> Option<&str> {
 /// Returns whether two names are one edit apart (a substitution, insertion, or deletion),
 /// compared case-insensitively.
 fn one_edit_apart(written: &str, builtin: &str) -> bool {
-    let written = written.to_ascii_uppercase();
-    let written = written.as_bytes();
-    let builtin = builtin.as_bytes();
+    let (written, builtin) = (written.to_ascii_uppercase(), builtin.to_ascii_uppercase());
+    let (written, builtin) = (written.as_bytes(), builtin.as_bytes());
     let (short, long) = if written.len() <= builtin.len() {
         (written, builtin)
     } else {

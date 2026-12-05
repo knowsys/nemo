@@ -495,10 +495,27 @@ impl<'a> Validator<'a> {
             .at(import.span));
         }
         if import.format != FileFormat::Sparql && !import.bindings.is_empty() {
-            return Err(TranslationError::BindingsOnFormat {
+            let mut problem = TranslationError::BindingsOnFormat {
                 format: import.format.to_string(),
             }
-            .at(import.bindings[0].span.or(import.span)));
+            .at(import.bindings[0].span.or(import.span));
+
+            // An atom named like a builtin in another case, as `isinteger(?x)`,
+            // is probably meant to be a condition.
+            let hint = import
+                .bindings
+                .iter()
+                .find_map(|atom| match &atom.predicate {
+                    crate::model::Identifier::Bare(name) => {
+                        crate::engine::compile::types::builtin_predicate_hint(name)
+                    }
+                    _ => None,
+                });
+            if let Some(hint) = hint {
+                problem = problem.with_hint(hint);
+            }
+
+            return Err(problem);
         }
 
         Ok(())

@@ -9,15 +9,20 @@ use nemo::{
 
 use crate::common::{cells, check, count, parse, run};
 
-/// A builtin's name in predicate position is refused with a label that says it is a builtin.
+/// A builtin's name in predicate position is refused with a label that says it is a builtin,
+/// and the same name in another case is the name of a predicate.
 #[test]
 fn a_builtin_call_in_predicate_position_says_so() {
-    let (_, diagnostics) = Program::parse("log(?x) :- n(?x) .");
+    let (_, diagnostics) = Program::parse("LOG(?x) :- n(?x) .");
     let problem = diagnostics.first().expect("the statement is refused");
     assert!(
-        problem.labels()[0].message.contains("`log` is a builtin"),
+        problem.labels()[0].message.contains("`LOG` is a builtin"),
         "{problem:?}"
     );
+
+    let mut engine = run("n(1) . n(2) . log(?x) :- n(?x) .");
+    assert_eq!(count(&mut engine, "log"), 2);
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
 /// A predicate with more columns than a 16-bit number can count loads.

@@ -307,47 +307,37 @@ impl Operator {
 /// Declares the names by which the builtins are called.
 ///
 /// An entry is `Variant => "name"`,
-/// followed by `as "NAME"` if the name is not in upper case,
+/// followed by `as "NAME"` if the name is not in upper case, which calls the builtin too,
 /// and by `| "OTHER"` for each further name of the builtin.
 /// [name](Operator::name) and [from_name](Operator::from_name) are generated from the entries,
 /// so that they cannot disagree.
 macro_rules! operator_names {
-    (@upper $name:literal) => {
-        $name
-    };
-    (@upper $name:literal as $upper:literal) => {
-        $upper
-    };
     ($($variant:ident => $name:literal $(as $upper:literal)? $(| $other:literal)*,)+) => {
         impl Operator {
-            /// Returns the name of the operator in a call, such as `STRLEN`.
+            /// Returns the name of the operator in a call, such as `STRLEN` or `isInteger`.
             pub fn name(&self) -> &'static str {
                 match self {
                     $(Operator::$variant => $name,)+
                 }
             }
 
-            /// Returns the operator with the given name in a call, written in any case,
+            /// Returns the operator with the given name in a call, written exactly as listed,
             /// or `None` if there is none.
             ///
             /// The names are exactly those in [NAMES](Self::NAMES).
-            /// Other names, like `equal` or `less`, remain free for predicates and function
-            /// terms.
+            /// Other names, like `strlen`, `equal` or `less`,
+            /// remain free for predicates and function terms.
             pub fn from_name(name: &str) -> Option<Self> {
-                Some(match name.to_ascii_uppercase().as_str() {
-                    $(
-                        operator_names!(@upper $name $(as $upper)?) $(| $other)* => {
-                            Operator::$variant
-                        }
-                    )+
+                Some(match name {
+                    $($name $(| $upper)? $(| $other)* => Operator::$variant,)+
                     _ => return None,
                 })
             }
 
-            /// The names of the entries, in upper case and in the order of the variants.
+            /// The names of the entries, in the order of the variants.
             #[cfg(test)]
             const ENTRY_NAMES: &'static [&'static str] = &[
-                $(operator_names!(@upper $name $(as $upper)?), $($other,)*)+
+                $($name, $($upper,)? $($other,)*)+
             ];
         }
     };
@@ -474,10 +464,25 @@ operator_names! {
 impl Operator {
     /// Every name that a builtin can be called by.
     ///
-    /// These names are reserved, in any case,
+    /// These names are reserved, exactly as written,
     /// so a program cannot use them as names of predicates or functions.
     /// They are the names that term syntax reserves ([BUILTIN_NAMES]).
     pub const NAMES: &'static [&'static str] = BUILTIN_NAMES;
+
+    /// Returns the builtin whose name differs from `name` only in case,
+    /// or `None` if `name` is the name of a builtin or no name of a builtin is like it.
+    ///
+    /// `strlen` is probably meant to be `STRLEN`, which the hints of reports suggest.
+    pub fn differing_in_case(name: &str) -> Option<Self> {
+        if Self::from_name(name).is_some() {
+            return None;
+        }
+
+        Self::NAMES
+            .iter()
+            .find(|builtin| builtin.eq_ignore_ascii_case(name))
+            .and_then(|builtin| Self::from_name(builtin))
+    }
 }
 
 #[cfg(test)]
@@ -490,19 +495,54 @@ mod tests {
         assert_eq!(Operator::NAMES, Operator::ENTRY_NAMES);
     }
 
-    /// Every name in [NAMES](Operator::NAMES) is found, in any case,
-    /// and a builtin is found by the name that it is written with.
+    /// Every name in [NAMES](Operator::NAMES) is found, and in another case only if that
+    /// spelling is listed too.
+    /// A builtin is found by the name that it is written with.
     #[test]
     fn every_listed_name_resolves() {
         for name in Operator::NAMES {
             let operator = Operator::from_name(name).expect("a listed name resolves");
-            assert_eq!(
-                Operator::from_name(&name.to_ascii_lowercase()),
-                Some(operator),
-                "`{name}` resolves case-insensitively"
-            );
+            for other in [name.to_ascii_lowercase(), name.to_ascii_uppercase()] {
+                let listed = Operator::NAMES.contains(&other.as_str());
+                assert_eq!(
+                    Operator::from_name(&other).is_some(),
+                    listed,
+                    "`{other}` resolves only if it is listed"
+                );
+            }
             assert_eq!(Operator::from_name(operator.name()), Some(operator));
         }
+    }
+
+    /// A builtin with a name in camel case is called by that name in upper case too,
+    /// so that both spellings of SPARQL programs call it.
+    #[test]
+    fn a_camel_case_name_has_its_upper_case_spelling() {
+        for name in Operator::NAMES {
+            let upper = name.to_ascii_uppercase();
+            assert_eq!(
+                Operator::from_name(&upper),
+                Operator::from_name(name),
+                "`{name}` is called as `{upper}` too"
+            );
+        }
+    }
+
+    /// A name that differs from a builtin's only in case points at the builtin,
+    /// and the name of a builtin points at nothing.
+    #[test]
+    fn a_name_in_another_case_points_at_the_builtin() {
+        assert_eq!(
+            Operator::differing_in_case("strlen"),
+            Some(Operator::StringLength)
+        );
+        assert_eq!(
+            Operator::differing_in_case("isinteger"),
+            Some(Operator::IsInteger)
+        );
+        assert_eq!(Operator::differing_in_case("STRLEN"), None);
+        assert_eq!(Operator::differing_in_case("ISINTEGER"), None);
+        assert_eq!(Operator::differing_in_case("strlem"), None);
     }
 
     /// No name appears twice in [NAMES](Operator::NAMES).

@@ -23,11 +23,20 @@ impl Parser<'_> {
                 .iter()
                 .map(|kind| format!("`{kind}`"))
                 .collect();
-            return Err(ParseError::UnknownAggregate {
+            let mut problem = ParseError::UnknownAggregate {
                 name: name.to_owned(),
                 known: known.join(", "),
             }
-            .at(Some(token.span)));
+            .at(Some(token.span));
+
+            // An aggregate written in another case, as `#SUM`, is probably meant.
+            if let Some(kind) = AggregateKind::from_name(&name.to_ascii_lowercase()) {
+                problem = problem.with_hint(format!(
+                    "write `{kind}`, since aggregate names are in lower case"
+                ));
+            }
+
+            return Err(problem);
         };
 
         self.expect(&TokenKind::ParenOpen, "`(` after the aggregate name")?;

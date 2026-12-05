@@ -91,7 +91,7 @@ def builtins():
     source = io.open(NAMES, encoding="utf-8").read()
     start = source.index("pub const BUILTIN_NAMES:")
     end = source.index("];", start)
-    return re.findall(r'"([A-Z0-9_]+)"', source[start:end])
+    return re.findall(r'"([A-Za-z0-9_]+)"', source[start:end])
 
 
 def aggregates():
@@ -510,12 +510,12 @@ def grammar():
                 "match": rf"{AFTER_NAME}(?:true|false){NOT_NAME}(?!\s*\()",
                 "name": "constant.language.boolean.nemo",
             },
-            # Builtin names are reserved, case-insensitively, like the
+            # Builtin names are reserved exactly as written, like the
             # aggregates; scoped as keywords, they also stand apart from
             # predicates in themes that colour `support.function` and
             # `entity.name.function` alike.
             "builtin": {
-                "match": rf"{AFTER_NAME}(?i:{alternation(builtins())}){NOT_NAME}(?=\s*\()",
+                "match": rf"{AFTER_NAME}(?:{alternation(builtins())}){NOT_NAME}(?=\s*\()",
                 "name": "keyword.other.builtin.nemo",
             },
             # A qualified or prefixed name applied to arguments is a

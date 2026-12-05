@@ -2,10 +2,13 @@
 
 /// Every name that calls a builtin.
 ///
-/// Term syntax reserves these names, in any case, before a `(` or a `{`.
+/// The names are in upper case, and a builtin that SPARQL names in camel case,
+/// such as `isInteger`, is called by that name and by its name in upper case.
+/// Term syntax reserves these names, exactly as written, before a `(` or a `{`.
 /// There, a program reads such a name as the call of a builtin:
 /// `STRLEN("abc")` is a call, and not a tuple with the label `STRLEN`.
 /// So such a name labels a tuple or a map only in angle brackets, as in `<STRLEN>("abc")`.
+/// A name in another case, such as `strlen`, is an ordinary name.
 pub const BUILTIN_NAMES: &[&str] = &[
     "EQUALITY",
     "UNEQUALITY",
@@ -27,7 +30,9 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "AND",
     "OR",
     "NOT",
+    "isIri",
     "ISIRI",
+    "isNumeric",
     "ISNUMERIC",
     "STRLEN",
     "UCASE",
@@ -37,24 +42,40 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "STRENDS",
     "CONCAT",
     "STR",
+    "isString",
     "ISSTRING",
+    "isInteger",
     "ISINTEGER",
+    "isFloat",
     "ISFLOAT",
+    "isDouble",
     "ISDOUBLE",
+    "isNull",
     "ISNULL",
+    "isDecimal",
     "ISDECIMAL",
+    "isBoolean",
     "ISBOOLEAN",
+    "isLangString",
     "ISLANGSTRING",
+    "isDateTime",
     "ISDATETIME",
+    "isDate",
     "ISDATE",
+    "isTime",
     "ISTIME",
+    "isDuration",
     "ISDURATION",
+    "isDayTimeDuration",
     "ISDAYTIMEDURATION",
+    "isYearMonthDuration",
     "ISYEARMONTHDURATION",
     "DATATYPE",
+    "fullStr",
     "FULLSTR",
     "LANG",
     "STRLANG",
+    "langMatches",
     "LANGMATCHES",
     "STRDT",
     "INT",
@@ -119,13 +140,15 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "LABEL",
     "KEYS",
     "HASKEY",
+    "isTuple",
     "ISTUPLE",
+    "isMap",
     "ISMAP",
     "STRJOIN",
     "STRSPLIT",
 ];
 
-/// Returns whether a name is one of the [BUILTIN_NAMES], written in any case.
+/// Returns whether a name is one of the [BUILTIN_NAMES], written exactly as listed.
 ///
 /// # Example
 ///
@@ -133,13 +156,13 @@ pub const BUILTIN_NAMES: &[&str] = &[
 /// use nemo_physical::value::is_builtin_name;
 ///
 /// assert!(is_builtin_name("STRLEN"));
-/// assert!(is_builtin_name("strlen"));
+/// assert!(is_builtin_name("isInteger"));
+/// assert!(is_builtin_name("ISINTEGER"));
+/// assert!(!is_builtin_name("strlen"));
 /// assert!(!is_builtin_name("point"));
 /// ```
 pub fn is_builtin_name(name: &str) -> bool {
-    BUILTIN_NAMES
-        .iter()
-        .any(|builtin| builtin.eq_ignore_ascii_case(name))
+    BUILTIN_NAMES.contains(&name)
 }
 
 /// A kind of name in term syntax.

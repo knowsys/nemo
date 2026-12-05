@@ -520,13 +520,12 @@ fn is_whole_name(text: &str, at: usize, after: usize) -> bool {
     open && closed
 }
 
-/// Returns the span of `name` if it is written at the start of `span`, ignoring ASCII case,
-/// or `None` otherwise.
+/// Returns the span of `name` if it is written at the start of `span`, or `None` otherwise.
 fn name_at(text: &str, span: Span, name: &str) -> Option<Span> {
     let start = usize::try_from(span.start).ok()?;
     let written = text.get(start..start + name.len())?;
     let length = u32::try_from(name.len()).ok()?;
-    written.eq_ignore_ascii_case(name).then_some(Span {
+    (written == name).then_some(Span {
         end: span.start + length,
         ..span
     })
@@ -717,11 +716,13 @@ mod tests {
         );
     }
 
-    /// A builtin is found by its name or its infix symbol, an aggregate by its name,
+    /// A builtin is found by any of its names or by its infix symbol, an aggregate by its name,
     /// and a variable by its own span.
+    /// A name in another case than a builtin's is a label.
     #[test]
     fn builtins_are_found_by_their_name_or_their_symbol() {
-        let source = "q(?y, #count(?x)) :- p(?x), ?y = strlen(?x)+1 .
+        let source =
+            "q(?y, #count(?x)) :- p(?x), ?y = STRLEN(?x)+1, ISINTEGER(?y), ?y != strlen(?x) .
 ";
         let symbols = symbols(source);
         let mentioned = |needle: &str| {
@@ -732,10 +733,17 @@ mod tests {
             let span = mentioned.span.start as usize..mentioned.span.end as usize;
             (mentioned.mention.clone(), &source[span])
         };
-        // Names are case-insensitive.
+        assert_eq!(
+            mentioned("STRLEN"),
+            (Mention::Builtin(Operator::StringLength), "STRLEN")
+        );
+        assert_eq!(
+            mentioned("ISINTEGER"),
+            (Mention::Builtin(Operator::IsInteger), "ISINTEGER")
+        );
         assert_eq!(
             mentioned("strlen"),
-            (Mention::Builtin(Operator::StringLength), "strlen")
+            (Mention::Label(String::from("strlen")), "strlen")
         );
         assert_eq!(mentioned("+"), (Mention::Builtin(Operator::Add), "+"));
         assert_eq!(mentioned("= "), (Mention::Builtin(Operator::Equal), "="));

@@ -74,6 +74,8 @@ fn both_readers_read_back_what_display_writes() {
             "STRLEN",
             vec![DataValue::string("abc")],
         )),
+        DataValue::tuple(TupleValue::labeled("isInteger", vec![])),
+        // Labels named like builtins in another case, which are written bare.
         DataValue::tuple(TupleValue::labeled("year", vec![DataValue::iri("year")])),
         DataValue::map(MapValue::labeled("label", []).expect("the map is empty")),
     ];
@@ -147,6 +149,9 @@ fn both_readers_read_the_same_constants() {
         "box{a = 1}",
         "<http://e.org/p>{a = 1}",
         "<strlen>(1)",
+        "strlen(1)",
+        "<isInteger>(1)",
+        "Year{a = 1}",
         "label{a = 1}",
         "box {a = 1}",
         "{a = 1,}",
@@ -180,8 +185,10 @@ fn a_file_holds_no_computed_terms() {
         ("-(5)", DataValue::integer(-5)),
         ("f\"a{1}\"", DataValue::string("a1")),
         ("STRLEN(\"abc\")", DataValue::integer(3)),
+        ("isInteger(1)", DataValue::boolean(true)),
+        ("ISINTEGER(1)", DataValue::boolean(true)),
         (
-            "(1, sum(2, 3))",
+            "(1, SUM(2, 3))",
             DataValue::tuple(TupleValue::new(vec![
                 DataValue::integer(1),
                 DataValue::integer(5),

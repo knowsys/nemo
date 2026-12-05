@@ -460,6 +460,9 @@ reach(?x, ?y) :- edge(?x, ?y) .
         labels.contains(&"CONCAT".to_string()),
         "the builtins: {labels:?}"
     );
+    // A builtin with two spellings is offered once, as it is printed.
+    assert!(labels.contains(&"isInteger".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"ISINTEGER".to_string()), "{labels:?}");
 
     session.finish();
 }
