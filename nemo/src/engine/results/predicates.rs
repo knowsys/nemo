@@ -401,10 +401,9 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
                 (None, _) => String::from("only the facts that the rules can use are kept"),
             }
         }
-        StoredExtent::Narrowed(_) => String::from(
-            "the program is evaluated in a rewritten form, which derives only a part of its \
-             facts",
-        ),
+        StoredExtent::Narrowed(_) => {
+            String::from("the engine derives only the part of its facts that the outputs need")
+        }
         StoredExtent::Absent => String::from(
             "its facts are fetched from the endpoint as the rules ask for them, and are not kept",
         ),

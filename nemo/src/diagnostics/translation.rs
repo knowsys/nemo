@@ -42,7 +42,7 @@ diagnostic_kinds! {
                "{role} `?{variable}` is not bound in the rule body",
                explain "A variable appears where only variables bound by the rule body \
                         may appear: in the head, in an aggregate or its scope, or in an \
-                        operation. A variable is bound if it occurs in a positive body \
+                        expression. A variable is bound if it occurs in a positive body \
                         atom, or if it is assigned from variables that are. A rule that \
                         breaks this is called unsafe.";
         UnboundAcrossNegations { variable: String }
@@ -66,9 +66,11 @@ diagnostic_kinds! {
                         directive, which assigns a variable after the directive's options.";
         Unstratified
             => UNSTRATIFIED = 2105, error, "the program is not stratified",
-               explain "A predicate depends on itself through negation or aggregation. \
-                        Such a program cannot be split into strata that are evaluated one \
-                        after another, so Nemo cannot evaluate it.",
+               explain "A predicate depends on itself through negation or aggregation, so \
+                        whether one of its facts holds would depend on the absence of facts \
+                        that depend on it, or on an aggregate over them. Nemo negates or \
+                        aggregates only predicates that do not depend on that negation or \
+                        aggregation.",
                note "a predicate is negated or aggregated within its own recursion";
         AggregateOutsideHead
             => AGGREGATE_OUTSIDE_HEAD = 2201, error,

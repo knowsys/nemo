@@ -74,9 +74,9 @@ diagnostic_kinds! {
         DroppedDerivations { count: Count, kind: String }
             => DROPPED_DERIVATIONS = 9201, warning,
                "dropped {count} derivation{count:#}: {kind}",
-               explain "Rule evaluation dropped derivations whose values it could not \
-                        compute, for example because of a division by zero. The message \
-                        names the reason.";
+               explain "A rule derived no fact for some matches of its body, since an \
+                        expression in the rule is undefined for their values, for example \
+                        because it divides by zero. The message names the reason.";
         InputUnsupplied { predicate: String }
             => INPUT_UNSUPPLIED = 9203, warning, "input `{predicate}` gets no facts in this run",
                explain "A predicate declared with `@input` gets its facts from a `@use` of the \

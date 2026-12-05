@@ -52,10 +52,10 @@ diagnostic_kinds! {
                 `{predicate}`, which is declared as {declared}",
                explain "An import's format reads values that the declaration of an argument \
                         does not contain. The format is the type of what an import reads, \
-                        and no value is checked as it loads, so a declared argument needs a \
-                        format that reads only values of its declared type. Formats that \
-                        read terms, such as RDF, JSON or SPARQL results, read values of \
-                        several types into each column.";
+                        and imported values are not checked against the declaration, so a \
+                        declared argument needs a format that reads only values of its \
+                        declared type. Formats that read terms, such as RDF, JSON or SPARQL \
+                        results, read values of several types into each column.";
         ExistingValuesExcluded { name: String, column: usize, stored: String }
             => EXISTING_VALUES_EXCLUDED = 3206, error,
                "argument {column} of `{name}` already has values of type {stored}, which this \
