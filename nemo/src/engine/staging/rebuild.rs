@@ -1,9 +1,9 @@
-//! Rebuilding predicates: a loading method that changes the statements that give a predicate
-//! its input rows unregisters the predicate before it translates the new program,
-//! which registers it anew, and drops the old tables once the translation is done.
+//! Rebuilding predicates: a loading method unregisters the predicates that its change rebuilds
+//! before it translates the new program, which registers them anew,
+//! and drops the old tables once the translation is done.
 //!
-//! Which statements changed is read off a [Pairing] of the loaded program's statements with
-//! the new program's.
+//! Which predicates these are is read off a [Pairing] of the loaded program's statements with
+//! the new program's (see the `change` module).
 
 use std::collections::{HashMap, VecDeque};
 

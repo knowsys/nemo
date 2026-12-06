@@ -138,7 +138,8 @@ fn a_check_keeps_the_sources_of_a_suspended_method() {
 }
 
 /// What an engine holds stays level over repeated checks, failed loads and reloads of
-/// programs of one size: its statements, its sources and its registered predicates.
+/// programs of one size, each followed by a run: its statements, its sources,
+/// its registered predicates and its log of rule applications.
 #[test]
 fn a_long_lived_engine_does_not_grow_with_its_calls() {
     let program = |value: usize| format!("r({value}) . q(?x) :- r(?x) .\n");
@@ -150,6 +151,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
                 .map_or(0, |loaded| loaded.pipeline.statement_count()),
             engine.sources().count(),
             engine.stores.predicates.len(),
+            engine.run.applications.len(),
         )
     };
 
@@ -196,6 +198,44 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
             Some(settled) => assert_eq!(size(&engine), settled, "round {round}"),
         }
     }
+}
+
+/// A rule that derives one of its predicates anew keeps its logged applications,
+/// which wrote the facts that its other predicate keeps.
+#[test]
+fn a_rule_with_a_kept_head_keeps_its_logged_applications() {
+    let rule = "a(?x), b(?x) :- s(?x) .";
+    let mut engine = Engine::new();
+    engine
+        .load_source(
+            "main.rls",
+            format!("s(1) . t(2) . {rule} a(?x) :- t(?x) .\n"),
+        )
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let steps = |engine: &Engine| -> Vec<u64> {
+        let applications = engine.run.applications.iter();
+        applications.map(|logged| logged.step).collect()
+    };
+    let first = steps(&engine);
+    assert_eq!(first.len(), 2, "each rule stored facts once");
+
+    // `a` loses a rule, so its derived facts are dropped, and `b` keeps its own.
+    engine
+        .reload_source("main.rls", format!("s(1) . t(2) . {rule}\n"))
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "a"), [["1"]]);
+    assert_eq!(rows(&mut engine, "b"), [["1"]]);
+
+    let steps = steps(&engine);
+    assert_eq!(
+        steps.len(),
+        2,
+        "the application that wrote `b`, and the new one"
+    );
+    assert!(first.contains(&steps[0]), "{first:?} {steps:?}");
+    assert!(!first.contains(&steps[1]), "{first:?} {steps:?}");
 }
 
 /// A load that fails registers no predicate, so that a corrected program loads,

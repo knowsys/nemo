@@ -70,12 +70,13 @@ fn main() {
     println!("awaited: {}", names(&mut engine, "awaited"));
 
     // A reload replaces the program, which is how statements are retracted.
-    // The derived rows are dropped, and the predicates whose statements changed are rebuilt.
-    // `done` has no statements, so the rows given to it stay.
+    // It keeps what the change does not affect: `task` and `needs` lose facts, so they are
+    // stored anew, while `done` keeps the rows given to it.
+    // The next run drops the derived facts that no longer hold, and derives what is missing.
     engine
         .reload_source("tasks.rls", REPLACEMENT)
         .expect("the replacement loads");
-    engine.reason().expect("reasoning starts over");
+    engine.reason().expect("reasoning continues");
     println!("ready after the reload: {}", names(&mut engine, "ready"));
     println!(
         "awaited is gone: {}, done is kept: {} row",

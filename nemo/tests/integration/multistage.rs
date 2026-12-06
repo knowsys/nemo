@@ -542,9 +542,9 @@ fn reload_retracts_rules() {
 
 #[test]
 fn reload_keeps_unchanged_imports_unread() {
-    // The imported file is deleted after loading: a reload that kept
+    // The imported file is deleted after loading: a reload that keeps
     // the predicate's data must succeed without it, and one that
-    // changed the predicate's definition must fail trying to re-read.
+    // rebuilds the predicate must fail trying to read it again.
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     let path = directory.join("nemo_multistage_reload.csv");
@@ -567,12 +567,19 @@ fn reload_keeps_unchanged_imports_unread() {
     engine.reason().expect("recomputation reasons");
     assert_eq!(engine.rows("r").expect("r").len(), 2);
 
-    // A changed fact of `p` rebuilds the predicate, which must read again.
-    let rebuilt = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
-                   p(3) . q(?x) :- p(?x) .";
+    // A new fact of `p` joins the rows of the import, which stays unread.
+    let grown = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
+                 p(3) . q(?x) :- p(?x) . r(?x) :- p(?x) .";
     engine
-        .reload(parse(rebuilt))
-        .expect_err("the rebuilt predicate re-reads its import");
+        .reload(parse(grown))
+        .expect("a new fact leaves the import unread");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), vec!["1", "2", "3"]);
+
+    // Without the fact, `p` is rebuilt, which must read the import again.
+    engine
+        .reload(parse(changed))
+        .expect_err("the rebuilt predicate reads its import again");
 }
 
 #[test]
@@ -591,7 +598,17 @@ fn reload_keeps_imported_rows_of_unchanged_predicates() {
     engine.reason().expect("recomputation reasons");
     assert_eq!(engine.rows("r").expect("r").len(), 2);
 
-    // `p` changes: the rows added to it through `import_rows` drop, with a report.
+    // `p` gains a fact: the rows added to it through `import_rows` stay beside it.
+    engine
+        .reload(parse(
+            "@input p . p(1) . p(5) . q(?x) :- p(?x) . r(?x) :- p(?x) .",
+        ))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), vec!["1", "2", "5"]);
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+
+    // `p` loses a fact: the rows added to it through `import_rows` drop, with a report.
     engine
         .reload(parse("@input p . p(7) . q(?x) :- p(?x) ."))
         .expect("the replacement loads");
@@ -607,14 +624,138 @@ fn reload_keeps_imported_rows_of_unchanged_predicates() {
     );
 }
 
+/// A reload of the loaded program keeps what the rules derived, and applies no rule again:
+/// a rule that is applied again would draw another random number.
 #[test]
-fn reload_of_the_same_program_recomputes() {
-    let source = "p(1) . q(?x) :- p(?x) .";
+fn reload_of_the_same_program_keeps_what_was_derived() {
+    let source = "p(1) . q(?x, RAND()) :- p(?x) .";
     let mut engine = run(source);
+    let derived = rows(&mut engine, "q");
+
     engine.reload(parse(source)).expect("the reload loads");
-    assert_eq!(engine.derived_facts(), 0, "derived rows dropped");
-    engine.reason().expect("recomputation reasons");
-    assert_eq!(engine.rows("q").expect("q").len(), 1);
+    assert_eq!(engine.derived_facts(), 1, "derived rows kept");
+    assert!(!engine.is_at_fixpoint());
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "q"), derived);
+}
+
+/// Discarding the derived facts keeps the input facts, also those given from outside the
+/// program, and the next run derives everything again.
+#[test]
+fn discarding_the_derived_facts_derives_them_again() {
+    let refusal = Engine::new()
+        .discard_derived()
+        .expect_err("no program is loaded");
+    assert_eq!(refusal.code(), codes::NO_PROGRAM);
+
+    let mut engine = run("@input p . p(1) . q(?x, RAND()) :- p(?x) . r(?x) :- q(?x, ?y) .");
+    engine
+        .import_rows("p", vec![row(&[2])])
+        .expect("rows import");
+    engine.reason().expect("reasoning continues");
+    let (loaded, derived) = (engine.loaded_facts(), engine.derived_facts());
+    let drawn = rows(&mut engine, "q");
+
+    engine.discard_derived().expect("a program is loaded");
+    assert!(!engine.is_at_fixpoint());
+    assert_eq!(
+        (engine.loaded_facts(), engine.derived_facts()),
+        (loaded, 0),
+        "only the derived rows dropped"
+    );
+
+    engine.reason().expect("reasoning starts over");
+    assert_eq!(engine.derived_facts(), derived);
+    assert_eq!(rows(&mut engine, "r"), vec!["1", "2"]);
+    assert_ne!(rows(&mut engine, "q"), drawn, "the rule drew new numbers");
+}
+
+/// A reload without a fact drops what followed from the fact,
+/// and keeps what the rules derived from the other predicates.
+#[test]
+fn reload_retracts_facts() {
+    let mut engine = run("
+        p(1) . p(2) . s(5) .
+        q(?x) :- p(?x) . r(?x) :- q(?x) .
+        t(?x, RAND()) :- s(?x) .
+    ");
+    assert_eq!(rows(&mut engine, "r"), vec!["1", "2"]);
+    let kept = rows(&mut engine, "t");
+
+    engine
+        .reload(parse(
+            "
+            p(1) . s(5) .
+            q(?x) :- p(?x) . r(?x) :- q(?x) .
+            t(?x, RAND()) :- s(?x) .
+        ",
+        ))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "q"), vec!["1"]);
+    assert_eq!(rows(&mut engine, "r"), vec!["1"]);
+    assert_eq!(rows(&mut engine, "t"), kept);
+}
+
+/// A reload without a rule drops the facts that only this rule derived, with what followed
+/// from them, and keeps what the other rules derived from other predicates.
+#[test]
+fn reload_retracts_what_a_removed_rule_derived() {
+    let mut engine = run("
+        a(1) . b(2) .
+        q(?x) :- a(?x) . q(?x) :- b(?x) . r(?x) :- q(?x) .
+        t(?x, RAND()) :- a(?x) .
+    ");
+    assert_eq!(rows(&mut engine, "r"), vec!["1", "2"]);
+    let kept = rows(&mut engine, "t");
+
+    engine
+        .reload(parse(
+            "
+            a(1) . b(2) .
+            q(?x) :- a(?x) . r(?x) :- q(?x) .
+            t(?x, RAND()) :- a(?x) .
+        ",
+        ))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "q"), vec!["1"]);
+    assert_eq!(rows(&mut engine, "r"), vec!["1"]);
+    assert_eq!(rows(&mut engine, "t"), kept);
+}
+
+/// A reload that binds a prefix to another IRI gives the same statements other names,
+/// so it keeps nothing that the loaded program stored.
+#[test]
+fn reload_with_a_changed_prefix_rebuilds_every_predicate() {
+    let mut engine = run("@prefix ex: <http://a.example/> . ex:p(1) . q(?x) :- ex:p(?x) .");
+    assert_eq!(engine.count("http://a.example/p").expect("`ex:p`"), 1);
+
+    engine
+        .reload(parse(
+            "@prefix ex: <http://b.example/> . ex:p(1) . q(?x) :- ex:p(?x) .",
+        ))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning starts over");
+    assert_eq!(engine.count("http://b.example/p").expect("`ex:p`"), 1);
+    assert!(engine.predicate("http://a.example/p").is_none());
+    assert_eq!(rows(&mut engine, "q"), vec!["1"]);
+}
+
+/// A reload that changes the declaration of a predicate stores its facts anew:
+/// the same fact means another row once the declared columns change places.
+#[test]
+fn reload_with_a_changed_declaration_rebuilds_the_predicate() {
+    let statements = "p(a: 1, b: 2) . q(?x) :- p(b: ?x) .";
+    let mut engine = run(&format!("@declare p(a: int, b: int) . {statements}"));
+    assert_eq!(rows(&mut engine, "p"), vec!["1,2"]);
+
+    engine
+        .reload(parse(&format!("@declare p(b: int, a: int) . {statements}")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "p"), vec!["2,1"]);
+    assert_eq!(rows(&mut engine, "q"), vec!["2"]);
 }
 
 /// A reload registers the predicates of the new program alone,

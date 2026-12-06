@@ -57,10 +57,11 @@ diagnostic_kinds! {
             => GIVEN_FACTS_REMOVED = 6105, warning,
                "the facts given to the input `{predicate}` from outside the program were \
                 removed, since the reload derives `{predicate}` anew",
-               explain "A reload derives anew the predicates whose statements changed, and \
-                        every predicate if a directive such as `@parameter`, `@prefix` or \
-                        `@type` changed. The facts that such a predicate was given from \
-                        outside the program cannot be carried over.",
+               explain "A reload derives anew the predicates that lost a fact, an import or \
+                        their `@input`, or whose declaration changed, and every predicate if \
+                        a directive such as `@parameter`, `@prefix` or `@type` changed. The \
+                        facts that such a predicate was given from outside the program \
+                        cannot be carried over.",
                hint "give the facts again if they still apply";
         UnknownPredicate { predicate: String }
             => UNKNOWN_PREDICATE = 6201, error, "the program has no predicate `{predicate}`",

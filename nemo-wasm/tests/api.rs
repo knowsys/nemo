@@ -553,7 +553,8 @@ fn exports_serialize_to_bytes() {
 #[wasm_bindgen_test]
 fn the_engine_continues_across_stages() {
     // Post-fixpoint rows are deltas; an extension recompiles over the
-    // stored data; a reload replaces the program and recomputes.
+    // stored data; a reload replaces the program; and discarding the
+    // derived facts makes the next run derive them again.
     let program = NemoProgram::parse(format!("@input parent .\n{ANCESTORS}"), None);
     let mut engine = NemoEngine::new();
     engine.load(&program).expect("the program loads");
@@ -578,7 +579,12 @@ fn the_engine_continues_across_stages() {
         None,
     );
     engine.reload(&replacement).expect("the replacement loads");
-    engine.reason().expect("recomputation reasons");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(engine.count("ancestor").expect("registered"), 1);
+
+    engine.discard_derived().expect("a program is loaded");
+    assert_eq!(engine.count("ancestor").expect("registered"), 0);
+    engine.reason().expect("reasoning starts over");
     assert_eq!(engine.count("ancestor").expect("registered"), 1);
 }
 

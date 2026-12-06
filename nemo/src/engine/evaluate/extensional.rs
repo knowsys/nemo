@@ -3,8 +3,9 @@
 //!
 //! Consolidation never merges these blocks with derived rows,
 //! so that exactly the derived rows can be dropped,
-//! when new input facts invalidate them ([drop_invalidated](Engine::drop_invalidated))
-//! or when a reload replaces the program.
+//! when new input facts or a change of the program invalidate them
+//! ([drop_invalidated](Engine::drop_invalidated)),
+//! or when [discard_derived](Engine::discard_derived) drops them all.
 
 use std::{collections::HashSet, ops::Range};
 
@@ -51,7 +52,7 @@ impl Engine {
     /// derivable, so they are dropped and derived again.
     /// The tables that gained input facts are those the engine marked since the last run,
     /// and this clears the marks.
-    /// So does an extension that changed the rules deriving a table:
+    /// So does a loading method that changed the rules deriving a table:
     /// the table is dropped from the start, and so are its derived rows.
     /// The rules to reset are found by a fixpoint over the rules:
     ///
@@ -75,7 +76,9 @@ impl Engine {
     ///   so the derived rows of its head tables are dropped too.
     ///
     /// A reset rule starts over, as if it had never been applied.
-    /// Programs without negation or aggregation never drop a row.
+    /// The application log loses the applications of each rule whose head tables were all
+    /// dropped, since none of the rows that they wrote is stored any more.
+    /// New input facts alone drop no row of a program without negation or aggregation.
     pub(super) fn drop_invalidated(&mut self, program: &CompiledProgram) {
         if self.run.dirty.is_empty() && self.run.invalidated.is_empty() {
             return;
@@ -139,6 +142,15 @@ impl Engine {
             }
         }
 
+        // A rule that keeps the rows of one head table keeps its applications,
+        // which may have written them.
+        self.run.applications.retain(|logged| {
+            program
+                .rules
+                .get(logged.rule as usize)
+                .is_none_or(|rule| !Self::head_tables(rule).all(|table| dropped.contains(&table)))
+        });
+
         if self.settings.telemetry.enabled() {
             self.settings.telemetry.record(&EngineEvent::Invalidated {
                 tables: dropped.len() as u64,
@@ -183,6 +195,31 @@ impl Engine {
         }
 
         removed
+    }
+
+    /// Drops the derived rows of every registered predicate, and forgets what the runs derived,
+    /// so that the next run applies every rule from the start.
+    pub(in crate::engine) fn drop_every_derived(&mut self) {
+        let tables: Vec<TableId> = self
+            .stores
+            .predicates
+            .values()
+            .map(|registered| registered.table)
+            .collect();
+        let mut removed = 0usize;
+        for &table in &tables {
+            removed += self.drop_derived(table);
+        }
+
+        let rules = self.run.last_applied.len();
+        self.run.forget_derivations();
+        self.run.last_applied.resize(rules, 0);
+
+        tracing::debug!(
+            tables = tables.len(),
+            rows = removed,
+            "discarded derived rows"
+        );
     }
 
     /// Records that the given revision of a table contains input rows of the given origin.

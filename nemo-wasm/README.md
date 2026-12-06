@@ -40,6 +40,7 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   provides a module for `@use`.
 - Running: `load`, `extend`, `reload`, `check` and `reason`, and the async forms described below.
   `check` reports the diagnostics of a program without loading any data.
+  `discardDerived` drops the derived facts, so that `reason` derives them again.
 - Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
 - Tracing: `trace`, `traceAscii`, `rule`, and `treeForTable` and `tableEntriesForTreeNodes`, the

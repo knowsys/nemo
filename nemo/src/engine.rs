@@ -671,21 +671,49 @@ impl Engine {
 
     /// Replaces the loaded program, which is how statements are retracted.
     ///
-    /// Every derived fact is dropped,
-    /// and the next [reason](Self::reason) derives everything again from the input facts.
-    /// It evaluates `NOW()` at the same instant as the program's facts and option values.
+    /// The new program is compared with the loaded one, statement by statement,
+    /// and the engine keeps what the change does not affect:
+    ///
+    /// - A fact or an import that both programs have is not read again.
+    /// - A fact or an import that only the new program has is read,
+    ///   and its facts are added to those of its predicate.
+    /// - A predicate that loses a fact, an import or its `@input`, or whose `@declare`
+    ///   changes, is *rebuilt*: its facts are dropped,
+    ///   and the facts and imports that the new program has for it are read anew.
+    ///   The rows added through [import_rows](Self::import_rows) to a rebuilt predicate
+    ///   cannot be reproduced from statements, so they are dropped, with a warning.
+    /// - A rule that both programs have keeps the facts that it derived,
+    ///   unless the change removes facts that they depend on, or a rule for the same predicate.
+    /// - A predicate that a removed rule derived loses its derived facts,
+    ///   and so do the predicates that depend on it or on a rebuilt predicate.
+    ///   They lose all of them, also those that still hold,
+    ///   and the rules of the new program derive these again,
+    ///   with new random values and new nulls.
+    ///
+    /// So a reload of the same program keeps everything,
+    /// and a reload that only adds facts, imports and rules does what an
+    /// [extension](Self::extend) with them does.
+    /// [discard_derived](Self::discard_derived) makes the engine derive everything again.
+    ///
+    /// Any other directive that the change adds, removes or alters,
+    /// such as `@prefix`, `@base`, `@parameter` or `@type`,
+    /// can change the meaning of any name or value,
+    /// so it rebuilds every predicate and drops every derived fact.
+    /// `@output` and `@export` are exceptions, since they store no facts.
+    /// The programs are compared as the engine evaluates them, after its rewrites.
+    /// So a statement that was not edited also counts as changed if the engine now rewrites
+    /// it differently, and as removed if no output needs it any more.
+    ///
+    /// The next [reason](Self::reason) drops the derived facts that no longer hold,
+    /// and continues to the fixpoint of the new program.
+    /// Until then, the predicates that were not rebuilt still hold them.
+    /// The run evaluates `NOW()` at the same instant as the facts and option values that this
+    /// call reads; the facts that are kept hold the values of earlier calls and runs.
     ///
     /// The registered resources are kept.
     /// The [reports](Self::reports) about the replaced program are dropped.
-    /// So are the input facts of every predicate whose defining statements
-    /// (facts, imports, declarations) are unchanged, and in particular,
-    /// unchanged imports are not read again.
-    /// Every predicate whose defining statements changed is *rebuilt*.
-    /// Any other changed directive, such as `@prefix`, `@base`, `@parameter` or `@type`,
-    /// can change the meaning of any value, so it rebuilds every predicate.
-    /// The rows added through [import_rows](Self::import_rows) to a rebuilt predicate
-    /// cannot be reproduced from statements, so they are dropped, with a warning.
-    /// A predicate whose `@input` the new program leaves out is rebuilt too.
+    /// Among them are the warnings about imports whose data is kept,
+    /// such as rows that were left out as malformed and requests that failed.
     ///
     /// # Errors
     ///
@@ -1005,6 +1033,29 @@ impl Engine {
 
         let progress = self.reason_until_suspended();
         self.located(progress)
+    }
+
+    /// Drops every fact that reasoning derived,
+    /// so that the next [reason](Self::reason) derives them all again from the input facts.
+    ///
+    /// The program stays loaded and its input facts stay stored, so no import is read again.
+    /// An import with a `where` clause fetches its data again in the next run.
+    /// A rule that calls `RAND()` or `NOW()` computes new values,
+    /// and a rule with an existential variable creates new nulls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
+    /// and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// data from the network.
+    pub fn discard_derived(&mut self) -> Result<(), Diagnostic> {
+        self.refuse_while_suspended("discarding derived facts")?;
+        if self.loaded.is_none() {
+            return Err(EngineError::NoProgram.diagnostic());
+        }
+
+        self.drop_every_derived();
+        Ok(())
     }
 
     /// Starts or continues a run, until the fixpoint or until the run is suspended for data

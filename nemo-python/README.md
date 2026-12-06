@@ -41,6 +41,7 @@ run against the built module, for example `python examples/quickstart.py`.
   and `add_module` and `add_module_root` provide the modules of `@use`.
 - Running: `load`, `extend`, `reload`, `check` and `reason`. `reason` releases the GIL. Ctrl-C, or
   `cancel()` from another thread, stops reasoning, and `reason()` continues where it stopped.
+  `discard_derived` drops the derived facts, so that `reason()` derives them again.
 - Results: `rows`, `cursor` (in bounded memory), `count`, `predicates`, and `export(directory)` for
   the program's exports. `arrow_stream` returns a predicate as an Arrow stream, `to_arrow` as a
   `pyarrow.Table` and `to_pandas` as a `pandas.DataFrame`; columns of only integers, doubles or

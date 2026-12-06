@@ -392,6 +392,17 @@ def test_reload_replaces_the_program():
     assert engine.count("ancestor") == 2
 
 
+def test_discarded_derived_facts_are_derived_again():
+    engine = reasoned()
+    loaded, derived = engine.loaded_facts, engine.derived_facts
+    engine.discard_derived()
+    assert (engine.loaded_facts, engine.derived_facts) == (loaded, 0)
+    engine.reason()
+    assert engine.derived_facts == derived
+    with pytest.raises(nmo.DiagnosticsError):
+        nmo.Engine().discard_derived()
+
+
 def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
     import http.server
     import threading

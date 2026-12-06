@@ -720,12 +720,17 @@ impl NemoEngine {
 
     /// Replaces the loaded program with `program`.
     ///
-    /// Every derived fact is dropped,
-    /// and the next `reason()` derives everything again from the input facts.
-    /// A predicate whose facts, imports and declarations are unchanged keeps its input facts,
-    /// and an unchanged import is not read again.
-    /// The rows added through `importRows` to a predicate whose definition changed are
-    /// dropped, with a warning.
+    /// The engine keeps what the change does not affect.
+    /// A fact or an import that both programs have is not read again,
+    /// and a rule that both have keeps the facts that it derived.
+    /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
+    /// changes, is read anew, and the rows added to it through `importRows` are dropped,
+    /// with a warning.
+    /// The next `reason()` drops the derived facts that no longer hold,
+    /// and continues to the fixpoint of the new program.
+    /// Until then, reads still return them.
+    /// A changed `@prefix`, `@base`, `@parameter` or `@type` can change the meaning of any
+    /// name or value, so every predicate is then read anew and every derived fact dropped.
     /// It throws as `load` does.
     pub fn reload(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
         let text = program.text.clone();
@@ -753,6 +758,21 @@ impl NemoEngine {
     pub fn reload_async(&self, program: &NemoProgram) -> Result<Promise, JsValue> {
         let (name, text) = (program.name.clone(), program.text.clone());
         self.drive(move |inner| inner.with_source(&name, text, LoadKind::Reload, true))
+    }
+
+    /// Drops every fact that reasoning derived,
+    /// so that the next `reason()` derives them all again from the input facts.
+    ///
+    /// The program stays loaded and its input facts stay stored, so no import is read again.
+    /// An import with a `where` clause fetches its data again.
+    /// Throws if no program is loaded, and with code N6304 while a method is suspended.
+    #[wasm_bindgen(js_name = "discardDerived")]
+    pub fn discard_derived(&mut self) -> Result<(), JsValue> {
+        let mut inner = self.state_mut()?;
+        inner
+            .engine
+            .discard_derived()
+            .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
     /// Checks a program without loading it, and returns its diagnostics as plain objects.

@@ -50,7 +50,8 @@ engine.reason()
 print("awaited:", names(engine, "awaited"))
 
 # A reload replaces the program, which is how statements are retracted.
-# `done` has no statements, so the rows given to it stay.
+# It keeps what the change does not affect: `task` and `needs` lose facts, so they are
+# stored anew, while `done` keeps the rows given to it.
 engine.reload(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"))
 engine.reason()
 print("ready after the reload:", names(engine, "ready"))

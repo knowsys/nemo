@@ -286,6 +286,7 @@ fn a_suspended_load_refuses_changes_until_discarded() {
             engine.import_rows("h", vec![vec![DataValue::integer(2)]]),
         ),
         ("discarding given facts", engine.discard_rows("h").map(drop)),
+        ("discarding derived facts", engine.discard_derived()),
         ("reasoning", engine.reason()),
         ("reasoning", engine.start_reason().map(drop)),
     ];

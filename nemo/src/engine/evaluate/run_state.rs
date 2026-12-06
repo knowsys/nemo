@@ -32,7 +32,7 @@ pub(in crate::engine) struct RunState {
     /// aggregation, so that it derives them again (see `drop_invalidated`).
     pub(in crate::engine) dirty: HashSet<TableId>,
     /// The tables whose derived rows may no longer follow from the program,
-    /// since an extension changed the rules that derived them.
+    /// since a loading method changed the rules that derived them or the rows that they read.
     ///
     /// The next run drops their derived rows, and treats them as dropped tables:
     /// the rules that read them start over (see `drop_invalidated`).
@@ -59,8 +59,8 @@ pub(in crate::engine) struct RunState {
     /// in ascending order of step.
     ///
     /// It records which rule wrote which revision, for tracing.
-    /// [reload](crate::engine::Engine::reload) clears it, since a reload drops every derived
-    /// row.
+    /// It is cleared when every derived row is dropped
+    /// (see [forget_derivations](Self::forget_derivations)).
     pub(in crate::engine) applications: Vec<LoggedApplication>,
     /// The evaluation context of each run.
     ///
@@ -87,7 +87,9 @@ pub(in crate::engine) struct RunState {
 }
 
 impl RunState {
-    /// Forgets what the runs derived, for a reload, which drops every derived row.
+    /// Forgets what the runs derived, once every derived row is dropped:
+    /// by [discard_derived](crate::engine::Engine::discard_derived),
+    /// or by a reload that rebuilds every predicate.
     ///
     /// No rule was applied, no table is marked as having gained input facts,
     /// the fixpoint is not reached,

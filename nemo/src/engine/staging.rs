@@ -5,18 +5,18 @@
 //! written revision, validates it, and runs the pipeline stages over it.
 //! It then [translates](translate) the staged program, which validates what the stages made
 //! of it and reads its input, and stores the input rows.
-//! The three loading methods share these steps, and differ in what they keep:
-//! a first load starts from nothing, an [extension](extend) keeps everything that is stored,
-//! and a [reload] keeps the input rows of the predicates that the change leaves alone.
+//! The loading methods share these steps, and differ in what they keep:
+//! a first load starts from nothing,
+//! and an extension, a reload and a `keep` [change] the loaded program,
+//! keeping what the statements that it shares with the new program stored.
 //!
 //! A loading method that fails leaves the engine as it was, and its pipeline is dropped.
 //! One that succeeds puts its pipeline in the place of the loaded program's.
 
+mod change;
 mod context;
-mod extend;
 mod query;
 mod rebuild;
-mod reload;
 mod rows;
 mod translate;
 
@@ -175,8 +175,8 @@ impl Engine {
     /// predicates whole, and translated as far as it gets
     /// (see [continue_loading](Self::continue_loading)).
     ///
-    /// The program is written again with no statement added, and then goes the way of an
-    /// extension, which stores what the loaded program left out and keeps the rest.
+    /// The program is written again with no statement added, and then [changes](change) the
+    /// loaded program, which stores what the loaded program left out and keeps the rest.
     /// Neither a value set for a parameter nor a program linked for the next loading method
     /// is touched.
     /// If the method fails or is discarded, the selection is withdrawn (see [fail](Self::fail)).
@@ -275,8 +275,9 @@ impl Engine {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&mut load, &program),
-            LoadKind::Extend | LoadKind::Keep => self.extend_staged(&mut load, &program),
-            LoadKind::Reload => self.reload_staged(&mut load, &program),
+            LoadKind::Extend | LoadKind::Keep | LoadKind::Reload => {
+                self.change_staged(&mut load, &program)
+            }
         };
         let known = if load.kind.keeps_loaded() {
             ReportMark::FIRST
