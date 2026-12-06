@@ -67,7 +67,7 @@ fn the_same_base_again_is_no_conflict() {
         p(1) .
     ");
     engine
-        .extend(parse("@base <https://example.org/> . q(1) ."))
+        .extend_program(parse("@base <https://example.org/> . q(1) ."))
         .expect("the loaded base again extends");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "https://example.org/q"), 1);
@@ -136,7 +136,7 @@ fn a_rule_without_positive_atoms_fires_once_and_hides_what_it_reads() {
 
     // A rule added later fires at the next run.
     engine
-        .extend(parse("r(?x) :- ?x = 7 ."))
+        .extend_program(parse("r(?x) :- ?x = 7 ."))
         .expect("the rule joins the program");
     engine.reason().expect("reasoning continues");
     assert_eq!(cells(&mut engine, "r"), vec![vec!["7".to_string()]]);
@@ -254,7 +254,7 @@ fn evaluation_errors_are_counted_not_silent() {
         big(?x) :- value(?x, ?v), ?v > 1 .
     ");
     assert_eq!(count(&mut engine, "big"), 1);
-    let errors = engine.evaluation_errors();
+    let errors = engine.evaluation_error_counts();
     assert!(errors.total() > 0);
 }
 
@@ -276,7 +276,7 @@ fn oversized_expressions_are_errors() {
         half(35_000)
     );
     let program = parse(&source);
-    let reports = Engine::new().check(program).into_diagnostics();
+    let reports = Engine::new().check_program(program).into_diagnostics();
     assert!(
         reports
             .iter()

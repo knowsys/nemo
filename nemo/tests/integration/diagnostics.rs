@@ -323,7 +323,7 @@ const UNSAFE: &str = "p(1) .\nq(?x, ?y) :- p(?x) .\n";
 const REMOTE: &str =
     "p(1) .\n@import q from csv { resource: \"http://example.org/q.csv\" } .\n@output q .\n";
 
-/// A loading method, in the form that [Engine::with_source] calls.
+/// A loading method, in the form that [Engine::with_program_text] calls.
 type Method = fn(&mut Engine, Program) -> Result<(), Diagnostic>;
 
 /// A client that fails every request.
@@ -357,7 +357,7 @@ fn refused_at(
             }
 
             let refused = engine
-                .with_source("test.rls", text, method)
+                .with_program_text("test.rls", text, method)
                 .expect_err("the program is refused");
             (name, refused[0].location().cloned())
         })
@@ -372,7 +372,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
 
     // The head of the module's rule has a variable that its body does not bind.
     engine
-        .add_module(
+        .set_module(
             "lib::broken",
             "@input p .\n@output q .\nq(?x, ?y) :- p(?x) .\n",
         )
@@ -388,7 +388,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
     };
 
     assert_eq!(problem.location(), Some(&at("lib/broken.rls", 3, 7)));
-    let rendered = engine.render(problem);
+    let rendered = engine.render_diagnostic(problem);
     assert!(rendered.contains("q(?x, ?y) :- p(?x) ."), "{rendered}");
 }
 
@@ -416,7 +416,7 @@ fn a_link_locates_the_problem_it_returns() {
 
     // The module registered as `lib::m` has no output `q`, which line 2 reads.
     engine
-        .add_module("lib::m", "@output p .\np(1) .\n")
+        .set_module("lib::m", "@output p .\np(1) .\n")
         .expect("the name is a module name");
     let file = engine
         .add_source("main.rls", "@use lib::m as m .\nr(?x) :- m::q(?x) .\n")
@@ -436,7 +436,7 @@ fn a_loading_method_locates_the_problem_it_returns() {
         ("start_load", false, |engine, program| {
             engine.start_load(program).map(drop)
         }),
-        ("extend", true, Engine::extend),
+        ("extend", true, Engine::extend_program),
         ("start_extend", true, |engine, program| {
             engine.start_extend(program).map(drop)
         }),
@@ -464,7 +464,7 @@ fn a_loading_method_locates_a_problem_of_its_responses() {
     };
     let methods: [(&str, bool, Method); 4] = [
         ("load", false, Engine::load),
-        ("extend", true, Engine::extend),
+        ("extend", true, Engine::extend_program),
         ("replace", true, Engine::replace),
         ("resume", false, resumed),
     ];
@@ -486,7 +486,7 @@ fn a_check_locates_its_diagnostics() {
     let mut engine = Engine::new();
 
     // The first line does not parse, and the head variable `?y` of the second is not bound.
-    let whole = engine.check_source("test.rls", "p(1 .\nq(?x, ?y) :- p(?x) .\n");
+    let whole = engine.check_program_text("test.rls", "p(1 .\nq(?x, ?y) :- p(?x) .\n");
 
     // A program that is not linked ends the check early, with a label at its `@use`.
     let file = engine
@@ -494,7 +494,7 @@ fn a_check_locates_its_diagnostics() {
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let ended = engine.check(program);
+    let ended = engine.check_program(program);
 
     assert_eq!(
         (locations(&whole), locations(&ended)),
@@ -516,7 +516,7 @@ fn a_report_has_the_locations_of_its_labels() {
     // Line 3 of the module and line 3 of the program are `@define` directives,
     // and each is ignored with a warning.
     engine
-        .add_module(
+        .set_module(
             "lib::noisy",
             "@output q .\nq(1) .\n@define f(?x) = ?x + 1 .\n",
         )
@@ -625,7 +625,7 @@ fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
     assert_eq!(warning.code(), codes::NEVER_FIRES);
     assert_eq!(warning.notes().last().map(String::as_str), Some(quote));
 
-    let checked = Engine::new().check(program());
+    let checked = Engine::new().check_program(program());
     let [warning] = checked.diagnostics() else {
         panic!("expected one warning: {:?}", checked.diagnostics());
     };
@@ -638,7 +638,7 @@ fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
 #[test]
 fn a_check_quotes_a_built_rule_that_reads_a_parameter_without_a_value() {
     let checked = |rule: Rule| {
-        Engine::new().check(Program::new(vec![
+        Engine::new().check_program(Program::new(vec![
             Statement::Directive(Directive::Parameter(ParameterDirective {
                 variable: Variable::global("limit"),
                 datatype: None,

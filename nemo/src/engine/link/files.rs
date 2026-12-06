@@ -2,7 +2,7 @@
 //! reading a file's text, and parsing it for each instance.
 //!
 //! A module's text is read once per linking and registered under the file's path.
-//! Each instance parses it under a file id of its own.
+//! Each instance parses it under a source id of its own.
 
 use std::{
     fs,
@@ -15,7 +15,7 @@ use crate::{
     diagnostics::{AboutResource, EngineError, ModuleError},
     engine::link::{Linker, find::Blocks, location::Location},
     model::{
-        Directive, FileId, Identifier, OptionValue, Program, Statement, TermKind, UseDirective,
+        Directive, Identifier, OptionValue, Program, SourceId, Statement, TermKind, UseDirective,
     },
 };
 
@@ -162,9 +162,9 @@ impl Linker<'_> {
         problem
     }
 
-    /// Reads a module's text once per linking, and returns the file id it is registered under.
+    /// Reads a module's text once per linking, and returns the source id it is registered under.
     ///
-    /// A text registered with [add_module](crate::engine::Engine::add_module)
+    /// A text registered with [set_module](crate::engine::Engine::set_module)
     /// is used instead of the file.
     /// The source is named by the module file's path either way.
     pub(super) fn read(
@@ -172,7 +172,7 @@ impl Linker<'_> {
         location: &Location,
         tree: &Path,
         directive: &UseDirective,
-    ) -> Result<FileId, Diagnostic> {
+    ) -> Result<SourceId, Diagnostic> {
         let path = location.file(tree);
         let name = identity(&path);
         if let Some(&file) = self.files.get(&name) {
@@ -238,14 +238,14 @@ impl Linker<'_> {
         }
     }
 
-    /// Parses a module file's text under the file id of one of its instances,
+    /// Parses a module file's text under the source id of one of its instances,
     /// so that the statements' spans identify the instance they belong to.
     ///
     /// Parser warnings are reported for the first instance only.
     pub(super) fn parse(
         &mut self,
-        file: FileId,
-        instance: FileId,
+        file: SourceId,
+        instance: SourceId,
     ) -> Result<Vec<Statement>, Diagnostic> {
         let text = self.sources.text(file).unwrap_or_default().to_owned();
         let (module, diagnostics) = Program::parse_with_file(&text, instance);

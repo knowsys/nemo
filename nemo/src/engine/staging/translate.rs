@@ -284,8 +284,8 @@ impl Engine {
     /// of them.
     /// That translation then reports only these problems and what reading the data finds.
     ///
-    /// The validation of an extension or a `keep` gives the parameters of the loaded program
-    /// the values that its load gave them.
+    /// The validation of an extension or a `keep_predicates` gives the parameters of the loaded
+    /// program the values that its load gave them.
     /// The validation of an extension or a replacement names, in an error about a type,
     /// the types that the loaded program held in the column.
     pub(in crate::engine) fn validate_written(

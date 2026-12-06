@@ -327,7 +327,7 @@ impl Engine {
     /// - Returns [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate that the
     ///   program neither uses nor declares as an output, and
     ///   [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
-    ///   [kept in full](Self::keep).
+    ///   [kept in full](Self::keep_predicates).
     /// - Returns [EXPORT_FORMAT_ARITY](crate::codes::EXPORT_FORMAT_ARITY),
     ///   [COLUMN_NAME_COUNT](crate::codes::COLUMN_NAME_COUNT) or
     ///   [RDF_EXPORT_ARITY](crate::codes::RDF_EXPORT_ARITY) for a specification whose column
@@ -337,7 +337,7 @@ impl Engine {
     ///   and [FEATURE_UNAVAILABLE](crate::codes::FEATURE_UNAVAILABLE) for Parquet in a build
     ///   without the `parquet` feature.
     /// - Otherwise, returns the failure to write a file.
-    pub fn export_specs(
+    pub fn export_only(
         &mut self,
         directory: impl AsRef<Path>,
         specs: &[ExportSpec],
@@ -374,14 +374,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Returns the bytes that [export_specs](Self::export_specs) would write to the file of one
+    /// Returns the bytes that [export_only](Self::export_only) would write to the file of one
     /// export specification, compression included.
     ///
     /// It suits environments without a filesystem, such as browsers.
     ///
     /// # Errors
     ///
-    /// Returns what [export_specs](Self::export_specs) returns for one specification,
+    /// Returns what [export_only](Self::export_only) returns for one specification,
     /// and the failure to serialize the rows.
     pub fn export_bytes(&mut self, spec: &ExportSpec) -> Result<Vec<u8>, Diagnostic> {
         let name = spec.file_name();

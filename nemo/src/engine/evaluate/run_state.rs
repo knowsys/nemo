@@ -88,7 +88,7 @@ pub(in crate::engine) struct RunState {
 
 impl RunState {
     /// Forgets what the runs derived, once every derived row is dropped:
-    /// by [discard_derived](crate::engine::Engine::discard_derived),
+    /// by [discard_derived_facts](crate::engine::Engine::discard_derived_facts),
     /// or by a replacement that rebuilds every predicate.
     ///
     /// No rule was applied, no table is marked as having gained input facts,

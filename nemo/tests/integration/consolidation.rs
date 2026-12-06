@@ -18,7 +18,7 @@ fn chain(n: usize) -> String {
 fn a_seed_fact_does_not_make_consolidation_quadratic() {
     let n = 4096;
     let engine = run(&chain(n));
-    assert_eq!(engine.derived_facts(), n - 1);
+    assert_eq!(engine.derived_fact_count(), n - 1);
 
     let rewritten = engine.timings().consolidated_rows;
 

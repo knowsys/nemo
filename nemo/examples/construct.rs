@@ -62,7 +62,7 @@ fn main() {
     println!(
         "ancestor holds {} rows",
         engine
-            .count("ancestor")
+            .row_count("ancestor")
             .expect("the program derives `ancestor`")
     );
 }

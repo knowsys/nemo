@@ -28,7 +28,7 @@ mod term;
 mod walk;
 
 /// Source locations, which the parser stores in the components it builds.
-pub use nemo_physical::diagnostics::{FileId, Span};
+pub use nemo_physical::diagnostics::{SourceId, Span};
 
 pub use self::{
     atom::Atom,

@@ -12,8 +12,8 @@ use crate::{
 
 use super::RuleTypes;
 
-/// The types that the type analysis of a [check](crate::engine::Engine::check) inferred:
-/// what each predicate's columns can hold,
+/// The types that the type analysis of [check_program](crate::engine::Engine::check_program)
+/// inferred: what each predicate's columns can hold,
 /// and what each rule's variables can hold once the rule's conditions narrowed them.
 ///
 /// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.

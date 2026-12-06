@@ -21,7 +21,7 @@ fn main() {
     let loaded = engine.load_source("people.rls", PROGRAM);
     if let Err(diagnostics) = loaded {
         for diagnostic in &diagnostics {
-            eprint!("{}", engine.render(diagnostic));
+            eprint!("{}", engine.render_diagnostic(diagnostic));
         }
         std::process::exit(1);
     }

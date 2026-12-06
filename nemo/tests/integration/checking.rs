@@ -311,7 +311,7 @@ fn an_input_cannot_also_be_imported() {
 fn a_checked_engine_holds_no_program() {
     let (program, _) = Program::parse("p(1) .");
     let mut engine = Engine::new();
-    assert!(engine.check(program).diagnostics().is_empty());
+    assert!(engine.check_program(program).diagnostics().is_empty());
     assert!(
         engine.reason().is_err(),
         "a check loads nothing to reason over"
@@ -324,7 +324,7 @@ fn a_checked_engine_holds_no_program() {
 #[test]
 fn a_check_leaves_no_registrations_behind() {
     let mut engine = Engine::new();
-    let reports = engine.check(parse("p(1) . q(?x) :- p(?x) ."));
+    let reports = engine.check_program(parse("p(1) . q(?x) :- p(?x) ."));
     assert!(reports.diagnostics().is_empty(), "{reports:?}");
     assert!(
         engine.predicates().is_empty(),
@@ -343,11 +343,11 @@ fn a_check_leaves_no_reports_behind() {
     let mut engine = Engine::new();
 
     // The head of the rule has a variable that its body does not bind.
-    let report = engine.check_source("test.rls", "q(?x, ?y) :- p(?x) .\n");
+    let report = engine.check_program_text("test.rls", "q(?x, ?y) :- p(?x) .\n");
     assert!(!report.diagnostics().is_empty());
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 
-    let report = engine.check(parse("q(?x, ?y) :- p(?x) ."));
+    let report = engine.check_program(parse("q(?x, ?y) :- p(?x) ."));
     assert!(!report.diagnostics().is_empty());
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }

@@ -29,7 +29,7 @@ use crate::engine::remote::PendingRequest;
 ///     .iter()
 ///     .map(|pending| (pending.id, Ok(Arc::from(&b"1\n"[..]))));
 /// assert_eq!(engine.resume(responses)?, Progress::Done);
-/// assert_eq!(engine.count("p")?, 1);
+/// assert_eq!(engine.row_count("p")?, 1);
 /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
 /// ```
 #[must_use = "a suspended method continues only once `resume` has the responses to its requests"]

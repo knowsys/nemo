@@ -7,7 +7,7 @@
 //! of it and reads its input, and stores the input rows.
 //! The loading methods share these steps, and differ in what they keep:
 //! a first load starts from nothing,
-//! and an extension, a replacement and a `keep` [change] the loaded program,
+//! and an extension, a replacement and a `keep_predicates` [change] the loaded program,
 //! keeping what the statements that it shares with the new program stored.
 //!
 //! A loading method that fails leaves the engine as it was, and its pipeline is dropped.
@@ -59,29 +59,59 @@ use crate::{
     pipeline::{Pipeline, Stages},
 };
 
-/// The pipeline stages of an engine: its own,
-/// and those added through [stages_mut](Engine::stages_mut).
+/// The names of the engine's own stages, which no other stage may have:
+/// the two that run before the list, and those that the list starts with.
+const OWN_STAGES: [&str; 6] = [
+    SubstituteParameters::NAME,
+    FoldConstants::NAME,
+    UnusedStatements::NAME,
+    sparql_rewrite::SparqlRewrite::NAME,
+    FilterPushdown::NAME,
+    ProjectionPushdown::NAME,
+];
+
+/// The pipeline stages of an engine (see [stages](Engine::stages)).
 #[derive(Debug, Clone)]
-pub(crate) struct EngineStages(pub(crate) Stages);
+pub(crate) struct EngineStages {
+    /// The stages, in order.
+    pub(crate) list: Stages,
+    /// The engine's own stages that the list starts with,
+    /// which the list may contain where a stage has one of their names.
+    own: Stages,
+}
+
+impl EngineStages {
+    /// Makes `stages` the list, with the names of the engine's own stages reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a stage of `stages` has the name of one of the engine's own stages but is not
+    /// that stage.
+    pub(crate) fn set(&mut self, mut stages: Stages) {
+        assert!(
+            stages.takes_names_from(&self.own, &OWN_STAGES),
+            "a stage has the name of one of the engine's own stages: {:?}",
+            stages.names()
+        );
+        stages.reserve(&OWN_STAGES);
+        self.list = stages;
+    }
+}
 
 impl Default for EngineStages {
     /// Returns the engine's own pipeline stages, with their names reserved,
     /// and those of the stages that run before the list.
     fn default() -> Self {
-        let mut stages = Stages::new();
-        stages.push(UnusedStatements);
-        stages.push(sparql_rewrite::SparqlRewrite);
-        stages.push(FilterPushdown);
-        stages.push(ProjectionPushdown);
-        stages.reserve(&[
-            SubstituteParameters::NAME,
-            FoldConstants::NAME,
-            UnusedStatements::NAME,
-            sparql_rewrite::SparqlRewrite::NAME,
-            FilterPushdown::NAME,
-            ProjectionPushdown::NAME,
-        ]);
-        Self(stages)
+        let mut own = Stages::new();
+        own.push(UnusedStatements);
+        own.push(sparql_rewrite::SparqlRewrite);
+        own.push(FilterPushdown);
+        own.push(ProjectionPushdown);
+        own.reserve(&OWN_STAGES);
+        Self {
+            list: own.clone(),
+            own,
+        }
     }
 }
 
@@ -124,7 +154,7 @@ fn expect_linked(program: &Program) -> Result<(), Diagnostic> {
 
 impl Engine {
     /// Runs the pipeline stages over a first program and loads it.
-    pub(in crate::engine) fn load_program(
+    pub(in crate::engine) fn begin_load(
         &mut self,
         program: Program,
     ) -> Result<Progress, Diagnostic> {
@@ -148,10 +178,11 @@ impl Engine {
     /// Stages the program of a loading method, and translates it as far as it gets
     /// (see [continue_loading](Self::continue_loading)).
     ///
-    /// A `keep` stages the loaded program again, with no statement added.
+    /// A `keep_predicates` stages the loaded program again, with no statement added.
     /// It leaves a program that was linked for the next loading method as it is,
     /// with its reports and its sources.
-    /// A failed extension or `keep` takes back what it reported (see [fail](Self::fail)).
+    /// A failed extension or `keep_predicates` takes back what it reported
+    /// (see [fail](Self::fail)).
     fn start_loading(&mut self, kind: LoadKind, program: Program) -> Result<Progress, Diagnostic> {
         // The reports of linking the program are the program's too.
         let reports = self.reports.mark();
@@ -249,7 +280,7 @@ impl Engine {
         let substitution = SubstituteParameters::new(parameters, statements);
         self.settings
             .stages
-            .0
+            .list
             .preceded_by(folding)
             .preceded_by(substitution)
     }
@@ -264,7 +295,7 @@ impl Engine {
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
-    /// An extension and a `keep` drop those that the engine reported already:
+    /// An extension and a `keep_predicates` drop those that the engine reported already:
     /// they validate the loaded statements again, whose warnings their load reported.
     pub(in crate::engine) fn continue_loading(
         &mut self,
@@ -313,7 +344,7 @@ impl Engine {
                     rules,
                     strata,
                     predicates = self.stores.predicates.len(),
-                    input = self.input_facts(),
+                    input = self.input_fact_count(),
                     "program loaded"
                 );
 
@@ -332,9 +363,9 @@ impl Engine {
 
     /// Ends a loading method that failed, and returns its error.
     ///
-    /// A failed extension or `keep` takes back the warnings that it reported,
+    /// A failed extension or `keep_predicates` takes back the warnings that it reported,
     /// which are about a program that the engine does not hold, as a discarded one does,
-    /// and a failed `keep` withdraws its selection.
+    /// and a failed `keep_predicates` withdraws its selection.
     /// A failed load or replacement keeps them, so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
         if kind.keeps_loaded() {
@@ -345,11 +376,11 @@ impl Engine {
         problem
     }
 
-    /// Withdraws the selection of a `keep` that failed or was discarded,
+    /// Withdraws the selection of a `keep_predicates` that failed or was discarded,
     /// so that the engine keeps what it kept before it.
     ///
     /// The selection is the last one recorded,
-    /// since no other `keep` runs while a method is suspended.
+    /// since no other `keep_predicates` runs while a method is suspended.
     /// Any other method recorded none.
     pub(in crate::engine) fn withdraw_selection(&mut self, kind: LoadKind) {
         if kind == LoadKind::Keep {
@@ -526,22 +557,22 @@ impl Engine {
 
     /// Makes the pipeline of the program that a loading method or a check is given.
     ///
-    /// Its written revision is the program, or, for an extension and a `keep`,
+    /// Its written revision is the program, or, for an extension and a `keep_predicates`,
     /// the loaded written program with the program appended.
     /// The program's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
     /// The stages over the pipeline keep whole the predicates that the calls of
-    /// [keep](Engine::keep) select.
+    /// [keep_predicates](Engine::keep_predicates) select.
     /// They keep every column of every import after
-    /// [retain_import_columns](Engine::retain_import_columns),
-    /// which an extension and a `keep` take from the pipeline of the loaded program,
+    /// [keep_import_columns](Engine::keep_import_columns),
+    /// which an extension and a `keep_predicates` take from the pipeline of the loaded program,
     /// so that they read no import again that its load narrowed.
     ///
     /// Fails for a program that is not linked,
     /// for a value set for a parameter that the program does not declare,
     /// and for an extension that changes the `@base`, a prefix or a parameter of the loaded
     /// program.
-    /// A `keep` adds no statement, and checks none of these.
+    /// A `keep_predicates` adds no statement, and checks none of these.
     pub(in crate::engine) fn write(
         &mut self,
         kind: LoadKind,
@@ -574,7 +605,7 @@ impl Engine {
     }
 
     /// Returns the predicates of a pipeline's written program that the calls of
-    /// [keep](Engine::keep) select.
+    /// [keep_predicates](Engine::keep_predicates) select.
     ///
     /// A selection by role leaves out the predicates that no statement derives or gives
     /// facts, since no stage can leave out facts that they do not have.
@@ -611,9 +642,9 @@ impl Engine {
     /// The source is dropped once nothing points into it (see [sources](Self::sources)).
     /// `call` is a loading method, such as [load](Self::load), or another function that
     /// accepts a linked program;
-    /// [load_source](Self::load_source), [extend_source](Self::extend_source) and
+    /// [load_source](Self::load_source), [extend_program_text](Self::extend_program_text) and
     /// [replace_source](Self::replace_source) are this method with [load](Self::load),
-    /// [extend](Self::extend) and [replace](Self::replace).
+    /// [extend_program](Self::extend_program) and [replace](Self::replace).
     /// If parsing reports an error, the text is rejected with everything parsing reported.
     /// Warnings alone do not stop it.
     ///
@@ -622,7 +653,7 @@ impl Engine {
     /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more,
     /// every diagnostic of a parse that reported an error,
     /// or the error of linking or of `call`.
-    pub fn with_source(
+    pub fn with_program_text(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,

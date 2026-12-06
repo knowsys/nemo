@@ -1,6 +1,6 @@
 //! The source texts that rendering quotes.
 //!
-//! A span addresses its text by a [FileId].
+//! A span addresses its text by a [SourceId].
 //! The engine assigns the ids, since linking also reads the module files of `@use` directives.
 //! A [SourceLookup] finds the text and the name of a file.
 //! An [Engine](crate::engine::Engine) looks them up among the sources registered with it,
@@ -8,18 +8,18 @@
 
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
-use nemo_physical::diagnostics::{Diagnostic, FileId, Location};
+use nemo_physical::diagnostics::{Diagnostic, Location, SourceId};
 
 use crate::engine::RegisteredSource;
 
-/// The source texts that rendering quotes, addressed by the [FileId] of a span.
+/// The source texts that rendering quotes, addressed by the [SourceId] of a span.
 pub trait SourceLookup: Debug {
     /// Returns the text of a file, or an empty text for an unknown file.
-    fn text(&self, file: FileId) -> &str;
+    fn text(&self, file: SourceId) -> &str;
 
     /// Returns the name that rendered diagnostics show for a file,
     /// or `None` for an unknown file.
-    fn name(&self, file: FileId) -> Option<&str>;
+    fn name(&self, file: SourceId) -> Option<&str>;
 }
 
 /// One source text, with the name that rendered diagnostics show for it.
@@ -31,7 +31,7 @@ struct SourceText {
     text: String,
 }
 
-/// A registry of source texts, addressed by the [FileId] of a span.
+/// A registry of source texts, addressed by the [SourceId] of a span.
 ///
 /// Rendering resolves a diagnostic's byte ranges against it.
 ///
@@ -44,7 +44,7 @@ struct SourceText {
 /// };
 ///
 /// let mut engine = Engine::new();
-/// let reports = engine.check_source("main.rls", "p(1) . q(?x) :- r(?x) .");
+/// let reports = engine.check_program_text("main.rls", "p(1) . q(?x) :- r(?x) .");
 ///
 /// let mut sources = SourceTexts::new();
 /// sources.absorb(engine.sources());
@@ -57,7 +57,7 @@ struct SourceText {
 /// ```
 #[derive(Debug, Default)]
 pub struct SourceTexts {
-    /// The sources, by the index of their file id.
+    /// The sources, by the index of their source id.
     files: HashMap<u32, SourceText>,
 }
 
@@ -67,11 +67,11 @@ impl SourceTexts {
         Self::default()
     }
 
-    /// Creates a registry of one text under file id 0, without an engine.
+    /// Creates a registry of one text under source id 0, without an engine.
     ///
     /// It suits the diagnostics of a text parsed outside an engine,
     /// since [Program::parse](crate::model::Program::parse) and the other `parse` functions
-    /// give their spans the file id 0.
+    /// give their spans the source id 0.
     pub fn detached(name: impl Into<String>, text: impl Into<String>) -> Self {
         let mut sources = Self::new();
         let name: String = name.into();
@@ -85,7 +85,7 @@ impl SourceTexts {
         sources
     }
 
-    /// Adds each of `sources` whose file id the registry does not contain yet.
+    /// Adds each of `sources` whose source id the registry does not contain yet.
     ///
     /// [Engine::sources](crate::engine::Engine::sources) returns the sources of an engine.
     pub fn absorb<'a>(&mut self, sources: impl IntoIterator<Item = RegisteredSource<'a>>) {
@@ -118,27 +118,27 @@ impl SourceTexts {
     }
 
     /// Returns the text registered for a file, or an empty text for an unknown file.
-    pub fn text(&self, file: FileId) -> &str {
+    pub fn text(&self, file: SourceId) -> &str {
         self.source(file).map_or("", |source| source.text.as_str())
     }
 
     /// Returns the name registered for a file, or `None` for an unknown file.
-    pub fn name(&self, file: FileId) -> Option<&str> {
+    pub fn name(&self, file: SourceId) -> Option<&str> {
         self.source(file).map(|source| &*source.name)
     }
 
-    /// Returns the source a file id addresses.
-    fn source(&self, file: FileId) -> Option<&SourceText> {
+    /// Returns the source a source id addresses.
+    fn source(&self, file: SourceId) -> Option<&SourceText> {
         self.files.get(&file.index())
     }
 }
 
 impl SourceLookup for SourceTexts {
-    fn text(&self, file: FileId) -> &str {
+    fn text(&self, file: SourceId) -> &str {
         SourceTexts::text(self, file)
     }
 
-    fn name(&self, file: FileId) -> Option<&str> {
+    fn name(&self, file: SourceId) -> Option<&str> {
         SourceTexts::name(self, file)
     }
 }
@@ -155,7 +155,7 @@ mod tests {
     fn a_registry_locates_the_labels_of_its_texts() {
         let sources = SourceTexts::detached("example.rls", "p(1) .\nq(2) .\n");
         let span = |file, start| Span {
-            file: FileId::new(file),
+            file: SourceId::new(file),
             start,
             end: start + 1,
         };
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn absorbed_sources_are_kept_once() {
         let mut sources = SourceTexts::new();
-        let file = FileId::new(3);
+        let file = SourceId::new(3);
         assert!(sources.name(file).is_none());
 
         sources.absorb([RegisteredSource {
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn an_unregistered_file_resolves_to_nothing() {
         let sources = SourceTexts::new();
-        assert!(sources.name(FileId::new(7)).is_none());
-        assert_eq!(sources.text(FileId::new(7)), "");
+        assert!(sources.name(SourceId::new(7)).is_none());
+        assert_eq!(sources.text(SourceId::new(7)), "");
     }
 }

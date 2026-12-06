@@ -2,13 +2,13 @@
 //! the client that sends them, and the methods suspended until their responses arrive.
 //!
 //! A method needs data from the network at one point:
-//! - A loading method ([load](Engine::load), [extend](Engine::extend),
+//! - A loading method ([load](Engine::load), [extend_program](Engine::extend_program),
 //!   [replace](Engine::replace)) needs it for its remote imports,
 //!   before it changes anything.
 //! - [reason](Engine::reason) needs it for the fetches of an import with a `where` clause,
 //!   at the rule application that fetches.
 //!
-//! The *plain* methods, [load](Engine::load), [extend](Engine::extend),
+//! The *plain* methods, [load](Engine::load), [extend_program](Engine::extend_program),
 //! [replace](Engine::replace) and [reason](Engine::reason), send the requests through the
 //! engine's [Client] (see [set_client](Engine::set_client)), wait for the responses, and
 //! complete.
@@ -17,7 +17,7 @@
 //! and the method is then *suspended*.
 //! [resume](Engine::resume) accepts the responses under these ids and continues the method.
 //! The engine has at most one suspended method.
-//! Until it is completed or [discarded](Engine::discard_suspended),
+//! Until it is completed or [discarded](Engine::cancel_suspended),
 //! the methods that would change the program or the stored data are refused.
 //!
 //! The types of a request and its outcome are re-exported here:
@@ -76,7 +76,7 @@ pub(super) struct ResourceRequest {
     pub(super) statement: usize,
     /// The resource name, which diagnostics give.
     ///
-    /// It is the name under which [add_resource](Engine::add_resource) would register the
+    /// It is the name under which [set_resource](Engine::set_resource) would register the
     /// resource's bytes, which are then read without a request.
     pub(super) resource: String,
     /// The request that fetches the resource.
@@ -163,11 +163,11 @@ impl<K> RequestSlots<K> {
 pub(super) enum LoadKind {
     /// [load](Engine::load).
     Load,
-    /// [extend](Engine::extend).
+    /// [extend_program](Engine::extend_program).
     Extend,
     /// [replace](Engine::replace).
     Replace,
-    /// [keep](Engine::keep), for a loaded program.
+    /// [keep_predicates](Engine::keep_predicates), for a loaded program.
     Keep,
 }
 
@@ -193,7 +193,7 @@ impl LoadKind {
     }
 
     /// Returns whether the method changes the loaded program and keeps its statements,
-    /// which an extension and a `keep` do.
+    /// which an extension and a `keep_predicates` do.
     pub(super) fn keeps_loaded(self) -> bool {
         matches!(self, LoadKind::Extend | LoadKind::Keep)
     }
@@ -436,8 +436,8 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a response is given under an id that [pending](Engine::pending) does not
-    /// list, or two responses under one id.
+    /// Panics if a response is given under an id that
+    /// [pending_requests](Engine::pending_requests) does not list, or two responses under one id.
     pub(super) fn pass_responses(
         &mut self,
         responses: impl IntoIterator<Item = (RequestId, Response)>,
@@ -458,7 +458,8 @@ impl Engine {
             );
             assert!(
                 pending.contains(id),
-                "`resume` was given a response under the id {id}, which `pending()` does not list"
+                "`resume` was given a response under the id {id}, \
+                 which `pending_requests()` does not list"
             );
         }
 
@@ -471,7 +472,7 @@ impl Engine {
         }
 
         if suspension.has_pending() {
-            return Ok(Progress::Suspended(self.pending()));
+            return Ok(Progress::Suspended(self.pending_requests()));
         }
 
         self.resume_suspended()
@@ -581,7 +582,7 @@ impl Engine {
     ///
     /// A suspended loading method withdraws its reports, drops the pipeline of its program,
     /// and undoes its choice of the evaluation context.
-    /// A suspended `keep` also withdraws its selection.
+    /// A suspended `keep_predicates` also withdraws its selection.
     /// A suspended run ends as a cancelled one does, and reports what its fetches skipped.
     pub(super) fn abandon(&mut self) {
         let load = match self.suspension.take() {
@@ -604,6 +605,6 @@ impl Engine {
     /// suspended for.
     pub(super) fn suspend(&mut self, suspension: Suspension) -> Progress {
         self.suspension = Some(suspension);
-        Progress::Suspended(self.pending())
+        Progress::Suspended(self.pending_requests())
     }
 }

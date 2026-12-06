@@ -29,4 +29,4 @@ pub use count::Count;
 pub use diagnostic::{Diagnostic, Field, Label, Severity};
 pub use kind::DiagnosticKind;
 pub use registry::{CodeEntry, REGISTRY, Registry};
-pub use span::{FileId, Location, Span};
+pub use span::{Location, SourceId, Span};

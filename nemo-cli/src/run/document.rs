@@ -34,7 +34,7 @@ impl Run<'_> {
     fn facts(&self, engine: &Engine, times: Times) -> RunFacts {
         let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
         let errors = engine
-            .evaluation_errors()
+            .evaluation_error_counts()
             .iter()
             .map(|(kind, count)| ErrorCount {
                 kind: kind.to_string(),
@@ -47,7 +47,7 @@ impl Run<'_> {
             .predicates()
             .into_iter()
             .filter_map(|info| {
-                let rows = engine.count(&info.name).ok()?;
+                let rows = engine.row_count(&info.name).ok()?;
                 Some(PredicateSize {
                     name: info.name,
                     columns: info.arity,
@@ -62,9 +62,9 @@ impl Run<'_> {
             export: nanos(times.export),
             total: nanos(times.total),
             trace: self.arguments.traces().then(|| nanos(times.trace)),
-            loaded: engine.input_facts() as u64,
-            derived: engine.derived_facts() as u64,
-            applications: engine.applications(),
+            loaded: engine.input_fact_count() as u64,
+            derived: engine.derived_fact_count() as u64,
+            applications: engine.rule_application_count(),
             memory: engine.memory_bytes() as u64,
             timings: engine.timings(),
             errors,

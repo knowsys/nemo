@@ -4,9 +4,9 @@ use std::{fmt, sync::Arc};
 
 /// The id of one source text that a diagnostic may point into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FileId(u32);
+pub struct SourceId(u32);
 
-impl FileId {
+impl SourceId {
     /// Creates the id of the source text at the given index
     /// in the list of source texts that the renderer of diagnostics keeps.
     pub const fn new(index: u32) -> Self {
@@ -23,7 +23,7 @@ impl FileId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     /// The text that the range lies in.
-    pub file: FileId,
+    pub file: SourceId,
     /// The offset of the first byte of the range.
     pub start: u32,
     /// The offset one past the last byte of the range.
@@ -111,7 +111,7 @@ mod tests {
     fn lines_and_columns_count_characters_from_one() {
         let text = "p(a) .\nq(\"ä\", b) .";
         let at = |start| Span {
-            file: FileId::new(0),
+            file: SourceId::new(0),
             start,
             end: start,
         };

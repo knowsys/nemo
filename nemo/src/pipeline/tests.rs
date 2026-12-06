@@ -3,7 +3,7 @@
 use super::*;
 
 use crate::model::{
-    Atom, Directive, Fact, FileId, Identifier, ImportDirective, Literal, OutputDirective, Rule,
+    Atom, Directive, Fact, Identifier, ImportDirective, Literal, OutputDirective, Rule, SourceId,
     Span, Term, Variable,
 };
 
@@ -86,7 +86,7 @@ fn replacing_preserves_position() {
 /// and keeps a span of its own.
 #[test]
 fn a_new_statement_takes_the_span_of_its_place() {
-    let file = FileId::new(0);
+    let file = SourceId::new(0);
     let span = Span {
         file,
         start: 10,

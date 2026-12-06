@@ -50,7 +50,7 @@ fn reasoning_and_rows() {
     let mut engine = reasoned();
     let rows = engine.rows("ancestor").expect("the predicate exists");
     assert_eq!(rows.length(), 3);
-    assert_eq!(engine.count("ancestor").expect("registered"), 3);
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 3);
     // Cells are tagged IRI objects.
     let row: Array = rows.get(0).into();
     let cell = row.get(0);
@@ -94,7 +94,7 @@ fn the_clock_and_the_draws_come_from_javascript() {
     let mut engine = NemoEngine::new();
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("drawn").expect("registered"), 2);
+    assert_eq!(engine.row_count("drawn").expect("registered"), 2);
 
     // The instant is JavaScript's, not the epoch of a missing clock.
     let row: Array = engine
@@ -154,14 +154,14 @@ fn discarded_rows_can_be_given_again() {
         engine.load(&program).is_err(),
         "the declaration refuses the row"
     );
-    assert!(engine.discard_waiting_rows("p").expect("not suspended"));
-    assert!(!engine.discard_waiting_rows("p").expect("not suspended"));
+    assert!(engine.discard_added_rows("p").expect("not suspended"));
+    assert!(!engine.discard_added_rows("p").expect("not suspended"));
     engine
         .add_rows("p", &one_row(JsValue::from_f64(2.0)))
         .expect("rows import");
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("registered"), 1);
+    assert_eq!(engine.row_count("q").expect("registered"), 1);
 }
 
 #[wasm_bindgen_test]
@@ -252,7 +252,7 @@ fn imported_rows_round_trip() {
     again.load(&program).expect("the program loads");
     again.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(
-        again.count("q").expect("registered"),
+        again.row_count("q").expect("registered"),
         values.length() as usize
     );
 }
@@ -299,7 +299,7 @@ fn describe(value: &JsValue) -> String {
 fn registered_modules_are_what_a_use_reads() {
     let mut engine = NemoEngine::new();
     engine
-        .add_module(
+        .set_module(
             "lib::tc",
             String::from(
                 "@input edge . @output reach . reach(?x, ?y) :- edge(?x, ?y) . \
@@ -316,14 +316,14 @@ fn registered_modules_are_what_a_use_reads() {
     );
     engine.load(&program).expect("the module links");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("out").expect("registered"), 3);
+    assert_eq!(engine.row_count("out").expect("registered"), 3);
 }
 
 #[wasm_bindgen_test]
 fn registered_resources_feed_imports() {
     let mut engine = NemoEngine::new();
     engine
-        .add_resource("data.csv", &JsValue::from_str("a,1\nb,2\nc,3\n"))
+        .set_resource("data.csv", &JsValue::from_str("a,1\nb,2\nc,3\n"))
         .expect("the resource registers");
     let program = NemoProgram::parse(
         String::from("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) ."),
@@ -331,7 +331,7 @@ fn registered_resources_feed_imports() {
     );
     engine.load(&program).expect("the import reads the bytes");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("registered"), 3);
+    assert_eq!(engine.row_count("q").expect("registered"), 3);
 }
 
 /// The code of the first diagnostic a thrown error carries.
@@ -399,7 +399,7 @@ fn a_started_load_is_suspended_until_resume_has_the_responses() {
     assert!(done.is_null(), "nothing is suspended any more");
     assert_eq!(engine.pending_requests().expect("the list").length(), 0);
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("registered"), 2);
+    assert_eq!(engine.row_count("q").expect("registered"), 2);
 }
 
 #[wasm_bindgen_test]
@@ -503,7 +503,7 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
     );
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    let outputs = engine.output_predicates();
+    let outputs = engine.outputs();
     assert_eq!(outputs.length(), 1);
     assert_eq!(outputs.get(0).as_string().as_deref(), Some("reach"));
     let predicates = engine.predicates();
@@ -531,7 +531,7 @@ fn exports_serialize_to_bytes() {
     );
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    let tables = engine.export_tables().expect("exports serialize");
+    let tables = engine.export_files().expect("exports serialize");
     let content = Reflect::get(&tables, &JsValue::from_str("p.csv")).expect("the file exists");
     let bytes: js_sys::Uint8Array = content.into();
     let text = String::from_utf8(bytes.to_vec()).expect("CSV is text");
@@ -567,12 +567,14 @@ fn the_engine_continues_across_stages() {
         .add_rows("parent", &row.into())
         .expect("rows join a loaded engine");
     engine.reason().expect("reasoning continues");
-    assert_eq!(engine.count("ancestor").expect("registered"), 6);
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 6);
 
     let extension = NemoProgram::parse(String::from("forebear(?x) :- ancestor(?x, ?y) ."), None);
-    engine.extend(&extension).expect("the extension compiles");
+    engine
+        .extend_program(&extension)
+        .expect("the extension compiles");
     engine.reason().expect("the new rule reasons");
-    assert_eq!(engine.count("forebear").expect("registered"), 3);
+    assert_eq!(engine.row_count("forebear").expect("registered"), 3);
 
     let replacement = NemoProgram::parse(
         String::from("parent(alice, bob) . ancestor(?x, ?y) :- parent(?x, ?y) ."),
@@ -580,12 +582,12 @@ fn the_engine_continues_across_stages() {
     );
     engine.replace(&replacement).expect("the replacement loads");
     engine.reason().expect("reasoning continues");
-    assert_eq!(engine.count("ancestor").expect("registered"), 1);
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 1);
 
-    engine.discard_derived().expect("a program is loaded");
-    assert_eq!(engine.count("ancestor").expect("registered"), 0);
+    engine.discard_derived_facts().expect("a program is loaded");
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 0);
     engine.reason().expect("reasoning starts over");
-    assert_eq!(engine.count("ancestor").expect("registered"), 1);
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 1);
 }
 
 #[wasm_bindgen_test]
@@ -699,7 +701,7 @@ fn retained_import_columns_trace_at_their_written_width() {
     };
     let mut pruned = NemoEngine::new();
     pruned
-        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     pruned.load(&program).expect("the program loads");
     pruned.reason().expect("reasoning reaches the fixpoint");
@@ -708,9 +710,9 @@ fn retained_import_columns_trace_at_their_written_width() {
 
     // Retained, the import keeps the column, and the premise of a derived fact shows it.
     let mut retained = NemoEngine::new();
-    retained.retain_import_columns().expect("not busy");
+    retained.keep_import_columns().expect("not busy");
     retained
-        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     retained.load(&program).expect("the program loads");
     retained.reason().expect("reasoning reaches the fixpoint");
@@ -736,14 +738,14 @@ fn kept_predicates_are_stored_whole() {
     );
     let mut engine = NemoEngine::new();
     assert!(
-        engine.keep(&JsValue::from_str("p")).is_err(),
+        engine.keep_predicates(&JsValue::from_str("p")).is_err(),
         "a string is a role"
     );
     engine
-        .keep(&Array::of1(&JsValue::from_str("p")))
+        .keep_predicates(&Array::of1(&JsValue::from_str("p")))
         .expect("names select");
     engine
-        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -763,7 +765,7 @@ fn a_keep_after_the_load_stores_what_the_load_left_out() {
     let names = |name: &str| JsValue::from(Array::of1(&JsValue::from_str(name)));
     let mut engine = NemoEngine::new();
     engine
-        .add_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -774,7 +776,7 @@ fn a_keep_after_the_load_stores_what_the_load_left_out() {
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("p").expect("p is kept whole").length(), 2);
     // The file of `m` is missing, which the load did not notice, since no output needs `m`.
-    assert!(engine.keep(&names("m")).is_err());
+    assert!(engine.keep_predicates(&names("m")).is_err());
     assert_eq!(engine.rows("p").expect("p is still whole").length(), 2);
 }
 
@@ -830,11 +832,11 @@ async fn async_methods_fetch_what_a_bound_import_requests() {
         .expect("the program loads");
     let reasoning = engine.reason_async().expect("not busy");
     // The engine is busy until the fixpoint, but still serves reads.
-    assert!(engine.count("anc").is_ok());
+    assert!(engine.row_count("anc").is_ok());
     JsFuture::from(reasoning)
         .await
         .expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("anc").expect("registered"), 3);
+    assert_eq!(engine.row_count("anc").expect("registered"), 3);
     assert!(fetched() >= 2.0, "the bindings grew twice");
 }
 
@@ -868,7 +870,7 @@ async fn async_methods_send_a_long_query_as_a_form() {
         .expect("the program loads");
     let method = Reflect::get(&js_sys::global(), &"method".into()).expect("the global reads");
     assert_eq!(method.as_string().as_deref(), Some("POST"));
-    assert_eq!(engine.count("p").expect("registered"), 1);
+    assert_eq!(engine.row_count("p").expect("registered"), 1);
 }
 
 #[wasm_bindgen_test]
@@ -896,7 +898,7 @@ async fn async_methods_retry_an_overloaded_server_and_reject_a_missing_resource(
     JsFuture::from(loading).await.expect("the retry succeeds");
     assert_eq!(fetched(), 2.0, "one 503, one success");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("registered"), 2);
+    assert_eq!(engine.row_count("q").expect("registered"), 2);
 
     let program = NemoProgram::parse(
         String::from(

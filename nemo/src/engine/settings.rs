@@ -21,19 +21,20 @@ use crate::{
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Settings {
     /// Whether imports are stored with every column,
-    /// which [retain_import_columns](crate::engine::Engine::retain_import_columns) sets.
+    /// which [keep_import_columns](crate::engine::Engine::keep_import_columns) sets.
     ///
     /// Otherwise the [projection stage](crate::engine::transform::projection_pushdown) makes
     /// imports leave out the columns that nothing reads.
     pub(in crate::engine) retain_import_columns: bool,
     /// The pipeline stages that run over every loaded program
-    /// (see [stages_mut](crate::engine::Engine::stages_mut)).
+    /// (see [stages](crate::engine::Engine::stages)).
     pub(in crate::engine) stages: EngineStages,
     /// The predicates that the engine keeps whole beside the program's outputs,
-    /// as the calls of [keep](crate::engine::Engine::keep) select them, in call order.
+    /// as the calls of [keep_predicates](crate::engine::Engine::keep_predicates) select them,
+    /// in call order.
     pub(in crate::engine) kept: Vec<PredicateSelection>,
     /// The in-memory resources registered through
-    /// [add_resource](crate::engine::Engine::add_resource), by name.
+    /// [set_resource](crate::engine::Engine::set_resource), by name.
     ///
     /// An import of a resource with one of these names reads the bytes from here
     /// instead of the filesystem.
@@ -41,8 +42,8 @@ pub(in crate::engine) struct Settings {
     /// The values set through [set_parameter](crate::engine::Engine::set_parameter),
     /// by the name of their parameter without its `$`.
     ///
-    /// The loading methods and [check](crate::engine::Engine::check) write them into the
-    /// `@parameter` declarations of the program they are given.
+    /// The loading methods and [check_program](crate::engine::Engine::check_program) write them
+    /// into the `@parameter` declarations of the program they are given.
     pub(in crate::engine) parameters: BTreeMap<String, Term>,
     /// The module roots and the module texts registered by name,
     /// which [link](crate::engine::Engine::link) reads.

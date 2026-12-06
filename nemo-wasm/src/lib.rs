@@ -12,7 +12,7 @@
 //! converting values as the `values` module describes.
 //! A browser has no file system for `@import` to read,
 //! so data comes in through resources registered in memory, imported rows and remote imports.
-//! Results go out as values, or as bytes: `exportTables()` serializes the program's exports.
+//! Results go out as values, or as bytes: `exportFiles()` serializes the program's exports.
 
 mod diagnostics;
 mod engine;

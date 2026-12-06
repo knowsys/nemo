@@ -252,7 +252,7 @@ fn pushed_conditions_name_delivered_columns_past_pruned_ones() {
         "{}",
         seen[0]
     );
-    assert_eq!(engine.count("caption").expect("derived"), 1);
+    assert_eq!(engine.row_count("caption").expect("derived"), 1);
 }
 
 /// A plain import a bound import's binding atom reads stays whatever
@@ -293,8 +293,8 @@ fn imports_read_by_binding_atoms_are_kept() {
     fetcher
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("h").expect("derived"), 1);
-    assert_eq!(engine.count("q").expect("derived"), 1);
+    assert_eq!(engine.row_count("h").expect("derived"), 1);
+    assert_eq!(engine.row_count("q").expect("derived"), 1);
 }
 
 /// A variable repeated within a binding atom binds its column once:
@@ -368,7 +368,7 @@ fn known_binding_keys_are_not_asked_again() {
     fetcher
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("q").expect("derived"), 1);
+    assert_eq!(engine.row_count("q").expect("derived"), 1);
     engine
         .add_rows("b", [vec![DataValue::iri("urn:a"), DataValue::integer(2)]])
         .expect("the row lands");
@@ -376,5 +376,5 @@ fn known_binding_keys_are_not_asked_again() {
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(fetcher.queries().len(), 1, "the key was asked once");
-    assert_eq!(engine.count("q").expect("derived"), 1);
+    assert_eq!(engine.row_count("q").expect("derived"), 1);
 }

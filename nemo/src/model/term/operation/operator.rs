@@ -10,7 +10,7 @@ pub enum Operator {
     /// `?x = ?y` holds exactly if both are the same term.
     /// A variable that occurs twice in a rule body matches by this equality.
     /// Two facts with the same terms are one fact.
-    /// It never raises an [evaluation error](crate::engine::Engine::evaluation_errors),
+    /// It never raises an [evaluation error](crate::engine::Engine::evaluation_error_counts),
     /// which is an operation whose result has no value, such as a division by zero.
     Equal,
     /// Term distinctness, written `!=`, which is the negation of [Equal](Self::Equal).

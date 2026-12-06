@@ -49,9 +49,9 @@ def test_reasoning_and_rows():
     rows = engine.rows("ancestor")
     assert len(rows) == 3
     assert (nmo.Iri("alice"), nmo.Iri("carol")) in rows
-    assert engine.count("ancestor") == 3
-    assert engine.derived_facts == 3
-    assert engine.input_facts == 2
+    assert engine.row_count("ancestor") == 3
+    assert engine.derived_fact_count == 3
+    assert engine.input_fact_count == 2
     assert engine.column_types("ancestor") == ["iri", "iri"]
 
 
@@ -75,7 +75,7 @@ def test_loading_a_broken_program_raises_diagnostics():
 
 def test_check_collects_without_loading():
     engine = nmo.Engine()
-    reports = engine.check(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
+    reports = engine.check_program(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
     assert any(report.code == "N2101" for report in reports)
 
 
@@ -188,12 +188,12 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
 
 def test_registered_resources_shadow_the_filesystem():
     engine = nmo.Engine()
-    engine.add_resource("data.csv", "a,1\nb,2\nc,3\n")
+    engine.set_resource("data.csv", "a,1\nb,2\nc,3\n")
     engine.load(
         nmo.Program.parse('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x, ?y) .')
     )
     engine.reason()
-    assert engine.count("q") == 3
+    assert engine.row_count("q") == 3
 
 
 CLOSURE = """
@@ -212,23 +212,23 @@ USING_CLOSURE = """
 
 def test_registered_modules_shadow_the_filesystem():
     engine = nmo.Engine()
-    engine.add_module("lib::tc", CLOSURE)
+    engine.set_module("lib::tc", CLOSURE)
     engine.load(nmo.Program.parse(USING_CLOSURE.format(name="lib::tc")))
     engine.reason()
-    assert engine.count("out") == 3
+    assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
-        engine.add_module("lib/tc.rls", CLOSURE)
+        engine.set_module("lib/tc.rls", CLOSURE)
 
 
 def test_a_module_root_names_the_modules_in_its_directory(tmp_path):
     (tmp_path / "closure.rls").write_text(CLOSURE)
     engine = nmo.Engine()
-    engine.add_module_root("shared", str(tmp_path))
+    engine.set_module_root("shared", str(tmp_path))
     engine.load(nmo.Program.parse(USING_CLOSURE.format(name="shared::closure")))
     engine.reason()
-    assert engine.count("out") == 3
+    assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
-        engine.add_module_root("a::b", str(tmp_path))
+        engine.set_module_root("a::b", str(tmp_path))
 
 
 @pytest.fixture
@@ -266,7 +266,7 @@ def test_remote_imports_are_fetched_by_the_load(server):
         )
     )
     engine.reason()
-    assert engine.count("q") == 2
+    assert engine.row_count("q") == 2
 
 
 def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
@@ -281,7 +281,7 @@ def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
         nmo.Program.parse(f"@import p from csv {{ {missing}, on_error: warn }} . q(?x) :- p(?x) .")
     )
     engine.reason()
-    assert engine.count("q") == 0
+    assert engine.row_count("q") == 0
 
 
 def test_relative_imports_resolve_beside_the_program_file(tmp_path):
@@ -291,7 +291,7 @@ def test_relative_imports_resolve_beside_the_program_file(tmp_path):
     engine = nmo.Engine()
     engine.load(nmo.Program.parse_file(str(path)))
     engine.reason()
-    assert engine.count("q") == 2
+    assert engine.row_count("q") == 2
 
 
 def test_the_import_directory_resolves_every_relative_import(tmp_path):
@@ -301,7 +301,7 @@ def test_the_import_directory_resolves_every_relative_import(tmp_path):
     program = '@import p from csv { resource: "rows.csv" } . q(?x) :- p(?x) .'
     engine.load(nmo.Program.parse(program))
     engine.reason()
-    assert engine.count("q") == 1
+    assert engine.row_count("q") == 1
 
 
 def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
@@ -341,7 +341,7 @@ def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
     engine = nmo.Engine()
     engine.load(nmo.Program.parse("flag() ."))
     engine.reason()
-    assert engine.count("flag") == 1
+    assert engine.row_count("flag") == 1
     assert len(engine.arrow_stream("flag")) == 1
     assert engine.to_arrow("flag").num_rows == 1
 
@@ -350,7 +350,7 @@ def test_rows_import_after_the_fixpoint():
     engine = reasoned(ANCESTORS_INPUT)
     engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
     engine.reason()
-    assert engine.count("ancestor") == 6
+    assert engine.row_count("ancestor") == 6
     with pytest.raises(nmo.DiagnosticsError):
         engine.add_rows("unknown", [(1,)])
 
@@ -361,23 +361,23 @@ def test_discarded_rows_can_be_given_again():
     program = nmo.Program.parse("@input p . @declare p(int) . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError):
         engine.load(program)
-    assert engine.discard_waiting_rows("p")
-    assert not engine.discard_waiting_rows("p")
+    assert engine.discard_added_rows("p")
+    assert not engine.discard_added_rows("p")
     engine.add_rows("p", [(2,)])
     engine.load(program)
     engine.reason()
-    assert engine.count("q") == 1
+    assert engine.row_count("q") == 1
 
 
 def test_extend_adds_rules_and_facts():
     engine = reasoned()
-    engine.extend(
+    engine.extend_program(
         nmo.Program.parse("parent(dave, erin) . forebear(?x) :- ancestor(?x, ?y) .")
     )
     engine.reason()
-    assert engine.count("forebear") == 3
+    assert engine.row_count("forebear") == 3
     with pytest.raises(nmo.DiagnosticsError):
-        engine.extend(nmo.Program.parse("parent(too, many, columns) ."))
+        engine.extend_program(nmo.Program.parse("parent(too, many, columns) ."))
 
 
 def test_replace_retracts_statements():
@@ -389,18 +389,18 @@ def test_replace_retracts_statements():
         )
     )
     engine.reason()
-    assert engine.count("ancestor") == 2
+    assert engine.row_count("ancestor") == 2
 
 
 def test_discarded_derived_facts_are_derived_again():
     engine = reasoned()
-    loaded, derived = engine.input_facts, engine.derived_facts
-    engine.discard_derived()
-    assert (engine.input_facts, engine.derived_facts) == (loaded, 0)
+    loaded, derived = engine.input_fact_count, engine.derived_fact_count
+    engine.discard_derived_facts()
+    assert (engine.input_fact_count, engine.derived_fact_count) == (loaded, 0)
     engine.reason()
-    assert engine.derived_facts == derived
+    assert engine.derived_fact_count == derived
     with pytest.raises(nmo.DiagnosticsError):
-        nmo.Engine().discard_derived()
+        nmo.Engine().discard_derived_facts()
 
 
 def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
@@ -448,15 +448,15 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
 
     try:
         discarded = cancelled_while_waiting()
-        assert discarded.discard_suspended()
-        assert not discarded.discard_suspended()
+        assert discarded.cancel_suspended()
+        assert not discarded.cancel_suspended()
         discarded.replace(nmo.Program.parse("anc(<urn:x>) ."))
-        assert discarded.count("anc") == 1
+        assert discarded.row_count("anc") == 1
 
         continued = cancelled_while_waiting()
         release.set()
         continued.reason()
-        assert continued.count("anc") == 2
+        assert continued.row_count("anc") == 2
     finally:
         release.set()
         httpd.shutdown()
@@ -477,7 +477,7 @@ def test_cancel_from_another_thread():
     except nmo.DiagnosticsError as raised:
         assert raised.diagnostics[0].code == "N6301"
         engine.reason()
-    assert engine.count("path") == 121 * 120 // 2
+    assert engine.row_count("path") == 121 * 120 // 2
 
 
 def test_ctrl_c_interrupts_a_call_while_it_waits():
@@ -540,9 +540,9 @@ def test_ctrl_c_interrupts_a_call_while_it_waits():
         interrupt.set()
         with pytest.raises(KeyboardInterrupt):
             engine.reason()
-        assert engine.count("anc") == 1
+        assert engine.row_count("anc") == 1
         engine.reason()
-        assert engine.count("anc") == 2
+        assert engine.row_count("anc") == 2
     finally:
         signal.signal(signal.SIGINT, previous)
         release.set()
@@ -668,7 +668,7 @@ def test_retained_import_columns_trace_at_their_written_width():
     query = {"predicate": "p", "tableEntries": {"queries": [0]}}
 
     pruned = nmo.Engine()
-    pruned.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    pruned.set_resource("data.csv", "a,label,7\nb,other,2\n")
     pruned.load(program)
     pruned.reason()
     # The rules never read `?label`: the import stores without it.
@@ -677,8 +677,8 @@ def test_retained_import_columns_trace_at_their_written_width():
 
     # Retained, the import keeps the column, and the premise of a derived fact shows it.
     retained = nmo.Engine()
-    retained.retain_import_columns()
-    retained.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    retained.keep_import_columns()
+    retained.set_resource("data.csv", "a,label,7\nb,other,2\n")
     retained.load(program)
     retained.reason()
     response = retained.tree_for_table(
@@ -698,9 +698,9 @@ def test_kept_predicates_are_stored_whole():
     )
     engine = nmo.Engine()
     with pytest.raises(ValueError):
-        engine.keep("p")
-    engine.keep(name for name in ["p"])
-    engine.add_resource("data.csv", "a,label,7\nb,other,2\n")
+        engine.keep_predicates("p")
+    engine.keep_predicates(name for name in ["p"])
+    engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
     engine.load(program)
     engine.reason()
     assert len(engine.rows("p")) == 2
@@ -713,15 +713,15 @@ def test_keep_after_load_stores_what_the_load_left_out():
         "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
     )
     engine = nmo.Engine()
-    engine.add_resource("data.csv", "a,label,7\nb,other,2\n")
+    engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
     engine.load(program)
     engine.reason()
     with pytest.raises(nmo.DiagnosticsError):
         engine.rows("p")
-    engine.keep(["p"])
+    engine.keep_predicates(["p"])
     engine.reason()
     assert len(engine.rows("p")) == 2
     # The file of `m` is missing, which the load did not notice, since no output needs `m`.
     with pytest.raises(nmo.DiagnosticsError):
-        engine.keep(["m"])
+        engine.keep_predicates(["m"])
     assert len(engine.rows("p")) == 2

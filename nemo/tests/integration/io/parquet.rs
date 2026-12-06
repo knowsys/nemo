@@ -182,7 +182,7 @@ fn a_file_of_another_width_is_refused_alike_when_a_stage_names_its_columns() {
     for retained in [false, true] {
         let mut reader = Engine::new();
         if retained {
-            reader.retain_import_columns();
+            reader.keep_import_columns();
         }
         let program = parse(
             r#"@import q from parquet { resource: "p.parquet" } .

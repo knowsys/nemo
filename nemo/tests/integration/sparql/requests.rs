@@ -71,14 +71,14 @@ fn a_run_cancelled_while_its_client_waits_continues_with_reason() {
     })));
     let problem = engine.reason().expect_err("the wait is cancelled");
     assert_eq!(problem.code(), codes::WAIT_CANCELLED, "{problem:?}");
-    assert_eq!(engine.pending().len(), 1, "the run is suspended");
+    assert_eq!(engine.pending_requests().len(), 1, "the run is suspended");
 
     // The next call clears the token it inherits, and continues the run.
     engine
         .reason()
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(engine.pending().is_empty());
-    assert_eq!(engine.count("anc").expect("derived"), 4);
+    assert!(engine.pending_requests().is_empty());
+    assert_eq!(engine.row_count("anc").expect("derived"), 4);
     assert_eq!(responder.queries().len(), 4, "each binding asked once");
 }
 
@@ -147,7 +147,7 @@ anc(?m) :- mother(?c, ?m) .
     }
 
     assert_eq!(failed_requests(&engine), 0, "a run reports when it ends");
-    assert!(engine.discard_suspended());
+    assert!(engine.cancel_suspended());
     assert_eq!(failed_requests(&engine), 1, "{:?}", engine.reports());
 }
 
@@ -258,13 +258,13 @@ fn a_suspended_run_continues_at_its_application() {
     };
 
     assert_eq!(pending.len(), 1, "{pending:?}");
-    assert_eq!(engine.pending(), pending);
+    assert_eq!(engine.pending_requests(), pending);
     assert_eq!(
         values_blocks(&query_text(&pending[0].request)),
         vec![vec!["urn:a".to_owned()]]
     );
 
-    assert_eq!(engine.count("anc").expect("readable"), 1);
+    assert_eq!(engine.row_count("anc").expect("readable"), 1);
     let fact = Fact::parse("anc(<urn:a>) .").expect("parses");
     let refused = engine.trace(&[fact]).expect_err("the run is unfinished");
     assert_eq!(refused.code(), codes::UNFINISHED, "{refused:?}");
@@ -281,7 +281,7 @@ fn a_suspended_run_continues_at_its_application() {
     endpoint
         .complete(&mut engine, progress)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("anc").expect("derived"), 4);
+    assert_eq!(engine.row_count("anc").expect("derived"), 4);
     assert_eq!(
         endpoint.queries().len(),
         4,
@@ -312,10 +312,17 @@ fn a_change_is_refused_while_a_run_is_suspended() {
         "{refused:?}"
     );
     assert_eq!(refused.field("suspended"), Some("reasoning"), "{refused:?}");
-    assert_eq!(engine.count("anc").expect("readable"), 1, "nothing changed");
+    assert_eq!(
+        engine.row_count("anc").expect("readable"),
+        1,
+        "nothing changed"
+    );
 
-    assert!(engine.discard_suspended());
-    assert!(engine.pending().is_empty(), "the suspended run is gone");
+    assert!(engine.cancel_suspended());
+    assert!(
+        engine.pending_requests().is_empty(),
+        "the suspended run is gone"
+    );
     engine
         .add_rows("anc", vec![vec![DataValue::iri("urn:x")]])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
@@ -324,7 +331,7 @@ fn a_change_is_refused_while_a_run_is_suspended() {
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("anc").expect("derived"), 5);
+    assert_eq!(engine.row_count("anc").expect("derived"), 5);
     let first = values_blocks(&endpoint.queries()[0]);
     assert_eq!(
         first,
@@ -396,7 +403,7 @@ item(<urn:1>) . item(<urn:2>) .
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("seen").expect("fetched"), 2);
+    assert_eq!(engine.row_count("seen").expect("fetched"), 2);
     let sizes: Vec<usize> = endpoint
         .queries()
         .iter()
@@ -435,7 +442,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("seen").expect("fetched"), 3);
+    assert_eq!(engine.row_count("seen").expect("fetched"), 3);
     let sizes: Vec<usize> = endpoint
         .queries()
         .iter()
@@ -492,7 +499,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("seen").expect("fetched"), 3);
+    assert_eq!(engine.row_count("seen").expect("fetched"), 3);
     let sizes: Vec<usize> = endpoint
         .queries()
         .iter()
@@ -550,7 +557,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
     // Every binding's row, none lost to a cut.
-    assert_eq!(engine.count("seen").expect("fetched"), 4);
+    assert_eq!(engine.row_count("seen").expect("fetched"), 4);
     assert!(
         endpoint
             .queries()

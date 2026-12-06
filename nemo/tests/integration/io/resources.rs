@@ -29,7 +29,11 @@ fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
     let mut engine = Engine::new();
     let problem = engine.load(program).expect_err("the query has no columns");
     assert_eq!(problem.code(), codes::SPARQL_SELECTS_NOTHING, "{problem:?}");
-    assert!(engine.pending().is_empty(), "{:?}", engine.pending());
+    assert!(
+        engine.pending_requests().is_empty(),
+        "{:?}",
+        engine.pending_requests()
+    );
 }
 
 /// A base the directive gives that is not an IRI is the option's fault, not the query's.
@@ -121,13 +125,13 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
 #[test]
 fn imports_of_one_document_agree_on_its_blank_nodes() {
     let mut engine = Engine::new();
-    engine.add_resource(
+    engine.set_resource(
         "https://example.org/graph.nt",
         "<urn:a> <urn:p> _:b .\n_:b <urn:q> <urn:c> .\n"
             .as_bytes()
             .to_vec(),
     );
-    engine.add_resource(
+    engine.set_resource(
         "https://example.org/other.nt",
         "_:b <urn:q> <urn:d> .\n".as_bytes().to_vec(),
     );

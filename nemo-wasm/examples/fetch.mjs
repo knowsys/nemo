@@ -35,7 +35,7 @@ try {
 const fetching = new NemoEngine();
 await fetching.loadAsync(program);
 fetching.reason();
-console.log("loadAsync:", fetching.count("large"), "large cities");
+console.log("loadAsync:", fetching.rowCount("large"), "large cities");
 
 // `startLoad` returns the requests instead, for a page that fetches in its own way,
 // such as through a proxy or with credentials. The load is suspended, with nothing stored,
@@ -50,4 +50,4 @@ while (pending !== null) {
     pending = engine.resume(responses);
 }
 engine.reason();
-console.log("startLoad and resume:", engine.count("large"), "large cities");
+console.log("startLoad and resume:", engine.rowCount("large"), "large cities");

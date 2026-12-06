@@ -138,7 +138,9 @@ fn stable_hash(text: &str) -> u32 {
 /// }
 ///
 /// let mut engine = Engine::new();
-/// engine.stages_mut().push(SplitBodies);
+/// let mut stages = engine.stages().clone();
+/// stages.push(SplitBodies);
+/// engine.set_stages(stages);
 /// let (program, _) = Program::parse(
 ///     "e(1, 2) . e(2, 3) . f(3) . p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
 /// );
@@ -203,7 +205,7 @@ impl<'a> Commit<'a> {
     /// exports. If it declares none, they are its intensional predicates
     /// (see [is_intensional](Self::is_intensional)).
     /// The predicates that the written program declares `@input` are protected too,
-    /// and so are those that an engine is told to [keep](crate::engine::Engine::keep).
+    /// and so are those that an engine is told to [keep](crate::engine::Engine::keep_predicates).
     /// The written program is the one that the first stage read,
     /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
@@ -222,7 +224,7 @@ impl<'a> Commit<'a> {
 
     /// Returns whether the stage must keep every column of every import,
     /// as the engine is told to by
-    /// [retain_import_columns](crate::engine::Engine::retain_import_columns).
+    /// [keep_import_columns](crate::engine::Engine::keep_import_columns).
     pub fn retains_import_columns(&self) -> bool {
         self.pipeline.retains_import_columns()
     }

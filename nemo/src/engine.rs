@@ -1,7 +1,7 @@
 //! The reasoning engine, which evaluates a program to its fixpoint.
 //!
 //! An [Engine] holds one program and its facts:
-//! - The *loading methods*, [load](Engine::load), [extend](Engine::extend) and
+//! - The *loading methods*, [load](Engine::load), [extend_program](Engine::extend_program) and
 //!   [replace](Engine::replace), give it a program.
 //!   Its facts and imports become the *input facts*, and its rules are ready to apply.
 //! - [reason](Engine::reason) applies the rules until they derive no new facts.
@@ -12,7 +12,7 @@
 //! with the copy of a module that each `@use` makes.
 //! The engine may rewrite the program before it evaluates it,
 //! but results, traces and diagnostics always refer to the written program.
-//! [stages_mut](Engine::stages_mut) adds rewrites of your own.
+//! [set_stages](Engine::set_stages) adds rewrites of your own.
 //!
 //! A diagnostic that a method returns or [reports](Engine::reports) has the
 //! [location](crate::diagnostics::Location) of every label that points into a source
@@ -89,7 +89,7 @@ use crate::{
         sources::Sources,
         stores::Stores,
     },
-    model::{Directive, Fact, FileId, Identifier, Program, Statement, Term},
+    model::{Directive, Fact, Identifier, Program, SourceId, Statement, Term},
     pipeline::{RevisionText, Stages},
     telemetry::{EngineEvent, EngineTimings, EventSink},
     trace::{
@@ -122,7 +122,7 @@ use crate::{
 /// engine.load(program)?;
 /// engine.reason()?;
 /// assert!(engine.is_at_fixpoint());
-/// assert_eq!(engine.count("reach")?, 3);
+/// assert_eq!(engine.row_count("reach")?, 3);
 /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
 /// ```
 #[derive(Debug, Default)]
@@ -155,7 +155,8 @@ pub struct Engine {
     ///
     /// The loading method that follows counts the reports from here on as its program's.
     linked_from: Option<ReportMark>,
-    /// The method suspended for data from the network, if any (see [pending](Self::pending)).
+    /// The method suspended for data from the network, if any
+    /// (see [pending_requests](Self::pending_requests)).
     suspension: Option<Suspension>,
     /// The last id given to a request of a suspended method.
     request_ids: u64,
@@ -167,11 +168,11 @@ impl Engine {
         Self::default()
     }
 
-    /// Registers a source text under a name, and returns the file id for spans into it.
+    /// Registers a source text under a name, and returns the source id for spans into it.
     ///
     /// If the text is parsed with this id, every diagnostic, from the parser or the engine,
     /// points into the registered text.
-    /// The id differs from the file id of every program that the engine was given before,
+    /// The id differs from the source id of every program that the engine was given before,
     /// also of a program whose text is not registered.
     /// The source stays registered for the engine's lifetime.
     ///
@@ -182,7 +183,7 @@ impl Engine {
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
-    ) -> Result<FileId, Diagnostic> {
+    ) -> Result<SourceId, Diagnostic> {
         let (name, text) = Self::source_within_limit(name.into(), text.into())?;
         Ok(self.sources.add(name, text))
     }
@@ -194,7 +195,7 @@ impl Engine {
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
-    ) -> Result<FileId, Diagnostic> {
+    ) -> Result<SourceId, Diagnostic> {
         let (name, text) = Self::source_within_limit(name.into(), text.into())?;
         Ok(self.sources.add_transient(name, text))
     }
@@ -218,7 +219,7 @@ impl Engine {
     ///
     /// Returns [SOURCE_UNREADABLE](crate::codes::SOURCE_UNREADABLE) if the file cannot be read,
     /// and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) if it is 4 GiB or larger.
-    pub fn read_source(&mut self, path: &Path) -> Result<FileId, Diagnostic> {
+    pub fn add_source_file(&mut self, path: &Path) -> Result<SourceId, Diagnostic> {
         let name = path.display().to_string();
         let text = std::fs::read_to_string(path).map_err(|error| {
             EngineError::SourceUnreadable {
@@ -232,7 +233,7 @@ impl Engine {
         self.add_source(name, text)
     }
 
-    /// Parses a registered source with its own file id.
+    /// Parses a registered source with its own source id.
     ///
     /// The spans of the program and of the diagnostics then point into the registered text,
     /// and the labels of the diagnostics have their locations in it.
@@ -240,11 +241,11 @@ impl Engine {
     /// # Panics
     ///
     /// Panics for an id that [add_source](Self::add_source) or
-    /// [read_source](Self::read_source) did not return.
-    pub fn parse_source(&self, file: FileId) -> (Program, Vec<Diagnostic>) {
+    /// [add_source_file](Self::add_source_file) did not return.
+    pub fn parse_source(&self, file: SourceId) -> (Program, Vec<Diagnostic>) {
         let text = self
-            .source(file)
-            .expect("the engine handed out the file id");
+            .source_text(file)
+            .expect("the engine handed out the source id");
         let (program, diagnostics) = Program::parse_with_file(text, file);
         let diagnostics = diagnostics
             .into_iter()
@@ -253,24 +254,24 @@ impl Engine {
         (program, diagnostics)
     }
 
-    /// Returns the text registered under a file id, or `None` for an id under which no source
+    /// Returns the text registered under a source id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
-    pub fn source(&self, file: FileId) -> Option<&str> {
+    pub fn source_text(&self, file: SourceId) -> Option<&str> {
         self.sources.text(file)
     }
 
-    /// Returns the name registered under a file id, or `None` for an id under which no source
+    /// Returns the name registered under a source id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
-    pub fn file_name(&self, file: FileId) -> Option<&str> {
+    pub fn source_name(&self, file: SourceId) -> Option<&str> {
         self.sources.file_name(file)
     }
 
     /// Returns every registered source.
     ///
     /// Besides the sources registered with [add_source](Self::add_source) and
-    /// [read_source](Self::read_source), these are the sources that the engine registered
-    /// itself: the texts given to [with_source](Self::with_source),
-    /// [check_source](Self::check_source) and the methods built on them,
+    /// [add_source_file](Self::add_source_file), these are the sources that the engine registered
+    /// itself: the texts given to [with_program_text](Self::with_program_text),
+    /// [check_program_text](Self::check_program_text) and the methods built on them,
     /// and the module files that [link](Self::link) read, with one source for each copy of a
     /// module that a `@use` makes.
     /// So a diagnostic can be rendered against the text that its spans point into.
@@ -278,7 +279,7 @@ impl Engine {
     /// A source that the engine registered itself stays while the loaded program,
     /// a suspended loading method or a [report](Self::reports) points into it;
     /// the next loading method or check drops the others.
-    /// A file id is given to no second source.
+    /// A source id is given to no second source.
     pub fn sources(&self) -> impl Iterator<Item = RegisteredSource<'_>> {
         self.sources.iter()
     }
@@ -288,13 +289,13 @@ impl Engine {
     ///
     /// The text ends with a newline and contains no escape sequences.
     /// A [Renderer] over the engine writes the colours of a terminal.
-    pub fn render(&self, diagnostic: &Diagnostic) -> String {
+    pub fn render_diagnostic(&self, diagnostic: &Diagnostic) -> String {
         Renderer::plain(self).show(diagnostic)
     }
 
     /// Returns the location where a span starts in a registered source:
     /// the name of the source, the line and the column.
-    /// Returns `None` for a span whose file id the engine did not hand out.
+    /// Returns `None` for a span whose source id the engine did not hand out.
     pub fn location(&self, span: Span) -> Option<Location> {
         self.sources.location(span)
     }
@@ -319,14 +320,14 @@ impl Engine {
     /// An import of a resource with that name reads these bytes instead of the filesystem.
     /// This makes data that exists only in memory available to `@import` directives,
     /// such as a browser blob or a text built in another language.
-    pub fn add_resource(&mut self, name: impl Into<String>, bytes: impl Into<Arc<[u8]>>) {
+    pub fn set_resource(&mut self, name: impl Into<String>, bytes: impl Into<Arc<[u8]>>) {
         self.settings.resources.insert(name.into(), bytes.into());
     }
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// The loading methods and [check](Self::check) give the parameter this value in every
-    /// program that they are given afterwards, whatever value its declaration states.
+    /// The loading methods and [check_program](Self::check_program) give the parameter this value
+    /// in every program that they are given afterwards, whatever value its declaration states.
     /// The loaded program keeps the values it was loaded with,
     /// so a value set after a load takes effect with the next [replacement](Self::replace).
     /// `name` is the name of the parameter, with or without its `$`.
@@ -357,7 +358,7 @@ impl Engine {
     /// engine.set_parameter("limit", 3);
     /// engine.load(program)?;
     /// engine.reason()?;
-    /// assert_eq!(engine.count("small")?, 2);
+    /// assert_eq!(engine.row_count("small")?, 2);
     /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
     /// ```
     pub fn set_parameter(&mut self, name: &str, value: impl Into<Term>) {
@@ -389,13 +390,14 @@ impl Engine {
     /// Call this before tracing, which names facts by all their columns.
     ///
     /// The rows that no rule can use are still discarded.
-    /// [keep](Self::keep) keeps an import in full.
+    /// [keep_predicates](Self::keep_predicates) keeps an import in full.
     ///
     /// It takes effect when a program is [loaded](Self::load) or [replaced](Self::replace)
     /// afterwards.
     /// A program that was loaded before still leaves out the columns that no rule reads,
-    /// also when it is [extended](Self::extend) or told to [keep](Self::keep) more predicates.
-    pub fn retain_import_columns(&mut self) {
+    /// also when it is [extended](Self::extend_program)
+    /// or told to [keep](Self::keep_predicates) more predicates.
+    pub fn keep_import_columns(&mut self) {
         self.settings.retain_import_columns = true;
     }
 
@@ -405,8 +407,8 @@ impl Engine {
     /// A predicate is *kept in full* if the engine stores every one of its facts.
     /// A selected predicate is loaded or derived even if no output needs it,
     /// and an imported one keeps every column and every row.
-    /// [rows](Self::rows), [count](Self::count), tracing and exports need a predicate that is
-    /// kept in full.
+    /// [rows](Self::rows), [row_count](Self::row_count), tracing and exports need a predicate
+    /// that is kept in full.
     /// [outputs](Self::outputs) still returns only the program's outputs,
     /// and a name that the program does not use selects nothing.
     ///
@@ -417,7 +419,7 @@ impl Engine {
     /// the facts and imports that the load left out for the selected predicates are stored
     /// now, and an import that was stored in part is read again, whole.
     /// The next [reason](Self::reason) derives what is missing,
-    /// as after an [extension](Self::extend) with the same statements.
+    /// as after an [extension](Self::extend_program) with the same statements.
     ///
     /// # Errors
     ///
@@ -431,37 +433,38 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics as [extend](Self::extend) does.
-    pub fn keep(&mut self, selection: PredicateSelection) -> Result<(), Diagnostic> {
+    /// Panics as [extend_program](Self::extend_program) does.
+    pub fn keep_predicates(&mut self, selection: PredicateSelection) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
         let progress = self.start_keep(selection);
         let kept = self.complete(progress);
         self.located(kept)
     }
 
-    /// Selects predicates to keep as [keep](Self::keep) does, but sends no request.
+    /// Selects predicates to keep as [keep_predicates](Self::keep_predicates) does,
+    /// but sends no request.
     ///
     /// If the imports that a loaded program must now read need data from the network,
     /// it returns [Progress::Suspended] with their requests, with the loaded program unchanged.
     /// [resume](Self::resume) then continues with the responses,
-    /// and [discard_suspended](Self::discard_suspended) withdraws the selection.
+    /// and [cancel_suspended](Self::cancel_suspended) withdraws the selection.
     ///
     /// # Errors
     ///
-    /// Returns what [keep](Self::keep) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
+    /// Returns what [keep_predicates](Self::keep_predicates) returns,
+    /// except [NO_CLIENT](crate::codes::NO_CLIENT)
     /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
     ///
     /// # Panics
     ///
-    /// Panics as [keep](Self::keep) does.
+    /// Panics as [keep_predicates](Self::keep_predicates) does.
     pub fn start_keep(&mut self, selection: PredicateSelection) -> Result<Progress, Diagnostic> {
         self.refuse_while_suspended("keeping predicates")?;
         let progress = self.choosing_context(|engine| engine.keep_selected(selection));
         self.located(progress)
     }
 
-    /// Returns the stages that rewrite every program before the engine evaluates it,
-    /// so that stages can be added.
+    /// Returns the stages that rewrite every program before the engine evaluates it.
     ///
     /// A stage is a [Transformation](crate::pipeline::Transformation).
     /// The list starts with the engine's own stages,
@@ -470,13 +473,37 @@ impl Engine {
     /// The names of these six stages are reserved: the list refuses an added stage that has
     /// one, also after the engine's stage of that name is removed,
     /// as it refuses a second stage of any name.
-    /// Changes take effect for programs loaded afterwards.
+    pub fn stages(&self) -> &Stages {
+        &self.settings.stages.list
+    }
+
+    /// Sets the stages that rewrite every program before the engine evaluates it.
+    ///
+    /// To add, remove or move a stage, change a copy of [stages](Self::stages) and set it.
+    /// The change takes effect for programs loaded afterwards.
     ///
     /// A stage must write a program that the engine accepts whenever it accepts the program
     /// that the stage read.
     /// The loading methods panic on a stage that does not.
-    pub fn stages_mut(&mut self) -> &mut Stages {
-        &mut self.settings.stages.0
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use nemo::engine::Engine;
+    ///
+    /// let mut engine = Engine::new();
+    /// let mut stages = engine.stages().clone();
+    /// stages.remove("sparql");
+    /// engine.set_stages(stages);
+    /// assert_eq!(engine.stages().names(), ["unused", "filter", "projection"]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if a stage has the name of one of the engine's own stages but is not that
+    /// stage.
+    pub fn set_stages(&mut self, stages: Stages) {
+        self.settings.stages.set(stages);
     }
 
     /// Sends the engine's telemetry [EngineEvent]s to the given sink.
@@ -506,8 +533,8 @@ impl Engine {
     /// A program without a `@use` or a block is returned unchanged.
     /// A `@use` names a module relative to the directory of the file that contains it,
     /// or to the working directory for a program without a file,
-    /// or inside a [module root](Self::add_module_root).
-    /// A text registered with [add_module](Self::add_module) is read instead of the module's file.
+    /// or inside a [module root](Self::set_module_root).
+    /// A text registered with [set_module](Self::set_module) is read instead of the module's file.
     /// Warnings are added to the [reports](Self::reports).
     ///
     /// The module files and the copies of the modules are [sources](Self::sources) of the
@@ -545,7 +572,8 @@ impl Engine {
     /// so it needs nothing, as when a parameter switches it off.
     /// A predicate that the program declares `@input` is kept as an output is,
     /// so that the rows given to it are stored.
-    /// [keep](Self::keep) selects more predicates to keep, before the load or after it.
+    /// [keep_predicates](Self::keep_predicates) selects more predicates to keep,
+    /// before the load or after it.
     ///
     /// Remote imports are fetched through the engine's [client](Self::set_client)
     /// before the engine changes anything.
@@ -558,7 +586,7 @@ impl Engine {
     ///   program (see [has_program](Self::has_program)).
     /// - Returns [NOT_LINKED](crate::codes::NOT_LINKED) for a program that is not linked.
     /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if another method is suspended
-    ///   for data from the network (see [pending](Self::pending)).
+    ///   for data from the network (see [pending_requests](Self::pending_requests)).
     /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
     ///   [set](Self::set_parameter) for a parameter that the program does not declare.
     /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if the imports need data from the network but
@@ -571,7 +599,7 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a stage added through [stages_mut](Self::stages_mut) rewrites the program
+    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
     /// into one that the engine refuses.
     pub fn load(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
@@ -596,7 +624,7 @@ impl Engine {
     /// Panics as [load](Self::load) does.
     pub fn start_load(&mut self, program: Program) -> Result<Progress, Diagnostic> {
         self.refuse_while_suspended("loading")?;
-        let progress = self.choosing_context(|engine| engine.load_program(program));
+        let progress = self.choosing_context(|engine| engine.begin_load(program));
         self.located(progress)
     }
 
@@ -637,16 +665,17 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a stage added through [stages_mut](Self::stages_mut) rewrites the program
+    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
     /// into one that the engine refuses.
-    pub fn extend(&mut self, program: Program) -> Result<(), Diagnostic> {
+    pub fn extend_program(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
         let progress = self.start_extend(program);
         let extended = self.complete(progress);
         self.located(extended)
     }
 
-    /// Extends the loaded program as [extend](Self::extend) does, but sends no request.
+    /// Extends the loaded program as [extend_program](Self::extend_program) does,
+    /// but sends no request.
     ///
     /// If the extension's imports need data from the network, it returns
     /// [Progress::Suspended] with their requests, with the loaded program unchanged.
@@ -654,15 +683,16 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns what [extend](Self::extend) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
+    /// Returns what [extend_program](Self::extend_program) returns,
+    /// except [NO_CLIENT](crate::codes::NO_CLIENT)
     /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
     ///
     /// # Panics
     ///
-    /// Panics as [extend](Self::extend) does.
+    /// Panics as [extend_program](Self::extend_program) does.
     pub fn start_extend(&mut self, program: Program) -> Result<Progress, Diagnostic> {
         self.refuse_while_suspended("extending")?;
-        let progress = self.choosing_context(|engine| engine.extend_program(program));
+        let progress = self.choosing_context(|engine| engine.begin_extension(program));
         self.located(progress)
     }
 
@@ -689,8 +719,9 @@ impl Engine {
     ///
     /// So replacing a program by itself keeps everything,
     /// and a replacement that only adds facts, imports and rules does what an
-    /// [extension](Self::extend) with them does.
-    /// [discard_derived](Self::discard_derived) makes the engine derive everything again.
+    /// [extension](Self::extend_program) with them does.
+    /// [discard_derived_facts](Self::discard_derived_facts) makes the engine derive everything
+    /// again.
     ///
     /// Any other directive that the change adds, removes or alters,
     /// such as `@prefix`, `@base`, `@parameter` or `@type`,
@@ -727,7 +758,7 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a stage added through [stages_mut](Self::stages_mut) rewrites the program
+    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
     /// into one that the engine refuses.
     pub fn replace(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
@@ -752,7 +783,7 @@ impl Engine {
     /// Panics as [replace](Self::replace) does.
     pub fn start_replace(&mut self, program: Program) -> Result<Progress, Diagnostic> {
         self.refuse_while_suspended("replacing the program")?;
-        let progress = self.choosing_context(|engine| engine.replace_program(program));
+        let progress = self.choosing_context(|engine| engine.begin_replacement(program));
         self.located(progress)
     }
 
@@ -773,7 +804,7 @@ impl Engine {
     /// and the engine can still load a program afterwards.
     /// Like a load, it needs a [linked](Self::link) program and an engine without a program.
     /// Otherwise, the report contains the error that [load](Self::load) would return.
-    pub fn check(&mut self, program: Program) -> CheckReport {
+    pub fn check_program(&mut self, program: Program) -> CheckReport {
         // A check ends the linking of its program, as a loading method does.
         self.linked_from = None;
 
@@ -793,27 +824,29 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics of the step that failed, as [with_source](Self::with_source) does.
+    /// Returns the diagnostics of the step that failed,
+    /// as [with_program_text](Self::with_program_text) does.
     pub fn load_source(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_source(name, text, |engine, program| engine.load(program))
+        self.with_program_text(name, text, |engine, program| engine.load(program))
     }
 
     /// Registers a program text, parses and [links](Self::link) it,
-    /// and [extends](Self::extend) the loaded program with it.
+    /// and [extends](Self::extend_program) the loaded program with it.
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics of the step that failed, as [with_source](Self::with_source) does.
-    pub fn extend_source(
+    /// Returns the diagnostics of the step that failed,
+    /// as [with_program_text](Self::with_program_text) does.
+    pub fn extend_program_text(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_source(name, text, |engine, program| engine.extend(program))
+        self.with_program_text(name, text, |engine, program| engine.extend_program(program))
     }
 
     /// Registers a program text, parses and [links](Self::link) it,
@@ -821,13 +854,14 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics of the step that failed, as [with_source](Self::with_source) does.
+    /// Returns the diagnostics of the step that failed,
+    /// as [with_program_text](Self::with_program_text) does.
     pub fn replace_source(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_source(name, text, |engine, program| engine.replace(program))
+        self.with_program_text(name, text, |engine, program| engine.replace(program))
     }
 
     /// Adds rows computed in memory, rather than read from a file, to a predicate that the
@@ -840,7 +874,7 @@ impl Engine {
     /// Before [load](Self::load), the rows are kept, and the load checks and stores them with
     /// the program's facts.
     /// A load that fails keeps them, so that a corrected program can be loaded with them.
-    /// [discard_waiting_rows](Self::discard_waiting_rows) drops a predicate's kept rows,
+    /// [discard_added_rows](Self::discard_added_rows) drops a predicate's kept rows,
     /// for rows that need correcting themselves.
     /// After a load, the rows are checked against the loaded program,
     /// and stored as facts of the predicate.
@@ -888,14 +922,14 @@ impl Engine {
     ///
     /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for data
     /// from the network, since a suspended load reads the kept rows when it continues.
-    pub fn discard_waiting_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
+    pub fn discard_added_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
         self.refuse_while_suspended("discarding given facts")?;
         Ok(self.unloaded_rows.discard(predicate))
     }
 
     /// Sets the client through which the plain methods ([load](Self::load),
-    /// [extend](Self::extend), [replace](Self::replace), [reason](Self::reason)) send their
-    /// requests for data from the network, or removes it.
+    /// [extend_program](Self::extend_program), [replace](Self::replace), [reason](Self::reason))
+    /// send their requests for data from the network, or removes it.
     ///
     /// A new engine has the HTTP client of the `http` feature if it is built with that
     /// feature, and no client otherwise.
@@ -918,7 +952,7 @@ impl Engine {
     /// [Progress::Suspended].
     /// A run is also suspended after the [cancel token](Self::cancel_token) stopped
     /// [reason](Self::reason) while its client waited for the responses of a fetch.
-    pub fn pending(&self) -> Vec<PendingRequest> {
+    pub fn pending_requests(&self) -> Vec<PendingRequest> {
         self.suspension
             .as_ref()
             .map_or_else(Vec::new, Suspension::pending)
@@ -926,8 +960,8 @@ impl Engine {
 
     /// Continues the suspended method with responses to its requests.
     ///
-    /// Each response is given under the id that [pending](Self::pending) listed for its
-    /// request.
+    /// Each response is given under the id that [pending_requests](Self::pending_requests) listed
+    /// for its request.
     /// It is either the body's bytes or the failure that prevented them.
     /// While some request has no response yet, the method stays suspended,
     /// and the result lists the requests still pending.
@@ -948,8 +982,9 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a response is given under an id that [pending](Self::pending) does not list,
-    /// or two responses under one id, and as the continued method does.
+    /// Panics if a response is given under an id that
+    /// [pending_requests](Self::pending_requests) does not list, or two responses under one id,
+    /// and as the continued method does.
     pub fn resume(
         &mut self,
         responses: impl IntoIterator<Item = (RequestId, Response)>,
@@ -965,7 +1000,7 @@ impl Engine {
     /// A suspended run stops with the facts consistent, as after a cancellation,
     /// and reports the requests that its fetches skipped so far.
     /// The next [reason](Self::reason) continues toward the fixpoint.
-    pub fn discard_suspended(&mut self) -> bool {
+    pub fn cancel_suspended(&mut self) -> bool {
         let suspended = self.suspension.is_some();
         self.abandon();
         suspended
@@ -1023,7 +1058,7 @@ impl Engine {
         match &self.suspension {
             Some(Suspension::Load(_)) => self.refuse_while_suspended("reasoning")?,
             Some(suspended) if suspended.has_pending() => {
-                return Ok(Progress::Suspended(self.pending()));
+                return Ok(Progress::Suspended(self.pending_requests()));
             }
             _ => {}
         }
@@ -1045,7 +1080,7 @@ impl Engine {
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
     /// and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
     /// data from the network.
-    pub fn discard_derived(&mut self) -> Result<(), Diagnostic> {
+    pub fn discard_derived_facts(&mut self) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("discarding derived facts")?;
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
@@ -1109,7 +1144,7 @@ impl Engine {
     /// Each type is an upper bound, which includes the types of the nested fields of tuples
     /// and maps.
     /// Returns `None` for a name the program never used,
-    /// and for a predicate that is not [kept in full](Self::keep).
+    /// and for a predicate that is not [kept in full](Self::keep_predicates).
     /// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.
     pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
         let table = self.whole_predicate(predicate).ok()?.table;
@@ -1125,13 +1160,13 @@ impl Engine {
     /// Returns the number of input facts that the program's predicates hold:
     /// the rows of its facts and imports, and the rows added through
     /// [add_rows](Self::add_rows).
-    pub fn input_facts(&self) -> usize {
+    pub fn input_fact_count(&self) -> usize {
         self.fact_counts().loaded
     }
 
     /// Returns the number of facts that reasoning stored in the program's predicates,
     /// including the rows that the imports with a `where` clause fetched.
-    pub fn derived_facts(&self) -> usize {
+    pub fn derived_fact_count(&self) -> usize {
         self.fact_counts().derived
     }
 
@@ -1159,7 +1194,7 @@ impl Engine {
     ///
     /// A cursor on a predicate that a [replacement](Self::replace) rebuilt is not valid.
     /// [read_chunk](Self::read_chunk) refuses a cursor that is not valid.
-    pub fn is_valid(&self, cursor: &PredicateCursor) -> bool {
+    pub fn is_cursor_valid(&self, cursor: &PredicateCursor) -> bool {
         // A replacement drops the table of a predicate that it rebuilds,
         // and the table manager answers only for the tables it holds.
         let held = self
@@ -1183,7 +1218,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns what [cursor](Self::cursor) returns.
-    pub fn count(&self, predicate: &str) -> Result<usize, Diagnostic> {
+    pub fn row_count(&self, predicate: &str) -> Result<usize, Diagnostic> {
         let table = self.whole_predicate(predicate)?.table;
 
         Ok(self
@@ -1213,7 +1248,7 @@ impl Engine {
     /// and the failure to write a file.
     pub fn export(&mut self, directory: impl AsRef<Path>) -> Result<(), Diagnostic> {
         let specs = self.exports().to_vec();
-        self.export_specs(directory, &specs)
+        self.export_only(directory, &specs)
     }
 
     /// Checks that facts can be traced, without tracing them.
@@ -1369,7 +1404,7 @@ impl Engine {
     }
 
     /// Returns the number of rule applications so far.
-    pub fn applications(&self) -> u64 {
+    pub fn rule_application_count(&self) -> u64 {
         self.run.applied
     }
 
@@ -1394,10 +1429,10 @@ impl Engine {
     }
 
     /// Returns the written program, and the program after every stage that rewrote it
-    /// (see [stages_mut](Self::stages_mut)), each as text.
+    /// (see [stages](Self::stages)), each as text.
     ///
-    /// After an [extension](Self::extend), the written program is the loaded program followed
-    /// by the extension.
+    /// After an [extension](Self::extend_program), the written program is the loaded program
+    /// followed by the extension.
     /// Returns none before [load](Self::load).
     pub fn revisions(&self) -> Vec<RevisionText> {
         let Some(LoadedProgram { pipeline, .. }) = &self.loaded else {
@@ -1418,8 +1453,8 @@ impl Engine {
     ///
     /// A rule's position is its index among these rules,
     /// which are the written rules after the stages rewrote them
-    /// (see [stages_mut](Self::stages_mut)).
-    /// Telemetry events and [join_order](Self::join_order) name rules by their position,
+    /// (see [stages](Self::stages)).
+    /// Telemetry events name rules by their position,
     /// while traces name them by statement index (see [written_rule](Self::written_rule)).
     /// An import with a `where` clause is a rule here too, rendered as its directive.
     /// Returns none before [load](Self::load).
@@ -1439,7 +1474,8 @@ impl Engine {
     /// Returns the join order chosen for the rule at a [position](Self::compiled_rules),
     /// as variable ids in the order the join binds them,
     /// or `None` if there is no rule at that position.
-    pub fn join_order(&self, position: usize) -> Option<Vec<usize>> {
+    #[cfg(test)]
+    pub(crate) fn join_order(&self, position: usize) -> Option<Vec<usize>> {
         self.loaded
             .as_ref()?
             .compiled
@@ -1462,7 +1498,7 @@ impl Engine {
     /// An *evaluation error* is an operation whose result has no value,
     /// such as a division by zero.
     /// The row that needs the value is dropped and counted here.
-    pub fn evaluation_errors(&self) -> ErrorCounts {
+    pub fn evaluation_error_counts(&self) -> ErrorCounts {
         self.run.errors
     }
 }
@@ -1474,11 +1510,11 @@ fn parameter_name(name: &str) -> &str {
 
 /// An engine looks up the sources that are registered with it.
 impl SourceLookup for Engine {
-    fn text(&self, file: FileId) -> &str {
-        self.source(file).unwrap_or_default()
+    fn text(&self, file: SourceId) -> &str {
+        self.source_text(file).unwrap_or_default()
     }
 
-    fn name(&self, file: FileId) -> Option<&str> {
-        self.file_name(file)
+    fn name(&self, file: SourceId) -> Option<&str> {
+        self.source_name(file)
     }
 }

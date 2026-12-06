@@ -42,7 +42,7 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
             .unwrap_or_else(|problem| panic!("{problem:?}")),
     );
     assert!(engine.rows("p").is_err(), "a suspended load stores nothing");
-    assert_eq!(engine.pending(), pending);
+    assert_eq!(engine.pending_requests(), pending);
     let [request] = pending.as_slice() else {
         panic!("one request per remote import: {pending:?}");
     };
@@ -65,7 +65,7 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
         .resume([(request.id, Ok(Arc::from(&b"1,alpha\n2,beta\n"[..])))])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(progress, Progress::Done);
-    assert!(engine.pending().is_empty());
+    assert!(engine.pending_requests().is_empty());
 
     engine
         .reason()
@@ -83,7 +83,7 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
 
 /// A response under an id that `pending()` does not list is a bug of the code passing it.
 #[test]
-#[should_panic(expected = "which `pending()` does not list")]
+#[should_panic(expected = "which `pending_requests()` does not list")]
 fn a_response_under_an_id_pending_does_not_list_panics() {
     let program =
         parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
@@ -127,7 +127,7 @@ fn a_load_without_a_client_changes_nothing() {
         .expect_err("nothing sends the request");
     assert_eq!(problem.code(), codes::NO_CLIENT, "{problem:?}");
     assert_eq!(problem.field("first"), Some("https://example.org/p.csv"));
-    assert!(engine.pending().is_empty(), "nothing is suspended");
+    assert!(engine.pending_requests().is_empty(), "nothing is suspended");
     assert!(!engine.has_program(), "nothing was loaded");
 }
 
@@ -152,7 +152,7 @@ fn a_failed_response_fails_the_load() {
             .is_some_and(|reason| reason.contains("404")),
         "{problem:?}"
     );
-    assert!(engine.pending().is_empty());
+    assert!(engine.pending_requests().is_empty());
 }
 
 /// Under `on_error: warn`, a failed import reads nothing and warns,
@@ -202,7 +202,7 @@ s(?x) :- q(?x, ?y) ."#,
 #[test]
 fn a_load_asks_for_its_unregistered_remote_resources() {
     let mut engine = Engine::new();
-    engine.add_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec());
+    engine.set_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec());
     let program = parse(
         r#"@prefix ex: <https://example.org/> .
 @import p from csv { resource: "https://example.org/data.csv" } .
@@ -287,9 +287,9 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         ),
         (
             "discarding given facts",
-            engine.discard_waiting_rows("h").map(drop),
+            engine.discard_added_rows("h").map(drop),
         ),
-        ("discarding derived facts", engine.discard_derived()),
+        ("discarding derived facts", engine.discard_derived_facts()),
         ("reasoning", engine.reason()),
         ("reasoning", engine.start_reason().map(drop)),
     ];
@@ -304,10 +304,14 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         );
     }
 
-    assert_eq!(engine.pending(), pending, "the load is still suspended");
+    assert_eq!(
+        engine.pending_requests(),
+        pending,
+        "the load is still suspended"
+    );
 
-    assert!(engine.discard_suspended());
-    assert!(!engine.discard_suspended(), "nothing is suspended any more");
+    assert!(engine.cancel_suspended());
+    assert!(!engine.cancel_suspended(), "nothing is suspended any more");
     load_into(&mut engine, "@input h . g(?x) :- h(?x) .");
     assert_eq!(
         engine.rows("g").expect("the rule derived"),

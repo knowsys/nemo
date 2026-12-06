@@ -242,7 +242,20 @@ impl Stages {
     /// The owner of the list reserves the names of its own stages,
     /// by which it tells them from the stages that others add.
     pub(crate) fn reserve(&mut self, names: &[&'static str]) {
-        self.reserved.extend(names);
+        for name in names {
+            if !self.reserved.contains(name) {
+                self.reserved.push(name);
+            }
+        }
+    }
+
+    /// Returns whether the stages of this list that have a name of `names` are those of
+    /// `own`, the same instances.
+    pub(crate) fn takes_names_from(&self, own: &Stages, names: &[&'static str]) -> bool {
+        self.entries
+            .iter()
+            .filter(|entry| names.contains(&entry.name()))
+            .all(|entry| own.entries.iter().any(|owned| Arc::ptr_eq(owned, entry)))
     }
 
     /// Returns the stages with `stage` before them.

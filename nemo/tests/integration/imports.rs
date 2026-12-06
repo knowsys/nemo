@@ -36,7 +36,7 @@ q(?a) :- p(?a, 5) .
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 1);
     engine
-        .extend(parse(extension))
+        .extend_program(parse(extension))
         .expect("the import is read again");
     engine.reason().expect("reasoning continues");
     assert_eq!(count(&mut engine, "q"), 1);
@@ -44,13 +44,13 @@ q(?a) :- p(?a, 5) .
 
     let mut engine = Engine::new();
     engine
-        .keep(PredicateSelection::Named(vec![String::from("p")]))
+        .keep_predicates(PredicateSelection::Named(vec![String::from("p")]))
         .expect("no program is loaded");
     engine.set_import_directory(directory);
     engine.load(parse(source)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
-        .extend(parse(extension))
+        .extend_program(parse(extension))
         .expect("every row was stored");
     engine.reason().expect("reasoning continues");
     assert_eq!(count(&mut engine, "r"), 1);
@@ -67,7 +67,7 @@ fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
         &[("p.csv", "1,5,10\n2,7,20\n")],
     );
     engine
-        .extend(parse("r(?c) :- p(?a, 7, ?c) . @output r ."))
+        .extend_program(parse("r(?c) :- p(?a, 7, ?c) . @output r ."))
         .expect("the extension reads the import again");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), ["20"]);
@@ -90,7 +90,7 @@ fn an_extension_reading_a_left_out_column_reads_the_import_again() {
         )],
     );
     engine
-        .extend(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
+        .extend_program(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
         .expect("the extension reads the import again");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), ["1,5", "1,6", "2,7"]);
@@ -129,7 +129,7 @@ fn an_import_with_too_many_readers_is_loaded_whole() {
 #[test]
 fn an_option_given_twice_is_refused() {
     let mut engine = Engine::new();
-    engine.add_resource("p.csv", b"1,5,6\n".to_vec());
+    engine.set_resource("p.csv", b"1,5,6\n".to_vec());
     let refusal = engine
         .load(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
@@ -159,8 +159,8 @@ fn limits_and_term_column_formats_apply() {
     let path = directory.join("nemo_engine_limit.csv");
     std::fs::write(&path, "1\n2\n3\n4\n").expect("the temp file writes");
     let mut engine = Engine::new();
-    engine.retain_import_columns();
-    engine.add_resource(
+    engine.keep_import_columns();
+    engine.set_resource(
         "graph.nt",
         "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/b> <http://x/p> <http://x/2> .
@@ -190,7 +190,7 @@ fn limits_and_term_column_formats_apply() {
     let bad = r#"@import g from ntriples { resource: "graph.nt", format: (int, any, any) } ."#;
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
-    engine.add_resource("graph.nt", "".as_bytes().to_vec());
+    engine.set_resource("graph.nt", "".as_bytes().to_vec());
     let refusal = engine.load(program).expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
 }
@@ -218,7 +218,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
         ["declare it `@output`, or have the engine keep it and reason again"]
     );
     assert_eq!(
-        engine.count("p").map_err(|refusal| refusal.code()),
+        engine.row_count("p").map_err(|refusal| refusal.code()),
         Err(codes::NOT_KEPT_IN_FULL)
     );
     assert_eq!(engine.column_types("p"), None);
@@ -266,7 +266,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
 
     let (program, _) = Program::parse(&source(""));
     let mut engine = Engine::new();
-    engine.add_resource("data.csv", b"1,true\n".to_vec());
+    engine.set_resource("data.csv", b"1,true\n".to_vec());
     let refusal = engine
         .load(program)
         .expect_err("terms are not all integers");
@@ -335,7 +335,7 @@ fn a_format_must_lie_within_the_declaration() {
              @output n ."
         ));
         let mut engine = Engine::new();
-        engine.add_resource("n.csv", b"1\n".to_vec());
+        engine.set_resource("n.csv", b"1\n".to_vec());
         let refusal = engine
             .load(program)
             .expect_err("the format reads values outside the declaration");
@@ -526,7 +526,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
         "@import g from ntriples { resource: \"graph.nt\", format: (string, any, any) } . \n         @output g .",
     );
     let mut engine = Engine::new();
-    engine.add_resource("graph.nt", GRAPH.as_bytes().to_vec());
+    engine.set_resource("graph.nt", GRAPH.as_bytes().to_vec());
     let refusal = engine.load(program).expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
     assert_eq!(refusal.field("format"), Some("string"));
@@ -783,7 +783,7 @@ fn request_headers_are_sent_as_written_or_refused() {
         panic!("the import is suspended for its resource");
     };
 
-    assert_eq!(engine.pending(), pending);
+    assert_eq!(engine.pending_requests(), pending);
     assert_eq!(pending.len(), 1, "{pending:?}");
     assert!(
         pending[0]
@@ -840,14 +840,14 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
     );
 }
 
-/// An import reads a resource registered with [add_resource](Engine::add_resource) instead
+/// An import reads a resource registered with [set_resource](Engine::set_resource) instead
 /// of the file of that name.
 #[test]
 fn registered_resources_shadow_the_filesystem() {
     // No `data.csv` exists on disk.
     let program = parse("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) .");
     let mut engine = Engine::new();
-    engine.add_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec());
+    engine.set_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec());
     engine.load(program).expect("the import reads the bytes");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 3);
@@ -919,7 +919,7 @@ fn a_header_without_a_named_column_fails_the_import() {
         "@import p from csv { resource: \"p.csv\", columns: (\"name\", \"age\") } . @output p .",
     );
     let mut engine = Engine::new();
-    engine.add_resource("p.csv", b"name,years\nalice,30\n".to_vec());
+    engine.set_resource("p.csv", b"name,years\nalice,30\n".to_vec());
     let failure = engine.load(program).expect_err("the header has no `age`");
 
     assert_eq!(

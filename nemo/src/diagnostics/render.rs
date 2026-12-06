@@ -15,7 +15,7 @@ use std::{io::IsTerminal, ops::Range};
 
 use ariadne::{Color, Config, IndexType, Report, ReportKind};
 
-use nemo_physical::diagnostics::{Diagnostic, FileId, Label, Severity, Span};
+use nemo_physical::diagnostics::{Diagnostic, Label, Severity, SourceId, Span};
 
 use crate::diagnostics::{AboutPredicate, AboutResource};
 
@@ -218,7 +218,7 @@ impl<'a> Renderer<'a> {
         // lies above the one before it. So the labels are added in source order: by file, in
         // the order in which the files first appear among the labels, and by position within
         // a file.
-        let first_in = |file: FileId| labels.iter().position(|label| label.span.file == file);
+        let first_in = |file: SourceId| labels.iter().position(|label| label.span.file == file);
         let mut order: Vec<usize> = (0..labels.len()).collect();
         order.sort_by_key(|&index| {
             let span = labels[index].span;
@@ -319,7 +319,7 @@ impl<'a> Renderer<'a> {
 mod tests {
     use super::*;
 
-    use nemo_physical::diagnostics::{Code, FileId};
+    use nemo_physical::diagnostics::{Code, SourceId};
 
     /// Returns the plain rendering of a diagnostic against one source of two lines.
     fn render(diagnostic: &Diagnostic) -> String {
@@ -332,7 +332,7 @@ mod tests {
     fn a_label_points_at_its_source_line() {
         // Bytes 19..27 are the body atom `p(?x, 3)` of the second line.
         let span = Span {
-            file: FileId::new(0),
+            file: SourceId::new(0),
             start: 19,
             end: 27,
         };
@@ -364,7 +364,7 @@ mod tests {
     fn labels_of_one_source_share_one_snippet_whatever_their_order() {
         // The problem is on the second line, its context on the first.
         let span = |start, end| Span {
-            file: FileId::new(0),
+            file: SourceId::new(0),
             start,
             end,
         };
@@ -391,7 +391,7 @@ mod tests {
     fn a_label_the_run_cannot_place_keeps_its_message() {
         // File 9 was never registered, so the label has no line to point at.
         let span = Span {
-            file: FileId::new(9),
+            file: SourceId::new(9),
             start: 0,
             end: 1,
         };

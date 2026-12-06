@@ -11,8 +11,8 @@ use std::{
 use nemo::{
     engine::{Engine, InferredTypes},
     model::{
-        Atom, ColumnDeclaration, Directive, FileId, Identifier, Literal, Program, Span, Statement,
-        TypeExpression, TypeLabel,
+        Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span,
+        Statement, TypeExpression, TypeLabel,
     },
 };
 use nemo_physical::{
@@ -22,12 +22,12 @@ use nemo_physical::{
 
 use crate::{position::Lines, symbols::Symbols};
 
-/// The file id of a document's spans.
+/// The source id of a document's spans.
 ///
 /// A document is parsed on its own, so one id serves every document.
 /// The check registers the document first, so that the engine gives it this id too.
 /// The modules that the check reads get other ids from the engine.
-const DOCUMENT: FileId = FileId::new(0);
+const DOCUMENT: SourceId = SourceId::new(0);
 
 /// A predicate or a value label of a document: the names of the `@module` blocks it is
 /// written in, outermost first, and its name as written.
@@ -53,9 +53,9 @@ pub(crate) struct Document {
     lines: Lines,
     /// The diagnostics of parsing and of the engine's check.
     diagnostics: Vec<Diagnostic>,
-    /// The file ids of the copies of the text that the check made for the `@use`s of the
+    /// The source ids of the copies of the text that the check made for the `@use`s of the
     /// document's own `@module` blocks, whose spans point into this text too.
-    copies: Vec<FileId>,
+    copies: Vec<SourceId>,
     /// The index of the names in the text.
     symbols: Symbols,
     /// The parsed program, kept for formatting, which prints it back.
@@ -171,7 +171,7 @@ impl Document {
             if let Some(directory) = path.as_deref().and_then(Path::parent) {
                 for (other, buffer) in open {
                     if let Some(name) = module_name(directory, other) {
-                        let _ = engine.add_module(&name, *buffer);
+                        let _ = engine.set_module(&name, *buffer);
                     }
                 }
             }
@@ -181,7 +181,7 @@ impl Document {
             let mut found = engine.reports().to_vec();
             match linked {
                 Ok(linked) => {
-                    let report = engine.check(linked);
+                    let report = engine.check_program(linked);
                     inferred = report.types().cloned();
                     found.extend(report.into_diagnostics());
                 }
@@ -390,7 +390,7 @@ impl Document {
     }
 }
 
-/// Runs `check` and returns its diagnostics, or an internal error if it panicked.
+/// Runs `check_program` and returns its diagnostics, or an internal error if it panicked.
 fn checked(check: impl FnOnce() -> Vec<Diagnostic>) -> Vec<Diagnostic> {
     panic::catch_unwind(AssertUnwindSafe(check)).unwrap_or_else(|payload| {
         let message = payload

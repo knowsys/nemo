@@ -1,7 +1,7 @@
 //! The source texts registered with an engine: the texts that programs were read from,
 //! and the module instances made of them.
 //!
-//! A span points into its text by a file id.
+//! A span points into its text by a source id.
 //! A module instance is registered as a source of its own,
 //! so that a span says which instance a statement belongs to.
 //!
@@ -19,15 +19,15 @@ use nemo_physical::diagnostics::{Diagnostic, Location};
 
 use crate::{
     engine::{Engine, remote::Suspension},
-    model::{FileId, Program, Span, UseDirective},
+    model::{Program, SourceId, Span, UseDirective},
     pipeline::Pipeline,
 };
 
 /// A source text registered with an engine, as [Engine::sources] lists it.
 #[derive(Debug, Clone, Copy)]
 pub struct RegisteredSource<'a> {
-    /// The file id of the spans that point into the text.
-    pub file: FileId,
+    /// The source id of the spans that point into the text.
+    pub file: SourceId,
     /// The name that diagnostics show for the text, such as its path.
     pub name: &'a str,
     /// The text.
@@ -37,12 +37,12 @@ pub struct RegisteredSource<'a> {
 /// The source texts registered with an engine.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
-    /// The registered source texts, by file id.
-    files: BTreeMap<FileId, SourceFile>,
-    /// The file id that the next registered source gets.
+    /// The registered source texts, by source id.
+    files: BTreeMap<SourceId, SourceFile>,
+    /// The source id that the next registered source gets.
     ///
-    /// It is larger than every file id given before, also to a source that was dropped since,
-    /// and than the file id of every statement that the engine was given
+    /// It is larger than every source id given before, also to a source that was dropped since,
+    /// and than the source id of every statement that the engine was given
     /// (see [reserve_files](Sources::reserve_files)).
     next: u32,
 }
@@ -78,13 +78,13 @@ impl SourceFile {
     }
 }
 
-/// Returns the file id after the one with the given index.
+/// Returns the source id after the one with the given index.
 fn after(index: u32) -> u32 {
     index.checked_add(1).expect("file counts stay below u32")
 }
 
 impl Sources {
-    /// Registers a source text under a name, and returns the file id for its spans.
+    /// Registers a source text under a name, and returns the source id for its spans.
     ///
     /// Registering a name again adds a new source under a new id.
     /// Ids are never reused,
@@ -92,7 +92,7 @@ impl Sources {
     /// Neither is an id assigned that [reserve_files](Self::reserve_files) reserved,
     /// for the spans of a program whose text is not registered.
     /// The source stays registered.
-    pub(crate) fn add(&mut self, name: impl Into<String>, text: impl Into<String>) -> FileId {
+    pub(crate) fn add(&mut self, name: impl Into<String>, text: impl Into<String>) -> SourceId {
         self.register(name.into(), text.into(), false)
     }
 
@@ -102,12 +102,12 @@ impl Sources {
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
-    ) -> FileId {
+    ) -> SourceId {
         self.register(name.into(), text.into(), true)
     }
 
-    /// Registers a source text under a name, and returns the file id for its spans.
-    fn register(&mut self, name: String, text: String, transient: bool) -> FileId {
+    /// Registers a source text under a name, and returns the source id for its spans.
+    fn register(&mut self, name: String, text: String, transient: bool) -> SourceId {
         self.push(SourceFile {
             name: Arc::from(name),
             text: Arc::from(text),
@@ -120,13 +120,13 @@ impl Sources {
     /// Registers a module instance of the registered file `file`,
     /// made by the `@use` directive `directive`.
     ///
-    /// The instance has the file's name and text, under a file id of its own.
+    /// The instance has the file's name and text, under a source id of its own.
     /// It is transient.
     ///
     /// # Panics
     ///
     /// Panics if the file is not registered.
-    pub(crate) fn add_instance(&mut self, file: FileId, directive: UseDirective) -> FileId {
+    pub(crate) fn add_instance(&mut self, file: SourceId, directive: UseDirective) -> SourceId {
         let source = self.source(file).expect("instances copy registered files");
         let (name, text, lines) = (
             source.name.clone(),
@@ -145,7 +145,7 @@ impl Sources {
 
     /// Returns the chain of `@use` directives that instantiated a file as a module instance,
     /// outermost first, or an empty chain for a text added with [add](Self::add).
-    pub(crate) fn instances(&self, file: FileId) -> Vec<&UseDirective> {
+    pub(crate) fn instances(&self, file: SourceId) -> Vec<&UseDirective> {
         let mut chain = Vec::new();
         let mut current = Some(file);
         while let Some(directive) = current
@@ -189,12 +189,12 @@ impl Sources {
             .collect()
     }
 
-    /// Reserves the file ids of a program's statements,
+    /// Reserves the source ids of a program's statements,
     /// so that no source registered later gets one of them.
     ///
     /// The text of a program need not be registered.
     /// The spans of its statements then point into no registered source,
-    /// and a source registered under their file id would be taken for the program's text.
+    /// and a source registered under their source id would be taken for the program's text.
     pub(crate) fn reserve_files(&mut self, program: &Program) {
         for statement in &program.statements {
             if let Some(span) = statement.span() {
@@ -203,9 +203,9 @@ impl Sources {
         }
     }
 
-    /// Adds a source under the next file id, and returns the id.
-    fn push(&mut self, source: SourceFile) -> FileId {
-        let id = FileId::new(self.next);
+    /// Adds a source under the next source id, and returns the id.
+    fn push(&mut self, source: SourceFile) -> SourceId {
+        let id = SourceId::new(self.next);
         self.next = after(self.next);
         self.files.insert(id, source);
         id
@@ -216,10 +216,10 @@ impl Sources {
     /// A module instance that is kept points into the file of the `@use` directive that made
     /// it, which is kept too.
     pub(crate) fn sweep(&mut self, used: impl IntoIterator<Item = Span>) {
-        let mut used: HashSet<FileId> = used.into_iter().map(|span| span.file).collect();
+        let mut used: HashSet<SourceId> = used.into_iter().map(|span| span.file).collect();
 
         // An instance's file leads to the files of the instances around it.
-        let mut pending: Vec<FileId> = used.iter().copied().collect();
+        let mut pending: Vec<SourceId> = used.iter().copied().collect();
         while let Some(file) = pending.pop() {
             let directive = self
                 .source(file)
@@ -236,12 +236,12 @@ impl Sources {
     }
 
     /// Returns the name of a source file, or `None` if the file is not registered.
-    pub(crate) fn file_name(&self, file: FileId) -> Option<&str> {
+    pub(crate) fn file_name(&self, file: SourceId) -> Option<&str> {
         self.source(file).map(|source| &*source.name)
     }
 
     /// Returns the text of a source file, or `None` if the file is not registered.
-    pub(crate) fn text(&self, file: FileId) -> Option<&str> {
+    pub(crate) fn text(&self, file: SourceId) -> Option<&str> {
         self.source(file).map(|source| &*source.text)
     }
 
@@ -288,8 +288,8 @@ impl Sources {
             .get(span.start as usize..span.end as usize)
     }
 
-    /// Returns the registered source a file id addresses.
-    fn source(&self, file: FileId) -> Option<&SourceFile> {
+    /// Returns the registered source a source id addresses.
+    fn source(&self, file: SourceId) -> Option<&SourceFile> {
         self.files.get(&file)
     }
 }
@@ -342,7 +342,7 @@ mod tests {
     }
 
     /// Returns a span at the start of a file.
-    fn start_of(file: FileId) -> Span {
+    fn start_of(file: SourceId) -> Span {
         Span {
             file,
             start: 0,
@@ -387,7 +387,7 @@ mod tests {
         let unused = sources.add_transient("unused.rls", "p(1) .");
 
         sources.sweep([start_of(instance), start_of(reported)]);
-        let registered: Vec<FileId> = sources.iter().map(|source| source.file).collect();
+        let registered: Vec<SourceId> = sources.iter().map(|source| source.file).collect();
         assert_eq!(registered, [kept, main, instance, reported]);
         assert_eq!(sources.text(module), None);
         assert_eq!(sources.text(unused), None);

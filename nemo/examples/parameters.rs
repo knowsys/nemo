@@ -28,7 +28,7 @@ fn show_passed(engine: &mut Engine, title: &str) {
 fn main() {
     // A check reads a parameter without a value as any value of its type.
     let mut engine = Engine::new();
-    let report = engine.check_source("scores.rls", PROGRAM);
+    let report = engine.check_program_text("scores.rls", PROGRAM);
     println!("the check reports {} problems", report.diagnostics().len());
 
     // A load needs the value.

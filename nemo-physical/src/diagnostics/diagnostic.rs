@@ -293,14 +293,14 @@ impl fmt::Display for Diagnostic {
 mod tests {
     use super::*;
 
-    use crate::diagnostics::{FileId, Span};
+    use crate::diagnostics::{SourceId, Span};
 
     /// Mapping the text rewrites the message, the labels, the notes and the hints,
     /// and leaves the fields as they are.
     #[test]
     fn mapping_text_reaches_every_sentence() {
         let span = Span {
-            file: FileId::new(0),
+            file: SourceId::new(0),
             start: 0,
             end: 1,
         };
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn locations_are_set_where_the_source_text_is_known() {
         let span = |file| Span {
-            file: FileId::new(file),
+            file: SourceId::new(file),
             start: 0,
             end: 1,
         };
@@ -338,8 +338,8 @@ mod tests {
 
         // The first text is known first, and then only the second.
         let diagnostic = diagnostic
-            .with_locations(|span| (span.file == FileId::new(0)).then(|| at(3)))
-            .with_locations(|span| (span.file == FileId::new(1)).then(|| at(7)));
+            .with_locations(|span| (span.file == SourceId::new(0)).then(|| at(3)))
+            .with_locations(|span| (span.file == SourceId::new(1)).then(|| at(7)));
         assert_eq!(diagnostic.location(), Some(&at(3)));
         assert_eq!(diagnostic.labels()[1].location, Some(at(7)));
     }
@@ -349,9 +349,9 @@ mod tests {
     fn a_layer_above_replaces_the_hints() {
         let diagnostic = Diagnostic::error(Code::new(1), "refused")
             .with_hint("call `resume()`")
-            .with_hint("call `discard_suspended()`")
+            .with_hint("call `cancel_suspended()`")
             .without_hints()
-            .with_hint("call `discardSuspended`");
-        assert_eq!(diagnostic.hints(), ["call `discardSuspended`"]);
+            .with_hint("call `cancelSuspended`");
+        assert_eq!(diagnostic.hints(), ["call `cancelSuspended`"]);
     }
 }

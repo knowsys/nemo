@@ -18,7 +18,7 @@ fn an_accessor_outside_a_pattern_errors_and_is_counted() {
     ");
     assert_eq!(count(&mut engine, "q"), 0);
     assert_eq!(count(&mut engine, "r"), 0);
-    let errors = engine.evaluation_errors();
+    let errors = engine.evaluation_error_counts();
     assert_eq!(errors.count(EvaluationError::TypeMismatch), 1);
     assert_eq!(errors.count(EvaluationError::Missing), 1);
 }
@@ -43,7 +43,7 @@ fn a_map_built_with_one_key_twice_is_dropped_and_counted() {
         twice({?x: 1, ?x: 2}) :- n(?x) .
     ");
     assert_eq!(count(&mut engine, "twice"), 0);
-    let errors = engine.evaluation_errors();
+    let errors = engine.evaluation_error_counts();
     assert_eq!(
         errors.count(EvaluationError::Malformed),
         2,

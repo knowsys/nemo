@@ -46,7 +46,7 @@ pub(super) struct SparqlImportSpec {
     ///
     /// The import's resource is named after it,
     /// so that the solutions added through
-    /// [add_resource](crate::engine::Engine::add_resource) and the load that reads them agree
+    /// [set_resource](crate::engine::Engine::set_resource) and the load that reads them agree
     /// on the name.
     /// The parsed query cannot give the name, since parsing names some variables and blank
     /// nodes at random.

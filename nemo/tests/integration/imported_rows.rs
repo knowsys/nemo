@@ -102,8 +102,8 @@ fn imported_rows_may_hold_every_type() {
         ))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("s").expect("s is derived"), 1);
-    assert_eq!(engine.count("i").expect("i is derived"), 1);
+    assert_eq!(engine.row_count("s").expect("s is derived"), 1);
+    assert_eq!(engine.row_count("i").expect("i is derived"), 1);
     assert!(
         engine
             .reports()
@@ -195,7 +195,7 @@ fn imported_rows_without_values_hold_a_nullary_predicate() {
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "go"), [["1"]]);
-    assert_eq!(engine.count("wait").expect("wait is derived"), 0);
+    assert_eq!(engine.row_count("wait").expect("wait is derived"), 0);
 
     engine
         .add_rows("later", [Vec::new(), Vec::new()])
@@ -249,7 +249,7 @@ fn a_failed_load_keeps_the_imported_rows() {
         .load(parse("@input p . @declare p(string) . q(?x) :- p(?x) ."))
         .expect("the corrected program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("q is derived"), 1);
+    assert_eq!(engine.row_count("q").expect("q is derived"), 1);
 }
 
 /// Discarding a predicate's kept rows drops them alone,
@@ -270,11 +270,11 @@ fn discarded_rows_are_left_out_of_the_load() {
         .expect_err("the declaration refuses the row");
 
     assert!(
-        engine.discard_waiting_rows("p").expect("not suspended"),
+        engine.discard_added_rows("p").expect("not suspended"),
         "p has rows"
     );
     assert!(
-        !engine.discard_waiting_rows("p").expect("not suspended"),
+        !engine.discard_added_rows("p").expect("not suspended"),
         "p has none left"
     );
     engine
@@ -289,7 +289,7 @@ fn discarded_rows_are_left_out_of_the_load() {
     assert_eq!(cells(&mut engine, "s"), [["1"], ["3"]]);
 
     assert!(
-        !engine.discard_waiting_rows("r").expect("not suspended"),
+        !engine.discard_added_rows("r").expect("not suspended"),
         "none wait for a load"
     );
     assert_eq!(cells(&mut engine, "r"), [["1"], ["3"]]);

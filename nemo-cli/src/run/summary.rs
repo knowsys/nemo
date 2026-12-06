@@ -41,7 +41,7 @@ impl Run<'_> {
         self.begin(Part::Summary);
 
         let TerminalStyle { strong, reset, .. } = TerminalStyle::detect();
-        let derived = engine.derived_facts();
+        let derived = engine.derived_fact_count();
         eprintln!(
             "Finished in {strong}{}{reset} and derived {strong}{}{reset} fact{}.",
             readable(times.total),
@@ -61,8 +61,8 @@ impl Run<'_> {
                 "memory  {:>12.1} MB",
                 engine.memory_bytes() as f64 / (1024.0 * 1024.0)
             );
-            eprintln!("applied {:>12}", engine.applications());
-            eprintln!("loaded  {:>12}", engine.input_facts());
+            eprintln!("applied {:>12}", engine.rule_application_count());
+            eprintln!("loaded  {:>12}", engine.input_fact_count());
             Self::phases(engine);
             if let Some(recorder) = recorder {
                 Self::rules(recorder);
@@ -154,7 +154,7 @@ impl Run<'_> {
             // The run has already succeeded, so a predicate whose rows cannot be counted is
             // reported without failing the run. A predicate that the engine does not store
             // whole has no count, and is left out.
-            match engine.count(predicate) {
+            match engine.row_count(predicate) {
                 Ok(count) => eprintln!("{predicate:<width$}{:>12}", separated(count as u64)),
                 Err(problem) if problem.code() == NOT_KEPT_IN_FULL => {}
                 Err(problem) => self.show(&problem),

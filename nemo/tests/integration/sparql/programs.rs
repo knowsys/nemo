@@ -99,7 +99,7 @@ fn negated_remote_atoms_do_not_close_a_negative_cycle() {
     fetcher
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("reach").expect("derived"), 3);
+    assert_eq!(engine.row_count("reach").expect("derived"), 3);
 }
 
 /// A declaration on an import the rewrite stage specializes is refused like on the import
@@ -108,7 +108,7 @@ fn negated_remote_atoms_do_not_close_a_negative_cycle() {
 fn rewritten_imports_carry_their_declarations() {
     let mut checker = Engine::new();
     let problems = checker
-        .check_source(
+        .check_program_text(
             "declared.rls",
             r#"
         @declare t(s: iri, p: iri, o: iri) .
@@ -169,7 +169,7 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
         "other(?o) :- t(<urn:b>, <urn:p>, ?o) . @output other .",
     );
     fetcher
-        .serve(&mut engine, |engine| engine.extend(extension))
+        .serve(&mut engine, |engine| engine.extend_program(extension))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -248,7 +248,7 @@ fn an_import_that_no_output_needs_has_no_other_fetched_whole() {
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("anc").expect("an output"), 4);
+    assert_eq!(engine.row_count("anc").expect("an output"), 4);
     let queries = endpoint.queries();
     assert!(
         queries.iter().all(|query| !values_blocks(query).is_empty()),
@@ -284,7 +284,7 @@ fn a_failed_fetch_keeps_the_program() {
         "{problem:?}"
     );
     assert!(
-        engine.pending().is_empty(),
+        engine.pending_requests().is_empty(),
         "a failed run leaves no suspension"
     );
     assert!(
@@ -298,7 +298,7 @@ fn a_failed_fetch_keeps_the_program() {
     parents()
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("anc").expect("derived"), 4);
+    assert_eq!(engine.row_count("anc").expect("derived"), 4);
 }
 
 #[test]
@@ -355,7 +355,10 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
 
     // The fetched bindings live under hidden names and count toward
     // neither figure.
-    assert_eq!((engine.input_facts(), engine.derived_facts()), (1, 3));
+    assert_eq!(
+        (engine.input_fact_count(), engine.derived_fact_count()),
+        (1, 3)
+    );
 }
 
 /// An import that the engine is told to keep is fetched by its written query and stored
@@ -373,7 +376,7 @@ fn a_kept_import_is_fetched_whole() {
     });
     let mut engine = Engine::new();
     engine
-        .keep(PredicateSelection::Extensional)
+        .keep_predicates(PredicateSelection::Extensional)
         .expect("no program is loaded");
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
@@ -383,8 +386,8 @@ fn a_kept_import_is_fetched_whole() {
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
-    assert_eq!(engine.count("triple").expect("kept in full"), 3);
-    assert_eq!(engine.count("anc").expect("derived"), 3);
+    assert_eq!(engine.row_count("triple").expect("kept in full"), 3);
+    assert_eq!(engine.row_count("anc").expect("derived"), 3);
 }
 
 #[test]
@@ -433,7 +436,10 @@ kind(?t) :- event(_, ?t) .
             ("triple".into(), PredicateRole::Extensional),
         ]
     );
-    assert_eq!((engine.input_facts(), engine.derived_facts()), (0, 3));
+    assert_eq!(
+        (engine.input_fact_count(), engine.derived_fact_count()),
+        (0, 3)
+    );
 }
 
 #[test]
@@ -446,7 +452,7 @@ fn an_import_the_stage_answers_at_its_endpoint_is_checked_as_written() {
     );
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &source);
-    let checked = engine.check(program.clone()).into_diagnostics();
+    let checked = engine.check_program(program.clone()).into_diagnostics();
     assert!(
         checked
             .iter()
@@ -500,12 +506,12 @@ subject(?s) :- t(?s, _, _) .
 
     let extension = parse_into(&mut engine, "other(1) .");
     fetcher
-        .serve(&mut engine, |engine| engine.extend(extension))
+        .serve(&mut engine, |engine| engine.extend_program(extension))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert_eq!(engine.count("next").expect("derived"), 1);
+    assert_eq!(engine.row_count("next").expect("derived"), 1);
 }
 
 /// A predicate that the written program derives stays readable when the SPARQL stage folds
@@ -534,7 +540,7 @@ event(?e) :- typed(?e, <urn:Event>) .
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
-    assert_eq!(engine.count("event").expect("derived"), 1);
+    assert_eq!(engine.row_count("event").expect("derived"), 1);
     let typed = engine
         .rows("typed")
         .expect("a derived predicate is readable");

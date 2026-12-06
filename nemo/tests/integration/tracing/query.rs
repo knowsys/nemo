@@ -407,7 +407,7 @@ fn a_query_leaves_the_engine_as_it_was() {
     let mut engine = chain();
     let revisions = engine.revisions();
     let reports = engine.reports().len();
-    let derived = engine.derived_facts();
+    let derived = engine.derived_fact_count();
     let trace = |engine: &mut Engine| {
         let fact = nemo::model::Fact::parse("reach(a, c) .").expect("the fact parses");
         let response = engine.trace(&[fact]).expect("tracing answers");
@@ -421,7 +421,7 @@ fn a_query_leaves_the_engine_as_it_was() {
 
     assert_eq!(engine.revisions(), revisions);
     assert_eq!(engine.reports().len(), reports);
-    assert_eq!(engine.derived_facts(), derived);
+    assert_eq!(engine.derived_fact_count(), derived);
     assert_eq!(trace(&mut engine), traced);
     let predicates: Vec<String> = engine
         .predicates()
@@ -431,7 +431,7 @@ fn a_query_leaves_the_engine_as_it_was() {
     assert_eq!(predicates, ["edge", "reach"]);
 
     engine
-        .extend(parse("edge(c, e) ."))
+        .extend_program(parse("edge(c, e) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     // reach(c, e), reach(b, e) and reach(a, e).
@@ -494,7 +494,7 @@ fn a_node_query_is_refused_while_a_method_is_suspended() {
         .expect_err("an extension is suspended");
     assert_eq!(refusal.code(), codes::METHOD_SUSPENDED, "{refusal:?}");
     assert_eq!(
-        engine.pending(),
+        engine.pending_requests(),
         pending,
         "the extension is still suspended"
     );
@@ -534,7 +534,7 @@ fn a_node_query_leaves_the_next_instant_alone() {
         .table_entries_for_tree_nodes(by_rule("stamp", 1))
         .expect("the query answers");
     sleep(Duration::from_millis(300));
-    engine.extend(parse("go(2) .")).expect("extends");
+    engine.extend_program(parse("go(2) .")).expect("extends");
     engine.reason().expect("reasons");
 
     let stamps = rows(&mut engine, "stamp");
@@ -561,7 +561,7 @@ fn a_node_query_records_no_telemetry() {
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let mut engine = Engine::new();
     engine.set_telemetry(counting.clone());
-    engine.add_resource("p.csv", b"1,5\n2,6\n".to_vec());
+    engine.set_resource("p.csv", b"1,5\n2,6\n".to_vec());
     engine
         .load(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, int) } .

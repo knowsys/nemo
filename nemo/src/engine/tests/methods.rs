@@ -53,7 +53,7 @@ fn only_a_successful_loading_call_chooses_the_instant() {
         engine.run.next_context.is_some(),
         "a suspended load keeps its choice"
     );
-    assert!(engine.discard_suspended());
+    assert!(engine.cancel_suspended());
     assert!(
         engine.run.next_context.is_none(),
         "a discarded load chooses no instant"
@@ -64,7 +64,10 @@ fn only_a_successful_loading_call_chooses_the_instant() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let chosen = engine.run.next_context;
     assert!(chosen.is_some(), "a successful load chooses the instant");
-    assert!(engine.extend(missing()).is_err(), "the resource is missing");
+    assert!(
+        engine.extend_program(missing()).is_err(),
+        "the resource is missing"
+    );
     assert_eq!(
         engine.run.next_context, chosen,
         "a failed extension keeps the load's instant"
@@ -88,7 +91,7 @@ fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));
-    assert!(engine.discard_suspended());
+    assert!(engine.cancel_suspended());
     assert!(!engine.has_program());
 
     engine
@@ -96,7 +99,7 @@ fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
         .expect("the program loads");
     let loaded = engine.revisions();
     engine
-        .extend(parse(missing))
+        .extend_program(parse(missing))
         .expect_err("the resource is missing");
     assert_eq!(engine.revisions(), loaded);
     engine
@@ -128,13 +131,13 @@ fn a_check_keeps_the_sources_of_a_suspended_method() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));
 
-    let report = engine.check_source(
+    let report = engine.check_program_text(
         "other.rls",
         "q(1) .
 ",
     );
     assert!(report.diagnostics().is_empty(), "{report:?}");
-    assert!(engine.source(file).is_some());
+    assert!(engine.source_text(file).is_some());
 }
 
 /// What an engine holds stays level over repeated checks, failed loads and replacements of
@@ -172,7 +175,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
             .replace_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
             .expect_err("`r` is used with two numbers of columns");
         engine
-            .extend_source("more.rls", "r(1) . r(")
+            .extend_program_text("more.rls", "r(1) . r(")
             .expect_err("the text does not parse");
 
         match settled {
@@ -188,9 +191,9 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     let mut engine = Engine::new();
     let mut settled = None;
     for round in 0..4 {
-        let report = engine.check_source("main.rls", program(round));
+        let report = engine.check_program_text("main.rls", program(round));
         assert!(report.diagnostics().is_empty(), "{report:?}");
-        let report = engine.check_source("main.rls", "q(?x, ?y) :- r(?x) .\n");
+        let report = engine.check_program_text("main.rls", "q(?x, ?y) :- r(?x) .\n");
         assert!(!report.diagnostics().is_empty());
 
         match settled {

@@ -64,7 +64,7 @@ fn main() {
     // An extension adds statements. Everything stored is kept,
     // and the next run continues from it.
     engine
-        .extend_source("more.rls", EXTENSION)
+        .extend_program_text("more.rls", EXTENSION)
         .expect("the extension compiles");
     engine.reason().expect("reasoning continues");
     println!("awaited: {}", names(&mut engine, "awaited"));
@@ -84,12 +84,12 @@ fn main() {
     println!(
         "awaited is gone: {}, done is kept: {} row",
         engine.predicate("awaited").is_none(),
-        engine.count("done").expect("the program reads `done`")
+        engine.row_count("done").expect("the program reads `done`")
     );
     println!(
         "{} input and {} derived facts, and {} warnings along the way",
-        engine.input_facts(),
-        engine.derived_facts(),
+        engine.input_fact_count(),
+        engine.derived_fact_count(),
         engine.reports().len()
     );
 }

@@ -868,7 +868,7 @@ fn rows_added_after_a_load_keep_the_declarations() {
 fn an_extension_that_breaks_a_declaration_is_refused() {
     let mut engine = run("@declare q(int) . p(1) . q(?x) :- p(?x) .");
     let problem = engine
-        .extend(parse("r(\"x\") . p(?x) :- r(?x) ."))
+        .extend_program(parse("r(\"x\") . p(?x) :- r(?x) ."))
         .expect_err("the extension adds a string to `p`");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
     assert!(
@@ -956,7 +956,7 @@ fn a_declared_arity_counts_the_columns_that_no_rule_reads() {
 q(?x, ?y) :- p(?x, ?y, _) .",
     );
     let mut engine = Engine::new();
-    engine.add_resource("p.csv", b"1,2,3\n".to_vec());
+    engine.set_resource("p.csv", b"1,2,3\n".to_vec());
     let problem = engine
         .load(program)
         .expect_err("the declaration has two columns");
@@ -988,7 +988,7 @@ fn an_arity_mismatch_counts_the_arguments_of_a_pruned_predicate() {
 q(?x) :- p(?x, _) ."
         ));
         let mut engine = Engine::new();
-        engine.add_resource("p.csv", b"1\n".to_vec());
+        engine.set_resource("p.csv", b"1\n".to_vec());
         let problem = engine
             .load(program)
             .expect_err("the import and the rule's atom have different arities");
@@ -1070,7 +1070,7 @@ fn a_typed_parameter_rejects_a_value_outside_its_type() {
 #[test]
 fn origin_notes_name_the_written_column_of_a_pruned_import() {
     let mut engine = Engine::new();
-    engine.add_resource("c.csv", "a,1,b\n".as_bytes().to_vec());
+    engine.set_resource("c.csv", "a,1,b\n".as_bytes().to_vec());
     let problem = engine
         .load(parse(
             "@declare q(v: int) .\n@import c from csv { resource: \"c.csv\" } .\n\

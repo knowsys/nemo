@@ -72,7 +72,7 @@ fn a_value_for_an_undeclared_parameter_refuses_the_program() {
 fn a_set_value_is_not_for_a_parameter_of_a_module_instance() {
     let mut engine = Engine::new();
     engine
-        .add_module(
+        .set_module(
             "lib::m",
             "@parameter $limit: int = 1 .\n@output q .\nq($limit) .\n",
         )
@@ -98,7 +98,7 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
 
     engine.set_parameter("floor", 1);
     engine
-        .extend(parse(
+        .extend_program(parse(
             "@parameter $floor: int .
              middle(?x) :- n(?x), ?x > $floor, ?x < $limit .",
         ))
@@ -113,7 +113,7 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
 
     engine.set_parameter("other", 1);
     let problem = engine
-        .extend(parse("more(1) ."))
+        .extend_program(parse("more(1) ."))
         .expect_err("neither program declares `$other`");
     assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
     assert_eq!(problem.field("name"), Some("other"));
@@ -149,12 +149,15 @@ fn a_replacement_takes_the_value_set_since_the_load() {
 fn a_check_reads_the_set_values() {
     let mut engine = Engine::new();
     assert!(
-        engine.check(parse(BELOW_LIMIT)).diagnostics().is_empty(),
+        engine
+            .check_program(parse(BELOW_LIMIT))
+            .diagnostics()
+            .is_empty(),
         "without a value, the parameter stands for any integer"
     );
 
     engine.set_parameter("limit", "three");
-    let report = engine.check(parse(BELOW_LIMIT));
+    let report = engine.check_program(parse(BELOW_LIMIT));
     let [problem] = report.diagnostics() else {
         panic!("the value is a string: {report:?}");
     };
@@ -254,7 +257,7 @@ fn an_extension_keeps_the_values_of_the_loaded_parameters() {
     // Long enough for `NOW()` to change, whose instant has millisecond resolution.
     sleep(Duration::from_millis(5));
     engine
-        .extend(parse("seen(?t) :- started(?t) ."))
+        .extend_program(parse("seen(?t) :- started(?t) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("started").expect("still stored"), before);
@@ -338,7 +341,7 @@ fn an_extension_parameter_reads_the_loaded_value() {
     engine.reason().expect("reasoning reaches the fixpoint");
     sleep(Duration::from_millis(20));
     engine
-        .extend(parse("@parameter $copy = $started . copied($copy) ."))
+        .extend_program(parse("@parameter $copy = $started . copied($copy) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "copied"), rows(&mut engine, "started"));

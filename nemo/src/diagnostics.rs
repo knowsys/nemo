@@ -7,9 +7,9 @@
 //! [render] renders diagnostics as text for people.
 //!
 //! ```
-//! use nemo::diagnostics::{Diagnostic, FileId, Severity, Span};
+//! use nemo::diagnostics::{Diagnostic, SourceId, Severity, Span};
 //!
-//! let here = Span { file: FileId::new(0), start: 3, end: 4 };
+//! let here = Span { file: SourceId::new(0), start: 3, end: 4 };
 //! let report = Diagnostic::error(nemo::codes::EXPECTED, "expected a term")
 //!     .with_label(here, "here");
 //! assert_eq!(report.severity(), Severity::Error);
@@ -34,8 +34,8 @@ pub(crate) mod types;
 
 pub use nemo_io::AboutResource;
 pub use nemo_physical::diagnostics::{
-    Code, CodeEntry, Diagnostic, DiagnosticKind, Field, FileId, Label, Location, Registry,
-    Severity, Span,
+    Code, CodeEntry, Diagnostic, DiagnosticKind, Field, Label, Location, Registry, Severity,
+    SourceId, Span,
 };
 
 pub(crate) use self::{

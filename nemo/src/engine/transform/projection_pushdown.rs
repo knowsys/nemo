@@ -20,7 +20,7 @@
 //! It also leaves alone a predicate whose atoms read none of its columns, and only ask whether
 //! a row exists, since leaving out every column would need each import format to deliver rows
 //! without columns.
-//! After [retain_import_columns](crate::engine::Engine::retain_import_columns),
+//! After [keep_import_columns](crate::engine::Engine::keep_import_columns),
 //! it applies to no predicate.
 //!
 //! Each import of a predicate that the stage narrows is replaced by an import of a fresh
@@ -783,7 +783,7 @@ mod tests {
     /// if a fact gives it facts too, in the written program or from an earlier stage,
     /// if a rule counts the matches of its body,
     /// if its atoms read none of its columns or all of them,
-    /// and after `retain_import_columns`.
+    /// and after `keep_import_columns`.
     #[test]
     fn what_needs_every_column_is_left_whole() {
         let import = "@import p from csv { resource: \"p.csv\", format: (int, int) } .\n";

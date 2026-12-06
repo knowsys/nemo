@@ -87,7 +87,7 @@ fn equality_ignores_spans() {
     let spanned = Term {
         kind: Term::integer(42).kind,
         span: Some(Span {
-            file: FileId::new(0),
+            file: SourceId::new(0),
             start: 3,
             end: 5,
         }),
@@ -100,7 +100,7 @@ fn equality_ignores_spans() {
     );
     let mut spanned_rule = rule.clone();
     spanned_rule.span = Some(Span {
-        file: FileId::new(1),
+        file: SourceId::new(1),
         start: 0,
         end: 20,
     });

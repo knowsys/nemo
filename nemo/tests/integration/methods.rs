@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 use nemo::{
     codes,
     engine::{Engine, ExportFormat, ExportSpec, PredicateRole, remote::Progress},
-    model::{Fact, FileId},
+    model::{Fact, SourceId},
     telemetry::Recorder,
     values::{ColumnFormat, ValueFormat},
 };
@@ -182,7 +182,7 @@ fn telemetry_events_account_for_the_run() {
     assert!(snapshot.contains("\"finished\":true"), "{snapshot}");
     assert!(snapshot.contains("\"fixpoint\":true"), "{snapshot}");
     assert!(
-        snapshot.contains(&format!("\"derived\":{}", engine.derived_facts())),
+        snapshot.contains(&format!("\"derived\":{}", engine.derived_fact_count())),
         "the stream's total matches the engine's: {snapshot}"
     );
     assert!(snapshot.contains("reach(?x, ?y)"), "{snapshot}");
@@ -205,7 +205,7 @@ fn telemetry_counts_the_facts_that_the_engine_counts() {
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
-    let facts = engine.input_facts() + engine.derived_facts();
+    let facts = engine.input_fact_count() + engine.derived_fact_count();
     assert_eq!(facts, 9);
     let snapshot = recorder.snapshot_json();
     assert!(
@@ -403,7 +403,7 @@ fn cursors_notice_a_replacement_that_rebuilds_their_predicate() {
     engine
         .replace(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
         .expect("the program loads");
-    assert!(!engine.is_valid(&cursor));
+    assert!(!engine.is_cursor_valid(&cursor));
     let refusal = engine
         .read_chunk(&mut cursor, 1)
         .expect_err("the table that the cursor was opened on is dropped");
@@ -444,18 +444,18 @@ fn an_export_fails_without_a_program() {
 }
 
 /// A source registered after a program whose text is not registered
-/// gets a file id that the spans of the program do not use.
+/// gets a source id that the spans of the program do not use.
 #[test]
 fn a_registered_source_shares_no_file_id_with_an_unregistered_program() {
     let mut engine = Engine::new();
 
-    // The program is parsed with the file id 0, and its text is not registered.
+    // The program is parsed with the source id 0, and its text is not registered.
     engine.load(parse("p(1) .")).expect("the program loads");
     let file = engine
         .add_source("later.rls", "q(1) .")
         .expect("the text is small");
-    assert_ne!(file, FileId::new(0));
-    assert_eq!(engine.file_name(FileId::new(0)), None);
+    assert_ne!(file, SourceId::new(0));
+    assert_eq!(engine.source_name(SourceId::new(0)), None);
 }
 
 /// A trace fails until a run has reached the fixpoint,
@@ -531,18 +531,18 @@ fn a_text_with_errors_fails_with_what_parsing_reported() {
 
     // The spans point into the registered text.
     let file = refused[0].labels()[0].span.file;
-    assert_eq!(engine.file_name(file), Some("test.rls"));
+    assert_eq!(engine.source_name(file), Some("test.rls"));
     assert!(engine.predicates().is_empty(), "nothing loaded");
 }
 
-/// [check_source](Engine::check_source) reports both the parser's errors and the check's,
-/// and loads nothing.
+/// [check_program_text](Engine::check_program_text) reports both the parser's errors
+/// and the check's, and loads nothing.
 #[test]
 fn a_check_collects_what_parsing_and_the_engine_report() {
     let mut engine = Engine::new();
 
     // One statement does not parse, and the other is unsafe.
-    let reported = engine.check_source("test.rls", "p(1 .\nq(?x, ?y) :- p(?x) .\n");
+    let reported = engine.check_program_text("test.rls", "p(1 .\nq(?x, ?y) :- p(?x) .\n");
     let codes: Vec<String> = reported
         .diagnostics()
         .iter()
@@ -571,7 +571,7 @@ fn a_run_evaluates_at_the_instant_its_facts_were_loaded_at() {
 
     pause();
     engine
-        .extend(parse(
+        .extend_program(parse(
             "restarted(NOW()) .
              again(yes) :- restarted(?now), NOW() = ?now .",
         ))
@@ -612,7 +612,7 @@ fn a_discarded_load_withdraws_its_reports() {
         "the import is suspended"
     );
     assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
-    assert!(engine.discard_suspended());
+    assert!(engine.cancel_suspended());
     assert_eq!(never_fires(&engine), 0, "{:?}", engine.reports());
 
     let progress = engine
@@ -667,7 +667,7 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
 
     let mut engine = Engine::new();
     engine
-        .add_module("promises", "@output real, ghost . real(1) .")
+        .set_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
         .load_source(

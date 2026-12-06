@@ -236,7 +236,7 @@ class Engine:
         or with code N6202 for a predicate without `@input`.
         """
         ...
-    def discard_waiting_rows(self, predicate: str) -> bool:
+    def discard_added_rows(self, predicate: str) -> bool:
         """Drops the rows given through `add_rows` to a predicate that wait for `load`,
         and returns whether there were any.
 
@@ -244,7 +244,7 @@ class Engine:
         The rows that `load` accepted are input facts and stay.
         """
         ...
-    def add_resource(self, name: str, content: str | bytes) -> None:
+    def set_resource(self, name: str, content: str | bytes) -> None:
         """Provides a resource in memory under `name`.
 
         An `@import` of a resource with that name reads `content`, a `str` or `bytes`,
@@ -252,7 +252,7 @@ class Engine:
         Raises `TypeError` if `content` is neither.
         """
         ...
-    def add_module(self, name: str, text: str) -> None:
+    def set_module(self, name: str, text: str) -> None:
         """Provides the text of a module under `name`, the name with which a `@use` refers to it,
         such as `lib::tc`.
 
@@ -260,7 +260,7 @@ class Engine:
         Raises `DiagnosticsError` if `name` is not a module name.
         """
         ...
-    def add_module_root(self, name: str, directory: str) -> None:
+    def set_module_root(self, name: str, directory: str) -> None:
         """Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
 
         Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`.
@@ -269,7 +269,7 @@ class Engine:
     def set_parameter(self, name: str, value: Value) -> None:
         """Sets the value of a parameter, which a program declares with `@parameter`.
 
-        `load`, `extend`, `replace` and `check` give the parameter this value in every program
+        `load`, `extend_program`, `replace` and `check_program` give the parameter this value in every program
         that they are given afterwards, whatever value its declaration states.
         The loaded program keeps the values it was loaded with,
         so a value set after `load` takes effect with the next `replace`.
@@ -294,24 +294,24 @@ class Engine:
         the import, or the working directory for a program parsed from text.
         """
         ...
-    def retain_import_columns(self) -> None:
+    def keep_import_columns(self) -> None:
         """Makes imports keep every column, including those that no rule reads,
         so that a trace names imported facts by all their columns.
 
         The rows that no rule can use are left out either way,
-        so an import may still not be kept in full (see `keep`).
-        `keep` keeps every column and row of an import.
+        so an import may still not be kept in full (see `keep_predicates`).
+        `keep_predicates` keeps every column and row of an import.
         Call it before `load`.
         """
         ...
-    def keep(self, predicates: str | Iterable[str]) -> None:
+    def keep_predicates(self, predicates: str | Iterable[str]) -> None:
         """Keeps every fact of the given predicates.
 
         A predicate is *kept in full* if every one of its facts is stored.
         Outputs are kept in full, and so is every predicate that this selects.
         The outputs are the predicates that the program declares `@output` or exports,
         or, if it declares neither, those that its rules and facts define.
-        `rows`, `cursor`, `count`, tracing and exports need a predicate that is kept in full.
+        `rows`, `cursor`, `row_count`, tracing and exports need a predicate that is kept in full.
         `predicates` is an iterable of predicate names, or a role: `"intensional"` selects every
         predicate that rules or facts define, `"extensional"` every one that gets its facts
         from imports or `add_rows`, and `"all"` both. A predicate with the role `"both"` is
@@ -340,7 +340,7 @@ class Engine:
         Raises `DiagnosticsError` if the program does not parse or load.
         """
         ...
-    def extend(self, program: Program) -> None:
+    def extend_program(self, program: Program) -> None:
         """Extends the loaded program with the statements of `program`.
 
         The new facts and imports are stored,
@@ -369,7 +369,7 @@ class Engine:
         Raises `DiagnosticsError` if the program does not parse or load.
         """
         ...
-    def discard_derived(self) -> None:
+    def discard_derived_facts(self) -> None:
         """Drops every fact that reasoning derived,
         so that the next `reason()` derives them all again from the input facts.
 
@@ -379,7 +379,7 @@ class Engine:
         and with code N6304 while reasoning is suspended.
         """
         ...
-    def check(self, program: Program) -> list[Diagnostic]:
+    def check_program(self, program: Program) -> list[Diagnostic]:
         """Checks a program without loading it, and returns its diagnostics.
 
         No data is read and nothing is stored.
@@ -405,7 +405,7 @@ class Engine:
         A cancellation before a method starts has no effect.
         """
         ...
-    def discard_suspended(self) -> bool:
+    def cancel_suspended(self) -> bool:
         """Discards reasoning that is suspended for data from the network,
         and returns whether there was any.
 
@@ -474,7 +474,7 @@ class Engine:
 
         For large results, iterate over `cursor` instead.
         Raises `DiagnosticsError` for a predicate that the program does not have,
-        or that is not kept in full (see `keep`),
+        or that is not kept in full (see `keep_predicates`),
         and `ValueError` for a map whose keys convert to the same dict key.
         """
         ...
@@ -485,7 +485,7 @@ class Engine:
         Raises `DiagnosticsError` as `rows` does.
         """
         ...
-    def count(self, predicate: str) -> int:
+    def row_count(self, predicate: str) -> int:
         """Returns the number of rows of a predicate.
 
         Raises `DiagnosticsError` as `rows` does.
@@ -505,7 +505,7 @@ class Engine:
         declaration, such as `int`.
 
         Returns `None` for a predicate that the program never used,
-        or that is not kept in full (see `keep`).
+        or that is not kept in full (see `keep_predicates`).
         """
         ...
     def export(self, directory: str) -> None:
@@ -539,19 +539,19 @@ class Engine:
         """
         ...
     @property
-    def input_facts(self) -> int:
+    def input_fact_count(self) -> int:
         """Returns the number of input facts: the program's facts, the rows of its imports,
         and the rows given through `add_rows`.
         """
         ...
     @property
-    def derived_facts(self) -> int:
+    def derived_fact_count(self) -> int:
         """Returns the number of facts that reasoning added: the derived facts,
         and the facts that imports fetched during reasoning.
         """
         ...
     @property
-    def applications(self) -> int:
+    def rule_application_count(self) -> int:
         """Returns the number of rule applications performed so far."""
         ...
     @property

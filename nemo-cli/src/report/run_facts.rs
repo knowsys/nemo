@@ -36,7 +36,7 @@ pub(crate) struct RunFacts {
     /// The number of new facts derived beyond the loaded ones.
     pub(crate) derived: u64,
     /// The number of rule applications,
-    /// as the engine [counts them](nemo::engine::Engine::applications).
+    /// as the engine [counts them](nemo::engine::Engine::rule_application_count).
     pub(crate) applications: u64,
     /// The bytes used by the stored tables and the dictionary.
     pub(crate) memory: u64,

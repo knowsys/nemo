@@ -38,7 +38,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     // and the row that no rule can use is still left out.
     let (program, _) = Program::parse(source);
     let mut engine = Engine::new();
-    engine.retain_import_columns();
+    engine.keep_import_columns();
     engine.set_import_directory(directory);
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -52,7 +52,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
 }
 
 /// Whether imports store every column is settled when a program is loaded or replaced.
-/// After `retain_import_columns`, an extension still leaves out the columns that no rule
+/// After `keep_import_columns`, an extension still leaves out the columns that no rule
 /// reads, and a replacement stores them.
 #[test]
 fn retaining_import_columns_takes_effect_with_the_next_load() {
@@ -77,9 +77,9 @@ q(?a) :- p(?a, _, ?b) .
     engine.load(parse(source)).expect("the program loads");
     assert_eq!(stored(&engine, "p"), (2, 1));
 
-    engine.retain_import_columns();
+    engine.keep_import_columns();
     engine
-        .extend(parse("r(?b) :- p(_, _, ?b) . @output r ."))
+        .extend_program(parse("r(?b) :- p(_, _, ?b) . @output r ."))
         .expect("the program extends");
     assert_eq!(stored(&engine, "p"), (2, 2));
 
@@ -104,7 +104,9 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
 ";
     let load = |selection: PredicateSelection| {
         let mut engine = Engine::new();
-        engine.keep(selection).expect("no program is loaded");
+        engine
+            .keep_predicates(selection)
+            .expect("no program is loaded");
         engine.set_import_directory(directory);
         engine.load(parse(source)).expect("the program loads");
         engine.reason().expect("reasoning reaches the fixpoint");
@@ -115,7 +117,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     assert_eq!(count(&mut engine, "p"), 4);
     assert_eq!(count(&mut engine, "q"), 2);
     engine
-        .extend(parse("r(?a) :- p(?a, _, 20) . @output r ."))
+        .extend_program(parse("r(?a) :- p(?a, _, 20) . @output r ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 4, "the extension keeps p whole");
@@ -240,7 +242,7 @@ u(?a) :- p(?a, ?v), ?v < RAND() .
 #[test]
 fn rdf_and_json_imports_prune_and_filter_too() {
     let mut engine = Engine::new();
-    engine.add_resource(
+    engine.set_resource(
         "graph.nt",
         "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/a> <http://x/p> <http://x/2> .
@@ -249,7 +251,7 @@ fn rdf_and_json_imports_prune_and_filter_too() {
         .as_bytes()
         .to_vec(),
     );
-    engine.add_resource(
+    engine.set_resource(
         "doc.json",
         r#"[[1, "kind", "a"], [2, "kind", "b"], [3, "other", "c"], [4, "kind", "a"]]"#
             .as_bytes()

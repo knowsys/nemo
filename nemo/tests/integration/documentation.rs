@@ -115,7 +115,7 @@ fn disagreement(written: &str) -> Option<String> {
     let calling = source.len();
     source.push_str(&format!("out({call}) :- {body} .\n"));
 
-    let report = Engine::new().check(parse(&source));
+    let report = Engine::new().check_program(parse(&source));
     if !report.diagnostics().is_empty() {
         return Some(format!("{:?}", report.diagnostics()));
     }

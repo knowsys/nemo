@@ -31,7 +31,7 @@ print(typo.ok, len(typo), [summary(diagnostic) for diagnostic in typo.diagnostic
 
 # A check reads no data and stores nothing. It returns every problem, warnings included.
 program = nmo.Program.parse(PROGRAM, name="people.rls")
-for diagnostic in nmo.Engine().check(program):
+for diagnostic in nmo.Engine().check_program(program):
     print(summary(diagnostic))
 
 # A load raises at the first error. The exception's message is the rendering that a

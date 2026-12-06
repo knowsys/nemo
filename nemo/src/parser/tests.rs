@@ -807,16 +807,16 @@ fn component_parsers_demand_complete_input() {
     assert!(Fact::parse("p(1) .").is_ok());
 }
 
-/// The span of a parsed statement has the given file id and covers the statement's text.
+/// The span of a parsed statement has the given source id and covers the statement's text.
 #[test]
 fn spans_point_into_the_source() {
     let source = "p(?x) :- q(?x) .";
-    let (program, diagnostics) = Program::parse_with_file(source, FileId::new(7));
+    let (program, diagnostics) = Program::parse_with_file(source, SourceId::new(7));
     assert!(diagnostics.is_empty());
     let span = program.statements[0]
         .span()
         .expect("parsed statements have spans");
-    assert_eq!(span.file, FileId::new(7));
+    assert_eq!(span.file, SourceId::new(7));
     assert_eq!(&source[span.start as usize..span.end as usize], source);
 }
 

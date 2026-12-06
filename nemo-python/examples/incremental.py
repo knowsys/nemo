@@ -37,7 +37,7 @@ print("ready once build is done:", names(engine, "ready"))
 print(engine.trace_ascii("ready(test)"))
 
 # An extension adds statements, and the next run continues from what is stored.
-engine.extend(
+engine.extend_program(
     nmo.Program.parse(
         """
         task(release) . needs(release, deploy) .
@@ -56,4 +56,4 @@ engine.replace(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"
 engine.reason()
 print("ready after the replacement:", names(engine, "ready"))
 print("predicates:", [name for name, _, _ in engine.predicates()])
-print(engine.input_facts, "input and", engine.derived_facts, "derived facts")
+print(engine.input_fact_count, "input and", engine.derived_fact_count, "derived facts")

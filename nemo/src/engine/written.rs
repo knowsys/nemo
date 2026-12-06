@@ -157,7 +157,7 @@ impl WrittenProgram {
     /// The protected predicates are those that the written statements declare `@output` or
     /// export, or, if they declare none, the intensional predicates,
     /// those that the statements declare `@input`,
-    /// and those that the engine is told to [keep](crate::engine::Engine::keep).
+    /// and those that the engine is told to [keep](crate::engine::Engine::keep_predicates).
     pub(crate) fn is_protected(&self, predicate: &str) -> bool {
         self.protected.contains(predicate)
     }

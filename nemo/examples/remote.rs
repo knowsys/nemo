@@ -49,7 +49,9 @@ fn main() {
     engine.reason().expect("reasoning reaches the fixpoint");
     println!(
         "through the client: {} large cities",
-        engine.count("large").expect("the program derives `large`")
+        engine
+            .row_count("large")
+            .expect("the program derives `large`")
     );
 
     // The `start_*` methods send nothing. They return the requests, and the method is
@@ -58,7 +60,7 @@ fn main() {
     let mut engine = Engine::new();
     let mut progress = Progress::Done;
     engine
-        .with_source("cities.rls", PROGRAM, |engine, program| {
+        .with_program_text("cities.rls", PROGRAM, |engine, program| {
             progress = engine.start_load(program)?;
             Ok(())
         })
@@ -77,6 +79,8 @@ fn main() {
     engine.reason().expect("reasoning reaches the fixpoint");
     println!(
         "through resume: {} large cities",
-        engine.count("large").expect("the program derives `large`")
+        engine
+            .row_count("large")
+            .expect("the program derives `large`")
     );
 }

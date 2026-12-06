@@ -386,13 +386,13 @@ impl Engine {
         if self.settings.telemetry.enabled() {
             self.settings.telemetry.record(&EngineEvent::Finished {
                 fixpoint: !cancelled,
-                derived: self.derived_facts() as u64,
+                derived: self.derived_fact_count() as u64,
                 memory: self.memory_bytes() as u64,
             });
         }
 
         tracing::info!(
-            derived = self.derived_facts(),
+            derived = self.derived_fact_count(),
             steps = self.run.step,
             fixpoint = !cancelled,
             "reasoning finished"

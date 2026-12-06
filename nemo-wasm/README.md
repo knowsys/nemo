@@ -15,7 +15,7 @@ const program = NemoProgram.parse(`
 console.log(program.ok, program.predicates);
 
 const engine = new NemoEngine();
-engine.addResource("data.csv", "a,1\nb,2\n");
+engine.setResource("data.csv", "a,1\nb,2\n");
 engine.addRows("extra", [["a", 1]]);
 await engine.loadAsync(program);
 await engine.reasonAsync();
@@ -35,13 +35,13 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 
 ## The engine
 
-- Input: `addResource` provides the bytes or text of an `@import` resource, `addRows` gives
-  rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `addModule`
+- Input: `setResource` provides the bytes or text of an `@import` resource, `addRows` gives
+  rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `setModule`
   provides a module for `@use`.
-- Running: `load`, `extend`, `replace`, `check` and `reason`, and the async forms described below.
-  `check` reports the diagnostics of a program without loading any data.
-  `discardDerived` drops the derived facts, so that `reason` derives them again.
-- Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's
+- Running: `load`, `extendProgram`, `replace`, `checkProgram` and `reason`, and the async forms
+  described below. `checkProgram` reports the diagnostics of a program without loading any data.
+  `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
+- Results: `rows`, `cursor` with `readChunk`, `rowCount`, `predicates`, `exportFiles` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
 - Tracing: `trace`, `traceAscii`, `writtenRule`, and `treeForTable` and
   `tableEntriesForTreeNodes`, the queries of the Nemo web application's explanation view.
@@ -55,16 +55,16 @@ define. An `@input` predicate is kept too. An import keeps only the columns and 
 can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
 is not kept in full throws. To keep more:
 
-- `retainImportColumns()`, before `load`, to keep every column of the imports;
-- `keep(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
+- `keepImportColumns()`, before `load`, to keep every column of the imports;
+- `keepPredicates(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
   `"intensional"`, `"extensional"` or `"all"`. After `load`, `p` gains the facts and imports that
   loading left out, and the next `reason()` derives the rest. `keepAsync` and `startKeep` are its
   async and `start` forms (see Remote imports below).
 
 ## Remote imports
 
-The synchronous methods do not fetch. If `load`, `extend`, `replace`, `keep` or `reason` needs data
-from the network, it throws with code N6302 and changes nothing.
+The synchronous methods do not fetch. If `load`, `extendProgram`, `replace`, `keepPredicates` or
+`reason` needs data from the network, it throws with code N6302 and changes nothing.
 
 `loadAsync`, `extendAsync`, `replaceAsync`, `keepAsync` and `reasonAsync` fetch the data with the
 global `fetch`. They send up to five requests at once, and retry a request up to five times if the
@@ -77,7 +77,7 @@ needs (`id`,
 `url`, `method`, `headers`, `accept`, `parameters`, `form`), or `null` when it is done. Pass the
 responses to `resume([{id, body}, …])`, and a failed one as `{id, status, message}`. `resume`
 returns the next requests, or `null`. A failure is final, so retry before passing it in.
-`pendingRequests()` lists the open requests, and `discardSuspended()` abandons the method.
+`pendingRequests()` lists the open requests, and `cancelSuspended()` abandons the method.
 
 A response that holds only part of the result must be passed as
 `{id, status, message, partial: true}`, without its body. The request then comes back as several

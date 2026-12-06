@@ -53,7 +53,7 @@ fn bound_imports_follow_their_bindings_to_the_fixpoint() {
     let mut fetched = engine.rows("parent").expect("fetched");
     fetched.sort();
     assert_eq!(fetched.len(), 3);
-    assert_eq!(engine.derived_facts(), 3 + 3);
+    assert_eq!(engine.derived_fact_count(), 3 + 3);
 }
 
 /// A bound import's columns hold any term an endpoint returns,
@@ -63,7 +63,7 @@ fn bound_imports_follow_their_bindings_to_the_fixpoint() {
 fn bound_imports_hold_any_term() {
     let mut checker = Engine::new();
     let problems = checker
-        .check_source(
+        .check_program_text(
             "declared.rls",
             format!("@declare parent(c: iri, p: iri) .\n{ANCESTORS}"),
         )
@@ -213,7 +213,7 @@ fn checks_validate_bound_imports_without_fetching() {
     let fetcher = parents();
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
-    let problems = engine.check(program).into_diagnostics();
+    let problems = engine.check_program(program).into_diagnostics();
     assert!(problems.is_empty(), "{problems:?}");
     assert!(fetcher.queries().is_empty());
 
@@ -223,7 +223,7 @@ fn checks_validate_bound_imports_without_fetching() {
         r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
             query: "SELECT ?a WHERE { ?a ?b ?c }" } where b(?zzz) ."#,
     );
-    let problems = engine.check(program).into_diagnostics();
+    let problems = engine.check_program(program).into_diagnostics();
     assert!(
         problems
             .iter()
@@ -237,7 +237,7 @@ fn checks_validate_bound_imports_without_fetching() {
         r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
             query: "SELECT ?a WHERE { ?a ?b ?c } LIMIT 10" } where b(?a) ."#,
     );
-    let problems = engine.check(program).into_diagnostics();
+    let problems = engine.check_program(program).into_diagnostics();
     assert!(
         problems
             .iter()
@@ -251,7 +251,7 @@ fn checks_validate_bound_imports_without_fetching() {
         r#"@import q(?a) from sparql { endpoint: <http://e/sparql>,
             query: "SELECT ?a WHERE { ?a ?b ?c }" } where b(?a, INT(RAND() * 2)) ."#,
     );
-    let problems = engine.check(program).into_diagnostics();
+    let problems = engine.check_program(program).into_diagnostics();
     assert!(
         problems
             .iter()
@@ -265,7 +265,7 @@ fn checks_validate_bound_imports_without_fetching() {
         r#"@import q(?a, ?b) from sparql { endpoint: <http://e/sparql>,
             query: "SELECT ?a WHERE { ?a ?b ?c }" } ."#,
     );
-    let problems = engine.check(program).into_diagnostics();
+    let problems = engine.check_program(program).into_diagnostics();
     assert!(
         problems
             .iter()

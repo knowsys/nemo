@@ -198,7 +198,7 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
 
     if !expected.is_empty() {
         engine
-            .keep(PredicateSelection::Named(
+            .keep_predicates(PredicateSelection::Named(
                 expected.keys().cloned().collect(),
             ))
             .map_err(describe)?;

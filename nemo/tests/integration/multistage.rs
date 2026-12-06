@@ -31,7 +31,7 @@ fn positive_programs_take_rows_as_deltas() {
         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
     ");
     assert_eq!(engine.rows("reach").expect("reach").len(), 3);
-    let derived_before = engine.derived_facts();
+    let derived_before = engine.derived_fact_count();
 
     engine
         .add_rows("edge", vec![row(&[3, 4])])
@@ -42,15 +42,19 @@ fn positive_programs_take_rows_as_deltas() {
     assert_eq!(engine.rows("reach").expect("reach").len(), 6);
 
     // Nothing was computed again, only the new conclusions were derived.
-    assert_eq!(engine.derived_facts(), derived_before + 3);
+    assert_eq!(engine.derived_fact_count(), derived_before + 3);
 }
 
 #[test]
 fn reasoning_again_without_changes_is_a_fixpoint() {
     let mut engine = run("edge(1, 2) . reach(?x, ?y) :- edge(?x, ?y) .");
-    let applications = engine.applications();
+    let applications = engine.rule_application_count();
     engine.reason().expect("an idle run succeeds");
-    assert_eq!(engine.applications(), applications, "no rule re-applied");
+    assert_eq!(
+        engine.rule_application_count(),
+        applications,
+        "no rule re-applied"
+    );
 }
 
 #[test]
@@ -205,7 +209,7 @@ fn imported_rows_keep_the_inferred_types() {
 fn extension_adds_rules_over_stored_data() {
     let mut engine = run("edge(1, 2) . edge(2, 3) .");
     engine
-        .extend(parse(
+        .extend_program(parse(
             "reach(?x, ?y) :- edge(?x, ?y) .
                        reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .",
         ))
@@ -217,13 +221,13 @@ fn extension_adds_rules_over_stored_data() {
 #[test]
 fn extension_adds_facts_as_deltas() {
     let mut engine = run("edge(1, 2) . reach(?x, ?y) :- edge(?x, ?y) .");
-    let derived_before = engine.derived_facts();
+    let derived_before = engine.derived_fact_count();
     engine
-        .extend(parse("edge(2, 3) ."))
+        .extend_program(parse("edge(2, 3) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("reach").expect("reach").len(), 2);
-    assert_eq!(engine.derived_facts(), derived_before + 1);
+    assert_eq!(engine.derived_fact_count(), derived_before + 1);
 }
 
 /// After an extension, the revisions are those of the program as it is now:
@@ -235,7 +239,7 @@ fn revisions_after_an_extension_are_of_the_extended_program() {
         .load(parse("p(1) . q(?x) :- p(?x) ."))
         .expect("the program loads");
     engine
-        .extend(parse("r(?x) :- q(?x) ."))
+        .extend_program(parse("r(?x) :- q(?x) ."))
         .expect("the program extends");
 
     let revisions = engine.revisions();
@@ -268,15 +272,15 @@ fn extension_keeps_the_derivations_of_the_loaded_rules() {
          reach(?x, ?y) :- edge(?x, ?y) .
          reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .");
     let step = derivation_step(&mut engine, "reach(1, 3) .");
-    let derived_before = engine.derived_facts();
+    let derived_before = engine.derived_fact_count();
 
     engine
-        .extend(parse("start(?x) :- edge(?x, _) ."))
+        .extend_program(parse("start(?x) :- edge(?x, _) ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
 
     assert_eq!(derivation_step(&mut engine, "reach(1, 3) ."), step);
-    assert_eq!(engine.derived_facts(), derived_before + 2);
+    assert_eq!(engine.derived_fact_count(), derived_before + 2);
 }
 
 /// A fact that an extension adds is stored once,
@@ -285,12 +289,16 @@ fn extension_keeps_the_derivations_of_the_loaded_rules() {
 #[test]
 fn an_extension_stores_a_fact_once() {
     let mut engine = run("p(1) . q(?x) :- p(?x) .");
-    engine.extend(parse("p(1) .")).expect("the extension loads");
+    engine
+        .extend_program(parse("p(1) ."))
+        .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "p"), vec!["1"]);
 
     let mut engine = run("r(1) . p(?x) :- r(?x) .");
-    engine.extend(parse("p(1) .")).expect("the extension loads");
+    engine
+        .extend_program(parse("p(1) ."))
+        .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "p"), vec!["1"]);
     let fact = Fact::parse("p(1) .").expect("the fact parses");
@@ -304,7 +312,7 @@ fn an_extension_stores_a_fact_once() {
 #[test]
 fn two_extensions_without_reasoning_between_them() {
     let mut engine = Engine::new();
-    engine.add_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec());
+    engine.set_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec());
     engine
         .load(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, int) } .
@@ -314,10 +322,10 @@ fn two_extensions_without_reasoning_between_them() {
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
-        .extend(parse("r(?a) :- p(?a, 7) . @output r ."))
+        .extend_program(parse("r(?a) :- p(?a, 7) . @output r ."))
         .expect("the first extension loads");
     engine
-        .extend(parse("s(?a) :- p(?a, 9) . @output s ."))
+        .extend_program(parse("s(?a) :- p(?a, 9) . @output s ."))
         .expect("the second extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
@@ -341,7 +349,7 @@ r(?x) :- p(?x), ?x > 1 .
     );
 
     engine
-        .extend(parse("@output r ."))
+        .extend_program(parse("@output r ."))
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), vec!["2"]);
@@ -354,7 +362,7 @@ fn a_failed_extension_takes_back_its_warnings() {
     let mut engine = run("p(1) .");
     let before = engine.reports().len();
     engine
-        .extend(parse("@define f(?x) = ?x . p(1, 2) ."))
+        .extend_program(parse("@define f(?x) = ?x . p(1, 2) ."))
         .expect_err("`p` has one column");
     assert_eq!(engine.reports().len(), before, "{:?}", engine.reports());
 }
@@ -374,11 +382,11 @@ never(?x) :- q(?x), STRLEN(?x) > 2 .
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .extend(parse("r(2) . @output r ."))
+        .extend_program(parse("r(2) . @output r ."))
         .expect("the extension loads");
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
     engine
-        .extend(parse(
+        .extend_program(parse(
             "again(?x) :- r(?x), STRLEN(?x) > 2 . @output again .",
         ))
         .expect("the extension loads");
@@ -412,7 +420,7 @@ fn extension_wakes_existing_negation() {
     ");
     assert_eq!(rows(&mut engine, "free").len(), 2);
     engine
-        .extend(parse("blocked(?x) :- risky(?x) ."))
+        .extend_program(parse("blocked(?x) :- risky(?x) ."))
         .expect("the extension compiles");
     engine.reason().expect("recovery reasons");
     assert_eq!(rows(&mut engine, "free"), vec!["1"]);
@@ -422,7 +430,7 @@ fn extension_wakes_existing_negation() {
 fn extensions_keep_the_one_arity_rule() {
     let mut engine = run("p(1) .");
     let refusal = engine
-        .extend(parse("p(1, 2) ."))
+        .extend_program(parse("p(1, 2) ."))
         .expect_err("one predicate, one arity");
     assert_eq!(refusal.code(), codes::ARITY_MISMATCH, "{refusal:?}");
     assert_eq!(refusal.field("arity"), Some("2"));
@@ -436,7 +444,7 @@ fn extensions_keep_the_one_arity_rule() {
 fn extensions_cannot_change_loaded_meaning() {
     let mut engine = run("@prefix ex: <http://example.org/> . ex:p(1) .");
     let refusal = engine
-        .extend(parse("@prefix ex: <http://other.org/> . ex:q(1) ."))
+        .extend_program(parse("@prefix ex: <http://other.org/> . ex:q(1) ."))
         .expect_err("rebinding a prefix is refused");
     assert_eq!(
         refusal.code(),
@@ -445,7 +453,7 @@ fn extensions_cannot_change_loaded_meaning() {
     );
 
     let refusal = engine
-        .extend(parse("@base <http://example.org/> ."))
+        .extend_program(parse("@base <http://example.org/> ."))
         .expect_err("a late base is refused");
     assert_eq!(
         refusal.code(),
@@ -455,7 +463,7 @@ fn extensions_cannot_change_loaded_meaning() {
 
     // A new prefix, and the same binding again, are both fine.
     engine
-        .extend(parse(
+        .extend_program(parse(
             "@prefix ex: <http://example.org/> . @prefix other: <http://other.org/> . other:q(1) .",
         ))
         .expect("consistent declarations extend");
@@ -465,7 +473,7 @@ fn extensions_cannot_change_loaded_meaning() {
 fn extensions_cannot_redefine_parameters() {
     let mut engine = run("@parameter $limit = 2 . big(?x) :- n(?x), ?x > $limit . n(1) . n(3) .");
     let refusal = engine
-        .extend(parse("@parameter $limit = 0 ."))
+        .extend_program(parse("@parameter $limit = 0 ."))
         .expect_err("the loaded rules compiled with the value");
     assert_eq!(
         refusal.code(),
@@ -477,7 +485,7 @@ fn extensions_cannot_redefine_parameters() {
         "an extension cannot redefine parameter `$limit`"
     );
     engine
-        .extend(parse(
+        .extend_program(parse(
             "@parameter $floor = 0 . low(?x) :- n(?x), ?x < $floor .",
         ))
         .expect("a new parameter extends");
@@ -489,7 +497,7 @@ fn extensions_cannot_redefine_parameters() {
 fn late_declarations_check_the_store() {
     let mut engine = run("p(\"text\") .");
     let refusal = engine
-        .extend(parse("@declare p(v: int) ."))
+        .extend_program(parse("@declare p(v: int) ."))
         .expect_err("the fact violates the declaration");
     assert_eq!(
         refusal.code(),
@@ -502,7 +510,7 @@ fn late_declarations_check_the_store() {
         .add_rows("p", [vec![DataValue::string("text")]])
         .expect("the row is taken");
     let refusal = engine
-        .extend(parse("@declare p(v: int) ."))
+        .extend_program(parse("@declare p(v: int) ."))
         .expect_err("the store already violates the declaration");
     assert_eq!(
         refusal.code(),
@@ -511,7 +519,7 @@ fn late_declarations_check_the_store() {
     );
     assert_eq!(refusal.field("stored"), Some("string"));
     engine
-        .extend(parse("@declare q(v: int) . q(1) ."))
+        .extend_program(parse("@declare q(v: int) . q(1) ."))
         .expect("a declaration over fresh data extends");
 }
 
@@ -633,7 +641,7 @@ fn replacement_of_the_same_program_keeps_what_was_derived() {
     engine
         .replace(parse(source))
         .expect("the replacement loads");
-    assert_eq!(engine.derived_facts(), 1, "derived rows kept");
+    assert_eq!(engine.derived_fact_count(), 1, "derived rows kept");
     assert!(!engine.is_at_fixpoint());
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), derived);
@@ -644,26 +652,26 @@ fn replacement_of_the_same_program_keeps_what_was_derived() {
 #[test]
 fn discarding_the_derived_facts_derives_them_again() {
     let refusal = Engine::new()
-        .discard_derived()
+        .discard_derived_facts()
         .expect_err("no program is loaded");
     assert_eq!(refusal.code(), codes::NO_PROGRAM);
 
     let mut engine = run("@input p . p(1) . q(?x, RAND()) :- p(?x) . r(?x) :- q(?x, ?y) .");
     engine.add_rows("p", vec![row(&[2])]).expect("rows import");
     engine.reason().expect("reasoning continues");
-    let (loaded, derived) = (engine.input_facts(), engine.derived_facts());
+    let (loaded, derived) = (engine.input_fact_count(), engine.derived_fact_count());
     let drawn = rows(&mut engine, "q");
 
-    engine.discard_derived().expect("a program is loaded");
+    engine.discard_derived_facts().expect("a program is loaded");
     assert!(!engine.is_at_fixpoint());
     assert_eq!(
-        (engine.input_facts(), engine.derived_facts()),
+        (engine.input_fact_count(), engine.derived_fact_count()),
         (loaded, 0),
         "only the derived rows dropped"
     );
 
     engine.reason().expect("reasoning starts over");
-    assert_eq!(engine.derived_facts(), derived);
+    assert_eq!(engine.derived_fact_count(), derived);
     assert_eq!(rows(&mut engine, "r"), vec!["1", "2"]);
     assert_ne!(rows(&mut engine, "q"), drawn, "the rule drew new numbers");
 }
@@ -727,7 +735,7 @@ fn replacement_retracts_what_a_removed_rule_derived() {
 #[test]
 fn replacement_with_a_changed_prefix_rebuilds_every_predicate() {
     let mut engine = run("@prefix ex: <http://a.example/> . ex:p(1) . q(?x) :- ex:p(?x) .");
-    assert_eq!(engine.count("http://a.example/p").expect("`ex:p`"), 1);
+    assert_eq!(engine.row_count("http://a.example/p").expect("`ex:p`"), 1);
 
     engine
         .replace(parse(
@@ -735,7 +743,7 @@ fn replacement_with_a_changed_prefix_rebuilds_every_predicate() {
         ))
         .expect("the replacement loads");
     engine.reason().expect("reasoning starts over");
-    assert_eq!(engine.count("http://b.example/p").expect("`ex:p`"), 1);
+    assert_eq!(engine.row_count("http://b.example/p").expect("`ex:p`"), 1);
     assert!(engine.predicate("http://a.example/p").is_none());
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
 }
@@ -780,7 +788,7 @@ fn replacement_forgets_the_predicates_that_the_new_program_leaves_out() {
         .replace(parse("p(1) ."))
         .expect("the replacement loads");
     engine
-        .extend(parse("q(?x, ?x) :- p(?x) . r(7, 8, 9) ."))
+        .extend_program(parse("q(?x, ?x) :- p(?x) . r(7, 8, 9) ."))
         .expect("`q` and `r` are free to have other numbers of columns");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), vec!["1,1"]);
@@ -795,7 +803,7 @@ fn open_cursors_notice_recovery() {
         .add_rows("blocked", vec![row(&[1])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
-    assert!(!engine.is_valid(&cursor));
+    assert!(!engine.is_cursor_valid(&cursor));
     let refusal = engine
         .read_chunk(&mut cursor, 16)
         .expect_err("the world shifted under the cursor");
@@ -825,7 +833,7 @@ fn the_checks_tell_which_methods_fail() {
     assert!(!engine.is_at_fixpoint());
 
     let cursor = engine.cursor("q").expect("the cursor opens");
-    assert!(engine.is_valid(&cursor));
+    assert!(engine.is_cursor_valid(&cursor));
 }
 
 #[test]
@@ -841,9 +849,12 @@ fn counters_track_the_store_through_recovery() {
     engine.reason().expect("recovery reasons");
     let stored: usize = ["node", "blocked", "free"]
         .iter()
-        .map(|predicate| engine.count(predicate).expect("the predicate exists"))
+        .map(|predicate| engine.row_count(predicate).expect("the predicate exists"))
         .sum();
-    assert_eq!(engine.input_facts() + engine.derived_facts(), stored);
+    assert_eq!(
+        engine.input_fact_count() + engine.derived_fact_count(),
+        stored
+    );
 }
 
 /// A replacement whose rules read past what a pruning plan stored reads the import whole again,
@@ -864,7 +875,7 @@ s(?a, ?v) :- p(?a, ?v) .
     for retained in [false, true] {
         let mut engine = Engine::new();
         if retained {
-            engine.retain_import_columns();
+            engine.keep_import_columns();
         }
 
         engine.set_import_directory(directory);
@@ -917,7 +928,7 @@ fn failed_extensions_leave_no_registrations_behind() {
          @import n from csv { resource: \"nemo_multistage_missing.csv\" } .",
     );
     engine
-        .extend(failing)
+        .extend_program(failing)
         .expect_err("the import has no file to read");
     assert!(
         !engine
@@ -928,7 +939,7 @@ fn failed_extensions_leave_no_registrations_behind() {
         engine.predicates()
     );
     engine
-        .extend(parse("r(?x) :- n(?x) . n(1) ."))
+        .extend_program(parse("r(?x) :- n(?x) . n(1) ."))
         .expect("n is free to be one column wide");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), vec!["1"]);

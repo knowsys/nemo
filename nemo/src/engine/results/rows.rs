@@ -23,7 +23,7 @@ impl Engine {
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate the program does not
     /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
-    /// [kept in full](Self::keep), naming what is left out.
+    /// [kept in full](Self::keep_predicates), naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
         // A predicate kept in full has a table column for each argument.
         let Registered { table, width } = self.whole_predicate(predicate)?;
@@ -52,7 +52,7 @@ impl Engine {
     /// Returns [CURSOR_INVALIDATED](crate::codes::CURSOR_INVALIDATED) for a cursor whose
     /// predicate's stored rows changed after the cursor was opened,
     /// since its remaining rows would no longer match them.
-    /// [is_valid](Self::is_valid) checks for this beforehand.
+    /// [is_cursor_valid](Self::is_cursor_valid) checks for this beforehand.
     pub fn read_chunk(
         &mut self,
         cursor: &mut PredicateCursor,
@@ -62,7 +62,7 @@ impl Engine {
         if cursor.is_done() || budget == 0 {
             return Ok(chunk);
         }
-        if !self.is_valid(cursor) {
+        if !self.is_cursor_valid(cursor) {
             return Err(EngineError::CursorInvalidated.diagnostic());
         }
 

@@ -1,5 +1,5 @@
 //! Checking a program without loading it, and what a
-//! [check](crate::engine::Engine::check) reports:
+//! [check_program](crate::engine::Engine::check_program) reports:
 //! its diagnostics, and the types that its analysis inferred.
 
 mod inferred_types;
@@ -20,10 +20,10 @@ use crate::{
 impl Engine {
     /// Registers a program text and checks it without loading it.
     ///
-    /// The report contains what parsing, linking and [check](Self::check) reported,
+    /// The report contains what parsing, linking and [check_program](Self::check_program) reported,
     /// warnings included, or the error of a failed registration.
     /// The engine's [reports](Self::reports) stay as they were.
-    pub fn check_source(
+    pub fn check_program_text(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
@@ -38,7 +38,7 @@ impl Engine {
         diagnostics.extend(self.reports.take_since(mark));
         let types = match linked {
             Ok(linked) => {
-                let (checked, types) = self.check(linked).into_parts();
+                let (checked, types) = self.check_program(linked).into_parts();
                 diagnostics.extend(checked);
                 types
             }

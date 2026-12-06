@@ -4,7 +4,7 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use super::InferredTypes;
 
-/// What a [check](crate::engine::Engine::check) of a program reports:
+/// What [check_program](crate::engine::Engine::check_program) reports for a program:
 /// the problems it found, and the types that the type analysis inferred.
 #[derive(Debug, Clone, Default)]
 pub struct CheckReport {

@@ -704,7 +704,7 @@ fn imported_facts_trace_at_their_written_width_when_retained() {
 big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 ";
     let mut engine = Engine::new();
-    engine.retain_import_columns();
+    engine.keep_import_columns();
     let program = parse_into(&mut engine, source);
     engine.set_import_directory(directory);
     engine.load(program).expect("the program loads");
@@ -718,7 +718,7 @@ big(?x) :- p(?x, ?label, ?n), ?n > 5 .
     );
     assert_eq!(
         engine
-            .count("p")
+            .row_count("p")
             .map_err(|refusal| refusal.message().to_owned()),
         Err(String::from(
             "`p` is not kept in full: only the facts that the rules can use are kept"

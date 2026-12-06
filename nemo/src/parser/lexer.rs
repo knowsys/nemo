@@ -13,7 +13,7 @@ use nemo_physical::{
 
 use crate::{
     diagnostics::ParseError,
-    model::{FileId, Span, VariableKind},
+    model::{SourceId, Span, VariableKind},
 };
 
 /// Tokenizes a whole source text.
@@ -24,7 +24,7 @@ use crate::{
 /// The buffer ends with an [End](TokenKind::End) token.
 /// A text too long for 32-bit spans becomes one diagnostic and only the [End](TokenKind::End)
 /// token.
-pub(super) fn tokenize(source: &str, file: FileId) -> (Vec<Token>, Vec<Diagnostic>) {
+pub(super) fn tokenize(source: &str, file: SourceId) -> (Vec<Token>, Vec<Diagnostic>) {
     Lexer::new(source, file, 0).run()
 }
 
@@ -36,7 +36,7 @@ pub(super) fn tokenize(source: &str, file: FileId) -> (Vec<Token>, Vec<Diagnosti
 /// are shifted by it.
 pub(super) fn tokenize_embedded(
     source: &str,
-    file: FileId,
+    file: SourceId,
     offset: usize,
 ) -> (Vec<Token>, Vec<Diagnostic>) {
     Lexer {
@@ -53,7 +53,7 @@ struct Lexer<'a> {
     /// The bytes of the source text, which the lexer inspects one at a time.
     bytes: &'a [u8],
     /// The id of the text that the spans point into.
-    file: FileId,
+    file: SourceId,
     /// The position of `source` within the text that `file` identifies.
     offset: usize,
     /// The position of the next byte to read in `source`.
@@ -72,7 +72,7 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     /// Creates a lexer for a text at `offset` in the text that `file` identifies.
-    fn new(source: &'a str, file: FileId, offset: usize) -> Self {
+    fn new(source: &'a str, file: SourceId, offset: usize) -> Self {
         Self {
             source,
             bytes: source.as_bytes(),

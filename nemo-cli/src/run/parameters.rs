@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use nemo::{
     codes::PARAMETER_WITHOUT_VALUE,
     engine::Engine,
-    model::{Directive, FileId, Statement},
+    model::{Directive, SourceId, Statement},
 };
 use nemo_physical::diagnostics::Diagnostic;
 
@@ -41,7 +41,7 @@ pub(super) struct Parameter {
     /// The parameter's name, without the `$`.
     name: String,
     /// The registered source that contains the declaration.
-    file: FileId,
+    file: SourceId,
 }
 
 /// Returns the diagnostic for a `--param` setting that is not one parameter name

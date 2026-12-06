@@ -16,7 +16,7 @@ fn a_key_with_two_values_is_a_malformed_group() {
         config(?service, #map(?key: ?value)) :- setting(?service, ?key, ?value).
     ");
     assert_eq!(count(&mut engine, "config"), 2);
-    let errors = engine.evaluation_errors();
+    let errors = engine.evaluation_error_counts();
     assert_eq!(errors.count(EvaluationError::Malformed), 1);
 }
 
@@ -30,7 +30,7 @@ fn tuples_of_different_shapes_do_not_compare() {
         q(?a, ?b) :- p(?a), p(?b), ?a < ?b .
     ");
     assert_eq!(count(&mut engine, "q"), 1);
-    let errors = engine.evaluation_errors();
+    let errors = engine.evaluation_error_counts();
     assert!(errors.count(EvaluationError::Incomparable) > 0);
 }
 

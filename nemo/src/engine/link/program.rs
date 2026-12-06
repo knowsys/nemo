@@ -15,18 +15,18 @@ use crate::{
         },
         sources::Sources,
     },
-    model::{FileId, Program, Statement, UseDirective},
+    model::{Program, SourceId, Statement, UseDirective},
 };
 
 /// The program being linked, as far as the copies of its `@module` blocks need it.
 pub(super) struct ProgramBlocks {
     /// The program's blocks.
     pub(super) blocks: Blocks,
-    /// The file id of the program's text, if the text is registered.
+    /// The source id of the program's text, if the text is registered.
     ///
-    /// Each copy of a block then parses the text again, under a file id of its own,
+    /// Each copy of a block then parses the text again, under a source id of its own,
     /// so that its spans tell the copies apart.
-    file: Option<FileId>,
+    file: Option<SourceId>,
     /// The program's file name in diagnostics, if its text is registered.
     name: Option<String>,
     /// The program's blocks, from which a copy is made if the text is not registered,

@@ -23,7 +23,7 @@ use std::{
 use nemo::{
     diagnostics::render::{Renderer, SourceTexts},
     engine::{Engine, ExportSpec, PredicateSelection},
-    model::{Directive, Fact, FileId, Program, Statement},
+    model::{Directive, Fact, Program, SourceId, Statement},
     telemetry::{EngineEvent, EventSink, LogSink, Recorder},
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
@@ -196,7 +196,7 @@ impl<'a> Run<'a> {
         // which needs every fact of it kept.
         let roots = traced.roots();
         if !roots.is_empty() {
-            engine.keep(PredicateSelection::Named(roots))?;
+            engine.keep_predicates(PredicateSelection::Named(roots))?;
         }
         let recorder = self.observe(&mut engine, level)?;
 
@@ -264,19 +264,19 @@ impl<'a> Run<'a> {
                 }
                 .diagnostic());
             };
-            engine.add_module_root(name.trim(), directory)?;
+            engine.set_module_root(name.trim(), directory)?;
         }
         if self.arguments.traces() {
             // A trace names facts by all their columns, so the imports keep the columns
             // that no rule reads.
-            engine.retain_import_columns();
+            engine.keep_import_columns();
         }
         // A selection by role writes or prints every fact of the predicates it selects,
         // so the engine keeps all of them, as it keeps those of the outputs.
         let modes = [Some(self.arguments.export), self.arguments.printing()];
         for mode in modes.into_iter().flatten() {
             if let Some(selection) = Selection::of(mode).kept() {
-                engine.keep(selection)?;
+                engine.keep_predicates(selection)?;
             }
         }
         Ok(engine)
@@ -332,12 +332,12 @@ impl<'a> Run<'a> {
         engine: &mut Engine,
         times: &mut Times,
     ) -> Result<Option<Program>, Diagnostic> {
-        // The engine assigns the file ids, since it also reads files that the command line
+        // The engine assigns the source ids, since it also reads files that the command line
         // does not name: the modules that a program uses. Registering every text through
         // the engine before parsing gives all files one numbering.
         let mut programs = Vec::with_capacity(self.arguments.programs.len());
         for path in &self.arguments.programs {
-            let file = engine.read_source(path).map_err(|problem| {
+            let file = engine.add_source_file(path).map_err(|problem| {
                 if Arguments::is_option_value(path) {
                     problem.with_hint("write an option's value with `=`, as `-P=idb`")
                 } else {
@@ -365,7 +365,7 @@ impl<'a> Run<'a> {
 
     /// Parses the programs into one program and shows their diagnostics,
     /// or returns `None` if any of them failed to parse.
-    fn parse(&self, engine: &Engine, programs: &[FileId]) -> Option<Program> {
+    fn parse(&self, engine: &Engine, programs: &[SourceId]) -> Option<Program> {
         let mut statements = Vec::new();
         let mut failed = false;
         for &file in programs {
@@ -406,7 +406,7 @@ impl<'a> Run<'a> {
                 .filter_map(|fact| linked.resolve(&fact.predicate))
                 .collect();
             if !predicates.is_empty() {
-                engine.keep(PredicateSelection::Named(predicates))?;
+                engine.keep_predicates(PredicateSelection::Named(predicates))?;
             }
             engine.load(linked)
         });
@@ -453,7 +453,7 @@ impl<'a> Run<'a> {
                 if specifications.iter().any(ExportSpec::is_stdout) {
                     self.begin(Part::Results);
                 }
-                engine.export_specs(&self.arguments.export_dir, specifications)
+                engine.export_only(&self.arguments.export_dir, specifications)
             }
         };
         times.export = start.elapsed();
@@ -491,7 +491,7 @@ impl<'a> Run<'a> {
 
     /// Shows a warning for each kind of error for which rule evaluation dropped rows.
     fn attrition(&self, engine: &Engine) {
-        for (kind, count) in engine.evaluation_errors().iter() {
+        for (kind, count) in engine.evaluation_error_counts().iter() {
             self.show(
                 &CliError::DroppedDerivations {
                     count: count.into(),

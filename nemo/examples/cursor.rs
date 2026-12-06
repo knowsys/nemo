@@ -33,7 +33,7 @@ fn main() {
         .expect("the rows are kept for the load");
     // An `@import` of a resource with a registered name reads the registered bytes
     // in place of a file.
-    engine.add_resource(
+    engine.set_resource(
         "thresholds.csv",
         "sensor7,40000\nsensor23,10000\n".as_bytes().to_vec(),
     );

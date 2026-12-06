@@ -220,10 +220,10 @@ fn a_warning_in_a_block_used_twice_names_each_copy() {
 fn a_block_named_like_a_root_is_ambiguous() {
     let mut engine = Engine::new();
     engine
-        .add_module_root("shared", "nowhere")
+        .set_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     engine
-        .add_module("shared::tc", "@output p . p(1) .")
+        .set_module("shared::tc", "@output p . p(1) .")
         .expect("the name is a module name");
     let problem = run_in(
         engine,

@@ -31,7 +31,7 @@ fn main() {
     // A `@use graph::closure` reads `graph/closure.rls` beside the program.
     // A text registered under the module's name is read instead of that file.
     engine
-        .add_module("graph::closure", CLOSURE)
+        .set_module("graph::closure", CLOSURE)
         .expect("`graph::closure` is a module name");
 
     // `load_source` links the program, which instantiates the modules, before it loads it.
@@ -45,7 +45,9 @@ fn main() {
         println!("{}/{} is {}", info.name, info.arity, info.role.name());
     }
     for instance in ["by_road::reach", "by_rail::reach"] {
-        let count = engine.count(instance).expect("the instance offers `reach`");
+        let count = engine
+            .row_count(instance)
+            .expect("the instance offers `reach`");
         println!("{instance} holds {count} rows");
     }
 

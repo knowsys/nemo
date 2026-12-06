@@ -75,7 +75,7 @@ use crate::{
     diagnostics::ModuleError,
     engine::{Engine, reports::Reports, sources::Sources},
     model::{
-        Directive, FileId, Identifier, IdentifierRenaming, IdentifierRole, Program, Span,
+        Directive, Identifier, IdentifierRenaming, IdentifierRole, Program, SourceId, Span,
         Statement, UseDirective,
     },
 };
@@ -113,7 +113,7 @@ impl Engine {
         &mut self,
         program: Program,
     ) -> Result<Program, Diagnostic> {
-        // The module files must get file ids apart from the program's,
+        // The module files must get source ids apart from the program's,
         // whose text need not be registered.
         self.sources.reserve_files(&program);
         let blocks = ProgramBlocks::of(&program, &self.sources)?;
@@ -148,14 +148,14 @@ struct Linker<'a> {
     /// The program being linked, as far as the copies of its blocks need it.
     program: ProgramBlocks,
     /// The module files read so far, by the name they are registered under.
-    files: HashMap<String, FileId>,
+    files: HashMap<String, SourceId>,
     /// The blocks of the module files read so far.
-    blocks: HashMap<FileId, Blocks>,
+    blocks: HashMap<SourceId, Blocks>,
     /// The module files whose parser warnings were reported.
     ///
     /// A module used twice is parsed and instantiated once per instance,
     /// but its warnings are reported once.
-    reported: HashSet<FileId>,
+    reported: HashSet<SourceId>,
     /// The modules, by [cycle key](Linker::key), whose names offered but never written were
     /// reported.
     warned: HashSet<ModuleKey>,

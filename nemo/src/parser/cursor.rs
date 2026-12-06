@@ -11,7 +11,7 @@ use nemo_physical::{
 use crate::{
     codes,
     diagnostics::ParseError,
-    model::{FileId, Span, Statement, Term},
+    model::{SourceId, Span, Statement, Term},
     parser::lexer::{self, Token, TokenKind},
 };
 
@@ -79,7 +79,7 @@ impl<'a> Parser<'a> {
 
     /// Tokenizes a whole source text and creates a parser over its tokens,
     /// keeping the diagnostics of the lexer.
-    fn new(source: &'a str, file: FileId) -> Self {
+    fn new(source: &'a str, file: SourceId) -> Self {
         let (tokens, diagnostics) = lexer::tokenize(source, file);
 
         Self {
@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
     ///
     /// A statement that does not parse becomes a diagnostic,
     /// and parsing resumes after it (see [statements_until](Self::statements_until)).
-    pub(super) fn program(source: &'a str, file: FileId) -> (Vec<Statement>, Vec<Diagnostic>) {
+    pub(super) fn program(source: &'a str, file: SourceId) -> (Vec<Statement>, Vec<Diagnostic>) {
         let mut parser = Self::new(source, file);
         let statements = parser.statements_until(&TokenKind::End);
 
@@ -200,14 +200,14 @@ impl<'a> Parser<'a> {
 
     /// Parses one component with `parse`, and requires it to span the whole input.
     ///
-    /// The spans of the component and of the error have the file id 0.
+    /// The spans of the component and of the error have the source id 0.
     pub(super) fn component<T>(
         source: &str,
         parse: impl FnOnce(&mut Parser<'_>) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
         Parser::whole(
             source,
-            lexer::tokenize(source, FileId::new(0)),
+            lexer::tokenize(source, SourceId::new(0)),
             0,
             "the end of the input",
             parse,

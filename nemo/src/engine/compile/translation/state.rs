@@ -18,7 +18,7 @@ use crate::{
 /// The translation state that outlives one translation.
 ///
 /// Later translations start from it, such as those of
-/// [extend](crate::engine::Engine::extend) and of rows added through
+/// [extend_program](crate::engine::Engine::extend_program) and of rows added through
 /// [add_rows](crate::engine::Engine::add_rows).
 /// - The parts that statements determine (prefixes, base, declarations, `@type` definitions
 ///   and their types, and inputs) are rebuilt from the full list of statements in every

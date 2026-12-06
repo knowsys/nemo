@@ -1,7 +1,8 @@
 //! Changing the loaded program: extending it, replacing it, and keeping more of its predicates.
 //!
 //! Each of these methods stages a whole program.
-//! An extension and a `keep` append to the written program, and a replacement brings a new one.
+//! An extension and a `keep_predicates` append to the written program,
+//! and a replacement brings a new one.
 //! The pipeline stages run over the whole of it,
 //! so that the loaded statements are rewritten with the change in view.
 //! The program that the stages make is compared with the loaded one, statement by statement,
@@ -87,7 +88,7 @@ fn rule_statements<'a>(
 
 impl Engine {
     /// Runs the pipeline stages over an extension and loads it.
-    pub(in crate::engine) fn extend_program(
+    pub(in crate::engine) fn begin_extension(
         &mut self,
         program: Program,
     ) -> Result<Progress, Diagnostic> {
@@ -105,7 +106,7 @@ impl Engine {
     }
 
     /// Runs the pipeline stages over a replacement program and loads it.
-    pub(in crate::engine) fn replace_program(
+    pub(in crate::engine) fn begin_replacement(
         &mut self,
         program: Program,
     ) -> Result<Progress, Diagnostic> {

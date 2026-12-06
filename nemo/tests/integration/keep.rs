@@ -1,6 +1,6 @@
 //! What the engine keeps beside the program's outputs:
-//! the predicates that [keep](Engine::keep) selects, before a load or after it,
-//! and the `@input` predicates.
+//! the predicates that [keep_predicates](Engine::keep_predicates) selects,
+//! before a load or after it, and the `@input` predicates.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ fn named(names: &[&str]) -> PredicateSelection {
     PredicateSelection::Named(names.iter().map(|&name| name.to_owned()).collect())
 }
 
-/// A `keep` after the load stores what the load left out for the selected predicates,
+/// A `keep_predicates` after the load stores what the load left out for the selected predicates,
 /// and the next run derives the rest:
 /// a rule and a fact that no output needs, an import that no output needs,
 /// an import stored without a column that no rule reads,
@@ -28,9 +28,9 @@ fn named(names: &[&str]) -> PredicateSelection {
 #[test]
 fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     let mut engine = Engine::new();
-    engine.add_resource("spare.csv", b"1\n3\n".to_vec());
-    engine.add_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec());
-    engine.add_resource("narrow.csv", b"1,5\n2,7\n".to_vec());
+    engine.set_resource("spare.csv", b"1\n3\n".to_vec());
+    engine.set_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec());
+    engine.set_resource("narrow.csv", b"1,5\n2,7\n".to_vec());
     engine
         .load(parse(
             r#"@import spare from csv { resource: "spare.csv", format: (int) } .
@@ -55,7 +55,7 @@ fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     }
 
     engine
-        .keep(named(&["left", "spare", "wide", "narrow"]))
+        .keep_predicates(named(&["left", "spare", "wide", "narrow"]))
         .expect("the resources are read");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "left"), ["1"]);
@@ -70,7 +70,7 @@ fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 }
 
-/// A `keep` that fails changes nothing and selects nothing:
+/// A `keep_predicates` that fails changes nothing and selects nothing:
 /// the loaded program reads as before, and a replacement leaves the import out again.
 #[test]
 fn a_keep_that_fails_selects_nothing() {
@@ -82,7 +82,7 @@ fn a_keep_that_fails_selects_nothing() {
     engine.reason().expect("reasoning reaches the fixpoint");
 
     engine
-        .keep(named(&["p"]))
+        .keep_predicates(named(&["p"]))
         .expect_err("the import's file is missing");
     assert_eq!(count(&mut engine, "q"), 1);
     let refusal = engine.rows("p").expect_err("p is still left out");
@@ -92,14 +92,14 @@ fn a_keep_that_fails_selects_nothing() {
         .expect("nothing is selected, so the import is not read");
 }
 
-/// A `keep` reports what it finds in the data that it reads,
+/// A `keep_predicates` reports what it finds in the data that it reads,
 /// and not again the warnings about the statements, which the load reported.
 #[test]
 fn a_keep_reports_only_what_it_reads() {
     let reported =
         |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
     let mut engine = Engine::new();
-    engine.add_resource("odd.csv", b"1\nx\n".to_vec());
+    engine.set_resource("odd.csv", b"1\nx\n".to_vec());
     engine
         .load(parse(
             r#"@import odd from csv { resource: "odd.csv", format: (int) } .
@@ -112,7 +112,7 @@ fn a_keep_reports_only_what_it_reads() {
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .keep(named(&["odd"]))
+        .keep_predicates(named(&["odd"]))
         .expect("the import is read, but for a row");
     assert_eq!(
         reported(&engine),
@@ -121,8 +121,8 @@ fn a_keep_reports_only_what_it_reads() {
     assert_eq!(rows(&mut engine, "odd"), ["1"]);
 }
 
-/// A `keep` gives the parameters the values that the load gave them, as an extension does,
-/// so a value that depends on the instant of the load stays.
+/// A `keep_predicates` gives the parameters the values that the load gave them,
+/// as an extension does, so a value that depends on the instant of the load stays.
 #[test]
 fn a_keep_evaluates_no_parameter_again() {
     let mut engine = Engine::new();
@@ -138,13 +138,15 @@ fn a_keep_evaluates_no_parameter_again() {
     let at = rows(&mut engine, "at");
 
     std::thread::sleep(Duration::from_millis(5));
-    engine.keep(named(&["spare"])).expect("the fact is stored");
+    engine
+        .keep_predicates(named(&["spare"]))
+        .expect("the fact is stored");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "at"), at);
     assert_eq!(rows(&mut engine, "spare"), ["1"]);
 }
 
-/// A `keep` is suspended for the remote resources that the loaded program must now read,
+/// A `keep_predicates` is suspended for the remote resources that the loaded program must now read,
 /// with the loaded program unchanged.
 /// Discarding it withdraws its selection, and resuming it stores the import.
 #[test]
@@ -170,7 +172,7 @@ fn a_keep_is_suspended_for_remote_resources_like_an_extension() {
         "{refused:?}"
     );
     let refused = engine
-        .keep(PredicateSelection::All)
+        .keep_predicates(PredicateSelection::All)
         .expect_err("a keep is suspended");
     assert_eq!(
         refused.field("refused"),
@@ -178,7 +180,7 @@ fn a_keep_is_suspended_for_remote_resources_like_an_extension() {
         "{refused:?}"
     );
 
-    assert!(engine.discard_suspended());
+    assert!(engine.cancel_suspended());
     let replaced = engine
         .start_replace(parse(source))
         .expect("the program loads");
@@ -197,7 +199,7 @@ fn a_keep_is_suspended_for_remote_resources_like_an_extension() {
     assert_eq!(rows(&mut engine, "p"), ["1", "2"]);
 }
 
-/// A `keep` writes no statement and is no loading method of a program.
+/// A `keep_predicates` writes no statement and is no loading method of a program.
 /// So it accepts a value that is set for a parameter of a later extension,
 /// and leaves the sources of a linked program for the method that loads it.
 #[test]
@@ -208,7 +210,7 @@ fn a_keep_leaves_parameters_and_linked_sources_to_the_next_loading_method() {
         .expect("the program loads");
     engine.set_parameter("limit", 1);
     engine
-        .add_module("m", "@input above . @output r . r(?x) :- above(?x) .")
+        .set_module("m", "@input above . @output r . r(?x) :- above(?x) .")
         .expect("the module registers");
     let linked = engine
         .link(parse(
@@ -220,14 +222,16 @@ fn a_keep_leaves_parameters_and_linked_sources_to_the_next_loading_method() {
         .expect("the module links");
     let sources = engine.sources().count();
 
-    engine.keep(named(&["p"])).expect("no parameter is checked");
+    engine
+        .keep_predicates(named(&["p"]))
+        .expect("no parameter is checked");
     assert_eq!(engine.sources().count(), sources);
-    engine.extend(linked).expect("the extension loads");
+    engine.extend_program(linked).expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "m::r"), ["2"]);
 }
 
-/// A `keep` between the linking of a program and its replacement leaves what the linking
+/// A `keep_predicates` between the linking of a program and its replacement leaves what the linking
 /// reported with the program, so the replacement keeps it among the reports about the new program.
 #[test]
 fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
@@ -235,7 +239,7 @@ fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
         |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
     let mut engine = Engine::new();
     engine
-        .add_module("promises", "@output real, ghost . real(1) .")
+        .set_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
         .load(parse("p(1) . q(?x) :- p(?x) ."))
@@ -247,7 +251,9 @@ fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
         .expect("the module links");
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 
-    engine.keep(named(&["p"])).expect("the predicate is kept");
+    engine
+        .keep_predicates(named(&["p"]))
+        .expect("the predicate is kept");
     engine.replace(linked).expect("the program is replaced");
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 }

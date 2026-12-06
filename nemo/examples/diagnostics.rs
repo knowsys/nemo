@@ -18,7 +18,7 @@ const PROGRAM: &str = r#"
 fn main() {
     // A check reads no data and stores nothing, and it does not stop at the first problem.
     let mut engine = Engine::new();
-    let report = engine.check_source("people.rls", PROGRAM);
+    let report = engine.check_program_text("people.rls", PROGRAM);
 
     // A diagnostic is data: a stable code, a severity, a message, and labels that point into
     // the source. Its location is the name of the source, the line and the column.
@@ -37,7 +37,7 @@ fn main() {
     // The rendering quotes the source lines, as a terminal shows them.
     println!();
     for diagnostic in report.diagnostics() {
-        print!("{}", engine.render(diagnostic));
+        print!("{}", engine.render_diagnostic(diagnostic));
     }
 
     // Every code has an explanation, which `nmo --explain` prints.

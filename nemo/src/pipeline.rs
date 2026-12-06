@@ -17,7 +17,7 @@
 //! the spans of the statement's parts, which the stage copies from the parts that they stand
 //! for.
 //!
-//! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages_mut)
+//! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages)
 //! over every program that it loads, extends or replaces.
 
 mod commit;

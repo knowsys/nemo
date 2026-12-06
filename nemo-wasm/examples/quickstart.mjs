@@ -39,7 +39,7 @@ while (!cursor.done) {
     }
 }
 
-console.log(engine.predicates(), engine.outputPredicates(), engine.columnTypes("adult"));
+console.log(engine.predicates(), engine.outputs(), engine.columnTypes("adult"));
 
 // A failure throws an `Error`. Its message is the rendering that a terminal shows,
 // and its `diagnostics` holds the same as data.

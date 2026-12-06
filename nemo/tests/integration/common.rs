@@ -94,7 +94,7 @@ pub(crate) fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine
     let program = parse(source);
     let mut engine = Engine::new();
     for (name, content) in resources {
-        engine.add_resource(*name, content.as_bytes().to_vec());
+        engine.set_resource(*name, content.as_bytes().to_vec());
     }
 
     engine.load(program).expect("the program loads");
@@ -118,7 +118,7 @@ pub(crate) fn reported_count(engine: &Engine, code: Code) -> Option<u64> {
 /// Returns the problems that a check of a source reports.
 pub(crate) fn check(source: &str) -> Vec<Diagnostic> {
     let program = parse(source);
-    Engine::new().check(program).into_diagnostics()
+    Engine::new().check_program(program).into_diagnostics()
 }
 
 /// What a responder returns for a request: the body, or why there is none.

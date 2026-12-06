@@ -5,7 +5,7 @@
 //! so that exactly the derived rows can be dropped,
 //! when new input facts or a change of the program invalidate them
 //! ([drop_invalidated](Engine::drop_invalidated)),
-//! or when [discard_derived](Engine::discard_derived) drops them all.
+//! or when [discard_derived_facts](Engine::discard_derived_facts) drops them all.
 
 use std::{collections::HashSet, ops::Range};
 

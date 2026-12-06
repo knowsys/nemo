@@ -155,7 +155,7 @@ fn registered_bytes_beat_the_network() {
     let mut engine = Engine::new();
 
     // No server exists at this address; the registered bytes are used.
-    engine.add_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec());
+    engine.set_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec());
     load_into(
         &mut engine,
         r#"@import p from csv { resource: "http://127.0.0.1:1/never.csv" } . @output p ."#,
@@ -243,7 +243,7 @@ fn sparql_imports_take_a_base_and_column_formats() {
 fn sparql_imports_hold_any_term() {
     let mut checker = Engine::new();
     let problems = checker
-        .check_source(
+        .check_program_text(
             "declared.rls",
             r#"@declare q(a: iri, b: int) .
 @import q from sparql { endpoint: <http://example.org/sparql>,
@@ -411,7 +411,7 @@ fn a_partial_result_fails_its_import() {
         engine
             .load(import(&base, true))
             .unwrap_or_else(|problem| panic!("{problem:?}"));
-        assert_eq!(engine.count("q").expect("registered"), 0);
+        assert_eq!(engine.row_count("q").expect("registered"), 0);
         assert!(
             engine
                 .reports()
@@ -472,7 +472,7 @@ fn a_load_cancelled_while_waiting_changes_nothing() {
     canceller.join().unwrap();
     assert_eq!(problem.code(), codes::WAIT_CANCELLED, "{problem:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert!(engine.pending().is_empty(), "nothing is suspended");
+    assert!(engine.pending_requests().is_empty(), "nothing is suspended");
     assert!(!engine.has_program(), "nothing was loaded");
 
     let Progress::Suspended(pending) = engine

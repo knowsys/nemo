@@ -11,7 +11,9 @@ const LENGTH: i64 = 1000;
 
 /// Returns the number of facts of `reach` that the engine holds.
 fn reached(engine: &Engine) -> usize {
-    engine.count("reach").expect("the program derives `reach`")
+    engine
+        .row_count("reach")
+        .expect("the program derives `reach`")
 }
 
 fn main() {
@@ -46,7 +48,7 @@ fn main() {
             assert_eq!(stopped.code(), codes::CANCELLED, "{stopped}");
             println!(
                 "cancelled after {} rule applications, with {} facts of `reach`",
-                engine.applications(),
+                engine.rule_application_count(),
                 reached(&engine)
             );
             println!("at the fixpoint: {}", engine.is_at_fixpoint());
@@ -59,7 +61,7 @@ fn main() {
     engine.reason().expect("reasoning reaches the fixpoint");
     println!(
         "at the fixpoint after {} rule applications, with {} facts of `reach`",
-        engine.applications(),
+        engine.rule_application_count(),
         reached(&engine)
     );
 }

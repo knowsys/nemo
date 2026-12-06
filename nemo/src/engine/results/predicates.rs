@@ -4,7 +4,7 @@
 //! A predicate is *kept in full* if the engine stores every one of its facts.
 //! Every output is kept in full: every predicate that the program declares `@output` or
 //! exports, or, if it declares none, that its rules and facts give facts,
-//! and every predicate that [keep](Engine::keep) selects.
+//! and every predicate that [keep_predicates](Engine::keep_predicates) selects.
 //! So is every predicate that an output needs and that rules and facts give facts.
 //! An imported predicate can be stored partially, without the columns or rows that no
 //! rule can use, or not at all, if the rules query its import at the endpoint.
@@ -68,7 +68,7 @@ impl PredicateRole {
     }
 }
 
-/// Predicates that [keep](Engine::keep) selects.
+/// Predicates that [keep_predicates](Engine::keep_predicates) selects.
 ///
 /// A selection by role selects by the [roles](PredicateRole) that
 /// [predicates](Engine::predicates) lists.
@@ -154,8 +154,8 @@ impl Engine {
     /// in declaration order.
     /// If it declares neither, they are its intensional predicates, sorted by name:
     /// those that its rules and facts give facts (see [PredicateRole]).
-    /// An output is [kept in full](Self::keep),
-    /// so [rows](Self::rows) and [count](Self::count) deliver all of its facts.
+    /// An output is [kept in full](Self::keep_predicates),
+    /// so [rows](Self::rows) and [row_count](Self::row_count) deliver all of its facts.
     /// Returns none before [load](Self::load).
     pub fn outputs(&self) -> Vec<String> {
         match &self.loaded {

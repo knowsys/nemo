@@ -30,7 +30,7 @@ fn imported_rows_add_no_statements() {
         );
     }
 
-    assert_eq!(engine.input_facts(), 100);
+    assert_eq!(engine.input_fact_count(), 100);
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(engine.count("q").expect("q is derived"), 100);
+    assert_eq!(engine.row_count("q").expect("q is derived"), 100);
 }
