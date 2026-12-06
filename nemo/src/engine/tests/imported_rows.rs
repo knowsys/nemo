@@ -19,7 +19,7 @@ fn imported_rows_add_no_statements() {
         .add_rows("p", (0..100).map(|value| integers(&[value])))
         .expect("the rows are kept for the load");
     engine
-        .load(parse("@input p . q(?x) :- p(?x) ."))
+        .set_program(parse("@input p . q(?x) :- p(?x) ."))
         .expect("the program loads");
     let pipeline = engine.pipeline();
     for revision in [pipeline.written(), pipeline.latest()] {

@@ -12,7 +12,9 @@ fn rdf_exports_check_the_column_count() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine.load(program).expect_err("two columns are no triple");
+    let problem = engine
+        .set_program(program)
+        .expect_err("two columns are no triple");
     assert_eq!(problem.code(), codes::RDF_EXPORT_ARITY, "{problem:?}");
     assert_eq!(problem.field("columns"), Some("3"));
     assert_eq!(problem.field("arity"), Some("2"));

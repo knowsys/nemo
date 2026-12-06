@@ -35,7 +35,7 @@ engine.add_rows("sent", [(index, value) for index, value in enumerate(SENT)])
 
 # The program's own values come out the same way. The last rule invents a value:
 # `!owner` is an existential variable, and the engine fills it with a null.
-engine.load(
+engine.set_program(
     nmo.Program.parse(
         """
         @input sent .

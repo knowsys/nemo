@@ -37,7 +37,7 @@ use crate::{
 ///
 /// let (program, _) = Program::parse("pair(1, 2) . pair(3, 4) .");
 /// let mut engine = Engine::new();
-/// engine.load(program)?;
+/// engine.set_program(program)?;
 /// engine.reason()?;
 ///
 /// let spec = ExportSpec::csv("pair");

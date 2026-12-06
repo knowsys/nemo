@@ -1,4 +1,4 @@
-//! The `Engine` class, which loads programs, reasons, and reads the results.
+//! The `Engine` class, which holds a program, reasons, and returns the results.
 
 use std::{
     collections::VecDeque,
@@ -49,10 +49,11 @@ impl Inner {
     }
 }
 
-/// The reasoning engine for one program, which loads the program, reasons, and reads the
+/// The reasoning engine for one program, which holds the program, reasons, and returns the
 /// results.
 ///
-/// `reason()` applies the rules until they derive no new facts, the *fixpoint*.
+/// `reason()` reads the program's imports and applies the rules until they derive no new facts,
+/// the *fixpoint*.
 /// One method runs at a time, except `cancel`.
 /// A method called from another Python thread while one runs raises `NemoError` instead of
 /// waiting.
@@ -78,12 +79,12 @@ impl Default for Engine {
 }
 
 impl Engine {
-    /// Passes `program` to `call`, a loading method of the engine,
+    /// Passes `program` to `call`, a program method of the engine,
     /// and raises the diagnostics of a failure.
     ///
     /// [Engine::with_program_text](nemo::engine::Engine::with_program_text) parses the program's
     /// text again, under the engine's own source id.
-    /// The call runs as [interruptible](Self::interruptible) describes.
+    /// The call runs with the GIL released.
     fn with_program_text(
         &self,
         py: Python<'_>,
@@ -99,9 +100,8 @@ impl Engine {
         let name = program.name.as_str();
         let text = program.text.clone();
         let engine = &mut inner.engine;
-        let outcome = self.interruptible(py, || {
-            engine.with_program_text(name, text, |engine, model| call(engine, model))
-        })?;
+        let outcome =
+            py.detach(|| engine.with_program_text(name, text, |engine, model| call(engine, model)));
         // Linking reads the program's modules, so their sources are added before the
         // outcome is rendered against them.
         inner.sources.absorb(inner.engine.sources());
@@ -180,8 +180,8 @@ impl Engine {
     ///
     /// `rows` is an iterable of rows, each an iterable of Python values,
     /// which are converted to Nemo values.
-    /// Rows given before `load` become input facts with the program's facts, and `load` checks
-    /// them as it checks those.
+    /// Rows given before `set_program` become input facts with the program's facts,
+    /// and `set_program` checks them as it checks those.
     /// Rows given after it are new facts, and the next `reason()` continues to the new fixpoint.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
@@ -203,11 +203,11 @@ impl Engine {
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Drops the rows given through `add_rows` to a predicate that wait for `load`,
+    /// Drops the rows given through `add_rows` to a predicate that wait for `set_program`,
     /// and returns whether there were any.
     ///
-    /// A failed `load` keeps the rows, and this drops the ones that need correcting.
-    /// The rows that `load` accepted are input facts and stay.
+    /// A failed `set_program` keeps the rows, and this drops the ones that need correcting.
+    /// The rows that `set_program` accepted are input facts and stay.
     fn discard_added_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
         inner
@@ -256,16 +256,16 @@ impl Engine {
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// `load`, `extend_program`, `replace` and `check_program` give the parameter this value
+    /// `set_program`, `extend_program` and `check_program` give the parameter this value
     /// in every program that they are given afterwards, whatever value its declaration states.
-    /// The loaded program keeps the values it was loaded with,
-    /// so a value set after `load` takes effect with the next `replace`.
+    /// The engine's program keeps the values it was set with,
+    /// so a value set after `set_program` takes effect with the next `set_program`.
     /// `name` is the name of the parameter, with or without its `$`,
     /// and `value` is a Python value, which is converted to a Nemo value.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `ValueError` for a null.
     /// While a value is set for a parameter that a program does not declare,
-    /// loading the program raises `DiagnosticsError` with code N6006,
+    /// setting the program raises `DiagnosticsError` with code N6006,
     /// until `unset_parameter` removes the value.
     fn set_parameter(&self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let value = to_value(value)?;
@@ -296,7 +296,7 @@ impl Engine {
     /// The rows that no rule can use are left out either way,
     /// so an import may still not be kept in full (see `keep_predicates`).
     /// `keep_predicates` keeps every column and row of an import.
-    /// Call it before `load`.
+    /// Call it before `set_program`.
     fn keep_import_columns(&self) -> PyResult<()> {
         self.lock()?.engine.keep_import_columns();
         Ok(())
@@ -315,13 +315,12 @@ impl Engine {
     /// selected by either.
     /// A selected import keeps every column and row.
     ///
-    /// Each call adds to the predicates, for every program loaded afterwards.
-    /// If a program is loaded, the call takes effect for it too:
-    /// the selected predicates gain the facts and imports that loading left out,
-    /// and the next `reason()` derives the rest.
-    /// Ctrl-C cancels that as it cancels `load`.
+    /// Each call adds to the predicates, for every program set afterwards.
+    /// If the engine has a program, the call takes effect for it too:
+    /// the selected predicates gain the facts that the program left out,
+    /// and the next `reason()` reads the imports that were left out and derives the rest.
     /// Raises `ValueError` for a string that is not a role,
-    /// and `DiagnosticsError` if the data that it reads has a problem.
+    /// and `DiagnosticsError` with code N6304 while reasoning is suspended.
     /// A call that raises selects nothing.
     fn keep_predicates(&self, py: Python<'_>, predicates: &Bound<'_, PyAny>) -> PyResult<()> {
         let selection = match predicates.extract::<String>() {
@@ -345,38 +344,18 @@ impl Engine {
         };
         let mut inner = self.lock()?;
         let engine = &mut inner.engine;
-        let outcome = self.interruptible(py, || engine.keep_predicates(selection))?;
+        let outcome = py.detach(|| engine.keep_predicates(selection));
         outcome.map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Loads a program: its facts and imports become the input facts, and its rules are ready
-    /// for `reason()`.
+    /// Sets the engine's program: its facts become input facts,
+    /// and its imports and rules are ready for `reason()`, which reads the imports.
     ///
     /// Relative resources are resolved against the directory of the program's file
-    /// (see `set_import_directory`), and remote ones are fetched.
-    /// A request is retried up to five times if the server asks to wait (status 429 or 503)
-    /// or is overloaded (status 502 or 504).
-    /// Ctrl-C cancels the load, which then changes nothing, and raises `KeyboardInterrupt`.
-    /// Raises `DiagnosticsError` if the program does not parse or load.
-    fn load(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_program_text(py, program, |engine, model| engine.load(model))
-    }
-
-    /// Extends the loaded program with the statements of `program`.
+    /// (see `set_import_directory`).
     ///
-    /// The new facts and imports are stored,
-    /// and the next `reason()` continues to the new fixpoint.
-    /// An extension cannot change what the loaded statements mean,
-    /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-    /// raises `DiagnosticsError`, since these need `replace`.
-    /// Ctrl-C cancels it as it cancels `load`.
-    fn extend_program(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_program_text(py, program, |engine, model| engine.extend_program(model))
-    }
-
-    /// Replaces the loaded program with `program`.
-    ///
-    /// The engine keeps what the change does not affect.
+    /// If the engine has a program, `program` replaces it,
+    /// and the engine keeps what the change does not affect.
     /// A fact or an import that both programs have is not read again,
     /// and a rule that both have keeps the facts that it derived.
     /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
@@ -387,18 +366,29 @@ impl Engine {
     /// Until then, reads still return them.
     /// A changed `@prefix`, `@base`, `@parameter` or `@type` can change the meaning of any
     /// name or value, so every predicate is then read anew and every derived fact dropped.
-    /// Ctrl-C cancels it as it cancels `load`.
-    /// Raises `DiagnosticsError` if the program does not parse or load.
-    fn replace(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_program_text(py, program, |engine, model| engine.replace(model))
+    /// Raises `DiagnosticsError` if the program does not parse or has a problem,
+    /// and with code N6304 while reasoning is suspended.
+    fn set_program(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
+        self.with_program_text(py, program, |engine, model| engine.set_program(model))
+    }
+
+    /// Extends the engine's program with the statements of `program`.
+    ///
+    /// The new facts are stored,
+    /// and the next `reason()` reads the new imports and continues to the new fixpoint.
+    /// An extension cannot change what the program's statements mean,
+    /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
+    /// raises `DiagnosticsError`, since these need `set_program`.
+    fn extend_program(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
+        self.with_program_text(py, program, |engine, model| engine.extend_program(model))
     }
 
     /// Drops every fact that reasoning derived,
     /// so that the next `reason()` derives them all again from the input facts.
     ///
-    /// The program stays loaded and its input facts stay stored, so no import is read again.
+    /// The program and its input facts stay, so no import that a run read is read again.
     /// An import with a `where` clause fetches its data again.
-    /// Raises `DiagnosticsError` if no program is loaded,
+    /// Raises `DiagnosticsError` if the engine has no program,
     /// and with code N6304 while reasoning is suspended.
     fn discard_derived_facts(&self, py: Python<'_>) -> PyResult<()> {
         let mut inner = self.lock()?;
@@ -408,7 +398,7 @@ impl Engine {
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Checks a program without loading it, and returns its diagnostics.
+    /// Checks a program without setting it, and returns its diagnostics.
     ///
     /// No data is read and nothing is stored.
     /// Every problem, warnings included, is returned rather than raised.
@@ -426,12 +416,19 @@ impl Engine {
             .collect())
     }
 
-    /// Reasons to the fixpoint: it applies the rules until they derive no new facts.
+    /// Reads the imports that no earlier call has read, and reasons to the fixpoint:
+    /// it applies the rules until they derive no new facts.
     ///
-    /// The GIL is released while it reasons.
-    /// Ctrl-C cancels reasoning between rule applications, or while it waits for data from the
-    /// network, and raises `KeyboardInterrupt`; `reason()` continues where it stopped.
-    /// Raises `DiagnosticsError` if no program is loaded, or if a rule application fails.
+    /// Remote imports are fetched.
+    /// A request is retried up to five times if the server asks to wait (status 429 or 503)
+    /// or is overloaded (status 502 or 504).
+    /// The GIL is released while it runs.
+    /// Ctrl-C cancels it between imports, between rule applications, or while it waits for data
+    /// from the network, and raises `KeyboardInterrupt`; `reason()` continues where it stopped.
+    /// Raises `DiagnosticsError` if the engine has no program, if an import cannot be read,
+    /// or if a rule application fails.
+    /// An import that cannot be read stops the call before any rule is applied,
+    /// and the next `reason()` reads the imports that this one did not read in full.
     fn reason(&self, py: Python<'_>) -> PyResult<()> {
         let mut inner = self.lock()?;
         let engine = &mut inner.engine;
@@ -455,7 +452,7 @@ impl Engine {
     ///
     /// Reasoning that is cancelled while it waits for data from the network is *suspended*:
     /// `reason()` continues it, and until then the methods that change the program or its
-    /// facts, such as `load` and `add_rows`, raise `DiagnosticsError` with code N6304.
+    /// facts, such as `set_program` and `add_rows`, raise `DiagnosticsError` with code N6304.
     /// Discarding it stops it as a cancellation between rule applications does,
     /// and the next `reason()` continues toward the fixpoint.
     fn cancel_suspended(&self) -> PyResult<bool> {
@@ -640,7 +637,7 @@ impl Engine {
 
     /// Writes the program's exports into `directory`.
     ///
-    /// Raises `DiagnosticsError` if no program is loaded, or if a file cannot be written.
+    /// Raises `DiagnosticsError` if the engine has no program, or if a file cannot be written.
     fn export(&self, py: Python<'_>, directory: &str) -> PyResult<()> {
         let mut inner = self.lock()?;
         inner
@@ -680,8 +677,8 @@ impl Engine {
         Ok(table.bind(py).call_method0("to_pandas")?.unbind())
     }
 
-    /// Returns the reports, such as warnings, that the engine has collected while loading and
-    /// reasoning.
+    /// Returns the reports, such as warnings, that the engine has collected about its program
+    /// and its runs.
     fn reports(&self) -> PyResult<Vec<Diagnostic>> {
         let inner = self.lock()?;
         Ok(inner

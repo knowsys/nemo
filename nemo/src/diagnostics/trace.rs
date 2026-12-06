@@ -13,7 +13,7 @@ diagnostic_kinds! {
                hint "reason before tracing";
         Unfinished
             => UNFINISHED = 7002, error, "reasoning has not reached the fixpoint",
-               explain "Reasoning has not run since the program was loaded, or its last run \
+               explain "Reasoning has not run since the program was set, or its last run \
                         was cancelled, failed, or suspended before reaching the fixpoint. \
                         Traces describe the facts after reasoning has finished.",
                hint "reason before tracing";

@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// The origin of a block of extensional rows,
-/// which determines whether a [replacement](Engine::replace) can reproduce the rows.
+/// which determines whether a [replacement](Engine::set_program) can reproduce the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtensionalOrigin {
     /// The program's own facts and imports, which a replacement reproduces from the statements.

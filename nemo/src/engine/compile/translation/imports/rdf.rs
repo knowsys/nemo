@@ -36,6 +36,7 @@ fn column_types(width: usize) -> Vec<Type> {
 }
 
 /// What reading an RDF import takes.
+#[derive(Clone)]
 pub(crate) struct RdfReading {
     /// How the resource is read: its RDF format, its base, and the selection of its rows.
     options: RdfReaderOptions,

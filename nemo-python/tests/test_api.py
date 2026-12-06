@@ -1,4 +1,4 @@
-"""The Python API, end to end: parse, load, reason, read back.
+"""The Python API, end to end: parse, set the program, reason, read back.
 
 Runs against a built `nmo` module (`maturin develop`, or a wheel on the
 path)."""
@@ -22,7 +22,7 @@ ANCESTORS_INPUT = "@input parent .\n" + ANCESTORS
 
 def reasoned(source=ANCESTORS):
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse(source))
+    engine.set_program(nmo.Program.parse(source))
     engine.reason()
     return engine
 
@@ -62,10 +62,10 @@ def test_cursors_page_and_report_progress():
     assert set(engine.rows("ancestor")) == set(cursor)
 
 
-def test_loading_a_broken_program_raises_diagnostics():
+def test_setting_a_broken_program_raises_diagnostics():
     engine = nmo.Engine()
     with pytest.raises(nmo.DiagnosticsError) as raised:
-        engine.load(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
+        engine.set_program(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
     report = raised.value.diagnostics[0]
     assert report.code == "N2101"
     assert "not bound" in report.message
@@ -73,7 +73,7 @@ def test_loading_a_broken_program_raises_diagnostics():
     assert (label.line, label.column) == (1, 7)
 
 
-def test_check_collects_without_loading():
+def test_check_collects_without_setting():
     engine = nmo.Engine()
     reports = engine.check_program(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))
     assert any(report.code == "N2101" for report in reports)
@@ -113,7 +113,7 @@ VALUES = [
 def test_the_conversion_table_round_trips():
     engine = nmo.Engine()
     engine.add_rows("p", [(value,) for value in VALUES])
-    engine.load(nmo.Program.parse("@input p . q(?x) :- p(?x) ."))
+    engine.set_program(nmo.Program.parse("@input p . q(?x) :- p(?x) ."))
     engine.reason()
     back = [row[0] for row in engine.rows("q")]
     assert len(back) == len(VALUES)
@@ -149,7 +149,7 @@ def test_map_keys_that_collapse_in_python_raise():
     # holding both cannot cross without losing a pair, so it raises
     # instead of returning the wrong map.
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse('m({1: "a", true: "b"}) .'))
+    engine.set_program(nmo.Program.parse('m({1: "a", true: "b"}) .'))
     engine.reason()
     with pytest.raises(ValueError, match="`true` and `1`"):
         engine.rows("m")
@@ -163,25 +163,25 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
     )
     engine = nmo.Engine()
     with pytest.raises(nmo.DiagnosticsError) as refused:
-        engine.load(program)
+        engine.set_program(program)
     assert refused.value.diagnostics[0].code == "N2402"
     assert refused.value.diagnostics[0].hints == ["give it a value with `set_parameter`"]
 
     engine.set_parameter("limit", 3)
-    engine.load(program)
+    engine.set_program(program)
     engine.reason()
     assert sorted(engine.rows("small")) == [(1,), (2,)]
 
     # A value for a parameter that the program does not declare refuses the program.
     engine.set_parameter("limt", 4)
     with pytest.raises(nmo.DiagnosticsError) as refused:
-        engine.replace(program)
+        engine.set_program(program)
     assert refused.value.diagnostics[0].code == "N6006"
     assert engine.unset_parameter("limt")
 
-    # The loaded program keeps its value until a replacement.
+    # The engine's program keeps its value until it is replaced.
     engine.set_parameter("limit", 4)
-    engine.replace(program)
+    engine.set_program(program)
     engine.reason()
     assert sorted(engine.rows("small")) == [(1,), (2,), (3,)]
 
@@ -189,7 +189,7 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
 def test_registered_resources_shadow_the_filesystem():
     engine = nmo.Engine()
     engine.set_resource("data.csv", "a,1\nb,2\nc,3\n")
-    engine.load(
+    engine.set_program(
         nmo.Program.parse('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x, ?y) .')
     )
     engine.reason()
@@ -213,7 +213,7 @@ USING_CLOSURE = """
 def test_registered_modules_shadow_the_filesystem():
     engine = nmo.Engine()
     engine.set_module("lib::tc", CLOSURE)
-    engine.load(nmo.Program.parse(USING_CLOSURE.format(name="lib::tc")))
+    engine.set_program(nmo.Program.parse(USING_CLOSURE.format(name="lib::tc")))
     engine.reason()
     assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
@@ -224,7 +224,7 @@ def test_a_module_root_names_the_modules_in_its_directory(tmp_path):
     (tmp_path / "closure.rls").write_text(CLOSURE)
     engine = nmo.Engine()
     engine.set_module_root("shared", str(tmp_path))
-    engine.load(nmo.Program.parse(USING_CLOSURE.format(name="shared::closure")))
+    engine.set_program(nmo.Program.parse(USING_CLOSURE.format(name="shared::closure")))
     engine.reason()
     assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
@@ -258,9 +258,9 @@ def server():
     httpd.shutdown()
 
 
-def test_remote_imports_are_fetched_by_the_load(server):
+def test_remote_imports_are_fetched_by_the_run(server):
     engine = nmo.Engine()
-    engine.load(
+    engine.set_program(
         nmo.Program.parse(
             f'@import p from csv {{ resource: "{server}/data.csv" }} . q(?x) :- p(?x, ?y) .'
         )
@@ -269,15 +269,17 @@ def test_remote_imports_are_fetched_by_the_load(server):
     assert engine.row_count("q") == 2
 
 
-def test_failed_fetches_fail_the_load_unless_the_import_warns(server):
+def test_failed_fetches_fail_the_run_unless_the_import_warns(server):
     missing = f'resource: "{server}/missing.csv"'
     program = nmo.Program.parse(f"@import p from csv {{ {missing} }} . q(?x) :- p(?x) .")
+    engine = nmo.Engine()
+    engine.set_program(program)
     with pytest.raises(nmo.DiagnosticsError) as raised:
-        nmo.Engine().load(program)
+        engine.reason()
     assert raised.value.diagnostics[0].code == "N5401"
 
     engine = nmo.Engine()
-    engine.load(
+    engine.set_program(
         nmo.Program.parse(f"@import p from csv {{ {missing}, on_error: warn }} . q(?x) :- p(?x) .")
     )
     engine.reason()
@@ -289,7 +291,7 @@ def test_relative_imports_resolve_beside_the_program_file(tmp_path):
     path = tmp_path / "program.rls"
     path.write_text('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x) .')
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse_file(str(path)))
+    engine.set_program(nmo.Program.parse_file(str(path)))
     engine.reason()
     assert engine.row_count("q") == 2
 
@@ -299,7 +301,7 @@ def test_the_import_directory_resolves_every_relative_import(tmp_path):
     engine = nmo.Engine()
     engine.set_import_directory(str(tmp_path))
     program = '@import p from csv { resource: "rows.csv" } . q(?x) :- p(?x) .'
-    engine.load(nmo.Program.parse(program))
+    engine.set_program(nmo.Program.parse(program))
     engine.reason()
     assert engine.row_count("q") == 1
 
@@ -315,7 +317,7 @@ def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
     assert program.ok
     engine = nmo.Engine()
     engine.set_import_directory(str(tmp_path))
-    engine.load(program)
+    engine.set_program(program)
     engine.reason()
     # A fact gives its predicate facts like a rule, so `edge` is intensional.
     assert engine.predicates() == [
@@ -329,7 +331,7 @@ def test_arrow_stream_types_uniform_columns():
     pytest.importorskip("pyarrow")
     engine = nmo.Engine()
     engine.add_rows("m", [(i, float(i) / 2, f"row{i}") for i in range(100)])
-    engine.load(nmo.Program.parse("@input m . out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
+    engine.set_program(nmo.Program.parse("@input m . out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
     engine.reason()
     table = engine.to_arrow("out")
     assert [str(field.type) for field in table.schema] == ["int64", "double", "string"]
@@ -339,7 +341,7 @@ def test_arrow_stream_types_uniform_columns():
 def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
     pytest.importorskip("pyarrow")
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse("flag() ."))
+    engine.set_program(nmo.Program.parse("flag() ."))
     engine.reason()
     assert engine.row_count("flag") == 1
     assert len(engine.arrow_stream("flag")) == 1
@@ -360,11 +362,11 @@ def test_discarded_rows_can_be_given_again():
     engine.add_rows("p", [("x",)])
     program = nmo.Program.parse("@input p . @declare p(int) . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError):
-        engine.load(program)
+        engine.set_program(program)
     assert engine.discard_added_rows("p")
     assert not engine.discard_added_rows("p")
     engine.add_rows("p", [(2,)])
-    engine.load(program)
+    engine.set_program(program)
     engine.reason()
     assert engine.row_count("q") == 1
 
@@ -380,10 +382,10 @@ def test_extend_adds_rules_and_facts():
         engine.extend_program(nmo.Program.parse("parent(too, many, columns) ."))
 
 
-def test_replace_retracts_statements():
+def test_a_new_program_retracts_statements():
     engine = reasoned()
     # Without the recursive rule, only the direct pairs remain.
-    engine.replace(
+    engine.set_program(
         nmo.Program.parse(
             "parent(alice, bob) . parent(bob, carol) . ancestor(?x, ?y) :- parent(?x, ?y) ."
         )
@@ -394,9 +396,9 @@ def test_replace_retracts_statements():
 
 def test_discarded_derived_facts_are_derived_again():
     engine = reasoned()
-    loaded, derived = engine.input_fact_count, engine.derived_fact_count
+    inputs, derived = engine.input_fact_count, engine.derived_fact_count
     engine.discard_derived_facts()
-    assert (engine.input_fact_count, engine.derived_fact_count) == (loaded, 0)
+    assert (engine.input_fact_count, engine.derived_fact_count) == (inputs, 0)
     engine.reason()
     assert engine.derived_fact_count == derived
     with pytest.raises(nmo.DiagnosticsError):
@@ -436,13 +438,13 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
 
     def cancelled_while_waiting():
         engine = nmo.Engine()
-        engine.load(program)
+        engine.set_program(program)
         threading.Timer(0.2, engine.cancel).start()
         with pytest.raises(nmo.DiagnosticsError) as raised:
             engine.reason()
         assert raised.value.diagnostics[0].code == "N6303"
         with pytest.raises(nmo.DiagnosticsError) as refused:
-            engine.load(program)
+            engine.set_program(program)
         assert refused.value.diagnostics[0].code == "N6304"
         return engine
 
@@ -450,7 +452,7 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
         discarded = cancelled_while_waiting()
         assert discarded.cancel_suspended()
         assert not discarded.cancel_suspended()
-        discarded.replace(nmo.Program.parse("anc(<urn:x>) ."))
+        discarded.set_program(nmo.Program.parse("anc(<urn:x>) ."))
         assert discarded.row_count("anc") == 1
 
         continued = cancelled_while_waiting()
@@ -468,7 +470,7 @@ def test_cancel_from_another_thread():
     source = " ".join(f"edge({i}, {i + 1}) ." for i in range(120))
     source += " path(?x, ?y) :- edge(?x, ?y) . path(?x, ?z) :- edge(?x, ?y), path(?y, ?z) ."
     engine = nmo.Engine()
-    engine.load(nmo.Program.parse(source))
+    engine.set_program(nmo.Program.parse(source))
     threading.Timer(0.01, engine.cancel).start()
     # Either the cancellation landed mid-run (N6301) or the run finished
     # first; resuming reaches the same fixpoint either way.
@@ -523,20 +525,21 @@ def test_ctrl_c_interrupts_a_call_while_it_waits():
     # does nothing.
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        # The load fetches the unbound import.
-        # Ctrl-C cancels the load, which then changes nothing, so a second load succeeds.
+        # The run fetches the unbound import before it applies a rule, and the bound one in
+        # its rule application. Either way, Ctrl-C cancels the run, which stays suspended,
+        # and `reason()` continues it.
         unbound = nmo.Program.parse(f"{parents} . {rule}")
         engine = nmo.Engine()
+        engine.set_program(unbound)
         interrupt.set()
         with pytest.raises(KeyboardInterrupt):
-            engine.load(unbound)
-        engine.load(unbound)
+            engine.reason()
+        engine.reason()
+        assert engine.row_count("anc") == 1
 
-        # The run fetches the bound import.
-        # Ctrl-C cancels the run, which stays suspended, and `reason()` continues it.
         bound = nmo.Program.parse(f"{parents} where anc(?c) . anc(<urn:a>) . {rule}")
         engine = nmo.Engine()
-        engine.load(bound)
+        engine.set_program(bound)
         interrupt.set()
         with pytest.raises(KeyboardInterrupt):
             engine.reason()
@@ -559,16 +562,16 @@ def test_a_short_call_returns_at_once():
     # machine.
     bound = 0.025
     program = nmo.Program.parse("p(1) . q(?x) :- p(?x) .")
-    loads, runs = [], []
+    sets, runs = [], []
     for _ in range(20):
         engine = nmo.Engine()
         start = time.perf_counter()
-        engine.load(program)
+        engine.set_program(program)
         middle = time.perf_counter()
         engine.reason()
-        loads.append(middle - start)
+        sets.append(middle - start)
         runs.append(time.perf_counter() - middle)
-    assert statistics.median(loads) < bound
+    assert statistics.median(sets) < bound
     assert statistics.median(runs) < bound
 
 
@@ -580,7 +583,7 @@ def test_trace_returns_the_protocol_dict():
     node = traced["node"]
     assert node["fact"] == "ancestor(alice, carol)"
     assert ":-" in node["rule"]["text"]
-    # The chain bottoms out in loaded parents, which no rule derives.
+    # The chain bottoms out in the input facts of `parent`, which no rule derives.
     leaves = set()
 
     def walk(node):
@@ -669,7 +672,7 @@ def test_retained_import_columns_trace_at_their_written_width():
 
     pruned = nmo.Engine()
     pruned.set_resource("data.csv", "a,label,7\nb,other,2\n")
-    pruned.load(program)
+    pruned.set_program(program)
     pruned.reason()
     # The rules never read `?label`: the import stores without it.
     with pytest.raises(nmo.DiagnosticsError):
@@ -679,7 +682,7 @@ def test_retained_import_columns_trace_at_their_written_width():
     retained = nmo.Engine()
     retained.keep_import_columns()
     retained.set_resource("data.csv", "a,label,7\nb,other,2\n")
-    retained.load(program)
+    retained.set_program(program)
     retained.reason()
     response = retained.tree_for_table(
         {"predicate": "big", "tableEntries": {"queries": [0]}}
@@ -701,12 +704,12 @@ def test_kept_predicates_are_stored_whole():
         engine.keep_predicates("p")
     engine.keep_predicates(name for name in ["p"])
     engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
-    engine.load(program)
+    engine.set_program(program)
     engine.reason()
     assert len(engine.rows("p")) == 2
 
 
-def test_keep_after_load_stores_what_the_load_left_out():
+def test_keep_after_set_program_stores_what_the_program_left_out():
     program = nmo.Program.parse(
         '@import p from csv { resource: "data.csv", format: (string, string, int) } .\n'
         '@import m from csv { resource: "missing.csv", format: (int) } .\n'
@@ -714,14 +717,15 @@ def test_keep_after_load_stores_what_the_load_left_out():
     )
     engine = nmo.Engine()
     engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
-    engine.load(program)
+    engine.set_program(program)
     engine.reason()
     with pytest.raises(nmo.DiagnosticsError):
         engine.rows("p")
     engine.keep_predicates(["p"])
     engine.reason()
     assert len(engine.rows("p")) == 2
-    # The file of `m` is missing, which the load did not notice, since no output needs `m`.
+    # The file of `m` is missing, which no run noticed, since no output needed `m`.
+    engine.keep_predicates(["m"])
     with pytest.raises(nmo.DiagnosticsError):
-        engine.keep_predicates(["m"])
+        engine.reason()
     assert len(engine.rows("p")) == 2

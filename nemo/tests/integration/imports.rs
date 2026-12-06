@@ -32,7 +32,9 @@ q(?a) :- p(?a, 5) .
 
     let mut engine = Engine::new();
     engine.set_import_directory(directory);
-    engine.load(parse(source)).expect("the program loads");
+    engine
+        .set_program(parse(source))
+        .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 1);
     engine
@@ -47,7 +49,9 @@ q(?a) :- p(?a, 5) .
         .keep_predicates(PredicateSelection::Named(vec![String::from("p")]))
         .expect("no program is loaded");
     engine.set_import_directory(directory);
-    engine.load(parse(source)).expect("the program loads");
+    engine
+        .set_program(parse(source))
+        .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
         .extend_program(parse(extension))
@@ -57,7 +61,7 @@ q(?a) :- p(?a, 5) .
 }
 
 /// An extension that changes a pushed condition and reads a column that the import left out
-/// reads the import again, as a load of the whole program would.
+/// reads the import again, as a run after setting the whole program would.
 #[test]
 fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
     let mut engine = load_resources(
@@ -131,7 +135,7 @@ fn an_option_given_twice_is_refused() {
     let mut engine = Engine::new();
     engine.set_resource("p.csv", b"1,5,6\n".to_vec());
     let refusal = engine
-        .load(parse(
+        .set_program(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
              format: (int, int, skip) } .\n\
              q(?a) :- p(?a, 5) .\n\
@@ -176,7 +180,7 @@ fn limits_and_term_column_formats_apply() {
 "#;
     let program = parse(source);
     engine.set_import_directory(directory);
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 2, "the import stops at its limit");
     assert!(arities(&engine).contains(&(String::from("g"), 2)));
@@ -191,7 +195,9 @@ fn limits_and_term_column_formats_apply() {
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
     engine.set_resource("graph.nt", "".as_bytes().to_vec());
-    let refusal = engine.load(program).expect_err("terms take any or skip");
+    let refusal = engine
+        .set_program(program)
+        .expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
 }
 
@@ -268,7 +274,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
     let mut engine = Engine::new();
     engine.set_resource("data.csv", b"1,true\n".to_vec());
     let refusal = engine
-        .load(program)
+        .set_program(program)
         .expect_err("terms are not all integers");
     assert_eq!(
         refusal.code(),
@@ -337,7 +343,7 @@ fn a_format_must_lie_within_the_declaration() {
         let mut engine = Engine::new();
         engine.set_resource("n.csv", b"1\n".to_vec());
         let refusal = engine
-            .load(program)
+            .set_program(program)
             .expect_err("the format reads values outside the declaration");
         assert_eq!(
             refusal.code(),
@@ -527,7 +533,9 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     );
     let mut engine = Engine::new();
     engine.set_resource("graph.nt", GRAPH.as_bytes().to_vec());
-    let refusal = engine.load(program).expect_err("terms take any or skip");
+    let refusal = engine
+        .set_program(program)
+        .expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
     assert_eq!(refusal.field("format"), Some("string"));
 }
@@ -768,8 +776,8 @@ fn an_option_that_the_format_does_not_accept_is_refused_before_its_value_is_eval
 #[test]
 fn request_headers_are_sent_as_written_or_refused() {
     let mut engine = Engine::new();
-    let progress = engine
-        .start_load(parse(
+    engine
+        .set_program(parse(
             "@base <http://example.org/> .
 @import p from csv {
     resource: \"http://example.org/p.csv\",
@@ -779,8 +787,11 @@ fn request_headers_are_sent_as_written_or_refused() {
 ",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let progress = engine
+        .start_reason()
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
     let Progress::Suspended(pending) = progress else {
-        panic!("the import is suspended for its resource");
+        panic!("the run is suspended for the resource");
     };
 
     assert_eq!(engine.pending_requests(), pending);
@@ -815,8 +826,8 @@ fn request_headers_are_sent_as_written_or_refused() {
 #[test]
 fn request_headers_given_by_a_parameter_are_sent_as_written() {
     let mut engine = Engine::new();
-    let progress = engine
-        .start_load(parse(
+    engine
+        .set_program(parse(
             "@parameter $headers = { Accept: \"text/csv\" } .
 @import p from csv {
     resource: \"http://example.org/p.csv\",
@@ -826,8 +837,11 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
 ",
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let progress = engine
+        .start_reason()
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
     let Progress::Suspended(pending) = progress else {
-        panic!("the import is suspended for its resource");
+        panic!("the run is suspended for the resource");
     };
 
     assert_eq!(pending.len(), 1, "{pending:?}");
@@ -848,7 +862,9 @@ fn registered_resources_shadow_the_filesystem() {
     let program = parse("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) .");
     let mut engine = Engine::new();
     engine.set_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec());
-    engine.load(program).expect("the import reads the bytes");
+    engine
+        .set_program(program)
+        .expect("the import reads the bytes");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 3);
 }
@@ -859,7 +875,7 @@ fn registered_resources_shadow_the_filesystem() {
 fn invented_columns_stay_out_of_diagnostics() {
     let program = parse("@declare p(x: string) . p(\"a\") . r(1) . q(?y) :- r(?y), p(?y + 1) .");
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     let reports: Vec<String> = engine
         .reports()
         .iter()
@@ -920,7 +936,10 @@ fn a_header_without_a_named_column_fails_the_import() {
     );
     let mut engine = Engine::new();
     engine.set_resource("p.csv", b"name,years\nalice,30\n".to_vec());
-    let failure = engine.load(program).expect_err("the header has no `age`");
+    let failure = engine
+        .set_program(program)
+        .and_then(|()| engine.reason())
+        .expect_err("the header has no `age`");
 
     assert_eq!(
         failure.code(),

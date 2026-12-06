@@ -1,9 +1,9 @@
-//! Fetching the data that a suspended engine method needs from the network.
+//! Fetching the data that a suspended run needs from the network.
 //!
-//! The requests of a suspended method are sent through the global `fetch`,
+//! The requests of a suspended run are sent through the global `fetch`,
 //! of a window, a worker or Node,
 //! and their responses are passed to [Engine::resume](nemo::engine::Engine::resume)
-//! until the method completes.
+//! until the run completes.
 //! Failed requests are retried, and partial results detected,
 //! as [Client::fetch_all](nemo::engine::remote::Client::fetch_all) requires of a client.
 //!
@@ -44,11 +44,11 @@ enum Sent {
     Lost(String),
 }
 
-/// Runs `call`, which starts a method of the engine,
-/// and fetches the requests that the method is suspended for until it completes or fails.
+/// Runs `call`, which starts a run of the engine,
+/// and fetches the requests that the run is suspended for until it completes or fails.
 ///
 /// The responses go to [Engine::resume](nemo::engine::Engine::resume),
-/// at most [IN_FLIGHT] requests are out at once, and the result is the method's result.
+/// at most [IN_FLIGHT] requests are out at once, and the result is the run's result.
 /// [driving](Inner::driving) must be set before, and is cleared when this ends.
 pub(crate) async fn drive(
     inner: Rc<RefCell<Inner>>,

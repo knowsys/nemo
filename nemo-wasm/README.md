@@ -17,7 +17,7 @@ console.log(program.ok, program.predicates);
 const engine = new NemoEngine();
 engine.setResource("data.csv", "a,1\nb,2\n");
 engine.addRows("extra", [["a", 1]]);
-await engine.loadAsync(program);
+engine.setProgram(program);
 await engine.reasonAsync();
 
 console.log(engine.rows("q"));
@@ -38,8 +38,9 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 - Input: `setResource` provides the bytes or text of an `@import` resource, `addRows` gives
   rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `setModule`
   provides a module for `@use`.
-- Running: `load`, `extendProgram`, `replace`, `checkProgram` and `reason`, and the async forms
-  described below. `checkProgram` reports the diagnostics of a program without loading any data.
+- Running: `setProgram`, `extendProgram`, `checkProgram` and `reason`, which reads the imports and
+  applies the rules, and the forms of `reason` described below. `checkProgram` reports the
+  diagnostics of a program without reading any data.
   `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
 - Results: `rows`, `cursor` with `readChunk`, `rowCount`, `predicates`, `exportFiles` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
@@ -49,42 +50,39 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 The engine is synchronous, so run it in a web worker to keep a page responsive. Results are plain
 data and can be sent with `postMessage`.
 
-Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
+The engine skips the rules, facts and imports that no output needs. The outputs are the `@output` and
 exported predicates, or, if the program declares none, every predicate that rules or facts
 define. An `@input` predicate is kept too. An import keeps only the columns and rows that the rules
 can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
 is not kept in full throws. To keep more:
 
-- `keepImportColumns()`, before `load`, to keep every column of the imports;
+- `keepImportColumns()`, before `setProgram`, to keep every column of the imports;
 - `keepPredicates(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
-  `"intensional"`, `"extensional"` or `"all"`. After `load`, `p` gains the facts and imports that
-  loading left out, and the next `reason()` derives the rest. `keepAsync` and `startKeep` are its
-  async and `start` forms (see Remote imports below).
+  `"intensional"`, `"extensional"` or `"all"`. After `setProgram`, `p` gains the facts that the
+  program left out, and the next `reason()` reads the imports that were left out and derives the
+  rest.
 
 ## Remote imports
 
-The synchronous methods do not fetch. If `load`, `extendProgram`, `replace`, `keepPredicates` or
-`reason` needs data from the network, it throws with code N6302 and changes nothing.
+`reason` does not fetch. If it needs data from the network, it throws with code N6302.
 
-`loadAsync`, `extendAsync`, `replaceAsync`, `keepAsync` and `reasonAsync` fetch the data with the
-global `fetch`. They send up to five requests at once, and retry a request up to five times if the
-server asks to wait (status 429 or 503) or is overloaded (status 502 or 504). While they wait, the
-engine can be read, and the methods that change it throw.
+`reasonAsync` fetches the data with the global `fetch`. It sends up to five requests at once, and
+retries a request up to five times if the server asks to wait (status 429 or 503) or is overloaded
+(status 502 or 504). While it waits, the engine can be read, and the methods that change it throw.
 
-To fetch the data yourself, for example through a proxy or with credentials, use `startLoad`,
-`startExtend`, `startReplace`, `startKeep` or `startReason`. Each returns the requests the engine
-needs (`id`,
-`url`, `method`, `headers`, `accept`, `parameters`, `form`), or `null` when it is done. Pass the
-responses to `resume([{id, body}, …])`, and a failed one as `{id, status, message}`. `resume`
-returns the next requests, or `null`. A failure is final, so retry before passing it in.
-`pendingRequests()` lists the open requests, and `cancelSuspended()` abandons the method.
+To fetch the data yourself, for example through a proxy or with credentials, use `startReason`. It
+returns the requests the engine needs (`id`, `url`, `method`, `headers`, `accept`, `parameters`,
+`form`), or `null` when it is done. Pass the responses to `resume([{id, body}, …])`, and a failed
+one as `{id, status, message}`. `resume` returns the next requests, or `null`. A failure is final,
+so retry before passing it in. `pendingRequests()` lists the open requests, and
+`cancelSuspended()` abandons the run.
 
 A response that holds only part of the result must be passed as
 `{id, status, message, partial: true}`, without its body. The request then comes back as several
 smaller requests when the query allows it, as does a request that was too large for the server
 (status 413 or 414). The built-in fetch handles this itself.
 
-Until a started method completes or is discarded, the methods that change the program or the data
+Until a started run completes or is discarded, the methods that change the program or the data
 throw with code N6304.
 
 ## Values

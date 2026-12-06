@@ -57,12 +57,13 @@ impl Run<'_> {
             .collect();
         RunFacts {
             parse: nanos(times.parse),
-            load: nanos(times.load),
+            program: nanos(times.program),
+            read: nanos(times.read),
             reason: nanos(times.reason),
             export: nanos(times.export),
             total: nanos(times.total),
             trace: self.arguments.traces().then(|| nanos(times.trace)),
-            loaded: engine.input_fact_count() as u64,
+            input: engine.input_fact_count() as u64,
             derived: engine.derived_fact_count() as u64,
             applications: engine.rule_application_count(),
             memory: engine.memory_bytes() as u64,

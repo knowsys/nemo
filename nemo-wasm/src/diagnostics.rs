@@ -80,8 +80,8 @@ fn with_browser_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagno
     let code = diagnostic.code();
     if code == nemo::codes::NO_CLIENT {
         diagnostic.without_hints().with_hint(
-            "call the method's async form, such as `loadAsync`, which fetches the data, \
-             or its `start` form, such as `startLoad`, and pass the responses to `resume`",
+            "call `reasonAsync`, which fetches the data, \
+             or `startReason`, and pass the responses to `resume`",
         )
     } else if code == nemo::codes::METHOD_SUSPENDED {
         diagnostic

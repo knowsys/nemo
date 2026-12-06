@@ -152,6 +152,7 @@ mod tests {
     /// shows.
     fn timings() -> EngineTimings {
         EngineTimings {
+            read: 9,
             execution: PhaseTimings {
                 order: 11,
                 join: 12,

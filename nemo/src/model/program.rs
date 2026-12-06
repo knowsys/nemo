@@ -98,8 +98,8 @@ impl Program {
     /// A bare name is appended to the program's `@base`, if it declares one,
     /// and a prefixed name expands the prefix that the program's `@prefix` declares.
     /// Returns `None` for a prefix that the program does not declare,
-    /// and for a module-qualified name, which only [linking](crate::engine::Engine::link)
-    /// resolves.
+    /// and for a module-qualified name, which only an [engine](crate::engine::Engine::set_program)
+    /// resolves, by the program's `@use` directives.
     ///
     /// # Example
     ///

@@ -56,7 +56,7 @@ named(?item, ?name) :- item(?item), wdLabel(?item, ?name) .
 "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -101,7 +101,7 @@ business(?id, ?org) :- org(?org), triple(?id, <urn:name>, STRLANG(?org, "en")) .
 "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -166,7 +166,7 @@ caption(?c, ?l) :- thing(?c), triple(?c, <urn:label>, ?l), LANG(?l) = "en" .
 "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -204,7 +204,9 @@ fn type_tests_reach_the_endpoint_as_datatype_tests() {
 "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| {
+            engine.set_program(program).and_then(|()| engine.reason())
+        })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(
         engine.rows("t").expect("loaded"),
@@ -240,7 +242,7 @@ fn pushed_conditions_name_delivered_columns_past_pruned_ones() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -288,7 +290,7 @@ fn imports_read_by_binding_atoms_are_kept() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -322,7 +324,7 @@ fn repeated_binding_variables_are_asked_once() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -363,7 +365,7 @@ fn known_binding_keys_are_not_asked_again() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)

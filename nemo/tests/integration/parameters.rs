@@ -27,7 +27,7 @@ fn a_set_value_fills_a_declaration_and_replaces_its_own_value() {
     // The name may be written with its `$`.
     engine.set_parameter("$unit", "points");
     engine
-        .load(parse(
+        .set_program(parse(
             "@parameter $limit: int .
              @parameter $unit: string = \"none\" .
              n(1) . n(2) . n(3) .
@@ -52,7 +52,7 @@ fn a_value_for_an_undeclared_parameter_refuses_the_program() {
     let mut engine = Engine::new();
     engine.set_parameter("limt", 3);
     let problem = engine
-        .load(program())
+        .set_program(program())
         .expect_err("the program has no `$limt`");
     assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
     assert_eq!(problem.field("name"), Some("limt"));
@@ -63,7 +63,9 @@ fn a_value_for_an_undeclared_parameter_refuses_the_program() {
 
     assert!(engine.unset_parameter("limt"));
     assert!(!engine.unset_parameter("limt"), "the value is removed once");
-    engine.load(program()).expect("no value is set any more");
+    engine
+        .set_program(program())
+        .expect("no value is set any more");
 }
 
 /// A parameter of a module instance takes no value from the engine:
@@ -81,7 +83,7 @@ fn a_set_value_is_not_for_a_parameter_of_a_module_instance() {
     // The linked program names the instance's parameter `m::limit`.
     engine.set_parameter("m::limit", 5);
     let refused = engine
-        .load_source("main.rls", "@use lib::m as m .\nr(?x) :- m::q(?x) .\n")
+        .set_program_text("main.rls", "@use lib::m as m .\nr(?x) :- m::q(?x) .\n")
         .expect_err("the program itself declares no parameter");
     assert_eq!(refused[0].code(), codes::UNKNOWN_PARAMETER, "{refused:?}");
 }
@@ -93,7 +95,7 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 3);
     engine
-        .load(parse(BELOW_LIMIT))
+        .set_program(parse(BELOW_LIMIT))
         .expect("the parameter has a value");
 
     engine.set_parameter("floor", 1);
@@ -126,7 +128,7 @@ fn a_replacement_takes_the_value_set_since_the_load() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 2);
     engine
-        .load(parse(BELOW_LIMIT))
+        .set_program(parse(BELOW_LIMIT))
         .expect("the parameter has a value");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "small"), 1);
@@ -136,7 +138,7 @@ fn a_replacement_takes_the_value_set_since_the_load() {
     assert_eq!(count(&mut engine, "small"), 1, "the load's value stands");
 
     engine
-        .replace(parse(BELOW_LIMIT))
+        .set_program(parse(BELOW_LIMIT))
         .expect("the parameter has a value");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "small"), 3);
@@ -173,7 +175,7 @@ fn a_set_value_may_read_another_parameter() {
     let twice = Term::parse("$base * 2").expect("the text is a term");
     engine.set_parameter("limit", twice);
     engine
-        .load(parse(
+        .set_program(parse(
             "@parameter $base: int = 2 .
              @parameter $limit: int .
              n(1) . n(2) . n(3) . n(4) .
@@ -193,7 +195,7 @@ fn a_set_value_may_read_another_parameter() {
 fn a_parameter_is_evaluated_in_the_context_of_its_load() {
     let mut engine = Engine::new();
     engine
-        .load(parse(
+        .set_program(parse(
             "@parameter $started = NOW() .
              parameter($started) .
              fact(NOW()) .
@@ -210,7 +212,9 @@ fn a_parameter_is_evaluated_in_the_context_of_its_load() {
 fn the_parameter_stage_puts_values_in_place_of_parameters() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 3);
-    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+    engine
+        .set_program(parse(BELOW_LIMIT))
+        .expect("the program loads");
 
     let revisions = engine.revisions();
     let substituted = revisions
@@ -227,7 +231,9 @@ fn the_parameter_stage_puts_values_in_place_of_parameters() {
 fn a_trace_names_the_rule_with_its_parameter() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 3);
-    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+    engine
+        .set_program(parse(BELOW_LIMIT))
+        .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let fact = Fact::parse("small(1) .").expect("the fact parses");
@@ -247,7 +253,7 @@ fn a_trace_names_the_rule_with_its_parameter() {
 fn an_extension_keeps_the_values_of_the_loaded_parameters() {
     let mut engine = Engine::new();
     engine
-        .load(parse("@parameter $started = NOW() . started($started) ."))
+        .set_program(parse("@parameter $started = NOW() . started($started) ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let before = engine
@@ -271,7 +277,7 @@ fn an_extension_keeps_the_values_of_the_loaded_parameters() {
 fn a_parameter_is_evaluated_once_by_its_load() {
     let mut engine = Engine::new();
     engine
-        .load(parse("@parameter $run = STRUUID() . started($run) ."))
+        .set_program(parse("@parameter $run = STRUUID() . started($run) ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
@@ -285,7 +291,9 @@ fn a_parameter_is_evaluated_once_by_its_load() {
 fn a_node_query_reads_a_rule_with_a_parameter() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 3);
-    engine.load(parse(BELOW_LIMIT)).expect("the program loads");
+    engine
+        .set_program(parse(BELOW_LIMIT))
+        .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let response = engine
@@ -319,7 +327,9 @@ event(?e) :- t(?e, <urn:p31>, $kind) .
 @output event ."#,
     );
     Responder::endpoint(|_| String::from("?e\n"))
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| {
+            engine.set_program(program).and_then(|()| engine.reason())
+        })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
     let revisions = engine.revisions();
@@ -336,7 +346,7 @@ event(?e) :- t(?e, <urn:p31>, $kind) .
 fn an_extension_parameter_reads_the_loaded_value() {
     let mut engine = Engine::new();
     engine
-        .load(parse("@parameter $started = NOW() . started($started) ."))
+        .set_program(parse("@parameter $started = NOW() . started($started) ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     sleep(Duration::from_millis(20));
@@ -374,7 +384,7 @@ fn a_rule_that_a_parameter_switches_off_reads_no_import() {
     let mut engine = Engine::new();
     engine.set_parameter("enabled", false);
     engine
-        .load(parse(source))
+        .set_program(parse(source))
         .expect("the switched-off rule reads no import");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "out"), ["1"]);
@@ -382,7 +392,8 @@ fn a_rule_that_a_parameter_switches_off_reads_no_import() {
     let mut engine = Engine::new();
     engine.set_parameter("enabled", true);
     let problem = engine
-        .load(parse(source))
+        .set_program(parse(source))
+        .and_then(|()| engine.reason())
         .expect_err("the import's resource is missing");
     assert!(
         problem

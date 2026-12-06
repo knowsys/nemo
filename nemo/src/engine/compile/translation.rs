@@ -4,16 +4,16 @@
 //! The [Validator] checks the statements, resolves names, registers tables, encodes facts,
 //! resolves imports and exports, and compiles rules. It reads no data.
 //! What it establishes is a [ValidatedProgram].
-//! The [InputReader] then takes over from the validator, and reads the program's input by
-//! the validated program: the rows of its imports.
+//! The [InputReader] then reads the program's input by what the validation resolved:
+//! the rows given through [add_rows](crate::engine::Engine::add_rows) before the program,
+//! and, in the first phase of a run, the rows of the imports.
 //! It checks no statement, so only the validator finds a problem in the program.
 //!
 //! A program is validated as it is written, in stores apart from the engine's,
 //! before the pipeline stages run over it.
-//! The program that the stages make of it is validated in the engine's stores,
-//! and its input is read.
+//! The program that the stages make of it is validated in the engine's stores.
 //!
-//! The [TermEvaluator] evaluates terms of the loaded program outside a translation,
+//! The [TermEvaluator] evaluates terms of the engine's program outside a translation,
 //! as tracing does.
 //!
 //! The validator is in [validator], and the reader in [input].
@@ -39,7 +39,7 @@ use nemo_physical::diagnostics::Diagnostic;
 
 pub(crate) use self::{
     evaluator::TermEvaluator,
-    input::{InputReader, ReadingSetup},
+    input::{ImportRows, ImportsRead, InputReader, ReadingSetup, ReadingStop},
     state::TranslationState,
     validator::{ValidationPurpose, ValidationSetup, ValidationStores, Validator},
 };
@@ -47,8 +47,8 @@ pub(crate) use self::{
 use crate::{
     diagnostics::TranslationError,
     engine::{
-        compile::compiled::CompiledProgram, compile::translation::imports::ResolvedImport,
-        remote::ResourceRequest,
+        compile::compiled::CompiledProgram,
+        compile::translation::{exports::ResolvedExport, imports::ResolvedImport},
     },
     model::Span,
 };
@@ -64,23 +64,14 @@ fn unsupported(what: &str, span: Option<Span>) -> Diagnostic {
 /// What the validation of a program established: the compiled program,
 /// and what reading the program's input takes.
 ///
-/// Only a [validation](Validator::validate) creates one, and an [InputReader] reads by it.
+/// Only a [validation](Validator::validate) creates one.
 pub(crate) struct ValidatedProgram {
     /// The compiled program.
     pub(crate) compiled: CompiledProgram,
     /// The imports, resolved, in directive order.
-    imports: Vec<ResolvedImport>,
-    /// The predicates of the unsized imports that the validation marked open.
-    opened: Vec<String>,
-}
-
-impl ValidatedProgram {
-    /// Returns the requests for the remote resources that the program's imports read,
-    /// in directive order.
-    pub(crate) fn requests(&self) -> Vec<ResourceRequest> {
-        self.imports
-            .iter()
-            .filter_map(|import| import.request.clone())
-            .collect()
-    }
+    pub(crate) imports: Vec<ResolvedImport>,
+    /// The exports, resolved, in directive order.
+    ///
+    /// A predicate that an import sizes when it is read must fit them.
+    pub(crate) exports: Vec<ResolvedExport>,
 }

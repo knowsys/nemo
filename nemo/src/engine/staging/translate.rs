@@ -1,11 +1,9 @@
-//! The translation of a staged program for a loading method:
-//! its validation in the engine's stores, and the reading of its input.
+//! The translation of a staged program for a program method:
+//! its validation in the engine's stores.
 //!
-//! A loading method changes the engine only if its translation is done.
+//! A program method changes the engine only if its translation succeeds.
 //! It takes a [Checkpoint] before the translation,
-//! and [translate](Engine::translate) returns the engine to it otherwise:
-//! if the translation fails, if it needs remote resources that are not fetched yet,
-//! or if it would have to read a stored import again.
+//! and [translate](Engine::translate) returns the engine to it if the translation fails.
 //!
 //! The written program of a staged program is validated first, in [ScratchStores],
 //! so that its problems are reported against the statements as written
@@ -28,11 +26,12 @@ use crate::{
         compile::{
             compiled::CompiledProgram,
             translation::{
-                InputReader, ReadingSetup, TranslationState, ValidationPurpose, ValidationSetup,
-                ValidationStores, Validator,
+                InputReader, ReadingSetup, TranslationState, ValidatedProgram, ValidationPurpose,
+                ValidationSetup, ValidationStores, Validator, imports::ImportReading,
             },
         },
-        remote::{LoadKind, ResourceRequest, SuspendedLoad},
+        evaluate::read::UnreadImports,
+        staging::{LoadKind, StagedLoad},
         stores::Registered,
         written::WrittenProgram,
     },
@@ -63,7 +62,7 @@ impl ScratchStores {
     }
 }
 
-/// What a loading method knows about the program of a pipeline that the stages ran over,
+/// What a program method knows about the program of a pipeline that the stages ran over,
 /// beside the pipeline: the program is translated from the pipeline's latest revision.
 pub(super) struct StagedProgram {
     /// The written program, which diagnostics refer to.
@@ -78,24 +77,19 @@ pub(super) struct StagedProgram {
     pub(super) query: bool,
 }
 
-/// What a translation that is done leaves to store.
+/// What a translation that succeeded leaves to store.
+///
+/// The engine has the predicates that it registered and the translation state that it left.
 pub(super) struct TranslatedProgram {
     /// The compiled program.
     pub(super) compiled: CompiledProgram,
-    /// The rows of the program's facts and imports, by table.
+    /// The rows of the program's facts, by table.
     pub(super) facts: HashMap<TableId, RowBuffer>,
     /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
-    /// first load, by table.
+    /// program was set, by table.
     pub(super) imported: Vec<(TableId, RowBuffer)>,
-}
-
-/// How the translation of a staged program ended.
-pub(super) enum Translated {
-    /// The translation is done.
-    /// The engine has the predicates that it registered and the translation state that it left.
-    Done(Box<TranslatedProgram>),
-    /// The program is valid, and is stored once these requests have responses.
-    Missing(Vec<ResourceRequest>),
+    /// The imports that no run has read yet, which the next run reads.
+    pub(super) unread: UnreadImports,
 }
 
 /// The registered predicates and the translation state of an engine at one moment.
@@ -107,7 +101,7 @@ pub(super) struct Checkpoint {
 }
 
 /// Returns the statements of a pipeline's latest revision, in program order:
-/// the program as the pipeline stages left it, which a loading method translates.
+/// the program as the pipeline stages left it, which a program method translates.
 pub(super) fn staged_statements(pipeline: &Pipeline) -> Vec<&Statement> {
     pipeline
         .statements(pipeline.latest())
@@ -116,7 +110,7 @@ pub(super) fn staged_statements(pipeline: &Pipeline) -> Vec<&Statement> {
 }
 
 impl Engine {
-    /// Returns what a loading method knows about the program of a pipeline that the stages
+    /// Returns what a program method knows about the program of a pipeline that the stages
     /// ran over.
     pub(super) fn staged_program(&self, pipeline: &Pipeline) -> StagedProgram {
         let written = WrittenProgram::new(pipeline);
@@ -181,42 +175,39 @@ impl Engine {
         self.translation = checkpoint.translation;
     }
 
-    /// Translates the staged program of a load, which is the latest revision of the load's
-    /// pipeline, and returns how the translation ended.
+    /// Translates the staged program of a program method, which is the latest revision of
+    /// its pipeline.
     ///
-    /// `preloaded` says, per statement, whether its data is already stored.
-    /// Unless the translation is done, the engine is returned to `checkpoint`.
-    /// A translation that needs remote resources stores nothing,
-    /// and the next call for `load` validates the program again,
-    /// and stores it with the resources that `load` fetched.
+    /// `preloaded` says, per statement, whether its data is already stored:
+    /// the rows of a fact, or the rows of an import that a run read.
+    /// If the translation fails, the engine is returned to `checkpoint`.
     pub(super) fn translate(
         &mut self,
-        load: &mut SuspendedLoad,
+        load: &StagedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
         checkpoint: Checkpoint,
-    ) -> Result<Translated, Diagnostic> {
-        let outcome = self.validate_and_read(load, program, preloaded);
-        if !matches!(outcome, Ok(Translated::Done(_))) {
+    ) -> Result<TranslatedProgram, Diagnostic> {
+        let outcome = self.validate_staged(load, program, preloaded);
+        if outcome.is_err() {
             self.roll_back(checkpoint);
         }
 
         outcome
     }
 
-    /// Validates a staged program, and reads its input if nothing stands in the way.
+    /// Validates a staged program, which registers its predicates and encodes its facts,
+    /// and encodes the rows given through [add_rows](Engine::add_rows) before it.
     ///
-    /// The validation registers the program's predicates and reads nothing.
-    /// The input is read only if every stored import covers what the program reads of it,
-    /// and every remote resource that its imports ask for is fetched.
+    /// The imports that need reading are left for the next run.
     /// Whatever happens, the engine has the translation state that names the tables
     /// registered here, which a roll-back drops.
-    fn validate_and_read(
+    fn validate_staged(
         &mut self,
-        load: &mut SuspendedLoad,
+        load: &StagedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
-    ) -> Result<Translated, Diagnostic> {
+    ) -> Result<TranslatedProgram, Diagnostic> {
         let context = self.loading_context();
         let purpose = if program.query {
             ValidationPurpose::Query {
@@ -241,53 +232,54 @@ impl Engine {
         setup.whole = &program.whole;
         let mut validator = Validator::new(stores, setup, state, preloaded);
         let validated = match validator.validate(&load.pipeline, load.pipeline.latest()) {
-            Ok(validated) => {
-                let missing = load.missing(validated.requests());
-                if missing.is_empty() {
-                    Ok(validated)
-                } else {
-                    Err(Ok(Translated::Missing(missing)))
-                }
-            }
-            Err(problem) => Err(Err(problem)),
-        };
-        let validated = match validated {
             Ok(validated) => validated,
-            Err(ended) => {
+            Err(problem) => {
                 let (state, _) = validator.finish();
                 self.translation = state;
-                return ended;
+                return Err(problem);
             }
         };
 
-        let fetched = std::mem::take(&mut load.fetched);
-        let mut reader = InputReader::new(validator, reading, fetched);
-        let compiled = reader.read(*validated);
-        let (state, input) = reader.finish();
+        let mut reader = InputReader::new(validator, reading, HashMap::new());
+        let imported = reader.encode_waiting_rows();
+        let (state, facts) = reader.finish();
         self.translation = state;
 
-        Ok(Translated::Done(Box::new(TranslatedProgram {
-            compiled: compiled?,
-            facts: input.facts,
-            imported: input.imported,
-        })))
+        let ValidatedProgram {
+            compiled,
+            imports,
+            exports,
+        } = *validated;
+        let imports = imports
+            .into_iter()
+            .filter(|resolved| {
+                !resolved.import.reads_nothing
+                    && !matches!(resolved.reading, ImportReading::Nothing)
+            })
+            .collect();
+        Ok(TranslatedProgram {
+            compiled,
+            facts,
+            imported: imported?,
+            unread: UnreadImports { imports, exports },
+        })
     }
 
-    /// Validates the written revision of the pipeline that a loading method stages,
+    /// Validates the written revision of the pipeline that a program method stages,
     /// in stores apart from the engine's, and returns the values of its parameters
     /// and the types that its `@type` definitions declare.
     ///
-    /// The statements are judged on their own, as a first load of them would judge them,
+    /// The statements are judged on their own, as a first program of them would be judged,
     /// so that their problems are reported against the statements as written.
     /// What depends on the stored tables, such as whether the stored values fit a new
     /// declaration, is judged by the translation of the program that the pipeline stages make
     /// of them.
-    /// That translation then reports only these problems and what reading the data finds.
+    /// That translation then reports only these problems.
     ///
-    /// The validation of an extension or a `keep_predicates` gives the parameters of the loaded
-    /// program the values that its load gave them.
+    /// The validation of an extension or a `keep_predicates` gives the parameters of the
+    /// engine's program the values that they have there.
     /// The validation of an extension or a replacement names, in an error about a type,
-    /// the types that the loaded program held in the column.
+    /// the types that the engine's program held in the column.
     pub(in crate::engine) fn validate_written(
         &mut self,
         pipeline: &Pipeline,
@@ -299,8 +291,8 @@ impl Engine {
         }
         let previous = self.previous_types();
 
-        // The validation is part of a loading method, and evaluates in its context,
-        // so that the parameters' values are those that the load's own evaluations see.
+        // The validation is part of a program method, and evaluates in its context,
+        // so that the parameters' values are those that the method's own evaluations see.
         let context = self.loading_context();
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, mut setup, _) =
@@ -313,8 +305,8 @@ impl Engine {
         Ok((state.globals, state.label_types))
     }
 
-    /// Returns the column types with which the loaded program was analyzed, by predicate,
-    /// or `None` if no program is loaded.
+    /// Returns the column types with which the engine's program was analyzed, by predicate,
+    /// or `None` if the engine has no program.
     fn previous_types(&self) -> Option<HashMap<String, Vec<Type>>> {
         let loaded = self.loaded.as_ref()?;
         let types = self

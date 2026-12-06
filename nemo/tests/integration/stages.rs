@@ -63,7 +63,7 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
     let mut engine = Engine::new();
     push_stage(&mut engine, Observe { seen: seen.clone() });
     engine
-        .load(parse(
+        .set_program(parse(
             "noise(1) . keep(2) . out(?x) :- noise(?x) . out(?x) :- keep(?x) .",
         ))
         .expect("the program loads");
@@ -195,7 +195,7 @@ fn an_edit_before_the_load_is_the_program() {
         .statements
         .retain(|statement| !matches!(statement, Statement::Fact(fact) if fact.predicate == noise));
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "out"), ["2"]);
 
@@ -386,7 +386,7 @@ fn a_stage_recovers_a_proof_with_the_record_of_its_application() {
         },
     );
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -431,7 +431,7 @@ fn a_folded_rule_traces_as_written() {
     let mut engine = Engine::new();
     push_stage(&mut engine, SplitBodies);
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -473,7 +473,7 @@ fn telemetry_counts_the_derived_facts_of_the_written_program() {
     push_stage(&mut engine, SplitBodies);
     engine.set_telemetry(recorder.clone());
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -491,7 +491,7 @@ fn queries_over_a_folded_rule_name_the_written_rule() {
     let mut engine = Engine::new();
     push_stage(&mut engine, SplitBodies);
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . e(5, 6) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -530,7 +530,7 @@ fn the_listings_name_the_written_predicates_only() {
     let mut engine = Engine::new();
     push_stage(&mut engine, SplitBodies);
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -655,7 +655,7 @@ fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     push_stage(&mut engine, Precomputed);
     engine.set_resource("events.csv", b"1,2\n3,4\n".to_vec());
     engine
-        .load(parse(
+        .set_program(parse(
             "source(1, 2) . source(3, 4) .\n\
              event(?e, ?n) :- source(?e, ?n) .\n\
              kind(?n) :- event(_, ?n) .",
@@ -731,7 +731,7 @@ fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
     let mut engine = Engine::new();
     push_stage(&mut engine, UnlessOutput(SplitBodies));
     engine
-        .load(parse(
+        .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
         ))
         .expect("the program loads");
@@ -772,7 +772,7 @@ fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     push_stage(&mut engine, UnlessOutput(Precomputed));
     engine.set_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec());
     engine
-        .load(parse(
+        .set_program(parse(
             "source(1, 2) . source(3, 4) .\n\
              event(?e, ?n) :- source(?e, ?n) .\n\
              kind(?n) :- event(_, ?n) .",
@@ -869,7 +869,7 @@ fn a_query_derives_a_narrowed_predicate_again() {
     let mut engine = Engine::new();
     push_stage(&mut engine, NarrowedStart);
     engine
-        .load(parse(
+        .set_program(parse(
             "e(a, b) . e(c, d) .\n\
              r(?x, ?y) :- e(?x, ?y) .\n\
              out(?y) :- r(a, ?y) .\n\
@@ -916,7 +916,7 @@ fn the_facts_of_a_narrowed_predicate_are_not_read() {
     let mut engine = Engine::new();
     push_stage(&mut engine, NarrowedStart);
     engine
-        .load(parse(
+        .set_program(parse(
             "e(a, b) . e(c, d) .\n\
              r(?x, ?y) :- e(?x, ?y) .\n\
              out(?y) :- r(a, ?y) .\n\
@@ -967,7 +967,7 @@ impl Transformation for UnsafeDefinition {
     }
 
     fn recover_proof(&self, _: &(), _: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
-        unreachable!("loading the program panics before anything is traced")
+        unreachable!("setting the program panics before anything is traced")
     }
 }
 
@@ -978,7 +978,7 @@ impl Transformation for UnsafeDefinition {
 fn a_stage_writing_what_translation_refuses_panics() {
     let mut engine = Engine::new();
     push_stage(&mut engine, UnsafeDefinition);
-    let _ = engine.load(parse("keep(1) .\nout(?x) :- keep(?x) ."));
+    let _ = engine.set_program(parse("keep(1) .\nout(?x) :- keep(?x) ."));
 }
 
 /// A stage that removes the rules of `r`, and says nothing about keeping predicates whole.
@@ -1013,7 +1013,7 @@ fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
     let mut engine = Engine::new();
     push_stage(&mut engine, RemoveR);
     engine
-        .load(parse(
+        .set_program(parse(
             "r(a) . s(b) . r(?x) :- s(?x) . q(?x) :- s(?x) . @output q .",
         ))
         .expect("the program loads");

@@ -10,8 +10,9 @@ use std::sync::{
 /// It can be cloned and used from any thread.
 /// [cancel_token](crate::engine::Engine::cancel_token) returns one.
 ///
-/// [reason](crate::engine::Engine::reason) checks it between rule applications.
-/// A rule application under way runs to its end first.
+/// [reason](crate::engine::Engine::reason) checks it between imports and between rule
+/// applications.
+/// An import or a rule application under way runs to its end first.
 /// A cancelled run then stops and returns a cancellation error.
 /// The facts stay consistent,
 /// and calling [reason](crate::engine::Engine::reason) again continues toward the fixpoint.

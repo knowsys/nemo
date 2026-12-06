@@ -2,7 +2,7 @@
 //!
 //! Every `.rls` program under `resources/testcases` is one test.
 //! The `sources` directories hold the data and modules the programs read, and are not cases.
-//! A case must load and reason without an error,
+//! Setting a case's program and reasoning must not fail,
 //! and its results must match the facts of its sibling `.expect` file, compared as sets of
 //! values, for the predicates the program declares as `@output`
 //! (every predicate a rule derives into if it declares none, since the program's own facts
@@ -204,7 +204,6 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
             .map_err(describe)?;
     }
 
-    let program = engine.link(program).map_err(describe)?;
     let declares_outputs = program.statements.iter().any(|statement| {
         matches!(
             statement,
@@ -221,7 +220,7 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
         .flatten()
         .filter_map(|atom| program.resolve(&atom.predicate))
         .collect();
-    engine.load(program).map_err(describe)?;
+    engine.set_program(program).map_err(describe)?;
     engine.reason().map_err(describe)?;
     let checked = if declares_outputs {
         engine.outputs()
@@ -236,7 +235,7 @@ fn expectation(text: &str) -> Result<Results, String> {
     let (program, diagnostics) = Program::parse(text);
     errors(&diagnostics)?;
     let mut engine = Engine::new();
-    engine.load(program).map_err(describe)?;
+    engine.set_program(program).map_err(describe)?;
     engine.reason().map_err(describe)?;
 
     let mut results = Results::new();

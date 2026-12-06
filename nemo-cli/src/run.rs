@@ -1,7 +1,7 @@
 //! One command line run, from the program files to the written exports.
 //!
 //! [Run::perform] runs the stages in order: setting up the engine and its observers,
-//! parsing the program, loading, settling the exports, reasoning, writing the results,
+//! parsing the program, setting it, settling the exports, reasoning, writing the results,
 //! reporting, and tracing.
 //! Each stage is a method of [Run], defined here or in the submodule for its concern.
 
@@ -46,9 +46,11 @@ struct Times {
     started: Instant,
     /// The time spent parsing the programs and supplying the parameters.
     parse: Duration,
-    /// The time spent linking and loading the program.
-    load: Duration,
-    /// The time spent reasoning to the fixpoint.
+    /// The time spent setting the program, which links it and stores its facts.
+    program: Duration,
+    /// The time spent reading the imports.
+    read: Duration,
+    /// The time spent reasoning to the fixpoint, apart from reading the imports.
     reason: Duration,
     /// The time spent writing or printing the results.
     export: Duration,
@@ -64,7 +66,8 @@ impl Times {
         Self {
             started: Instant::now(),
             parse: Duration::ZERO,
-            load: Duration::ZERO,
+            program: Duration::ZERO,
+            read: Duration::ZERO,
             reason: Duration::ZERO,
             export: Duration::ZERO,
             total: Duration::ZERO,
@@ -203,18 +206,22 @@ impl<'a> Run<'a> {
         let Some(program) = self.program(&mut engine, &mut times)? else {
             return Ok(ExitCode::FAILURE);
         };
-        self.load(
+        self.set(
             &mut engine,
             program,
             &traced.facts,
             &mut times,
             recorder.as_deref(),
         )?;
-        // The loaded program knows its predicates,
+        // The engine knows the program's predicates,
         // so a fact that does not fit them fails the run before reasoning.
         engine.check_traceable(&traced.facts)?;
-        let specifications = self.exports(&engine, level)?;
+        self.exports(&engine, level)?;
         self.reason(&mut engine, &mut times)?;
+        // The run read the imports that give some predicates their number of arguments,
+        // so the exports and traced facts of those predicates are settled now.
+        engine.check_traceable(&traced.facts)?;
+        let specifications = self.exports(&engine, level)?;
         self.write(&mut engine, &specifications, &mut times)?;
 
         // The summary describes the run up to here.
@@ -379,17 +386,16 @@ impl<'a> Run<'a> {
         (!failed).then(|| Program::new(statements))
     }
 
-    /// Links and loads the program: its modules, its imports and its facts.
+    /// Sets the program: links its modules and stores its facts.
     ///
-    /// The engine's client fetches the remote imports.
     /// The engine's reports are shown before an error is returned,
     /// so that a failed stage still shows the warnings that came before the failure.
-    /// Each `@input` of a program that loads gets a warning,
+    /// Each `@input` of a program that is set gets a warning,
     /// since a run gives no rows to it.
     /// The recorder, if there is one, receives the texts of the compiled program's rules.
     /// The predicates of the `traced` facts keep every fact, as outputs do,
     /// so that the trace finds the facts that the program derives for them.
-    fn load(
+    fn set(
         &mut self,
         engine: &mut Engine,
         program: Program,
@@ -398,24 +404,23 @@ impl<'a> Run<'a> {
         recorder: Option<&Recorder>,
     ) -> Result<(), Diagnostic> {
         let start = Instant::now();
-        let mut inputs = Vec::new();
-        let loaded = engine.link(program).and_then(|linked| {
-            inputs = unsupplied_inputs(&linked);
-            let predicates: Vec<String> = traced
-                .iter()
-                .filter_map(|fact| linked.resolve(&fact.predicate))
-                .collect();
-            if !predicates.is_empty() {
-                engine.keep_predicates(PredicateSelection::Named(predicates))?;
-            }
-            engine.load(linked)
-        });
-        times.load = start.elapsed();
+        let inputs = unsupplied_inputs(&program);
+        let predicates: Vec<String> = traced
+            .iter()
+            .filter_map(|fact| program.resolve(&fact.predicate))
+            .collect();
+        let set = if predicates.is_empty() {
+            Ok(())
+        } else {
+            engine.keep_predicates(PredicateSelection::Named(predicates))
+        }
+        .and_then(|()| engine.set_program(program));
+        times.program = start.elapsed();
         // Linking reads the program's modules, so their sources are added before any
         // diagnostic is shown against them.
         self.sources.absorb(engine.sources());
         self.reports(engine);
-        loaded?;
+        set?;
         for input in &inputs {
             self.show(input);
         }
@@ -425,14 +430,15 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Reasons to the fixpoint, and shows the engine's reports and the rows that rule
-    /// evaluation dropped.
+    /// Reads the imports and reasons to the fixpoint, and shows the engine's reports and the
+    /// rows that rule evaluation dropped.
     ///
     /// The engine's client fetches the remote data that reasoning needs.
     fn reason(&self, engine: &mut Engine, times: &mut Times) -> Result<(), Diagnostic> {
         let start = Instant::now();
         let reasoned = engine.reason();
-        times.reason = start.elapsed();
+        times.read = Duration::from_nanos(engine.timings().read);
+        times.reason = start.elapsed().saturating_sub(times.read);
         self.reports(engine);
         self.attrition(engine);
         reasoned

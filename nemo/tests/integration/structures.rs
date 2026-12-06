@@ -29,7 +29,7 @@ fn a_variable_in_a_map_patterns_key_is_an_error() {
     let program = parse("q(?k) :- p({?k: 1}) .");
     let mut engine = Engine::new();
     let problem = engine
-        .load(program)
+        .set_program(program)
         .expect_err("variable keys are unsupported");
     assert_eq!(problem.code(), codes::UNSUPPORTED, "{problem:?}");
 }
@@ -56,7 +56,9 @@ fn a_map_built_with_one_key_twice_is_dropped_and_counted() {
 fn a_map_naming_a_key_twice_is_rejected() {
     let program = parse("bad({a: 1, a: 2}) .");
     let mut engine = Engine::new();
-    let problem = engine.load(program).expect_err("the map is malformed");
+    let problem = engine
+        .set_program(program)
+        .expect_err("the map is malformed");
     assert_eq!(problem.code(), codes::DUPLICATE_MAP_KEY, "{problem:?}");
 }
 

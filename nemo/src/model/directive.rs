@@ -160,7 +160,7 @@ impl Display for PrefixDirective {
 /// An output declaration, `@output p, q .`.
 ///
 /// It lists the predicates that the file makes available:
-/// - A program that an engine [loads](crate::engine::Engine::load) keeps these predicates
+/// - A program [set](crate::engine::Engine::set_program) in an engine keeps these predicates
 ///   for its results.
 /// - A module makes them available to a program that uses it, as `alias::name`,
 ///   and keeps its other predicates private to the copy of the module that the `@use` makes.

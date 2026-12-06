@@ -23,7 +23,7 @@ const engine = new NemoEngine();
 // a string or a `Uint8Array`, such as a file that the user picked.
 engine.setResource("cities.csv", "Dresden,563000\nPrague,1357000\nVienna,1973000\n");
 
-// Rows from JavaScript go in as arrays of values, before the load or after it,
+// Rows from JavaScript go in as arrays of values, before the program is set or after it,
 // to a predicate that the program declares with `@input`.
 // A bare word in a CSV file is a name, so the rows name the cities as names too.
 // A JavaScript string is a string value, which no name equals, and the join below
@@ -34,7 +34,7 @@ engine.addRows("trip", [
     [city("Vienna"), 2],
 ]);
 
-engine.load(program);
+engine.setProgram(program);
 engine.reason();
 console.log(engine.rows("visited"));
 
@@ -47,7 +47,7 @@ for (const [name, bytes] of Object.entries(engine.exportFiles())) {
 // Any output can be serialized as CSV, whether the program exports it or not.
 console.log(decoder.decode(engine.exportPredicate("visited")));
 
-// Rows given after the load are new facts, and the next run continues from them.
+// Rows given after the program is set are new facts, and the next run continues from them.
 engine.addRows("trip", [[city("Dresden"), 3]]);
 engine.reason();
 console.log(engine.rowCount("visited"), "cities visited");

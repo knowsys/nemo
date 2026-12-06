@@ -486,8 +486,7 @@ fn module_rules_attribute_back_to_their_use() {
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let program = engine.link(program).expect("the program links");
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "path(a, b) .");
     check(&mut engine, &response);
@@ -707,7 +706,7 @@ big(?x) :- p(?x, ?label, ?n), ?n > 5 .
     engine.keep_import_columns();
     let program = parse_into(&mut engine, source);
     engine.set_import_directory(directory);
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "big(\"a\") .");
     let proof = response.proof(0).expect("the fact holds");
@@ -748,7 +747,7 @@ big(?x) :- p(?x, ?label, ?n), ?n > 5 .
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, source);
     engine.set_import_directory(directory);
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "big(\"a\") .");
     let proof = response.proof(0).expect("the fact holds");
@@ -885,7 +884,7 @@ fn facts_are_checked_against_the_program_before_reasoning() {
         &mut engine,
         "edge(a, b) . edge(_:x, b) . reach(?x, ?y) :- edge(?x, ?y) .",
     );
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     assert!(!engine.is_at_fixpoint());
 
     // A fact of a derived predicate passes, although no rule has derived it yet.

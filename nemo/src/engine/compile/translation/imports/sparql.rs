@@ -1,7 +1,7 @@
 //! SPARQL imports: loading a query's solutions into a predicate with one column per projected
 //! variable.
 //!
-//! An import without atoms in its `where` clause is fetched at load time.
+//! An import without atoms in its `where` clause is fetched when a run reads the imports.
 //! A *bound import*, one with atoms in its `where` clause,
 //! is fetched during reasoning by its fetch rule (`fetch`).
 //! The import's condition is added to the query as far as it has a SPARQL form (`condition`).
@@ -35,6 +35,7 @@ use crate::{
 };
 
 /// The resolved options of a SPARQL import.
+#[derive(Clone)]
 pub(super) struct SparqlImportSpec {
     /// The endpoint URL.
     pub(super) endpoint: String,
@@ -63,6 +64,7 @@ pub(super) struct SparqlImportSpec {
 }
 
 /// What reading a SPARQL import that fetches before the load takes.
+#[derive(Clone)]
 pub(crate) struct SparqlReading {
     /// The import's resolved options.
     spec: SparqlImportSpec,

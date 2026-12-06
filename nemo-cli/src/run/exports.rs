@@ -20,11 +20,14 @@ use crate::{
 const OWN_FILE: &str = "`@export p to csv { resource: \"p.csv\" } .`";
 
 impl Run<'_> {
-    /// Returns the exports of the run, checked before reasoning.
+    /// Returns the exports of the run, checked.
     ///
-    /// The run fails here rather than after the work if an export would write to standard
-    /// output beside the JSON report, if two exports would write the same file,
+    /// The run fails here if an export would write to standard output beside the JSON report,
+    /// if two exports would write the same file,
     /// or if one of them would replace an existing file without `--overwrite`.
+    /// It is called before reasoning, so that the run fails before the work,
+    /// and after it, when the predicates whose number of arguments only their imports give
+    /// have their columns.
     /// A run that prints its results has no exports.
     pub(super) fn exports(
         &self,

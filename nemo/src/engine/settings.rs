@@ -17,7 +17,7 @@ use crate::{
 
 /// The settings of an engine.
 ///
-/// A loading method or a run reads them, and neither changes them.
+/// A program method or a run reads them, and neither changes them.
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Settings {
     /// Whether imports are stored with every column,
@@ -26,7 +26,7 @@ pub(in crate::engine) struct Settings {
     /// Otherwise the [projection stage](crate::engine::transform::projection_pushdown) makes
     /// imports leave out the columns that nothing reads.
     pub(in crate::engine) retain_import_columns: bool,
-    /// The pipeline stages that run over every loaded program
+    /// The pipeline stages that run over every program
     /// (see [stages](crate::engine::Engine::stages)).
     pub(in crate::engine) stages: EngineStages,
     /// The predicates that the engine keeps whole beside the program's outputs,
@@ -42,11 +42,11 @@ pub(in crate::engine) struct Settings {
     /// The values set through [set_parameter](crate::engine::Engine::set_parameter),
     /// by the name of their parameter without its `$`.
     ///
-    /// The loading methods and [check_program](crate::engine::Engine::check_program) write them
+    /// The program methods and [check_program](crate::engine::Engine::check_program) write them
     /// into the `@parameter` declarations of the program they are given.
     pub(in crate::engine) parameters: BTreeMap<String, Term>,
     /// The module roots and the module texts registered by name,
-    /// which [link](crate::engine::Engine::link) reads.
+    /// which linking reads.
     pub(in crate::engine) modules: ModuleSources,
     /// The directory that relative import resources are resolved against, if one is set.
     pub(in crate::engine) import_directory: Option<PathBuf>,

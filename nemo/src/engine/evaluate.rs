@@ -1,6 +1,7 @@
 //! Evaluation of the compiled program to its fixpoint.
 //!
 //! The modules:
+//! - [read] reads the imports that no run has read yet, before a run applies any rule.
 //! - [reason] runs the semi-naive loop over the strata and their rules.
 //! - [application] performs one rule application as an operation plan.
 //! - [body] builds the plan of a rule body, wherever a body is evaluated.
@@ -16,6 +17,7 @@ pub(super) mod body;
 pub(super) mod contexts;
 pub(super) mod extensional;
 pub(super) mod fetch;
+pub(super) mod read;
 pub(super) mod reason;
 pub(super) mod run_state;
 

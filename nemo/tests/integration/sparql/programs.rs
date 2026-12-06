@@ -51,7 +51,7 @@ fn replacements_give_a_bound_import_a_scratch_of_its_width() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, wide);
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -62,7 +62,7 @@ fn replacements_give_a_bound_import_a_scratch_of_its_width() {
     );
     let program = parse_into(&mut engine, narrow);
     fetcher
-        .serve(&mut engine, |engine| engine.replace(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -94,7 +94,7 @@ fn negated_remote_atoms_do_not_close_a_negative_cycle() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -159,7 +159,7 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
         "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -209,7 +209,7 @@ fn an_import_that_no_output_needs_is_not_fetched() {
         let mut engine = Engine::new();
         let program = parse_into(&mut engine, &format!("{import}{rules}"));
         endpoint
-            .serve(&mut engine, |engine| engine.load(program))
+            .serve(&mut engine, |engine| engine.set_program(program))
             .unwrap_or_else(|problem| panic!("{rules:?}: nothing is fetched: {problem:?}"));
         endpoint
             .serve(&mut engine, Engine::reason)
@@ -222,7 +222,9 @@ fn an_import_that_no_output_needs_is_not_fetched() {
     let endpoint = refusing();
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &format!("{import}@output t ."));
-    let Err(problem) = endpoint.serve(&mut engine, |engine| engine.load(program)) else {
+    let Err(problem) = endpoint.serve(&mut engine, |engine| {
+        engine.set_program(program).and_then(|()| engine.reason())
+    }) else {
         panic!("the fetch fails");
     };
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
@@ -243,7 +245,7 @@ fn an_import_that_no_output_needs_has_no_other_fetched_whole() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &format!("{ANCESTORS_GENERIC}{unneeded}"));
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -263,7 +265,7 @@ fn a_failed_fetch_keeps_the_program() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     refusing
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let problem = refusing
         .serve(&mut engine, Engine::reason)
@@ -318,7 +320,9 @@ dead(?x, ?y) :- word(?x), value(?x), triple(?x, <urn:parent>, ?y) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| {
+            engine.set_program(program).and_then(|()| engine.reason())
+        })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let warnings: Vec<_> = engine
         .reports()
@@ -380,7 +384,7 @@ fn a_kept_import_is_fetched_whole() {
         .expect("no program is loaded");
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -411,7 +415,7 @@ kind(?t) :- event(_, ?t) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -459,7 +463,9 @@ fn an_import_the_stage_answers_at_its_endpoint_is_checked_as_written() {
             .any(|problem| problem.code() == codes::PAGE_NOT_A_COUNT),
         "{checked:?}"
     );
-    let problem = engine.load(program).expect_err("the option is refused");
+    let problem = engine
+        .set_program(program)
+        .expect_err("the option is refused");
     assert_eq!(problem.code(), codes::PAGE_NOT_A_COUNT, "{problem:?}");
     assert_eq!(problem.labels().len(), 1, "{problem:?}");
 }
@@ -474,7 +480,10 @@ fn a_rewritten_program_reports_what_reading_finds() {
     );
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &source);
-    let problem = engine.load(program).expect_err("the file is missing");
+    engine
+        .set_program(program)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let problem = engine.reason().expect_err("the file is missing");
     assert_eq!(problem.code(), codes::UNREADABLE, "{problem:?}");
 }
 
@@ -498,7 +507,7 @@ subject(?s) :- t(?s, _, _) .
 @output next, subject ."#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -534,7 +543,7 @@ event(?e) :- typed(?e, <urn:Event>) .
 @output event ."#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)

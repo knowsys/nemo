@@ -23,6 +23,7 @@ use crate::{
 
 /// What the program fixes of an import with plain options, such as a JSON import,
 /// before anything is read.
+#[derive(Clone)]
 pub(crate) struct PlainShape {
     /// The directive's options.
     pub(crate) directive: PlainDirectiveOptions,
@@ -34,6 +35,7 @@ pub(crate) struct PlainShape {
 }
 
 /// What reading a JSON import takes, once its columns are known.
+#[derive(Clone)]
 pub(crate) struct JsonReading {
     /// How the resource is read: the formats and keys of its columns,
     /// and the selection of its rows.

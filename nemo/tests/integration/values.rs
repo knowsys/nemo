@@ -15,7 +15,7 @@ fn round_trips(value: DataValue) {
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
     let mut engine = Engine::new();
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|report| panic!("{source}: {report}"));
     engine
         .reason()
@@ -102,7 +102,7 @@ fn imported_rows_read_back_identically() {
     engine.add_rows("p", rows.clone()).expect("rows import");
     let (program, diagnostics) = Program::parse("@input p . q(?x) :- p(?x) .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let mut derived = engine.rows("q").expect("the predicate is registered");
@@ -129,7 +129,7 @@ fn rows_import_into_a_loaded_engine() {
     // with `@input` is refused.
     let (program, _) = Program::parse("@input p . p(1) . q(?x) :- p(?x) .");
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
         .add_rows("p", vec![vec![DataValue::integer(2)]])

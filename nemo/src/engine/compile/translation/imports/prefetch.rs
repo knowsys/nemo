@@ -1,8 +1,8 @@
-//! The remote resources of a translation's imports.
+//! The remote resources of a program's imports.
 //!
 //! Resolving an import gives the request for its resource, if the resource is remote.
-//! The program is stored with the responses, each found by the position of its import's
-//! directive.
+//! A run sends the requests of the imports that it reads before it reads any,
+//! and each import reads the response found by the position of its directive.
 
 use std::{io::Read, sync::Arc};
 
@@ -14,7 +14,7 @@ use crate::{
     engine::{
         compile::translation::{
             InputReader, Validator,
-            imports::{ImportReading, PendingImport, ResolvedImport},
+            imports::{ImportReading, PendingImport},
             options::DirectiveOptions,
         },
         remote::{Failure, FetchedResource, ResourceRequest},
@@ -26,9 +26,10 @@ impl Validator<'_> {
     /// Returns the request for the resource of an import that was resolved to `reading`,
     /// whose directive gives `options`, or `None` for an import that needs none.
     ///
-    /// An import needs no request if its data is already stored, if its resource is local or
+    /// An import needs no request if a run read its data already, if its resource is local or
     /// registered through [set_resource](crate::engine::Engine::set_resource),
-    /// or if it fetches during reasoning, as an import with atoms in its `where` clause does.
+    /// or if it fetches in its rule applications, as an import with atoms in its `where`
+    /// clause does.
     pub(super) fn import_request(
         &self,
         import: &PendingImport,
@@ -40,7 +41,7 @@ impl Validator<'_> {
         }
 
         if import.format == FileFormat::Sparql {
-            // A bound import sends its requests during reasoning, never at load.
+            // A bound import sends its requests in its rule applications.
             let ImportReading::Sparql(reading) = reading else {
                 return None;
             };
@@ -89,68 +90,48 @@ fn standard_input() -> Result<Arc<[u8]>, Diagnostic> {
 }
 
 impl InputReader<'_> {
-    /// Returns the bytes of the remote resources of this translation's resolved imports,
-    /// taken from what was fetched for them by the position of their directives.
+    /// Returns the bytes that were fetched for an import whose directive gives `options`,
+    /// the bytes of standard input for the empty resource, and `None` for any other import.
     ///
-    /// The result has one entry per import, which is `None` if nothing was fetched for it.
-    /// Standard input is read here too, once.
-    /// A failed fetch fails its import,
+    /// A failed fetch fails the import,
     /// or, with `on_error: warn`, leaves the import reading nothing, with a warning.
     ///
     /// # Panics
     ///
-    /// Panics for an import whose request has no response.
-    pub(super) fn prefetch(
+    /// Panics for an import whose `request` has no response and whose resource is not
+    /// registered.
+    pub(super) fn fetched_bytes(
         &mut self,
-        imports: &mut [ResolvedImport],
-    ) -> Result<Vec<Option<Arc<[u8]>>>, Diagnostic> {
-        let mut fetched: Vec<Option<Arc<[u8]>>> = Vec::new();
-        fetched.resize_with(imports.len(), || None);
-
-        let mut piped = Vec::new();
-        for (index, resolved) in imports.iter_mut().enumerate() {
-            let ResolvedImport {
-                import,
-                options,
-                request,
-                ..
-            } = resolved;
-            if import.reads_nothing {
-                continue;
-            }
-
-            if options.resource().is_some_and(str::is_empty) {
-                piped.push(index);
-            }
-
-            if let Some(FetchedResource { request, response }) =
-                self.fetched.remove(&import.statement)
-            {
-                fetched[index] = match response {
-                    Ok(bytes) => Some(bytes),
-                    Err(failure) => {
-                        self.failed_fetch(import, options.on_error(), &request, &failure)?
-                    }
-                };
-                continue;
-            }
-
-            assert!(
-                request.is_none(),
-                "a program is stored with the remote resources that its imports ask for"
-            );
+        import: &mut PendingImport,
+        options: &DirectiveOptions,
+        request: Option<&ResourceRequest>,
+    ) -> Result<Option<Arc<[u8]>>, Diagnostic> {
+        if let Some(FetchedResource { request, response }) = self.fetched.remove(&import.statement)
+        {
+            return match response {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(failure) => self.failed_fetch(import, options.on_error(), &request, &failure),
+            };
         }
 
-        // The empty resource is standard input, read once and shared by
-        // every import naming it, since it can be read only once.
-        if !piped.is_empty() {
-            let bytes = standard_input()?;
-            for index in piped {
-                fetched[index] = Some(Arc::clone(&bytes));
-            }
+        assert!(
+            request.is_none_or(|request| {
+                self.validator
+                    .setup
+                    .resources
+                    .contains_key(&request.resource)
+            }),
+            "an import is read with the response to its request"
+        );
+        if !options.resource().is_some_and(str::is_empty) {
+            return Ok(None);
         }
 
-        Ok(fetched)
+        if self.standard_input.is_none() {
+            self.standard_input = Some(standard_input()?);
+        }
+
+        Ok(self.standard_input.clone())
     }
 
     /// Handles the failed fetch of an import's remote resource.

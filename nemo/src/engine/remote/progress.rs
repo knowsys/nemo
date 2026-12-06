@@ -1,11 +1,11 @@
-//! How a call of a method that may need data from the network ends.
+//! How a call that starts or continues a run ends.
 
 use crate::engine::remote::PendingRequest;
 
-/// How a call of a method that may need data from the network ended.
+/// How a call that starts or continues a run, which may need data from the network, ended.
 ///
-/// Either the method is done, or it is suspended until the listed requests have responses.
-/// The `start_*` methods of the [Engine](crate::engine::Engine) return it,
+/// Either the run is done, or it is suspended until the listed requests have responses.
+/// [start_reason](crate::engine::Engine::start_reason) returns it,
 /// and so does [resume](crate::engine::Engine::resume).
 ///
 /// # Example
@@ -19,7 +19,8 @@ use crate::engine::remote::PendingRequest;
 ///     r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
 /// );
 /// let mut engine = Engine::new();
-/// let Progress::Suspended(pending) = engine.start_load(program)? else {
+/// engine.set_program(program)?;
+/// let Progress::Suspended(pending) = engine.start_reason()? else {
 ///     panic!("the import needs its resource");
 /// };
 /// assert_eq!(pending[0].request.url, "https://example.org/p.csv");
@@ -32,11 +33,11 @@ use crate::engine::remote::PendingRequest;
 /// assert_eq!(engine.row_count("p")?, 1);
 /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
 /// ```
-#[must_use = "a suspended method continues only once `resume` has the responses to its requests"]
+#[must_use = "a suspended run continues only once `resume` has the responses to its requests"]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
-    /// The method completed.
+    /// The run completed.
     Done,
-    /// The method is suspended until these requests have responses.
+    /// The run is suspended until these requests have responses.
     Suspended(Vec<PendingRequest>),
 }

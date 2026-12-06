@@ -1,7 +1,7 @@
-//! Loads suspended for their remote data: a load, an extension, or a replacement prepares its
-//! translation, is suspended until its requests have responses, and the responses complete or
-//! fail it. The plain methods send the requests through the engine's client, and the `start_*`
-//! methods return them, for `resume` to take their responses.
+//! Runs suspended for their remote data: a run that needs data from the network for the
+//! program's imports is suspended before it reads any import, until its requests have
+//! responses. `reason` sends the requests through the engine's client, and `start_reason`
+//! returns them, for `resume` to take their responses.
 
 use std::sync::Arc;
 
@@ -11,14 +11,15 @@ use nemo::{
         Engine,
         remote::{PendingRequest, Progress, RequestId},
     },
+    model::Program,
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, TempDirectory, parse};
+use crate::common::{Responder, TempDirectory, parse, set_and_reason};
 
 use super::load_into;
 
-/// Returns the requests a call left its method suspended for, panicking if the method is done.
+/// Returns the requests a call left its run suspended for, panicking if the run is done.
 fn suspended(progress: Progress) -> Vec<PendingRequest> {
     match progress {
         Progress::Suspended(pending) => pending,
@@ -26,22 +27,31 @@ fn suspended(progress: Progress) -> Vec<PendingRequest> {
     }
 }
 
-/// A load needing data from the network is suspended before anything is stored, listing the
-/// requests with the format's media type and the declared headers, and the responses complete it.
+/// Sets a program and starts a run, which is suspended for the program's remote data.
+fn start(engine: &mut Engine, program: Program) -> Vec<PendingRequest> {
+    engine
+        .set_program(program)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    suspended(
+        engine
+            .start_reason()
+            .unwrap_or_else(|problem| panic!("{problem:?}")),
+    )
+}
+
+/// A run needing data from the network is suspended before it reads any import, listing the
+/// requests with the format's media type and the declared headers, and the responses complete
+/// it.
 #[test]
-fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
+fn a_run_of_remote_imports_is_suspended_until_their_responses_come() {
     let program = parse(
         r#"@import p from csv { resource: "https://example.org/data.csv",
              http_headers: { Authorization: "Bearer token-123" } } .
 @output p ."#,
     );
     let mut engine = Engine::new();
-    let pending = suspended(
-        engine
-            .start_load(program)
-            .unwrap_or_else(|problem| panic!("{problem:?}")),
-    );
-    assert!(engine.rows("p").is_err(), "a suspended load stores nothing");
+    let pending = start(&mut engine, program);
+    assert_eq!(engine.row_count("p"), Ok(0), "a suspended run read nothing");
     assert_eq!(engine.pending_requests(), pending);
     let [request] = pending.as_slice() else {
         panic!("one request per remote import: {pending:?}");
@@ -55,7 +65,7 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
         vec![("Authorization".to_owned(), "Bearer token-123".to_owned())]
     );
 
-    // Resuming without a response keeps the load suspended, for the same request.
+    // Resuming without a response keeps the run suspended, for the same request.
     let again = engine
         .resume([])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
@@ -66,11 +76,9 @@ fn a_load_of_remote_imports_is_suspended_until_their_responses_come() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(progress, Progress::Done);
     assert!(engine.pending_requests().is_empty());
+    assert!(engine.is_at_fixpoint());
 
-    engine
-        .reason()
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    let mut rows = engine.rows("p").expect("the predicate loaded");
+    let mut rows = engine.rows("p").expect("the import was read");
     rows.sort();
     assert_eq!(
         rows,
@@ -88,11 +96,7 @@ fn a_response_under_an_id_pending_does_not_list_panics() {
     let program =
         parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
-    let pending = suspended(
-        engine
-            .start_load(program)
-            .unwrap_or_else(|problem| panic!("{problem:?}")),
-    );
+    let pending = start(&mut engine, program);
     let unknown = RequestId::from(pending[0].id.value() + 100);
     let _ = engine.resume([(unknown, Ok(Arc::from(&b"1\n"[..])))]);
 }
@@ -104,42 +108,99 @@ fn two_responses_under_one_id_panic() {
     let program =
         parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
     let mut engine = Engine::new();
-    let pending = suspended(
-        engine
-            .start_load(program)
-            .unwrap_or_else(|problem| panic!("{problem:?}")),
-    );
+    let pending = start(&mut engine, program);
     let _ = engine.resume([
         (pending[0].id, Ok(Arc::from(&b"1\n"[..]))),
         (pending[0].id, Ok(Arc::from(&b"2\n"[..]))),
     ]);
 }
 
-/// Without a client, a plain load that needs data from the network fails and changes nothing.
+/// Setting a program reads none of its imports, so it needs neither a client nor the files.
+/// Without a client, a run that needs data from the network fails, and reads nothing.
 #[test]
-fn a_load_without_a_client_changes_nothing() {
+fn a_run_without_a_client_reads_nothing() {
     let mut engine = Engine::new();
     engine.set_client(None);
-    let problem = engine
-        .load(parse(
-            r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "https://example.org/p.csv" } .
+@import q from csv { resource: "no-such-file.csv" } .
+@output p, q ."#,
         ))
-        .expect_err("nothing sends the request");
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    let problem = engine.reason().expect_err("nothing sends the request");
     assert_eq!(problem.code(), codes::NO_CLIENT, "{problem:?}");
     assert_eq!(problem.field("first"), Some("https://example.org/p.csv"));
     assert!(engine.pending_requests().is_empty(), "nothing is suspended");
-    assert!(!engine.has_program(), "nothing was loaded");
+    assert!(engine.has_program());
+    assert_eq!(engine.row_count("p"), Ok(0));
 }
 
-/// A failed response fails the load, naming the resource, and leaves nothing suspended.
+/// Setting a program sends no request, also with a client: the run asks for the resources.
 #[test]
-fn a_failed_response_fails_the_load() {
+fn setting_a_program_sends_no_request() {
+    let mut engine = Engine::new();
+    let canned = Responder::canned(&[("https://example.org/p.csv", "1\n")]);
+    let program =
+        parse(r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#);
+    canned
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert!(canned.seen().is_empty(), "{:?}", canned.seen());
+
+    canned
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(canned.seen().len(), 1);
+    assert_eq!(engine.row_count("p"), Ok(1));
+}
+
+/// A run that fails keeps the imports that it read before the failure,
+/// and the next run reads only the others, so it asks only for their resources.
+#[test]
+fn a_failed_run_keeps_the_imports_that_it_read() {
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse(
+            r#"@import a from ntriples { resource: "https://example.org/a.nt" } .
+@import b from csv { resource: "https://example.org/b.csv" } .
+@output a, b ."#,
+        ))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let triple = "<https://example.org/s> <https://example.org/p> \"one\" .\n";
+    let first = Responder::canned(&[("https://example.org/a.nt", triple)]);
+    let problem = first
+        .serve(&mut engine, Engine::reason)
+        .expect_err("no body is canned for b.csv");
+    assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
+    assert_eq!(engine.row_count("a"), Ok(1), "the failed run kept `a`");
+
+    let two_triples =
+        format!("{triple}<https://example.org/s> <https://example.org/p> \"two\" .\n");
+    let second = Responder::canned(&[
+        ("https://example.org/a.nt", &two_triples),
+        ("https://example.org/b.csv", "1\n"),
+    ]);
+    second
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let seen = second.seen();
+    let asked: Vec<&str> = seen.iter().map(|request| request.url.as_str()).collect();
+    assert_eq!(asked, ["https://example.org/b.csv"]);
+    assert_eq!(engine.row_count("a"), Ok(1), "`a` was not read again");
+    assert_eq!(engine.row_count("b"), Ok(1));
+}
+
+/// A failed response fails the run, naming the resource, and leaves nothing suspended.
+#[test]
+fn a_failed_response_fails_the_run() {
     let mut engine = Engine::new();
     let program = parse(
         r#"@import p from csv { resource: "https://example.org/missing.csv" } . @output p ."#,
     );
     let problem = Responder::canned(&[])
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| set_and_reason(engine, program))
         .expect_err("no body is canned for this URL");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
     assert_eq!(
@@ -168,10 +229,7 @@ s(?x) :- q(?x, ?y) ."#,
     );
     let canned = Responder::canned(&[("https://example.org/data.csv", "1,one\n")]);
     canned
-        .serve(&mut engine, |engine| engine.load(program))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    engine
-        .reason()
+        .serve(&mut engine, |engine| set_and_reason(engine, program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(
         engine.rows("r").expect("the rule compiled"),
@@ -196,11 +254,10 @@ s(?x) :- q(?x, ?y) ."#,
     );
 }
 
-/// A load asks for its unregistered remote resources only: registered
-/// ones and local files are read without a request, and the responses
-/// complete the load.
+/// A run asks for its unregistered remote resources only: registered
+/// ones and local files are read without a request.
 #[test]
-fn a_load_asks_for_its_unregistered_remote_resources() {
+fn a_run_asks_for_its_unregistered_remote_resources() {
     let mut engine = Engine::new();
     engine.set_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec());
     let program = parse(
@@ -225,7 +282,7 @@ s(?o) :- q(?s, ?p, ?o) ."#,
     ]);
     engine.set_import_directory(directory);
     canned
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| set_and_reason(engine, program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let seen = canned.seen();
     let asked: Vec<(&str, Option<&str>)> = seen
@@ -242,9 +299,6 @@ s(?o) :- q(?s, ?p, ?o) ."#,
             ),
         ]
     );
-    engine
-        .reason()
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(
         engine.rows("r").expect("the rule derived"),
         vec![vec![DataValue::integer(7)]]
@@ -255,11 +309,10 @@ s(?o) :- q(?s, ?p, ?o) ."#,
     );
 }
 
-/// While a load is suspended, the methods that would change the program or the data are refused
-/// rather than drop it, and discarding it gives the rows added through `add_rows` back for the
-/// next load.
+/// While a run is suspended, the methods that would change the program or the data are
+/// refused rather than drop what the run did, and the run can be discarded.
 #[test]
-fn a_suspended_load_refuses_changes_until_discarded() {
+fn a_suspended_run_refuses_changes_until_discarded() {
     let mut engine = Engine::new();
     engine
         .add_rows("h", vec![vec![DataValue::integer(1)]])
@@ -268,18 +321,17 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         r#"@input h .
 @import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
     );
-    let pending = suspended(
-        engine
-            .start_load(remote)
-            .unwrap_or_else(|problem| panic!("{problem:?}")),
-    );
+    let pending = start(&mut engine, remote);
     assert_eq!(pending.len(), 1);
 
     let refusals = [
-        ("loading", engine.load(parse("g(?x) :- h(?x) ."))),
         (
-            "loading",
-            engine.start_load(parse("g(?x) :- h(?x) .")).map(drop),
+            "setting the program",
+            engine.set_program(parse("g(?x) :- h(?x) .")),
+        ),
+        (
+            "extending the program",
+            engine.extend_program(parse("g(?x) :- h(?x) .")),
         ),
         (
             "giving facts",
@@ -290,24 +342,27 @@ fn a_suspended_load_refuses_changes_until_discarded() {
             engine.discard_added_rows("h").map(drop),
         ),
         ("discarding derived facts", engine.discard_derived_facts()),
-        ("reasoning", engine.reason()),
-        ("reasoning", engine.start_reason().map(drop)),
     ];
     // The message says what is refused in words, since the frontends name the methods
     // differently.
     for (activity, refused) in refusals {
-        let problem = refused.expect_err("a load is suspended");
+        let problem = refused.expect_err("a run is suspended");
         assert_eq!(problem.code(), codes::METHOD_SUSPENDED, "{problem:?}");
         assert_eq!(
             problem.message(),
-            format!("{activity} is refused while loading is suspended for 1 remote request")
+            format!("{activity} is refused while a run is suspended for 1 remote request")
         );
     }
 
     assert_eq!(
+        engine.start_reason(),
+        Ok(Progress::Suspended(pending.clone())),
+        "starting a run lists the suspended run's requests again"
+    );
+    assert_eq!(
         engine.pending_requests(),
         pending,
-        "the load is still suspended"
+        "the run is still suspended"
     );
 
     assert!(engine.cancel_suspended());
@@ -319,10 +374,10 @@ fn a_suspended_load_refuses_changes_until_discarded() {
     );
 }
 
-/// An extension and a replacement are suspended for their remote resources like a load,
-/// the loaded program readable and untouched until they complete.
+/// The run after an extension or a replacement is suspended for the remote resources of the
+/// new imports, the engine's facts readable and untouched until it completes.
 #[test]
-fn extensions_and_replacements_are_suspended_like_loads() {
+fn a_run_after_an_extension_or_a_replacement_reads_the_new_imports() {
     let mut engine = Engine::new();
     load_into(&mut engine, "a(1) .");
     let canned = Responder::canned(&[
@@ -333,27 +388,21 @@ fn extensions_and_replacements_are_suspended_like_loads() {
         r#"@import b from csv { resource: "https://example.org/b.csv" } .
 c(?x) :- b(?x) ."#,
     );
+    engine
+        .extend_program(extension)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
     let progress = engine
-        .start_extend(extension)
+        .start_reason()
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)), "{progress:?}");
-    assert!(
-        engine.rows("b").is_err(),
-        "a suspended extension stores nothing"
-    );
+    assert_eq!(engine.row_count("b"), Ok(0), "a suspended run read nothing");
     assert_eq!(
-        engine.rows("a").expect("the loaded program reads"),
+        engine.rows("a").expect("the program's facts are stored"),
         vec![vec![DataValue::integer(1)]]
     );
-    let refused = engine.reason().expect_err("an extension is suspended");
-    assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
-    assert_eq!(refused.field("suspended"), Some("extending"), "{refused:?}");
 
     canned
         .complete(&mut engine, progress)
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    engine
-        .reason()
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(
         engine.rows("c").expect("the rule derived"),
@@ -366,10 +415,7 @@ c(?x) :- b(?x) ."#,
 c(?x) :- b(?x), a(?x) ."#,
     );
     canned
-        .serve(&mut engine, |engine| engine.replace(replacement))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    engine
-        .reason()
+        .serve(&mut engine, |engine| set_and_reason(engine, replacement))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(
         engine.rows("c").expect("the rule derived"),
@@ -378,12 +424,12 @@ c(?x) :- b(?x), a(?x) ."#,
     assert_eq!(
         canned.seen().len(),
         2,
-        "the extension and the replacement asked once each"
+        "the runs after the extension and the replacement asked once each"
     );
 }
 
 /// A resource name computed with a nondeterministic function is requested once, and its
-/// response read, however often the load's translation would compute the name.
+/// response read, however often the program's translation would compute the name.
 #[test]
 fn a_computed_resource_name_is_requested_once() {
     let canned = Responder::new(|request| {
@@ -399,17 +445,17 @@ fn a_computed_resource_name_is_requested_once() {
         r#"@import p from csv { resource: f"https://example.org/data.csv?nonce={?n}" }, ?n = STRUUID() . @output p ."#,
     );
     canned
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| set_and_reason(engine, program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(canned.seen().len(), 1);
     assert_eq!(
-        engine.rows("p").expect("the predicate loaded"),
+        engine.rows("p").expect("the import was read"),
         vec![vec![DataValue::integer(1)]]
     );
 }
 
-/// A SPARQL import is suspended for its query like any remote import, and the
-/// solutions in the response are its rows.
+/// A run is suspended for the query of a SPARQL import like for any remote import, and the
+/// solutions in the response are the import's rows.
 #[test]
 fn sparql_imports_are_suspended_for_their_query() {
     let program = parse(
@@ -419,11 +465,7 @@ fn sparql_imports_are_suspended_for_their_query() {
 @output q ."#,
     );
     let mut engine = Engine::new();
-    let pending = suspended(
-        engine
-            .start_load(program)
-            .unwrap_or_else(|problem| panic!("{problem:?}")),
-    );
+    let pending = start(&mut engine, program);
     let [request] = pending.as_slice() else {
         panic!("one request: {pending:?}");
     };
@@ -445,7 +487,7 @@ fn sparql_imports_are_suspended_for_their_query() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(progress, Progress::Done);
     assert_eq!(
-        engine.rows("q").expect("the predicate loaded"),
+        engine.rows("q").expect("the import was read"),
         vec![vec![
             DataValue::iri("http://example.org/x"),
             DataValue::integer(42)
@@ -477,11 +519,11 @@ fn queries_with_fresh_names_are_requested_once() {
             r#"@import q from sparql {{ endpoint: <https://example.org/sparql>, query: "{query}" }} . @output q ."#
         ));
         endpoint
-            .serve(&mut engine, |engine| engine.load(program))
+            .serve(&mut engine, |engine| set_and_reason(engine, program))
             .unwrap_or_else(|problem| panic!("{query}: {problem:?}"));
         assert_eq!(endpoint.seen().len(), 1, "{query}");
         assert_eq!(
-            engine.rows("q").expect("the predicate loaded"),
+            engine.rows("q").expect("the import was read"),
             vec![vec![DataValue::iri("http://e/a"), DataValue::integer(1)]],
             "{query}"
         );
@@ -509,15 +551,15 @@ fn the_same_text_under_two_bases_is_two_queries() {
     );
     let mut engine = Engine::new();
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| set_and_reason(engine, program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(endpoint.seen().len(), 2);
     assert_eq!(
-        engine.rows("first").expect("loaded"),
+        engine.rows("first").expect("the import was read"),
         vec![vec![DataValue::iri("http://a.example/x")]]
     );
     assert_eq!(
-        engine.rows("second").expect("loaded"),
+        engine.rows("second").expect("the import was read"),
         vec![vec![DataValue::iri("http://b.example/x")]]
     );
 }

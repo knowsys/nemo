@@ -53,7 +53,8 @@ impl Run<'_> {
             let milliseconds = |duration: Duration| duration.as_secs_f64() * 1e3;
             eprintln!();
             eprintln!("parse   {:>12.3} ms", milliseconds(times.parse));
-            eprintln!("load    {:>12.3} ms", milliseconds(times.load));
+            eprintln!("program {:>12.3} ms", milliseconds(times.program));
+            eprintln!("read    {:>12.3} ms", milliseconds(times.read));
             eprintln!("reason  {:>12.3} ms", milliseconds(times.reason));
             eprintln!("export  {:>12.3} ms", milliseconds(times.export));
             eprintln!("total   {:>12.3} ms", milliseconds(times.total));
@@ -62,7 +63,7 @@ impl Run<'_> {
                 engine.memory_bytes() as f64 / (1024.0 * 1024.0)
             );
             eprintln!("applied {:>12}", engine.rule_application_count());
-            eprintln!("loaded  {:>12}", engine.input_fact_count());
+            eprintln!("input   {:>12}", engine.input_fact_count());
             Self::phases(engine);
             if let Some(recorder) = recorder {
                 Self::rules(recorder);

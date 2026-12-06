@@ -61,7 +61,7 @@ fn a_run_cancelled_while_its_client_waits_continues_with_reason() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let responder = parents();
     engine.set_client(Some(Box::new(CancelledOnce {
@@ -110,7 +110,7 @@ anc(?m) :- mother(?c, ?m) .
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, source);
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let mut progress = engine
         .start_reason()
@@ -248,7 +248,7 @@ fn a_suspended_run_continues_at_its_application() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let progress = engine
         .start_reason()
@@ -296,7 +296,7 @@ fn a_change_is_refused_while_a_run_is_suspended() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &format!("@input anc .\n{ANCESTORS}"));
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let progress = engine
         .start_reason()
@@ -311,7 +311,6 @@ fn a_change_is_refused_while_a_run_is_suspended() {
         Some("giving facts"),
         "{refused:?}"
     );
-    assert_eq!(refused.field("suspended"), Some("reasoning"), "{refused:?}");
     assert_eq!(
         engine.row_count("anc").expect("readable"),
         1,
@@ -363,7 +362,10 @@ fn a_client_giving_too_few_responses_fails_the_rest() {
         &mut engine,
         r#"@import q from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?x WHERE { ?x <urn:p> ?y }" } . @output q ."#,
     );
-    let problem = engine.load(program).expect_err("no response came");
+    engine
+        .set_program(program)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let problem = engine.reason().expect_err("no response came");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
     assert!(
         problem
@@ -398,7 +400,7 @@ item(<urn:1>) . item(<urn:2>) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -437,7 +439,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -455,7 +457,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let problem = endpoint
         .serve(&mut engine, Engine::reason)
@@ -494,7 +496,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -513,7 +515,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) .
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let problem = endpoint
         .serve(&mut engine, Engine::reason)
@@ -550,7 +552,7 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -599,7 +601,7 @@ fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
         ),
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -659,7 +661,7 @@ fn failed_requests_under_warn_keep_what_arrived() {
         ),
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -714,7 +716,7 @@ r(?x, ?z) :- item(?x), t(?x, ?y), u(?y, ?z) .
         let mut engine = Engine::new();
         let program = parse_into(&mut engine, &source(second));
         endpoint
-            .serve(&mut engine, |engine| engine.load(program))
+            .serve(&mut engine, |engine| engine.set_program(program))
             .unwrap_or_else(|problem| panic!("{problem:?}"));
         endpoint
             .serve(&mut engine, Engine::reason)
@@ -727,7 +729,7 @@ r(?x, ?z) :- item(?x), t(?x, ?y), u(?y, ?z) .
 }
 
 /// A run whose responses the test passes to `resume` ends with the same store as a run whose
-/// client fetches over HTTP, for load-time imports, bound imports, and the `sparql` stage's
+/// client fetches over HTTP, for unbound and bound imports, and the `sparql` stage's
 /// rewrites alike.
 #[cfg(feature = "http")]
 #[test]
@@ -761,7 +763,7 @@ desc(?c) :- anc(?p), triple(?c, <urn:parent>, ?p) .
     let mut over_http = Engine::new();
     let program = parse_into(&mut over_http, &source);
     over_http
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     over_http
         .reason()
@@ -771,11 +773,8 @@ desc(?c) :- anc(?p), triple(?c, <urn:parent>, ?p) .
     suspended.set_client(None);
     let program = parse_into(&mut suspended, &source);
     let responder = Responder::endpoint(ancestry);
-    let progress = suspended
-        .start_load(program)
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    responder
-        .complete(&mut suspended, progress)
+    suspended
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let progress = suspended
         .start_reason()

@@ -2,7 +2,7 @@
 //!
 //! The Python module is `nmo`, a thin layer over the API of the `nemo` crate.
 //! [Program] parses and inspects a program.
-//! [Engine] loads programs, reasons, and reads the results,
+//! [Engine] holds a program, reasons, and returns the results,
 //! converting values between the engine and Python as the `values` module describes.
 //! Reasoning releases the GIL and can be interrupted with Ctrl-C.
 //! A failure raises an exception of the module's own hierarchy, with structured diagnostics.
@@ -23,8 +23,8 @@ pub use values::{Float32, Iri, Labeled, LanguageString, Literal, Null};
 
 /// Python bindings for the Nemo rule engine.
 ///
-/// `Program` parses and inspects a program, and `Engine` loads programs, reasons,
-/// and reads the results.
+/// `Program` parses and inspects a program, and `Engine` holds a program, reasons,
+/// and returns the results.
 /// A failure of the engine raises `NemoError` or its subclass `DiagnosticsError`.
 #[pymodule(name = "nmo")]
 fn nemo_python(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {

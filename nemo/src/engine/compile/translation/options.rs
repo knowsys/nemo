@@ -381,6 +381,7 @@ pub(super) fn term_columns(
 }
 
 /// An option that a directive gives, with its value read and checked on its own.
+#[derive(Clone)]
 pub(crate) struct GivenOption<T> {
     /// The value.
     pub(super) value: T,
@@ -414,7 +415,7 @@ pub(super) fn value_span<T>(option: &Option<GivenOption<T>>) -> Option<Span> {
 /// The options that an import or export directive gives, each one read and checked on its own.
 ///
 /// A field is `None` if the directive does not give the option.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct DirectiveOptions {
     /// `resource`: the file or URL of the data.
     pub(super) resource: Option<GivenOption<String>>,
@@ -485,6 +486,7 @@ impl DirectiveOptions {
 }
 
 /// The options of a DSV directive, for imports and exports alike.
+#[derive(Clone)]
 pub(crate) struct DsvDirectiveOptions {
     /// The column delimiter.
     pub(super) delimiter: u8,
@@ -558,6 +560,7 @@ pub(super) fn dsv_directive(
 }
 
 /// The options of a JSON, RDF, or Parquet directive.
+#[derive(Clone)]
 pub(crate) struct PlainDirectiveOptions {
     /// The resource, if given.
     pub(super) resource: Option<String>,

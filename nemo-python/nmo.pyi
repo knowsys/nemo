@@ -211,10 +211,11 @@ class ArrowStream:
 
 @final
 class Engine:
-    """The reasoning engine for one program, which loads the program, reasons, and reads the
+    """The reasoning engine for one program, which holds the program, reasons, and returns the
     results.
 
-    `reason()` applies the rules until they derive no new facts, the *fixpoint*.
+    `reason()` reads the program's imports and applies the rules until they derive no new facts,
+    the *fixpoint*.
     One method runs at a time, except `cancel`.
     A method called from another Python thread while one runs raises `NemoError` instead of
     waiting.
@@ -228,8 +229,8 @@ class Engine:
 
         `rows` is an iterable of rows, each an iterable of Python values,
         which are converted to Nemo values.
-        Rows given before `load` become input facts with the program's facts, and `load` checks
-        them as it checks those.
+        Rows given before `set_program` become input facts with the program's facts,
+        and `set_program` checks them as it checks those.
         Rows given after it are new facts, and the next `reason()` continues to the new fixpoint.
         Raises `ValueError` or `TypeError` for a value that does not convert,
         and `DiagnosticsError` for a row that the predicate does not accept,
@@ -237,11 +238,11 @@ class Engine:
         """
         ...
     def discard_added_rows(self, predicate: str) -> bool:
-        """Drops the rows given through `add_rows` to a predicate that wait for `load`,
+        """Drops the rows given through `add_rows` to a predicate that wait for `set_program`,
         and returns whether there were any.
 
-        A failed `load` keeps the rows, and this drops the ones that need correcting.
-        The rows that `load` accepted are input facts and stay.
+        A failed `set_program` keeps the rows, and this drops the ones that need correcting.
+        The rows that `set_program` accepted are input facts and stay.
         """
         ...
     def set_resource(self, name: str, content: str | bytes) -> None:
@@ -269,16 +270,16 @@ class Engine:
     def set_parameter(self, name: str, value: Value) -> None:
         """Sets the value of a parameter, which a program declares with `@parameter`.
 
-        `load`, `extend_program`, `replace` and `check_program` give the parameter this value in every program
-        that they are given afterwards, whatever value its declaration states.
-        The loaded program keeps the values it was loaded with,
-        so a value set after `load` takes effect with the next `replace`.
+        `set_program`, `extend_program` and `check_program` give the parameter this value
+        in every program that they are given afterwards, whatever value its declaration states.
+        The engine's program keeps the values it was set with,
+        so a value set after `set_program` takes effect with the next `set_program`.
         `name` is the name of the parameter, with or without its `$`,
         and `value` is a Python value, which is converted to a Nemo value.
         Raises `ValueError` or `TypeError` for a value that does not convert,
         and `ValueError` for a null.
         While a value is set for a parameter that a program does not declare,
-        loading the program raises `DiagnosticsError` with code N6006,
+        setting the program raises `DiagnosticsError` with code N6006,
         until `unset_parameter` removes the value.
         """
         ...
@@ -301,7 +302,7 @@ class Engine:
         The rows that no rule can use are left out either way,
         so an import may still not be kept in full (see `keep_predicates`).
         `keep_predicates` keeps every column and row of an import.
-        Call it before `load`.
+        Call it before `set_program`.
         """
         ...
     def keep_predicates(self, predicates: str | Iterable[str]) -> None:
@@ -318,43 +319,24 @@ class Engine:
         selected by either.
         A selected import keeps every column and row.
 
-        Each call adds to the predicates, for every program loaded afterwards.
-        If a program is loaded, the call takes effect for it too:
-        the selected predicates gain the facts and imports that loading left out,
-        and the next `reason()` derives the rest.
-        Ctrl-C cancels that as it cancels `load`.
+        Each call adds to the predicates, for every program set afterwards.
+        If the engine has a program, the call takes effect for it too:
+        the selected predicates gain the facts that the program left out,
+        and the next `reason()` reads the imports that were left out and derives the rest.
         Raises `ValueError` for a string that is not a role,
-        and `DiagnosticsError` if the data that it reads has a problem.
+        and `DiagnosticsError` with code N6304 while reasoning is suspended.
         A call that raises selects nothing.
         """
         ...
-    def load(self, program: Program) -> None:
-        """Loads a program: its facts and imports become the input facts, and its rules are ready
-        for `reason()`.
+    def set_program(self, program: Program) -> None:
+        """Sets the engine's program: its facts become input facts,
+        and its imports and rules are ready for `reason()`, which reads the imports.
 
         Relative resources are resolved against the directory of the program's file
-        (see `set_import_directory`), and remote ones are fetched.
-        A request is retried up to five times if the server asks to wait (status 429 or 503)
-        or is overloaded (status 502 or 504).
-        Ctrl-C cancels the load, which then changes nothing, and raises `KeyboardInterrupt`.
-        Raises `DiagnosticsError` if the program does not parse or load.
-        """
-        ...
-    def extend_program(self, program: Program) -> None:
-        """Extends the loaded program with the statements of `program`.
+        (see `set_import_directory`).
 
-        The new facts and imports are stored,
-        and the next `reason()` continues to the new fixpoint.
-        An extension cannot change what the loaded statements mean,
-        so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-        raises `DiagnosticsError`, since these need `replace`.
-        Ctrl-C cancels it as it cancels `load`.
-        """
-        ...
-    def replace(self, program: Program) -> None:
-        """Replaces the loaded program with `program`.
-
-        The engine keeps what the change does not affect.
+        If the engine has a program, `program` replaces it,
+        and the engine keeps what the change does not affect.
         A fact or an import that both programs have is not read again,
         and a rule that both have keeps the facts that it derived.
         A predicate that loses a fact, an import or its `@input`, or whose `@declare`
@@ -365,34 +347,51 @@ class Engine:
         Until then, reads still return them.
         A changed `@prefix`, `@base`, `@parameter` or `@type` can change the meaning of any
         name or value, so every predicate is then read anew and every derived fact dropped.
-        Ctrl-C cancels it as it cancels `load`.
-        Raises `DiagnosticsError` if the program does not parse or load.
+        Raises `DiagnosticsError` if the program does not parse or has a problem,
+        and with code N6304 while reasoning is suspended.
+        """
+        ...
+    def extend_program(self, program: Program) -> None:
+        """Extends the engine's program with the statements of `program`.
+
+        The new facts are stored,
+        and the next `reason()` reads the new imports and continues to the new fixpoint.
+        An extension cannot change what the program's statements mean,
+        so a new `@base`, a prefix bound to another IRI, or a parameter declared again
+        raises `DiagnosticsError`, since these need `set_program`.
         """
         ...
     def discard_derived_facts(self) -> None:
         """Drops every fact that reasoning derived,
         so that the next `reason()` derives them all again from the input facts.
 
-        The program stays loaded and its input facts stay stored, so no import is read again.
+        The program and its input facts stay, so no import that a run read is read again.
         An import with a `where` clause fetches its data again.
-        Raises `DiagnosticsError` if no program is loaded,
+        Raises `DiagnosticsError` if the engine has no program,
         and with code N6304 while reasoning is suspended.
         """
         ...
     def check_program(self, program: Program) -> list[Diagnostic]:
-        """Checks a program without loading it, and returns its diagnostics.
+        """Checks a program without setting it, and returns its diagnostics.
 
         No data is read and nothing is stored.
         Every problem, warnings included, is returned rather than raised.
         """
         ...
     def reason(self) -> None:
-        """Reasons to the fixpoint: it applies the rules until they derive no new facts.
+        """Reads the imports that no earlier call has read, and reasons to the fixpoint:
+        it applies the rules until they derive no new facts.
 
-        The GIL is released while it reasons.
-        Ctrl-C cancels reasoning between rule applications, or while it waits for data from the
-        network, and raises `KeyboardInterrupt`; `reason()` continues where it stopped.
-        Raises `DiagnosticsError` if no program is loaded, or if a rule application fails.
+        Remote imports are fetched.
+        A request is retried up to five times if the server asks to wait (status 429 or 503)
+        or is overloaded (status 502 or 504).
+        The GIL is released while it runs.
+        Ctrl-C cancels it between imports, between rule applications, or while it waits for data
+        from the network, and raises `KeyboardInterrupt`; `reason()` continues where it stopped.
+        Raises `DiagnosticsError` if the engine has no program, if an import cannot be read,
+        or if a rule application fails.
+        An import that cannot be read stops the call before any rule is applied,
+        and the next `reason()` reads the imports that this one did not read in full.
         """
         ...
     def cancel(self) -> None:
@@ -411,7 +410,7 @@ class Engine:
 
         Reasoning that is cancelled while it waits for data from the network is *suspended*:
         `reason()` continues it, and until then the methods that change the program or its
-        facts, such as `load` and `add_rows`, raise `DiagnosticsError` with code N6304.
+        facts, such as `set_program` and `add_rows`, raise `DiagnosticsError` with code N6304.
         Discarding it stops it as a cancellation between rule applications does,
         and the next `reason()` continues toward the fixpoint.
         """
@@ -511,7 +510,7 @@ class Engine:
     def export(self, directory: str) -> None:
         """Writes the program's exports into `directory`.
 
-        Raises `DiagnosticsError` if no program is loaded, or if a file cannot be written.
+        Raises `DiagnosticsError` if the engine has no program, or if a file cannot be written.
         """
         ...
     # The three Arrow methods exist only with the `arrow` feature (see `ArrowStream`).
@@ -534,8 +533,8 @@ class Engine:
         """Returns a predicate's rows as a `pandas.DataFrame`, which needs pyarrow and pandas."""
         ...
     def reports(self) -> list[Diagnostic]:
-        """Returns the reports, such as warnings, that the engine has collected while loading and
-        reasoning.
+        """Returns the reports, such as warnings, that the engine has collected about its program
+        and its runs.
         """
         ...
     @property

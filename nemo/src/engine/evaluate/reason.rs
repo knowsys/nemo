@@ -1,6 +1,7 @@
 //! Semi-naive evaluation to the fixpoint.
 //!
-//! Each stratum is evaluated in iterations.
+//! A run first [reads](super::read) the imports that no run has read yet.
+//! Each stratum is then evaluated in iterations.
 //! An iteration applies every *active* rule of the stratum once,
 //! which is every rule that can fire in the stratum.
 //! The stratum is done after an iteration that derives nothing.
@@ -34,6 +35,7 @@ use crate::{
             PlanEnvironment,
             application::{self, Applied, DeltaWindow},
             fetch::{self, FetchOutcome, Fetched, PendingFetch},
+            read::SuspendedRead,
         },
         loaded::LoadedProgram,
         remote::{PendingRequest, Progress, Response, Suspension},
@@ -331,37 +333,52 @@ impl Engine {
     /// Starts or continues a run, until the fixpoint, a cancellation or a suspension
     /// (see [reason](Self::reason)).
     pub(in crate::engine) fn reason_to_fixpoint(&mut self) -> Result<Progress, Diagnostic> {
-        // The run reads the program while it changes the rest of the engine.
-        let Some(program) = self
-            .loaded
-            .as_ref()
-            .map(|loaded| Arc::clone(&loaded.compiled))
-        else {
+        if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
-        };
+        }
 
-        // A suspended run continues where it was suspended. A suspended
-        // loading method refused the run before it got here.
-        let resumed = match self.suspension.take() {
-            Some(Suspension::Reason(suspended)) => Some(suspended),
-            other => {
-                debug_assert!(other.is_none(), "a suspended loading method refuses a run");
-                self.suspension = other;
-                None
+        // A suspended run continues where it was suspended.
+        // A new run evaluates in the context that a call chose since the last run,
+        // if one did.
+        let (reading, resumed) = match self.suspension.take() {
+            Some(Suspension::Reason(suspended)) => (None, Some(suspended)),
+            Some(Suspension::Read(reading)) => (Some(reading), None),
+            None => {
+                let context = self
+                    .run
+                    .next_context
+                    .take()
+                    .unwrap_or_else(EvaluationContext::now);
+                (Some(SuspendedRead::new(context)), None)
             }
         };
         self.run.fixpoint = false;
 
-        // A new run evaluates in the context that a loading method chose since the last run,
-        // if one did.
-        let context = match &resumed {
-            Some(suspended) => suspended.context,
-            None => self
-                .run
-                .next_context
-                .take()
-                .unwrap_or_else(EvaluationContext::now),
+        let context = match (&reading, &resumed) {
+            (Some(reading), _) => reading.context,
+            (None, Some(suspended)) => suspended.context,
+            (None, None) => unreachable!("a run is new, or continues a suspended one"),
         };
+        if let Some(reading) = reading {
+            match self.read_unread_imports(reading) {
+                Ok(None) => {}
+                Ok(Some(suspended)) => return Ok(self.suspend(Suspension::Read(suspended))),
+                Err(problem) => {
+                    // The run applied no rule, so the next one evaluates in its context.
+                    self.run.next_context = Some(context);
+                    return Err(problem);
+                }
+            }
+        }
+
+        // The run reads the program while it changes the rest of the engine.
+        let program = Arc::clone(
+            &self
+                .loaded
+                .as_ref()
+                .expect("the engine has a program")
+                .compiled,
+        );
 
         // New input facts first invalidate the derived facts that depend
         // on them through negation or aggregation (see `drop_invalidated`).

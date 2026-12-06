@@ -21,7 +21,9 @@ pub(crate) fn parse(source: &str) -> Program {
 /// Panics if parsing, loading or reasoning fails.
 pub(crate) fn run(source: &str) -> Engine {
     let mut engine = Engine::new();
-    engine.load(parse(source)).expect("the program loads");
+    engine
+        .set_program(parse(source))
+        .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
 }

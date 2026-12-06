@@ -31,7 +31,7 @@ fn a_predicate_wider_than_16_bits_of_columns_loads() {
     let wide = format!("p({}) .", vec!["1"; 70_000].join(", "));
     let program = parse(&wide);
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 1);
 }
@@ -46,7 +46,7 @@ fn a_second_base_iri_is_an_error() {
         p(1) .
     ";
     let problem = Engine::new()
-        .load(parse(source))
+        .set_program(parse(source))
         .expect_err("a file declares one base IRI");
     assert_eq!(problem.code(), codes::CONFLICTING_BASE, "{problem:?}");
 
@@ -79,11 +79,11 @@ fn the_same_base_again_is_no_conflict() {
 fn unsafe_and_unsupported_rules_are_diagnosed() {
     let (program, _) = Program::parse("p(?x) :- q(?y) .");
     let mut engine = Engine::new();
-    assert!(engine.load(program).is_err());
+    assert!(engine.set_program(program).is_err());
 
     let (program, _) = Program::parse("p(?x) :- m::q(?x) .");
     let mut engine = Engine::new();
-    assert!(engine.load(program).is_err());
+    assert!(engine.set_program(program).is_err());
 }
 
 /// A fact that a rule derives from a nullary fact traces through it,
@@ -146,7 +146,7 @@ fn a_rule_without_positive_atoms_fires_once_and_hides_what_it_reads() {
 #[test]
 fn a_rule_without_positive_atoms_still_binds_every_variable() {
     let problem = Engine::new()
-        .load(parse("p(?x) :- ?x > 1 ."))
+        .set_program(parse("p(?x) :- ?x > 1 ."))
         .expect_err("the variable is unbound");
     assert_eq!(problem.code(), codes::UNSAFE_VARIABLE, "{problem:?}");
 }
@@ -228,7 +228,7 @@ fn a_fact_whose_draw_fails_refuses_the_program() {
     // The division fails for every second draw.
     let source = "drawn(1 / INT(FLOOR(RAND() * 2))) .";
     for _ in 0..64 {
-        if let Err(problem) = Engine::new().load(parse(source)) {
+        if let Err(problem) = Engine::new().set_program(parse(source)) {
             assert_eq!(
                 problem.code(),
                 codes::CONSTANT_EXPRESSION_ERRORS,
@@ -243,7 +243,7 @@ fn a_fact_whose_draw_fails_refuses_the_program() {
 fn a_predicate_negated_within_its_own_recursion_is_refused() {
     let (program, _) = Program::parse("q(1) . p(?x) :- q(?x), ~p(?x) .");
     let mut engine = Engine::new();
-    assert!(engine.load(program).is_err());
+    assert!(engine.set_program(program).is_err());
 }
 
 /// A condition that fails to evaluate on a row drops the row and counts an evaluation error.

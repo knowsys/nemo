@@ -27,7 +27,7 @@ readings = pandas.DataFrame(
 # so a text column arrives as strings, and a number column as integers or doubles.
 engine = nmo.Engine()
 engine.add_rows("reading", readings.itertuples(index=False))
-engine.load(
+engine.set_program(
     nmo.Program.parse(
         """
         @input reading .

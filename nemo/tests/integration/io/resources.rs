@@ -15,7 +15,9 @@ fn a_broken_query_is_diagnosed_before_any_fetch() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine.load(program).expect_err("the query is broken");
+    let problem = engine
+        .set_program(program)
+        .expect_err("the query is broken");
     assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
 }
 
@@ -27,7 +29,9 @@ fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
         query: "SELECT * WHERE { }" } ."#,
     );
     let mut engine = Engine::new();
-    let problem = engine.load(program).expect_err("the query has no columns");
+    let problem = engine
+        .set_program(program)
+        .expect_err("the query has no columns");
     assert_eq!(problem.code(), codes::SPARQL_SELECTS_NOTHING, "{problem:?}");
     assert!(
         engine.pending_requests().is_empty(),
@@ -44,7 +48,7 @@ fn an_invalid_base_of_a_query_is_the_options_fault() {
         base: "not an iri", query: "SELECT ?a WHERE { ?a ?b <x> }" } ."#,
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the base is not an IRI");
     assert_eq!(problem.code(), codes::OPTION_VALUE_TYPE, "{problem:?}");
     assert_eq!(problem.field("option"), Some("base"), "{problem:?}");
@@ -60,7 +64,7 @@ fn headers_on_a_local_resource_are_an_error() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
     let problem = engine
-        .load(program)
+        .set_program(program)
         .expect_err("nothing sends these headers");
     assert_eq!(problem.code(), codes::HEADERS_NOT_REMOTE, "{problem:?}");
 }
@@ -69,13 +73,15 @@ fn headers_on_a_local_resource_are_an_error() {
 #[test]
 fn on_error_on_a_local_resource_is_an_error() {
     let program = parse(r#"@import p from csv { resource: "local.csv", on_error: warn } ."#);
-    let problem = Engine::new().load(program).expect_err("nothing is fetched");
+    let problem = Engine::new()
+        .set_program(program)
+        .expect_err("nothing is fetched");
     assert_eq!(problem.code(), codes::ON_ERROR_NOT_REMOTE, "{problem:?}");
 
     let program =
         parse(r#"@import p from csv { resource: "https://example.org/p.csv", on_error: maybe } ."#);
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the value is no behavior");
     assert_eq!(problem.code(), codes::UNKNOWN_OPTION_VALUE, "{problem:?}");
 }
@@ -109,8 +115,7 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let program = engine.link(program).expect("the program links");
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     let mut rows = engine.rows("q").expect("the predicate is derived");
     rows.sort();
@@ -120,7 +125,7 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
     );
 }
 
-/// Two imports of one document within a load read the same blank nodes,
+/// Two imports of one document within a run read the same blank nodes,
 /// while two documents never share one, whatever their labels.
 #[test]
 fn imports_of_one_document_agree_on_its_blank_nodes() {

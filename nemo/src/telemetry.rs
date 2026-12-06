@@ -46,7 +46,7 @@
 //! let recorder = Arc::new(Recorder::new());
 //! let mut engine = Engine::new();
 //! engine.set_telemetry(recorder.clone());
-//! engine.load(program)?;
+//! engine.set_program(program)?;
 //! recorder.set_rules(engine.compiled_rules());
 //! engine.reason()?;
 //!

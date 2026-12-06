@@ -6,7 +6,7 @@ diagnostic_kinds! {
     /// A problem with how the engine is used.
     ///
     /// It concerns the engine's program and sources, its result cursors,
-    /// the updates between runs, or the remote requests of a method.
+    /// the updates between runs, or the remote requests of a run.
     pub enum EngineError {
         SourceUnreadable { name: String, reason: String }
             => SOURCE_UNREADABLE = 6001, error, "could not read `{name}`: {reason}",
@@ -15,21 +15,12 @@ diagnostic_kinds! {
             => SOURCE_TOO_LARGE = 6002, error, "`{name}` is too large: the limit is 4 GiB",
                explain "A program text can be at most 4 GiB long. A source or module text \
                         given to the engine is longer.";
-        NotLinked
-            => NOT_LINKED = 6003, error, "the program uses modules and is not linked",
-               explain "A program with a `@use` directive or a `@module` block was loaded, \
-                        extended, replaced or checked before it was linked. Linking reads \
-                        the modules that the program uses and makes them part of it, and \
-                        removes the blocks, whose modules become part of the program only \
-                        where a `@use` names them.",
-               hint "link the program first";
         AlreadyLoaded
             => ALREADY_LOADED = 6004, error, "the engine already holds a program",
-               explain "A program was loaded or checked in an engine that already holds \
-                        one.";
+               explain "A program was checked in an engine that already holds one.";
         NoProgram
-            => NO_PROGRAM = 6005, error, "no program is loaded",
-               explain "An operation needs a loaded program, but none is loaded.";
+            => NO_PROGRAM = 6005, error, "the engine has no program",
+               explain "An operation needs a program, but the engine has none.";
         UnknownParameter { name: String }
             => UNKNOWN_PARAMETER = 6006, error, "the program has no parameter `${name}`",
                explain "A value was set for a parameter that the program does not declare. \
@@ -39,22 +30,22 @@ diagnostic_kinds! {
                hint "declare the parameter with `@parameter` before setting it";
         ExtensionDeclaresBase
             => EXTENSION_DECLARES_BASE = 6101, error, "an extension cannot change `@base`",
-               explain "An extension declares a `@base` other than the loaded program's. \
-                        The names of the loaded program were already resolved against the \
-                        old base, or without one, so the extension cannot change it.",
-               hint "replace the loaded program instead";
+               explain "An extension declares a `@base` other than that of the engine's \
+                        program. The names of the engine's program were already resolved \
+                        against its base, or without one, so the extension cannot change it.",
+               hint "replace the program instead";
         ExtensionRebindsPrefix
             => EXTENSION_REBINDS_PREFIX = 6102, error, "an extension cannot redefine a prefix",
-               explain "An extension declares a prefix that the loaded program declared \
-                        differently. Names of the loaded program were already resolved \
-                        through the old definition.",
-               hint "replace the loaded program instead";
+               explain "An extension declares a prefix that the engine's program declares \
+                        differently. The names of the engine's program were already resolved \
+                        through its definition.",
+               hint "replace the program instead";
         ExtensionRedefinesParameter { name: String }
             => EXTENSION_REDEFINES_PARAMETER = 6103, error,
                "an extension cannot redefine parameter `${name}`",
-               explain "An extension declares a parameter that the loaded program already \
-                        declares. The loaded rules already use its value.",
-               hint "replace the loaded program instead";
+               explain "An extension declares a parameter that the engine's program already \
+                        declares. The program's rules already use its value.",
+               hint "replace the program instead";
         GivenFactsRemoved { predicate: String }
             => GIVEN_FACTS_REMOVED = 6105, warning,
                "the facts given to the input `{predicate}` from outside the program were \
@@ -87,7 +78,7 @@ diagnostic_kinds! {
                         keep all of them.\n\n\
                         The engine leaves out the rules, facts and imports that no output \
                         needs, so the facts of a predicate that no output needs are neither \
-                        loaded nor derived. By default, an imported predicate is kept \
+                        read nor derived. By default, an imported predicate is kept \
                         without the columns and facts that no rule uses, and the facts of \
                         an import that the rules query at its endpoint are not kept at all. \
                         Nemo may also have rewritten the rules of a predicate so that only a \
@@ -96,7 +87,7 @@ diagnostic_kinds! {
                         declares `@output` or exports, or, if it declares none, those that \
                         its rules and facts define. So are the predicates that the program \
                         declares `@input`, and those that the engine is asked to keep, \
-                        before the program is loaded or after.";
+                        before the program is set or after.";
         CursorInvalidated
             => CURSOR_INVALIDATED = 6205, error,
                "the cursor's predicate changed after the cursor was opened",
@@ -113,31 +104,30 @@ diagnostic_kinds! {
             => NO_CLIENT = 6302, error,
                "the engine has no client to send {count} remote request{count:#}, one of them \
                 to `{first}`",
-               explain "The method needs data from the network. The engine sends such \
+               explain "Reasoning needs data from the network. The engine sends such \
                         requests through its client, which a build of Nemo with HTTP \
                         support has unless the application removed it. Without a client, \
-                        the method changes nothing.\n\n\
+                        the run stops as after a cancellation.\n\n\
                         An application can also send the requests itself: it starts the \
-                        method without sending them, which returns the requests, and passes \
+                        run without sending them, which returns the requests, and passes \
                         the responses to the engine.",
                hint "set a client, or send the requests yourself and pass the responses to \
                      the engine";
         WaitCancelled
             => WAIT_CANCELLED = 6303, error, "the wait for remote responses was cancelled",
-               explain "A method was cancelled while the engine waited for the responses to \
-                        its remote requests. A load, extension or replacement changes nothing. A \
-                        reasoning run stays suspended, with its facts consistent, and \
-                        reasoning again continues it.",
-               hint "repeat what was cancelled";
-        MethodSuspended { refused: String, suspended: String, count: Count }
+               explain "A run was cancelled while the engine waited for the responses to \
+                        its remote requests. The run stays suspended, with its facts \
+                        consistent, and reasoning again continues it.",
+               hint "reason again to continue";
+        MethodSuspended { refused: String, count: Count }
             => METHOD_SUSPENDED = 6304, error,
-               "{refused} is refused while {suspended} is suspended for {count} remote \
+               "{refused} is refused while a run is suspended for {count} remote \
                 request{count:#}",
-               explain "A method that needs data from the network is suspended from the moment \
+               explain "A run that needs data from the network is suspended from the moment \
                         it returns its requests until the engine has the responses to all of \
-                        them, or until the application discards it. Meanwhile, the methods \
+                        them, or until the application discards it. Meanwhile, the operations \
                         that would change the program or its facts are refused, rather than \
-                        drop what the suspended method has done.",
-               hint "pass the responses to the engine, or discard the suspended method";
+                        drop what the suspended run has done.",
+               hint "pass the responses to the engine, or discard the suspended run";
     }
 }

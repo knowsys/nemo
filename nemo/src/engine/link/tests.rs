@@ -7,7 +7,7 @@ use crate::{codes, engine::Engine, model::Program, testing::TempDirectory};
 
 mod blocks;
 
-/// Links, loads and reasons over a program whose modules are given in memory,
+/// Sets and reasons over a program whose modules are given in memory,
 /// under the names that their `@use`s write.
 fn run(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
     let mut engine = load(program, modules)?;
@@ -15,7 +15,7 @@ fn run(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
     Ok(engine)
 }
 
-/// Links and loads a program whose modules are given in memory.
+/// Sets a program whose modules are given in memory.
 fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
     let mut engine = Engine::new();
     for (name, text) in modules {
@@ -29,21 +29,18 @@ fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let linked = engine.link(parsed)?;
-    engine.load(linked)?;
+    engine.set_program(parsed)?;
     Ok(engine)
 }
 
-/// Links, loads, and reasons over a program in an engine with registered module roots and
-/// texts.
+/// Sets and reasons over a program in an engine with registered module roots and texts.
 fn run_in(mut engine: Engine, program: &str) -> Result<Engine, Diagnostic> {
     let file = engine
         .add_source("main.rls", program)
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let linked = engine.link(parsed)?;
-    engine.load(linked)?;
+    engine.set_program(parsed)?;
     engine.reason()?;
     Ok(engine)
 }
@@ -56,7 +53,7 @@ fn link_in(directory: &Path, program: &str) -> Result<Program, Diagnostic> {
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.link(parsed)
+    engine.link_program(parsed)
 }
 
 /// Creates a temporary directory holding the given files.
@@ -363,8 +360,8 @@ seen(?x) :- l::rows(?x) .";
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     engine.set_import_directory("somewhere/else");
     let problem = engine
-        .link(program)
-        .and_then(|linked| engine.load(linked))
+        .set_program(program)
+        .and_then(|()| engine.reason())
         .expect_err("there is no such file");
     let resource = problem
         .field("resource")
@@ -626,8 +623,8 @@ fn a_modules_import_reads_from_where_the_module_is() {
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let problem = engine
-        .link(program)
-        .and_then(|linked| engine.load(linked))
+        .set_program(program)
+        .and_then(|()| engine.reason())
         .expect_err("there is no such file");
 
     // What matters is *which* path it looked for.
@@ -662,7 +659,9 @@ fn a_module_chain_deeper_than_the_limit_is_an_error() {
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine.link(program).expect_err("the chain is too deep");
+    let problem = engine
+        .link_program(program)
+        .expect_err("the chain is too deep");
     assert_eq!(problem.code(), codes::MODULES_TOO_DEEP, "{problem:?}");
 }
 
@@ -761,28 +760,14 @@ fn a_module_with_two_base_iris_is_an_error() {
     assert_eq!(problem.code(), codes::CONFLICTING_BASE, "{problem:?}");
 }
 
-/// Loading a program that is not linked fails, with the `@use` labeled.
-#[test]
-fn an_unlinked_program_is_an_error() {
-    let mut engine = Engine::new();
-    engine.set_module("tc", CLOSURE).expect("the text is small");
-    let source = "link(1, 2) .\n@use tc { edge: link } as t .";
-    let file = engine
-        .add_source("main.rls", source)
-        .expect("the text is small");
-    let (program, diagnostics) = Program::parse_with_file(source, file);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine.load(program).expect_err("the program is not linked");
-    assert_eq!(problem.code(), codes::NOT_LINKED);
-    assert_eq!(problem.labels().len(), 1, "the `@use` is labeled");
-}
-
 /// Linking returns a program without a `@use` unchanged.
 #[test]
 fn a_program_without_modules_links_to_itself() {
     let mut engine = Engine::new();
     let (program, _) = Program::parse("p(1) . q(?x) :- p(?x) .");
-    let linked = engine.link(program.clone()).expect("nothing to link");
+    let linked = engine
+        .link_program(program.clone())
+        .expect("nothing to link");
     assert_eq!(linked, program);
 }
 
@@ -1041,7 +1026,7 @@ fn a_root_reads_its_modules_from_its_directory() {
             .expect("the text is small");
         let (parsed, diagnostics) = Program::parse_with_file(source, file);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        engine.link(parsed)
+        engine.link_program(parsed)
     };
     let source = "link(1, 2) .\n@use shared::graph::tc { edge: link } as t .";
     link(source).expect("the root's modules link");
@@ -1068,7 +1053,7 @@ fn an_unregistered_program_shares_no_file_id_with_its_modules() {
         "link(1, 2) .\n@use sub::a { edge: link } as x .\n@use sub::b { edge: link } as y .",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.link(parsed).expect("the modules link");
+    engine.link_program(parsed).expect("the modules link");
 
     let names: Vec<&str> = engine.sources().map(|source| source.name).collect();
     assert!(names.contains(&"sub/a.rls"), "{names:?}");
@@ -1095,7 +1080,10 @@ anc(?p) :- parent(?c, ?p) .
     let (parsed, diagnostics) = Program::parse("@use family as f .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let linked = engine.link(parsed).expect("the module links").to_string();
+    let linked = engine
+        .link_program(parsed)
+        .expect("the module links")
+        .to_string();
 
     // The instance owns `anc` and `parent`, so no statement names them bare.
     assert!(!linked.contains("where anc("), "{linked}");
@@ -1132,7 +1120,10 @@ fn a_modules_query_is_read_in_the_modules_scope() {
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let linked = engine.link(parsed).expect("the module links").to_string();
+    let linked = engine
+        .link_program(parsed)
+        .expect("the module links")
+        .to_string();
     assert!(linked.contains("<http://lib.example/Thing>"), "{linked}");
     assert!(linked.contains("<http://lib.example/base/rel>"), "{linked}");
     assert!(linked.contains("<http://lib.example/rel>"), "{linked}");
@@ -1157,7 +1148,7 @@ fn a_modules_query_does_not_take_the_using_programs_prefixes() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let problem = engine
-        .link(parsed)
+        .link_program(parsed)
         .expect_err("the module does not declare `ex:`");
     assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
 }

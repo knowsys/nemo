@@ -27,7 +27,7 @@ use crate::telemetry::{EngineEvent, EventSink};
 ///
 /// For an engine that reasons several times, as after `extend_program`, the summary describes the
 /// latest run's progress and strata, and adds up everything else over the runs.
-/// Rules are counted by their position, so after a `replace` that changes the rules,
+/// Rules are counted by their position, so after a `set_program` that changes the rules,
 /// a new recorder keeps the statistics of each rule apart.
 #[derive(Debug)]
 pub struct Recorder {

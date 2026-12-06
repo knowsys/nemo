@@ -1,7 +1,7 @@
-//! Linking: instantiating the modules that a program uses, into the program the engine loads.
+//! Linking: instantiating the modules that a program uses, into the program the engine holds.
 //!
-//! A *linked* program has no `@use` directive and no module-qualified name,
-//! and the loading methods accept only linked programs.
+//! A *linked* program has no `@use` directive and no module-qualified name.
+//! The program methods and the check link their programs before anything else.
 //! Linking is not a rewrite that tracing reverses:
 //! diagnostics and traces show the linked program, instance names included.
 //! Each instance of a module file is registered as a source of its own,
@@ -107,8 +107,11 @@ const MAX_DEPTH: usize = 64;
 const MAX_INSTANTIATIONS: usize = 512;
 
 impl Engine {
-    /// Instantiates a program's modules and resolves its module-qualified names
-    /// (see [link](Engine::link)).
+    /// Instantiates a program's modules and resolves its module-qualified names,
+    /// and removes its `@module` blocks (see the module documentation).
+    ///
+    /// The module files and the copies of the modules are [sources](Engine::sources) of the
+    /// linked program, and warnings are added to the engine's reports.
     pub(in crate::engine) fn link_program(
         &mut self,
         program: Program,
@@ -177,7 +180,7 @@ impl Linker<'_> {
         }
     }
 
-    /// Links a program (see [link](Engine::link)).
+    /// Links a program (see [link_program](Engine::link_program)).
     fn link(mut self, program: Program) -> Result<Program, Diagnostic> {
         // A program without a `@use` instantiates nothing. A qualified name
         // in it belongs to no instantiation, and translation reports it.

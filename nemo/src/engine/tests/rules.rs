@@ -14,7 +14,7 @@ fn a_finished_table_merges_whole_before_later_strata_read_it() {
                   reach(?y) :- path(1, ?y) .";
     let program = parse(source);
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let &Registered { table: path, .. } = engine.stores.predicates.get("path").expect("registered");

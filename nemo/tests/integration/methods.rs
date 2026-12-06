@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use nemo::{
     codes,
-    engine::{Engine, ExportFormat, ExportSpec, PredicateRole, remote::Progress},
+    engine::{Engine, ExportFormat, ExportSpec, PredicateRole},
     model::{Fact, SourceId},
     telemetry::Recorder,
     values::{ColumnFormat, ValueFormat},
@@ -40,7 +40,7 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
          lonely(?x) :- reach(?x, ?y), ~unseen(?y) .
          @declare unseen(int) .",
     );
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let roles = roles(&engine);
     let role = |name: &str| {
@@ -89,7 +89,7 @@ fn cancellation_stops_at_a_boundary_and_resumes() {
     let load = || {
         let program = parse(&source);
         let mut engine = Engine::new();
-        engine.load(program).expect("the program loads");
+        engine.set_program(program).expect("the program loads");
         engine
     };
 
@@ -172,7 +172,7 @@ fn telemetry_events_account_for_the_run() {
     let mut engine = Engine::new();
     let recorder = Arc::new(Recorder::new());
     engine.set_telemetry(recorder.clone());
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     recorder.set_rules(engine.compiled_rules());
     engine.reason().expect("reasoning reaches the fixpoint");
 
@@ -202,7 +202,7 @@ fn telemetry_counts_the_facts_that_the_engine_counts() {
     let mut engine = Engine::new();
     let recorder = Arc::new(Recorder::new());
     engine.set_telemetry(recorder.clone());
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let facts = engine.input_fact_count() + engine.derived_fact_count();
@@ -227,7 +227,7 @@ fn telemetry_observes_no_variant_of_a_rule_without_variables() {
     let mut engine = Engine::new();
     let recorder = Arc::new(Recorder::new());
     engine.set_telemetry(recorder.clone());
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     // Only the variant of `copied` led by `found()` sums the rows of the atom that leads, `p`.
@@ -279,7 +279,7 @@ fn a_gzipped_export_says_so_in_its_name() {
 fn a_gzipped_export_to_memory_holds_the_whole_export() {
     let mut engine = Engine::new();
     engine
-        .load(parse("p(1, \"a\") . p(2, \"b\") ."))
+        .set_program(parse("p(1, \"a\") . p(2, \"b\") ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
@@ -303,7 +303,7 @@ fn a_gzipped_export_to_memory_holds_the_whole_export() {
 fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
     let mut engine = Engine::new();
     engine
-        .load(parse(
+        .set_program(parse(
             "@import p from csv { resource: \"missing.csv\" } . q(1) . @output q .",
         ))
         .expect("the import is not read");
@@ -324,7 +324,7 @@ fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
 fn a_json_export_refuses_the_nemo_format() {
     let mut engine = Engine::new();
     engine
-        .load(parse("p(1, \"a\") ."))
+        .set_program(parse("p(1, \"a\") ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
@@ -361,7 +361,7 @@ fn an_export_rejects_the_options_that_describe_reading() {
         let program = parse(&source);
         let mut engine = Engine::new();
         let problem = engine
-            .load(program)
+            .set_program(program)
             .expect_err("an option about reading has no business here");
         assert_eq!(problem.code(), codes::READ_OPTION_ON_EXPORT, "{problem:?}");
     }
@@ -401,7 +401,7 @@ fn cursors_notice_a_replacement_that_rebuilds_their_predicate() {
 
     // A changed fact of `p` makes the replacement drop the table of `p` and build another.
     engine
-        .replace(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
+        .set_program(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
         .expect("the program loads");
     assert!(!engine.is_cursor_valid(&cursor));
     let refusal = engine
@@ -450,7 +450,9 @@ fn a_registered_source_shares_no_file_id_with_an_unregistered_program() {
     let mut engine = Engine::new();
 
     // The program is parsed with the source id 0, and its text is not registered.
-    engine.load(parse("p(1) .")).expect("the program loads");
+    engine
+        .set_program(parse("p(1) ."))
+        .expect("the program loads");
     let file = engine
         .add_source("later.rls", "q(1) .")
         .expect("the text is small");
@@ -470,7 +472,7 @@ fn traces_fail_on_a_store_short_of_the_fixpoint() {
     source += "path(?x, ?y) :- edge(?x, ?y) . path(?x, ?z) :- edge(?x, ?y), path(?y, ?z) .";
     let program = parse(&source);
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     let fact = Fact::parse("path(0, 60) .").expect("a fact");
 
     // Before any run and after a cancelled one, the stored facts are not at the
@@ -501,12 +503,12 @@ fn traces_fail_on_a_store_short_of_the_fixpoint() {
     assert!(response.proof(0).is_some());
 }
 
-/// [load_source](Engine::load_source) registers, parses, links and loads a program text.
+/// [set_program_text](Engine::set_program_text) registers, parses and sets a program text.
 #[test]
-fn a_program_text_is_carried_through_a_loading_method() {
+fn a_program_text_is_carried_through_a_program_method() {
     let mut engine = Engine::new();
     engine
-        .load_source("test.rls", "p(1) .\nq(?x) :- p(?x) .\n")
+        .set_program_text("test.rls", "p(1) .\nq(?x) :- p(?x) .\n")
         .expect("the program loads");
     assert_eq!(
         arities(&engine),
@@ -520,7 +522,7 @@ fn a_program_text_is_carried_through_a_loading_method() {
 fn a_text_with_errors_fails_with_what_parsing_reported() {
     let mut engine = Engine::new();
     let refused = engine
-        .load_source("test.rls", "p(1 .\nq(?x) :- p(?x) .\n")
+        .set_program_text("test.rls", "p(1 .\nq(?x) :- p(?x) .\n")
         .expect_err("the first statement does not parse");
     assert!(!refused.is_empty());
     assert!(
@@ -560,7 +562,7 @@ fn a_run_evaluates_at_the_instant_its_facts_were_loaded_at() {
     let pause = || std::thread::sleep(Duration::from_millis(5));
     let mut engine = Engine::new();
     engine
-        .load(parse(
+        .set_program(parse(
             "started(NOW()) .
              same(yes) :- started(?now), NOW() = ?now .",
         ))
@@ -586,52 +588,13 @@ fn a_run_evaluates_at_the_instant_its_facts_were_loaded_at() {
     );
 }
 
-/// A discarded suspended load withdraws what it reported, so loading again reports it once.
-#[test]
-fn a_discarded_load_withdraws_its_reports() {
-    let program = || {
-        parse(
-            "r(1) . never(?x) :- r(?x), 1/0 > 0 .
-             @import p from csv { resource: \"http://example.org/p.csv\" } .
-             seen(?x) :- p(?x) .",
-        )
-    };
-    let never_fires = |engine: &Engine| {
-        engine
-            .reports()
-            .iter()
-            .filter(|report| report.code() == codes::NEVER_FIRES)
-            .count()
-    };
-    let mut engine = Engine::new();
-    let progress = engine
-        .start_load(program())
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(
-        matches!(progress, Progress::Suspended(_)),
-        "the import is suspended"
-    );
-    assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
-    assert!(engine.cancel_suspended());
-    assert_eq!(never_fires(&engine), 0, "{:?}", engine.reports());
-
-    let progress = engine
-        .start_load(program())
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(
-        matches!(progress, Progress::Suspended(_)),
-        "the import is suspended"
-    );
-    assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
-}
-
-/// A replacement that fails when it reads its data leaves the sources of the loaded program,
+/// A replacement that fails leaves the sources of the engine's program,
 /// so the engine still says where the program's rules are written.
 #[test]
-fn a_failed_replacement_keeps_the_sources_of_the_loaded_program() {
+fn a_failed_replacement_keeps_the_sources_of_the_program() {
     let mut engine = Engine::new();
     engine
-        .load_source(
+        .set_program_text(
             "main.rls",
             "r(1) .
 q(?x) :- r(?x) .
@@ -645,15 +608,9 @@ q(?x) :- r(?x) .
     assert!(written.is_some());
 
     engine
-        .replace_source(
-            "next.rls",
-            "@import p from csv { resource: \"no-such-file.csv\" } . @output p .
-",
-        )
-        .expect_err("the resource is missing");
-    let rule = engine
-        .written_rule(1)
-        .expect("the loaded program is as it was");
+        .set_program_text("next.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
+        .expect_err("`r` is used with two numbers of columns");
+    let rule = engine.written_rule(1).expect("the program is as it was");
     assert_eq!(rule.source, written);
 }
 
@@ -670,7 +627,7 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
         .set_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
-        .load_source(
+        .set_program_text(
             "main.rls",
             "r(1) . q(?x) :- r(?x) . never(?x) :- r(?x), 1/0 > 0 .\n",
         )
@@ -678,12 +635,12 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
     assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .replace_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
+        .set_program_text("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
         .expect_err("`r` is used with two numbers of columns");
     assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .replace_source(
+        .set_program_text(
             "main.rls",
             "@use promises {} as g .\nanswer(?x) :- g::real(?x) .\n",
         )
@@ -691,7 +648,7 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 
     engine
-        .replace_source("main.rls", "r(1) . q(?x) :- r(?x) .\n")
+        .set_program_text("main.rls", "r(1) . q(?x) :- r(?x) .\n")
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     assert_eq!(codes_of(&engine), []);
 }

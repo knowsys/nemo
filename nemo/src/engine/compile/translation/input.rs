@@ -1,12 +1,12 @@
-//! Reading the input of a validated program: the rows of its imports,
-//! and the rows given through [add_rows](crate::engine::Engine::add_rows) before the
-//! first load.
+//! Reading the input of a validated program: the rows given through
+//! [add_rows](crate::engine::Engine::add_rows) before the program was set,
+//! and, in the first phase of a run, the rows of its imports.
 //!
 //! The [InputReader] takes over from the [Validator] of the program.
 //! It reads by what the validation resolved, and checks no statement.
 //! Its methods for one format are in the format's file, beside the validator's.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use nemo_physical::{
     diagnostics::Diagnostic, dictionary::LabelScope, management::TableId, trie::RowBuffer,
@@ -15,8 +15,7 @@ use nemo_physical::{
 
 use crate::{
     engine::{
-        compile::compiled::CompiledProgram,
-        compile::translation::{TranslationState, ValidatedProgram, Validator},
+        compile::translation::{TranslationState, Validator, imports::SizedPredicate},
         remote::FetchedResource,
     },
     telemetry::SinkSlot,
@@ -27,7 +26,7 @@ pub(crate) struct ReadingSetup<'a> {
     /// The directory against which relative import resources are resolved,
     /// if the engine sets one.
     pub(crate) import_directory: Option<&'a Path>,
-    /// The slot of the installed telemetry sink, which receives a report of each import's load.
+    /// The slot of the installed telemetry sink, which receives a report of each import's read.
     pub(crate) telemetry: &'a SinkSlot,
     /// The failed evaluations of import conditions, counted per error kind.
     ///
@@ -35,13 +34,28 @@ pub(crate) struct ReadingSetup<'a> {
     pub(crate) errors: &'a mut ErrorCounts,
 }
 
-/// The input rows of a program, encoded for their tables.
-pub(crate) struct ProgramInput {
-    /// The rows of the program's facts and imports, by table.
-    pub(crate) facts: HashMap<TableId, RowBuffer>,
-    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
-    /// first load, by table, which are stored apart since they are not part of the program.
-    pub(crate) imported: Vec<(TableId, RowBuffer)>,
+/// What stopped a reading of imports before every import was read.
+pub(crate) enum ReadingStop {
+    /// An import failed with this error.
+    Failed(Diagnostic),
+    /// The engine's cancel token was cancelled.
+    Cancelled,
+}
+
+/// The rows that one import read, by the table that they go into.
+pub(crate) type ImportRows = HashMap<TableId, RowBuffer>;
+
+/// What a reading of imports read (see [read_unread](InputReader::read_unread)).
+#[derive(Default)]
+pub(crate) struct ImportsRead {
+    /// Per import that was read whole, the position of its directive among the statements,
+    /// and its rows by table.
+    pub(crate) read: Vec<(usize, ImportRows)>,
+    /// The predicates that unsized imports registered, whether their imports were read whole
+    /// or not.
+    pub(crate) sized: Vec<SizedPredicate>,
+    /// What stopped the reading before every import was read, if anything did.
+    pub(crate) stop: Option<ReadingStop>,
 }
 
 /// The reader of the input of a validated program.
@@ -54,14 +68,15 @@ pub(crate) struct InputReader<'a> {
     /// The remote resources fetched for the imports,
     /// by the position of each import's directive among the statements.
     pub(super) fetched: HashMap<usize, FetchedResource>,
+    /// The bytes of standard input, once an import has read them.
+    ///
+    /// Standard input can be read only once, so the imports that name it share its bytes.
+    pub(super) standard_input: Option<Arc<[u8]>>,
     /// Per resource that an RDF import reads, the label scope of its blank nodes.
     ///
     /// So the imports of one resource agree on its blank nodes.
     /// The scopes close when the reader [finishes](Self::finish).
     pub(super) documents: HashMap<String, LabelScope>,
-    /// The encoded rows of the blocks given through
-    /// [add_rows](crate::engine::Engine::add_rows) before the first load, per table.
-    imported: Vec<(TableId, RowBuffer)>,
 }
 
 impl<'a> InputReader<'a> {
@@ -78,50 +93,37 @@ impl<'a> InputReader<'a> {
             validator,
             reading,
             fetched,
+            standard_input: None,
             documents: HashMap::new(),
-            imported: Vec::new(),
         }
     }
 
-    /// Reads the input of a validated program, and returns the compiled program.
+    /// Checks and encodes the rows given through [add_rows](crate::engine::Engine::add_rows)
+    /// before the program was set, and returns them by table.
     ///
-    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
-    /// first load are checked and encoded, and the imports are read.
-    /// A refused row ends the reading, as a problem in an import's data does.
-    pub(crate) fn read(
-        &mut self,
-        validated: ValidatedProgram,
-    ) -> Result<CompiledProgram, Diagnostic> {
-        let ValidatedProgram {
-            mut compiled,
-            imports,
-            opened,
-        } = validated;
-        for block in self.validator.setup.imported {
-            let rows = self.encode_imported_rows(block)?;
-            self.imported.push(rows);
-        }
-
-        self.read_imports(imports, &opened, &mut compiled)?;
-        Ok(compiled)
+    /// A refused row ends the encoding.
+    pub(crate) fn encode_waiting_rows(&mut self) -> Result<Vec<(TableId, RowBuffer)>, Diagnostic> {
+        let blocks = self.validator.setup.imported;
+        blocks
+            .iter()
+            .map(|block| self.encode_imported_rows(block))
+            .collect()
     }
 
     /// Dissolves the reader into the translation state that persists,
-    /// and the rows that the validation and the reader encoded.
+    /// and the fact rows that the validation encoded, by table.
     ///
     /// It cannot fail, so the translation state can be recovered after a failed reading too.
-    pub(crate) fn finish(self) -> (TranslationState, ProgramInput) {
+    pub(crate) fn finish(self) -> (TranslationState, HashMap<TableId, RowBuffer>) {
         let InputReader {
             validator,
             documents,
-            imported,
             ..
         } = self;
         for scope in documents.values() {
             validator.stores.dictionary.close_label_scope(*scope);
         }
 
-        let (state, facts) = validator.finish();
-        (state, ProgramInput { facts, imported })
+        validator.finish()
     }
 }

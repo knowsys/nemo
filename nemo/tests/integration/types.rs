@@ -13,7 +13,7 @@ fn a_type_conflict_hints_at_a_near_builtin() {
     // column is probably a misspelled `LOG`.
     let (program, _) = Program::parse("@declare out(v: double) . n(1) . out(loh(?x)) :- n(?x) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("a tuple is not a double");
     assert!(
         problem.hints().iter().any(|hint| hint.contains("LOG")),
@@ -73,7 +73,7 @@ fn a_name_in_another_case_than_a_builtin_hints_at_it() {
     let (program, _) =
         Program::parse("@declare out(v: int) . n(\"abc\") . out(strlen(?x)) :- n(?x) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("a tuple is not an integer");
     assert!(
         problem
@@ -120,7 +120,7 @@ fn a_name_in_another_case_than_a_builtin_hints_at_it() {
         "@import age(?who, ?years) from csv { resource: \"a.csv\" } where isinteger(?years) .",
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("a csv import has no atoms in its `where` clause");
     assert_eq!(problem.code(), codes::BINDINGS_ON_FORMAT, "{problem:?}");
     assert_eq!(
@@ -141,7 +141,7 @@ fn iri_and_langstring_declare_like_any_base_type() {
          said(bob, 5) .",
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("5 is not a langstring");
     assert_eq!(problem.code(), codes::FACT_OUTSIDE_DECLARATION);
     assert_eq!(problem.field("declared"), Some("langstring"));
@@ -151,7 +151,7 @@ fn iri_and_langstring_declare_like_any_base_type() {
     let (program, _) =
         Program::parse("@declare said(who: iri, what: langstring) . said(alice, \"hi\"@en) .");
     let mut engine = Engine::new();
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     let types = engine.column_types("said").expect("registered");
     let rendered: Vec<String> = types
         .iter()
@@ -178,7 +178,7 @@ fn a_union_admits_the_values_of_its_members() {
     // A value outside every member is an error, and the message writes
     // the union as declared.
     let problem = Engine::new()
-        .load(parse("@declare measure(number | string) . measure(true) ."))
+        .set_program(parse("@declare measure(number | string) . measure(true) ."))
         .expect_err("a boolean is neither a number nor a string");
     assert_eq!(problem.code(), codes::FACT_OUTSIDE_DECLARATION);
     assert_eq!(problem.field("declared"), Some("string | number"));
@@ -186,7 +186,7 @@ fn a_union_admits_the_values_of_its_members() {
     // Shapes of one arity under different labels stay apart, so a third
     // label is outside their union.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@declare drawn(point(int, int) | size(int, int)) .
              drawn(point(1, 2)) . drawn(size(3, 4)) . drawn(other(5, 6)) .",
         ))
@@ -249,7 +249,7 @@ fn conditions_narrow_what_a_rule_writes() {
 fn base_type_names_cannot_be_declared_with_type() {
     let (program, _) = Program::parse("@type langstring(int) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("base-type names are reserved");
     assert_eq!(
         problem.code(),
@@ -315,7 +315,7 @@ fn the_analysis_stays_silent_where_a_value_could_fit() {
 fn a_fact_violating_its_declaration_is_an_error() {
     let (program, _) = Program::parse("@declare p(int) . p(\"a\") .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the value is outside the declared type");
     assert_eq!(
         problem.code(),
@@ -334,7 +334,7 @@ fn a_declared_shape_checks_fact_elements() {
          city((\"x\", 13), \"Dresden\") .",
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the value is outside the declared type at depth");
     assert_eq!(
         problem.code(),
@@ -434,7 +434,7 @@ fn an_unlabeled_tuple_type_is_exactly_unlabeled() {
     // they are different types.
     let (program, _) = Program::parse("@declare p((int, int)) . p(point(1, 2)) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the label's value is outside its declared type");
     assert_eq!(
         problem.code(),
@@ -448,7 +448,7 @@ fn an_unlabeled_tuple_type_is_exactly_unlabeled() {
 fn bare_structure_types_declare_the_kind() {
     let (program, _) = Program::parse("@declare p(tuple) . p({a: 1}) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("a map is not a tuple");
     assert_eq!(
         problem.code(),
@@ -481,7 +481,7 @@ fn a_type_declaration_checks_ground_constructions() {
     ] {
         let (program, _) = Program::parse(bad);
         let problem = Engine::new()
-            .load(program)
+            .set_program(program)
             .expect_err("the value is outside the declared type");
         assert_eq!(
             problem.code(),
@@ -511,7 +511,7 @@ fn a_type_declaration_checks_rule_constructions() {
     ] {
         let (program, _) = Program::parse(bad);
         let problem = Engine::new()
-            .load(program)
+            .set_program(program)
             .expect_err("the value is outside the declared type");
         assert_eq!(problem.code(), code, "{bad}: {problem:?}");
     }
@@ -538,7 +538,7 @@ fn a_type_declaration_checks_what_variables_build() {
     ] {
         let (program, _) = Program::parse(bad);
         let problem = Engine::new()
-            .load(program)
+            .set_program(program)
             .expect_err("the built value is outside the declared type");
         assert_eq!(
             problem.code(),
@@ -552,13 +552,13 @@ fn a_type_declaration_checks_what_variables_build() {
         "@type angle(decimal) . @declare q(angle) . p(\"x\") . q(angle(?v)) :- p(?v) .",
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the column excludes the built value");
     assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
 
     // Values that may not fit are an error too, since every construction must provably fit.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type angle(decimal) . p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v) .",
         ))
         .expect_err("the built value is not shown to fit");
@@ -595,7 +595,7 @@ fn a_declared_label_is_a_type() {
     // A bare decimal is not an angle, since the wrapper is distinct.
     let (program, _) = Program::parse("@type angle(decimal) . @declare a(turn: angle) . a(1.5) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the wrapper is not its content");
     assert_eq!(
         problem.code(),
@@ -610,7 +610,7 @@ fn a_declared_label_is_a_type() {
 fn a_recursive_type_is_checked_by_its_label() {
     // A value of the wrong kind is not a tree.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type tree(int, tree, tree) . @declare t(root: tree) . t(5) .",
         ))
         .expect_err("an integer is not a tree");
@@ -630,7 +630,7 @@ fn a_recursive_type_is_checked_by_its_label() {
         l(list(?x, ?t)) :- item(?x), l(?t) .
     ";
     let mut engine = Engine::new();
-    engine.load(parse(lists)).expect("the program loads");
+    engine.set_program(parse(lists)).expect("the program loads");
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
     let types = engine.column_types("l").expect("registered");
     assert_eq!(TypeSyntax::of(&types[0]).to_string(), "list | nil");
@@ -639,7 +639,7 @@ fn a_recursive_type_is_checked_by_its_label() {
     let deep = "@type list(int, list | nil) . @type nil() .
         l(list(1, list(2, list(3, list(4, list(\"x\", nil())))))) .";
     let problem = Engine::new()
-        .load(parse(deep))
+        .set_program(parse(deep))
         .expect_err("the fifth element is a string");
     assert_eq!(problem.code(), codes::VALUE_OUTSIDE_TYPE, "{problem:?}");
 }
@@ -650,7 +650,7 @@ fn a_recursive_type_is_checked_by_its_label() {
 fn a_write_not_shown_to_fit_is_an_error() {
     // One value of `p` fits and one does not, so the write is not shown to fit.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@declare q(int) . p(1) . p(\"x\") . q(?x) :- p(?x) .",
         ))
         .expect_err("`p` may hold a string");
@@ -682,7 +682,7 @@ fn a_write_not_shown_to_fit_is_an_error() {
 
     // A value of a declared label narrows by its label.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type point(int, int) . @declare at(point) .
              p(point(1, 2)) . p(1) . at(?x) :- p(?x) .",
         ))
@@ -701,7 +701,7 @@ fn a_write_not_shown_to_fit_is_an_error() {
 #[test]
 fn a_construction_not_shown_to_fit_says_where_its_fields_come_from() {
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type angle(decimal) . p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v) .",
         ))
         .expect_err("the built value is not shown to fit");
@@ -734,7 +734,7 @@ fn a_computed_value_not_shown_to_fit_says_where_its_inputs_come_from() {
     // A string cannot reach the sum, whose evaluation drops its row,
     // so only the decimals make the sum not shown to be an integer.
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@declare q(int) . p(1) . p(1.5) . p(\"x\") . q(?x + 1) :- p(?x) .",
         ))
         .expect_err("the sum may be a decimal");
@@ -759,7 +759,7 @@ fn a_computed_value_not_shown_to_fit_says_where_its_inputs_come_from() {
 #[test]
 fn a_union_is_established_by_tests_combined() {
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@declare q(iri | null) .
              p(a) . p(1) . s(1) .
              p(!n) :- s(?y) .
@@ -811,7 +811,7 @@ fn arithmetic_and_aggregates_keep_their_types() {
 
     // A quotient of integers is exact, but not an integer.
     let problem = Engine::new()
-        .load(parse("@declare half(int) . n(1) . half(?x / 2) :- n(?x) ."))
+        .set_program(parse("@declare half(int) . n(1) . half(?x / 2) :- n(?x) ."))
         .expect_err("a quotient may be a decimal");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
 }
@@ -821,7 +821,7 @@ fn arithmetic_and_aggregates_keep_their_types() {
 #[test]
 fn a_declared_label_is_named_rather_than_written_out() {
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type point(int, int) . @declare at(point(int, int)) .",
         ))
         .expect_err("`point` has a `@type`");
@@ -843,7 +843,7 @@ fn a_declared_label_is_named_rather_than_written_out() {
 #[test]
 fn rows_added_after_a_load_keep_the_declarations() {
     let problem = Engine::new()
-        .load(parse("@input p . @declare q(int) . q(?x) :- p(?x) ."))
+        .set_program(parse("@input p . @declare q(int) . q(?x) :- p(?x) ."))
         .expect_err("`p` may hold anything");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
 
@@ -900,13 +900,13 @@ fn type_declaration_names_are_checked() {
         ("@declare p(location: whatever) .", codes::UNKNOWN_TYPE),
     ] {
         let program = parse(bad);
-        let problem = Engine::new().load(program).expect_err(bad);
+        let problem = Engine::new().set_program(program).expect_err(bad);
         assert_eq!(problem.code(), expected, "{bad}: {problem:?}");
     }
 
     // A name in another case than a builtin's is free for a label.
     Engine::new()
-        .load(parse("@type strlen(string) ."))
+        .set_program(parse("@type strlen(string) ."))
         .expect("`strlen` is not a builtin");
 }
 
@@ -921,7 +921,7 @@ fn a_rule_writing_a_wrong_shape_is_an_error() {
          city((?x, ?x, ?x), \"n\") :- src(?x) .",
     );
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the value is outside the declared type at depth");
     assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
 }
@@ -931,7 +931,7 @@ fn a_rule_writing_a_wrong_shape_is_an_error() {
 fn a_rule_writing_outside_a_declaration_is_an_error() {
     let (program, _) = Program::parse("@declare out(int) . src(\"a\") . out(?x) :- src(?x) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the head provably writes a string");
     assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
 }
@@ -941,7 +941,7 @@ fn a_rule_writing_outside_a_declaration_is_an_error() {
 fn a_declaration_fixes_the_arity() {
     let (program, _) = Program::parse("@declare p(int, int) . p(1) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("one column is not two");
     assert_eq!(problem.code(), codes::DECLARED_ARITY, "{problem:?}");
 }
@@ -958,7 +958,7 @@ q(?x, ?y) :- p(?x, ?y, _) .",
     let mut engine = Engine::new();
     engine.set_resource("p.csv", b"1,2,3\n".to_vec());
     let problem = engine
-        .load(program)
+        .set_program(program)
         .expect_err("the declaration has two columns");
     assert_eq!(problem.code(), codes::DECLARED_ARITY, "{problem:?}");
     assert_eq!(problem.field("arity"), Some("3"), "{problem:?}");
@@ -969,7 +969,7 @@ q(?x, ?y) :- p(?x, ?y, _) .",
 fn a_predicate_has_one_arity() {
     let program = parse("p(1) . p(1, 2) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("one predicate, two widths");
     assert_eq!(problem.code(), codes::ARITY_MISMATCH, "{problem:?}");
     assert_eq!(problem.field("arity"), Some("2"));
@@ -990,7 +990,7 @@ q(?x) :- p(?x, _) ."
         let mut engine = Engine::new();
         engine.set_resource("p.csv", b"1\n".to_vec());
         let problem = engine
-            .load(program)
+            .set_program(program)
             .expect_err("the import and the rule's atom have different arities");
         assert_eq!(problem.code(), codes::ARITY_MISMATCH, "{problem:?}");
         assert_eq!(problem.field("arity"), Some(arity), "{problem:?}");
@@ -1019,7 +1019,10 @@ fn named_arguments_are_errors_where_they_cannot_resolve() {
         ),
     ] {
         let program = parse(source);
-        assert!(Engine::new().load(program).is_err(), "{gap} went unrefused");
+        assert!(
+            Engine::new().set_program(program).is_err(),
+            "{gap} went unrefused"
+        );
     }
 }
 
@@ -1060,7 +1063,7 @@ fn inferred_types_are_readable() {
 fn a_typed_parameter_rejects_a_value_outside_its_type() {
     let (program, _) = Program::parse("@parameter $limit: int = \"ten\" .\np(1) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("a string is not an int");
     assert_eq!(problem.code(), codes::PARAMETER_OUTSIDE_TYPE, "{problem:?}");
 }
@@ -1072,7 +1075,7 @@ fn origin_notes_name_the_written_column_of_a_pruned_import() {
     let mut engine = Engine::new();
     engine.set_resource("c.csv", "a,1,b\n".as_bytes().to_vec());
     let problem = engine
-        .load(parse(
+        .set_program(parse(
             "@declare q(v: int) .\n@import c from csv { resource: \"c.csv\" } .\n\
              q(?z) :- c(_, _, ?z) .",
         ))
@@ -1092,7 +1095,7 @@ fn origin_notes_name_the_written_column_of_a_pruned_import() {
 #[test]
 fn a_write_that_cannot_fit_names_its_origin_without_a_hint() {
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type point(int, int) .\np(\"a\") .\nq(point(?x, 1)) :- p(?x) .",
         ))
         .expect_err("a string never fits an int field");
@@ -1167,7 +1170,7 @@ fn never_firing_rules_are_labeled_at_their_cause() {
 #[test]
 fn the_innermost_violated_label_is_reported() {
     let problem = Engine::new()
-        .load(parse(
+        .set_program(parse(
             "@type point(int, int) .\n@type segment(point, point) .\n\
              p(segment(point(\"a\", 1), point(1, 2))) .",
         ))

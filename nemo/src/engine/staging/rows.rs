@@ -21,9 +21,9 @@ use crate::{
 
 impl Engine {
     /// Adds rows given through [add_rows](Engine::add_rows) to a predicate:
-    /// as a block for the first load before one, and as a new revision after one.
+    /// as a block for the first program before one is set, and as a new revision after.
     ///
-    /// The predicate is an `@input` of the loaded program,
+    /// The predicate is an `@input` of the engine's program,
     /// whose columns the program was analyzed with as holding any value that the
     /// declaration allows, so the rows leave that analysis as it is.
     /// An `@input` that no rule reads gets its table with its first rows.

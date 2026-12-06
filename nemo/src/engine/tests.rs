@@ -79,7 +79,7 @@ fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine {
         engine.set_resource(*name, content.as_bytes().to_vec());
     }
 
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
 }

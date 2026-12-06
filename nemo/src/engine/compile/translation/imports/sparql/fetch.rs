@@ -144,7 +144,7 @@ impl<'a> Validator<'a> {
     /// through which a bound import's fetches deduplicate their rows.
     ///
     /// It persists across translations, and one of another width is replaced,
-    /// as after a [replacement](crate::engine::Engine::replace) that projects the import
+    /// as after a [replacement](crate::engine::Engine::set_program) that projects the import
     /// differently.
     fn fetch_scratch(&mut self, predicate: &str, width: usize) -> Result<TableId, Diagnostic> {
         let kept = match self.state.scratch.get(predicate) {

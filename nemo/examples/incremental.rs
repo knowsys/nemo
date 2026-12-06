@@ -14,7 +14,7 @@ const PROGRAM: &str = "
     ready(?task) :- task(?task), ~blocked(?task) .
 ";
 
-/// One more task, and a rule over what the loaded rules derive.
+/// One more task, and a rule over what the program's rules derive.
 const EXTENSION: &str = "
     task(release) . needs(release, deploy) .
     awaited(?task) :- ready(?task), needs(?next, ?task) .
@@ -43,8 +43,8 @@ fn names(engine: &mut Engine, predicate: &str) -> String {
 fn main() {
     let mut engine = Engine::new();
     engine
-        .load_source("tasks.rls", PROGRAM)
-        .expect("the program loads");
+        .set_program_text("tasks.rls", PROGRAM)
+        .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     println!("ready at first: {}", names(&mut engine, "ready"));
 
@@ -69,13 +69,13 @@ fn main() {
     engine.reason().expect("reasoning continues");
     println!("awaited: {}", names(&mut engine, "awaited"));
 
-    // Replacing the program is how statements are retracted.
+    // Setting a new program replaces the engine's, which is how statements are retracted.
     // It keeps what the change does not affect: `task` and `needs` lose facts, so they are
     // stored anew, while `done` keeps the rows given to it.
     // The next run drops the derived facts that no longer hold, and derives what is missing.
     engine
-        .replace_source("tasks.rls", REPLACEMENT)
-        .expect("the replacement loads");
+        .set_program_text("tasks.rls", REPLACEMENT)
+        .expect("the replacement is set");
     engine.reason().expect("reasoning continues");
     println!(
         "ready after the replacement: {}",

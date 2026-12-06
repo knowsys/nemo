@@ -175,18 +175,10 @@ impl Document {
                     }
                 }
             }
-            // Linking reads the modules, relative to the document's path,
-            // and its warnings and its error are part of the check.
-            let linked = engine.link(program.clone());
-            let mut found = engine.reports().to_vec();
-            match linked {
-                Ok(linked) => {
-                    let report = engine.check_program(linked);
-                    inferred = report.types().cloned();
-                    found.extend(report.into_diagnostics());
-                }
-                Err(problem) => found.push(problem),
-            }
+            // The check reads the modules relative to the document's path.
+            let report = engine.check_program(program.clone());
+            inferred = report.types().cloned();
+            let found = report.into_diagnostics();
             copies = engine
                 .sources()
                 .filter(|source| source.file != DOCUMENT)

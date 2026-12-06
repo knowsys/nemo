@@ -84,7 +84,7 @@ impl Run<'_> {
     }
 
     /// Sets the engine's value of `parameter` to the value from the command line,
-    /// which the load gives the program's declaration of the parameter.
+    /// which setting the program gives the program's declaration of the parameter.
     ///
     /// The value is parsed as part of the registered declaration, so it must be one term,
     /// and a diagnostic about it points into the setting.

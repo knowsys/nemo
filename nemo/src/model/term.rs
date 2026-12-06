@@ -27,7 +27,7 @@ pub enum TermKind {
     Constant(Identifier),
     /// A blank node `_:label`, which is a null local to the program.
     ///
-    /// [Loading](crate::engine::Engine::load) a program creates one null per label,
+    /// [Setting](crate::engine::Engine::set_program) a program creates one null per label,
     /// so two mentions of `_:a` in a program name the same unknown value,
     /// and `_:a` in another program names a different one.
     BlankNode(String),
@@ -62,7 +62,7 @@ pub enum TermKind {
         ///
         /// Only an atom may have named arguments.
         /// A function term that has them is rejected when the program is
-        /// [loaded](crate::engine::Engine::load).
+        /// [set](crate::engine::Engine::set_program).
         labels: Option<Vec<String>>,
     },
     /// A tuple like `(1, 2)`.

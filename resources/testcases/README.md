@@ -30,7 +30,7 @@ text, so any spelling of a value fits. Checked are
 A checked predicate the expectation does not list must be empty. Nulls
 (`_:0`, `_:1`, …) match up to one renaming across the whole case.
 
-A program must load and reason without an error; warnings are allowed. A
+Setting the program and reasoning must not fail; warnings are allowed. A
 case that tests exports has a directory `name/` holding the files the
 exports must write; these are compared line by line in any order.
 

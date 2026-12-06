@@ -13,12 +13,9 @@ fn bound_imports_follow_their_bindings_to_the_fixpoint() {
     let fetcher = parents();
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
-    fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+    engine
+        .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
-
-    // Nothing was asked at load: a bound import is a rule.
-    assert!(fetcher.queries().is_empty());
     fetcher
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
@@ -97,7 +94,7 @@ fn bound_imports_hold_any_term() {
         ),
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -125,7 +122,7 @@ fn malformed_solutions_of_a_bound_import_are_reported_once() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS);
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -177,7 +174,7 @@ right(<urn:3>, 0) . right(<urn:4>, 0) . right(<urn:4>, 1) .
 "#,
     );
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -293,7 +290,7 @@ fn the_rewrite_stage_binds_generic_imports_before_reasoning() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     fetcher
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)

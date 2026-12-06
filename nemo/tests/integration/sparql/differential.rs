@@ -132,8 +132,9 @@ struct Run {
     outputs: Vec<(String, Vec<String>)>,
     /// The query texts sent, in order.
     queries: Vec<String>,
-    /// How many of them reasoning sent, the fetches of bound imports.
-    fetched: usize,
+    /// Whether the program that the engine evaluates has an import with a `where` clause,
+    /// which fetches its data as the rules bind it.
+    bound: bool,
     /// The codes of the reports of the run.
     reports: Vec<Code>,
     /// The program's revisions, as the stages wrote them.
@@ -151,10 +152,9 @@ fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) ->
 
     let program = parse_into(&mut engine, source);
     let stage = if rewrite { "rewritten" } else { "as written" };
-    endpoint
-        .serve(&mut engine, |engine| engine.load(program))
-        .unwrap_or_else(|problem| panic!("{stage}: the program loads: {problem:?}"));
-    let loaded = endpoint.queries().len();
+    engine
+        .set_program(program)
+        .unwrap_or_else(|problem| panic!("{stage}: the program is set: {problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{stage}: the run reaches its fixpoint: {problem:?}"));
@@ -173,7 +173,10 @@ fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) ->
 
     Run {
         outputs,
-        fetched: queries.len() - loaded,
+        bound: engine
+            .compiled_rules()
+            .iter()
+            .any(|rule| rule.starts_with("@import")),
         queries,
         reports: engine
             .reports()
@@ -202,7 +205,7 @@ fn mask_nulls(row: &str) -> String {
 enum ExpectedFetch {
     /// Through a bound import, which reasoning fetches.
     Bound,
-    /// Without bindings: every query goes out at load.
+    /// Without bindings: every query goes out before any rule is applied.
     Unbound,
 }
 
@@ -224,7 +227,7 @@ fn check(program: &str, outputs: &[&str], fetch: ExpectedFetch) {
         written.queries, rewritten.queries
     );
     assert_eq!(
-        rewritten.fetched > 0,
+        rewritten.bound,
         fetch == ExpectedFetch::Bound,
         "expected {fetch:?}: {:#?}",
         rewritten.queries
@@ -263,11 +266,7 @@ fn check_bound_import(query: &str, columns: &str, facts: &str, bindings: &str, h
         !joined.outputs[0].1.is_empty(),
         "the program derives something"
     );
-    assert!(
-        bound.fetched > 0,
-        "the import is bound: {:#?}",
-        bound.queries
-    );
+    assert!(bound.bound, "the import is bound: {:#?}", bound.queries);
     assert_eq!(
         bound.outputs, joined.outputs,
         "the bound import changed the results\nbound queries: {:#?}",
@@ -384,7 +383,7 @@ odd(?v) :- wanted(?v), t(ex:u1, ex:odd, ?v) .
     let written = run(&source, &["odd"], false, &dataset);
     let rewritten = run(&source, &["odd"], true, &dataset);
     assert_eq!(written.outputs[0].1.len(), 5, "{:?}", written.outputs);
-    assert!(rewritten.fetched > 0, "{:#?}", rewritten.queries);
+    assert!(rewritten.bound, "{:#?}", rewritten.queries);
     assert_eq!(rewritten.outputs[0].1.len(), 0, "{:?}", rewritten.outputs);
 }
 

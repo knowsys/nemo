@@ -1,4 +1,4 @@
-"""What goes wrong, as data: the diagnostics of parsing, checking and loading.
+"""What goes wrong, as data: the diagnostics of parsing, checking and setting a program.
 
 Usage: `python diagnostics.py`, with the `nmo` module installed (`maturin develop`).
 """
@@ -34,17 +34,17 @@ program = nmo.Program.parse(PROGRAM, name="people.rls")
 for diagnostic in nmo.Engine().check_program(program):
     print(summary(diagnostic))
 
-# A load raises at the first error. The exception's message is the rendering that a
+# Setting the program raises at the first error. The exception's message is the rendering that a
 # terminal shows, and its `diagnostics` holds the same as data.
 try:
-    nmo.Engine().load(program)
+    nmo.Engine().set_program(program)
 except nmo.DiagnosticsError as error:
     print()
     print(error)
     print([(diagnostic.code, diagnostic.message) for diagnostic in error.diagnostics])
 
-# The warnings of a load that succeeds are in `reports()`.
+# The warnings about a program that is set are in `reports()`.
 engine = nmo.Engine()
-engine.load(nmo.Program.parse(PROGRAM.replace("unbound(?x, ?z)", "bound(?x)"), name="fixed.rls"))
+engine.set_program(nmo.Program.parse(PROGRAM.replace("unbound(?x, ?z)", "bound(?x)"), name="fixed.rls"))
 for report in engine.reports():
     print(summary(report))

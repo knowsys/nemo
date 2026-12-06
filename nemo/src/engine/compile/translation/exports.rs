@@ -22,6 +22,7 @@ use crate::{
 };
 
 /// An export directive that the validation resolved into its specification.
+#[derive(Clone)]
 pub(crate) struct ResolvedExport {
     /// The specification.
     pub(crate) spec: ExportSpec,

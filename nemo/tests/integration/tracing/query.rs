@@ -475,28 +475,29 @@ fn by_rule(predicate: &str, rule: usize) -> TableEntriesForTreeNodesQuery {
     }
 }
 
-/// A node query is refused while a method is suspended for data from the network,
-/// since it runs a program of its own, and the method stays suspended.
+/// A node query is refused while a run is suspended for data from the network,
+/// since it runs a program of its own, and the run stays suspended.
 #[test]
-fn a_node_query_is_refused_while_a_method_is_suspended() {
+fn a_node_query_is_refused_while_a_run_is_suspended() {
     let mut engine = run("a(1) . b(?x) :- a(?x) .");
-    let progress = engine
-        .start_extend(parse(
+    engine
+        .extend_program(parse(
             r#"@import r from csv { resource: "https://example.org/r.csv" } . c(?x) :- r(?x) ."#,
         ))
-        .expect("the extension starts");
+        .expect("the extension is accepted");
+    let progress = engine.start_reason().expect("the run starts");
     let Progress::Suspended(pending) = progress else {
-        panic!("the extension needs its data");
+        panic!("the run needs the extension's data");
     };
 
     let refusal = engine
         .table_entries_for_tree_nodes(by_rule("b", 1))
-        .expect_err("an extension is suspended");
+        .expect_err("a run is suspended");
     assert_eq!(refusal.code(), codes::METHOD_SUSPENDED, "{refusal:?}");
     assert_eq!(
         engine.pending_requests(),
         pending,
-        "the extension is still suspended"
+        "the run is still suspended"
     );
 }
 
@@ -563,7 +564,7 @@ fn a_node_query_records_no_telemetry() {
     engine.set_telemetry(counting.clone());
     engine.set_resource("p.csv", b"1,5\n2,6\n".to_vec());
     engine
-        .load(parse(
+        .set_program(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, int) } .
              q(?a) :- p(?a, 5) .
              @output q .",

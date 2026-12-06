@@ -24,13 +24,13 @@ fn main() {
             "edge",
             (0..LENGTH).map(|node| vec![DataValue::integer(node), DataValue::integer(node + 1)]),
         )
-        .expect("the rows are kept for the load");
+        .expect("the rows wait for the program");
     engine
-        .load_source(
+        .set_program_text(
             "chain.rls",
             "@input edge . reach(0) . reach(?y) :- reach(?x), edge(?x, ?y) .",
         )
-        .expect("the program loads");
+        .expect("the program is set");
 
     // A cancel token can be cloned and used from any thread.
     // This thread cancels the run after a deadline.

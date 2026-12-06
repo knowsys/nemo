@@ -16,10 +16,10 @@ const PROGRAM: &str = "
 fn main() {
     let mut engine = Engine::new();
 
-    // `load_source` registers the text under a name, parses and links it, and loads the
-    // program. The engine then knows the text, and quotes it when it renders a diagnostic.
-    let loaded = engine.load_source("people.rls", PROGRAM);
-    if let Err(diagnostics) = loaded {
+    // `set_program_text` registers the text under a name, parses it, and sets the program.
+    // The engine then knows the text, and quotes it when it renders a diagnostic.
+    let set = engine.set_program_text("people.rls", PROGRAM);
+    if let Err(diagnostics) = set {
         for diagnostic in &diagnostics {
             eprint!("{}", engine.render_diagnostic(diagnostic));
         }

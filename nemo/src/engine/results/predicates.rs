@@ -156,7 +156,7 @@ impl Engine {
     /// those that its rules and facts give facts (see [PredicateRole]).
     /// An output is [kept in full](Self::keep_predicates),
     /// so [rows](Self::rows) and [row_count](Self::row_count) deliver all of its facts.
-    /// Returns none before [load](Self::load).
+    /// Returns none before [set_program](Self::set_program).
     pub fn outputs(&self) -> Vec<String> {
         match &self.loaded {
             Some(LoadedProgram { written, .. }) => written.outputs().to_vec(),
@@ -268,6 +268,18 @@ impl Engine {
             }),
             extent => Err(not_kept_in_full(predicate, extent)),
         }
+    }
+
+    /// Returns whether a predicate of the program has no number of arguments yet:
+    /// only its imports give one, and no run has read a row of them.
+    ///
+    /// Such a predicate has no table, and no rows.
+    pub(crate) fn is_unsized(&self, predicate: &str) -> bool {
+        self.loaded.is_some()
+            && self.names(predicate)
+            && !self.stores.predicates.contains_key(predicate)
+            && self.translation.open.contains(predicate)
+            && !self.translation.inputs.contains(predicate)
     }
 
     /// Fails for a predicate of the program that no output needs,

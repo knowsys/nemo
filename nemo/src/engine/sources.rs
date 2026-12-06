@@ -18,7 +18,7 @@ use std::{
 use nemo_physical::diagnostics::{Diagnostic, Location};
 
 use crate::{
-    engine::{Engine, remote::Suspension},
+    engine::Engine,
     model::{Program, SourceId, Span, UseDirective},
     pipeline::Pipeline,
 };
@@ -296,19 +296,14 @@ impl Sources {
 
 impl Engine {
     /// Drops every transient source that nothing the engine holds points into,
-    /// and nothing in `staged`, the pipeline of a program that a method is about to load or
+    /// and nothing in `staged`, the pipeline of a program that a method is about to set or
     /// check.
     ///
-    /// The engine holds the pipeline of the loaded program and that of a suspended loading
-    /// method, whose statement versions point into the files of their spans,
-    /// and the reports, which point into the files of their labels.
+    /// The engine holds the pipeline of its program, whose statement versions point into the
+    /// files of their spans, and the reports, which point into the files of their labels.
     pub(in crate::engine) fn sweep_sources(&mut self, staged: Option<&Pipeline>) {
         let loaded = self.loaded.as_ref().map(|loaded| &loaded.pipeline);
-        let suspended = match &self.suspension {
-            Some(Suspension::Load(load)) => Some(&load.pipeline),
-            _ => None,
-        };
-        let statements = [loaded, suspended, staged]
+        let statements = [loaded, staged]
             .into_iter()
             .flatten()
             .flat_map(Pipeline::spans);

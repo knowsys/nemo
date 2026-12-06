@@ -23,7 +23,7 @@ impl RevisionId {
 /// The program of one revision as text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RevisionText {
-    /// The name of the stage that made the revision, or `"loaded"` for a program as loaded.
+    /// The name of the stage that made the revision, or `"written"` for the written program.
     pub stage: &'static str,
     /// The program's text, which parses back to the same program,
     /// except for an internal import option, `skip_checked`, that no program can write.

@@ -19,8 +19,8 @@
 //! - `N5…`: imports and exports (`N50` the directive and its options, `N51` columns and
 //!   formats, `N52` the `where` clause, `N53` SPARQL, `N54` remote resources,
 //!   `N55` reading and writing data);
-//! - `N6…`: the engine (`N60` loading, `N61` extending and replacing, `N62` facts given and
-//!   read, `N63` running and remote requests);
+//! - `N6…`: the engine (`N60` setting a program, `N61` extending and replacing,
+//!   `N62` facts given and read, `N63` running and remote requests);
 //! - `N7…`: tracing (`N70` tracing a fact, `N71` trace queries).
 //!
 //! The codes of `nemo-io` are among those of imports and exports.
@@ -123,7 +123,7 @@ mod tests {
     }
 
     /// Returns whether a text names a method of the API,
-    /// as `` `reason()` `` and `` `Engine::link` `` do.
+    /// as `` `reason()` `` and `` `Engine::set_program` `` do.
     fn names_a_method(text: &str) -> bool {
         // Every second part of the text lies between two backticks.
         text.split('`').skip(1).step_by(2).any(|quoted| {
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn no_code_names_a_method() {
         assert!(names_a_method("call `reason()` again to continue"));
-        assert!(names_a_method("call `Engine::link` on the program first"));
+        assert!(names_a_method("call `Engine::set_program` first"));
         assert!(!names_a_method(
             "a function such as `RAND()`, or a call as `f(1)`"
         ));

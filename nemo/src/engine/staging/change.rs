@@ -1,22 +1,26 @@
-//! Changing the loaded program: extending it, replacing it, and keeping more of its predicates.
+//! Changing the engine's program: extending it, replacing it, and keeping more of its
+//! predicates.
 //!
 //! Each of these methods stages a whole program.
 //! An extension and a `keep_predicates` append to the written program,
 //! and a replacement brings a new one.
 //! The pipeline stages run over the whole of it,
-//! so that the loaded statements are rewritten with the change in view.
-//! The program that the stages make is compared with the loaded one, statement by statement,
+//! so that the statements of the engine's program are rewritten with the change in view.
+//! The program that the stages make is compared with the engine's, statement by statement,
 //! and the engine keeps what the statements of both programs stored:
 //!
 //! - A rule that both have keeps its progress: it continues its semi-naive evaluation where it
 //!   left off, and the application log keeps its entries.
-//! - A rule that only the loaded program has may have derived rows that no longer follow,
+//! - A rule that only the engine's program has may have derived rows that no longer follow,
 //!   so its head tables are *invalidated*: the next run drops their derived rows,
 //!   and every rule that reads them starts over.
-//! - A fact or an import that both have is not read again.
-//! - A fact or an import that only the new program has adds its rows to its predicate.
-//! - A fact, an import or an `@input` that only the loaded program has makes its predicate
-//!   *rebuilt*: its table is dropped, and the new program loads it anew.
+//! - A fact that both have is not stored again, and an import that both have is not read
+//!   again if a run read it.
+//! - A fact that only the new program has adds its rows to its predicate,
+//!   and an import that only the new program has is read by the next run.
+//! - A fact, an import or an `@input` that only the engine's program has makes its predicate
+//!   *rebuilt*: its table is dropped, the new program's facts are stored anew,
+//!   and its imports are read by the next run.
 //! - A predicate that no statement of both programs gives rows, derives or reads is rebuilt
 //!   too, so that the new program can use its name with another number of columns.
 //!
@@ -44,18 +48,17 @@ use crate::{
         Engine,
         compile::compiled::CompiledProgram,
         evaluate::extensional::ExtensionalOrigin,
-        remote::{LoadKind, Progress, SuspendedLoad},
         staging::{
-            Loaded,
+            LoadKind, StagedLoad,
             rebuild::{Pairing, input_predicate, unregister_from},
-            translate::{StagedProgram, Translated, staged_statements},
+            translate::{StagedProgram, staged_statements},
         },
     },
     model::{Directive, Identifier, Program, Statement},
     pipeline::{Pipeline, StatementId},
 };
 
-/// The registered predicates that a change of the loaded program rebuilds.
+/// The registered predicates that a change of the engine's program rebuilds.
 struct Rebuilt {
     /// Whether these are all registered predicates, so that nothing stored is kept.
     all: bool,
@@ -87,44 +90,22 @@ fn rule_statements<'a>(
 }
 
 impl Engine {
-    /// Runs the pipeline stages over an extension and loads it.
+    /// Extends the engine's program.
     pub(in crate::engine) fn begin_extension(
         &mut self,
         program: Program,
-    ) -> Result<Progress, Diagnostic> {
-        tracing::info!(
-            statements = program.statements.len(),
-            "extending the program"
-        );
+    ) -> Result<(), Diagnostic> {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram
                 .diagnostic()
-                .with_hint("load a program first; an extension adds to a loaded program"));
+                .with_hint("set a program first; an extension adds to the engine's program"));
         }
 
         self.start_loading(LoadKind::Extend, program)
     }
 
-    /// Runs the pipeline stages over a replacement program and loads it.
-    pub(in crate::engine) fn begin_replacement(
-        &mut self,
-        program: Program,
-    ) -> Result<Progress, Diagnostic> {
-        tracing::info!(
-            statements = program.statements.len(),
-            "replacing the program"
-        );
-        if self.loaded.is_none() {
-            return Err(EngineError::NoProgram
-                .diagnostic()
-                .with_hint("load a program first; only a loaded program can be replaced"));
-        }
-
-        self.start_loading(LoadKind::Replace, program)
-    }
-
-    /// Checks that an extension changes no `@base`, prefix, or parameter of the loaded
-    /// program, which would change the meaning of the loaded statements or the stored values.
+    /// Checks that an extension changes no `@base`, prefix, or parameter of the engine's
+    /// program, which would change the meaning of its statements or the stored values.
     ///
     /// Returns an error for the first directive that would change one.
     pub(super) fn check_extension(&self, extension: &Program) -> Result<(), Diagnostic> {
@@ -177,14 +158,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Translates the staged program of a method that changes the loaded program,
-    /// and stores its data, keeping what the loaded program stored as far as the new program
-    /// has the same statements (see the module documentation).
+    /// Translates the staged program of a method that changes the engine's program,
+    /// and stores the rows of its facts, keeping what the engine's program stored as far as the
+    /// new program has the same statements (see the module documentation).
     pub(super) fn change_staged(
         &mut self,
-        load: &mut SuspendedLoad,
+        load: &StagedLoad,
         program: &StagedProgram,
-    ) -> Result<Loaded, Diagnostic> {
+    ) -> Result<CompiledProgram, Diagnostic> {
         let held = self.held();
         let loaded_program = Arc::clone(&held.compiled);
         let loaded = staged_statements(&held.pipeline);
@@ -192,15 +173,23 @@ impl Engine {
         let pairing = Pairing::of(loaded.iter().copied(), new.iter().copied());
         let rebuilt = self.rebuilt_by(load.kind, &pairing, &loaded, &new);
 
-        // A fact or an import of both programs is read from the store,
+        // A fact of both programs is stored, and so is an import of both that a run read,
         // unless its predicate is rebuilt.
+        let unread: HashSet<usize> = self
+            .unread
+            .statements()
+            .into_iter()
+            .filter_map(|statement| pairing.new[statement])
+            .collect();
         let preloaded = new
             .iter()
             .zip(&pairing.paired)
-            .map(|(statement, &kept)| {
-                kept && !input_predicate(statement)
-                    .and_then(|predicate| self.translation.resolve(predicate))
-                    .is_some_and(|name| rebuilt.contains(&name))
+            .enumerate()
+            .map(|(position, (statement, &kept))| {
+                kept && !unread.contains(&position)
+                    && !input_predicate(statement)
+                        .and_then(|predicate| self.translation.resolve(predicate))
+                        .is_some_and(|name| rebuilt.contains(&name))
             })
             .collect();
 
@@ -212,11 +201,9 @@ impl Engine {
             &mut self.stores.predicates,
             &rebuilt.predicates,
         );
-        let translated = match self.translate(load, program, preloaded, checkpoint)? {
-            Translated::Done(translated) => *translated,
-            Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
-        };
+        let translated = self.translate(load, program, preloaded, checkpoint)?;
         let compiled = translated.compiled;
+        self.unread = translated.unread;
 
         let replaced_tables: HashSet<TableId> =
             replaced.iter().map(|replaced| replaced.table).collect();
@@ -244,14 +231,14 @@ impl Engine {
             self.run.fixpoint = false;
         }
 
-        Ok(Loaded::Done(compiled))
+        Ok(compiled)
     }
 
-    /// Returns the registered predicates that a loading method of the given kind rebuilds,
+    /// Returns the registered predicates that a program method of the given kind rebuilds,
     /// from how the `loaded` statements pair with the `new` ones
     /// (see the module documentation).
     ///
-    /// The names are resolved against the `@base` and the prefixes of the loaded program,
+    /// The names are resolved against the `@base` and the prefixes of the engine's program,
     /// which the new program shares unless every predicate is rebuilt.
     /// Every predicate is rebuilt too if a changed statement names a predicate that cannot be
     /// resolved.
@@ -342,16 +329,16 @@ impl Engine {
         }
     }
 
-    /// Carries the progress of the loaded program's rules over to the new program's.
+    /// Carries the progress of the engine's rules over to the new program's.
     ///
-    /// A rule of the new program whose statement is [paired](Pairing) with that of a loaded
-    /// rule continues where that rule left off, and the application log names it in place of
-    /// that rule.
+    /// A rule of the new program whose statement is [paired](Pairing) with that of a rule of
+    /// the engine's program continues where that rule left off, and the application log names it
+    /// in place of that rule.
     /// `staged` is the pipeline of the new program.
     /// A new rule starts over, and its head tables are marked as gaining rows,
     /// so that the derived rows that depend on them through negation or aggregation are
     /// derived again.
-    /// The head tables of a loaded rule that the new program lacks are invalidated,
+    /// The head tables of a rule that the new program lacks are invalidated,
     /// unless they are among `replaced`, the tables that are dropped already,
     /// and so are the new tables of the `changed` predicates (see [Rebuilt]).
     fn carry_progress(

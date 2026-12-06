@@ -1,5 +1,5 @@
 //! DSV imports: resolving a directive into its options, table and column formats,
-//! and loading the resolved DSV imports of one translation as one batch.
+//! and loading the DSV imports that one run reads as one batch.
 
 use std::sync::Arc;
 
@@ -12,13 +12,14 @@ use nemo_physical::{diagnostics::Diagnostic, management::TableId, value::Type};
 use crate::{
     diagnostics::AboutResource,
     engine::compile::translation::{
-        InputReader, Validator,
+        ImportRows, InputReader, Validator,
         imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
         options::{DirectiveOptions, DsvDirectiveOptions, dsv_directive},
     },
 };
 
 /// What reading a DSV import takes, once its columns are known.
+#[derive(Clone)]
 pub(crate) struct DsvReading {
     /// How the resource is read: its delimiter, its column formats, and the condition on its
     /// rows.
@@ -42,6 +43,7 @@ pub(super) struct PreparedDsv {
 }
 
 /// What the program fixes of a DSV import, before anything is read.
+#[derive(Clone)]
 pub(crate) struct DsvShape {
     /// The directive's options.
     pub(crate) directive: DsvDirectiveOptions,
@@ -240,23 +242,25 @@ impl InputReader<'_> {
         }
     }
 
-    /// Loads the prepared DSV imports of this translation as one batch.
+    /// Loads prepared DSV imports as one batch, each given with the position of its
+    /// directive, and returns the rows of each by the position of its directive.
     ///
-    /// The rows are added to their tables' facts.
-    pub(super) fn load_dsv_batch(&mut self, batch: Vec<PreparedDsv>) -> Result<(), Diagnostic> {
-        if batch.is_empty() {
-            return Ok(());
-        }
-
+    /// The batch fails as a whole.
+    pub(super) fn load_dsv_batch(
+        &mut self,
+        batch: Vec<(usize, PreparedDsv)>,
+    ) -> Result<Vec<(usize, ImportRows)>, Diagnostic> {
         let sources: Vec<DsvResource> = batch
             .iter()
-            .map(|prepared| prepared.source.clone())
+            .map(|(_, prepared)| prepared.source.clone())
             .collect();
         let loaded = DsvBatch::new(sources).load(
             self.validator.stores.dictionary,
             self.validator.setup.context,
         )?;
-        for (prepared, loaded) in batch.into_iter().zip(loaded) {
+
+        let mut read = Vec::with_capacity(batch.len());
+        for ((statement, prepared), loaded) in batch.into_iter().zip(loaded) {
             self.absorb(
                 prepared.table,
                 prepared.width,
@@ -264,8 +268,9 @@ impl InputReader<'_> {
                 &prepared.resource,
                 true,
             );
+            read.push((statement, std::mem::take(&mut self.validator.facts)));
         }
 
-        Ok(())
+        Ok(read)
     }
 }

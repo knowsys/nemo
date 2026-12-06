@@ -3,12 +3,12 @@
 //! The bindings are a thin layer over the API of the `nemo` crate.
 //! The engine is synchronous, so it should run in a web worker, where it does not block the
 //! main thread.
-//! A method that needs data from the network is suspended for it,
-//! and the method's async form fetches the data with the global `fetch` and resumes it,
+//! A run that needs data from the network is suspended for it,
+//! and `reasonAsync` fetches the data with the global `fetch` and resumes the run,
 //! as the `fetch` module describes.
 //!
 //! [NemoProgram] parses and inspects a program without reading any data.
-//! [NemoEngine] loads programs, reasons, and reads the results,
+//! [NemoEngine] holds a program, reasons, and returns the results,
 //! converting values as the `values` module describes.
 //! A browser has no file system for `@import` to read,
 //! so data comes in through resources registered in memory, imported rows and remote imports.

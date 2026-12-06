@@ -12,7 +12,7 @@ use nemo::{
 
 fn main() {
     // Parsing serves a program that arrives as text.
-    // The `quickstart` example loads a text so that the engine can quote it in a diagnostic.
+    // The `quickstart` example gives the engine a text so that it can quote it in a diagnostic.
     let (parsed, diagnostics) = Program::parse(
         "parent(alice, bob) . parent(bob, carol) .
          ancestor(?x, ?y) :- parent(?x, ?y) .
@@ -55,9 +55,9 @@ fn main() {
     // A program prints as text that parses back to the same program.
     println!("{built}");
 
-    // A built program is loaded as a parsed one is.
+    // A built program is set as a parsed one is.
     let mut engine = Engine::new();
-    engine.load(built).expect("the program loads");
+    engine.set_program(built).expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     println!(
         "ancestor holds {} rows",

@@ -80,7 +80,7 @@ fn fetched_facts_trace_to_their_bindings() {
     engine.keep_import_columns();
     let program = parse_into(&mut engine, ANCESTORS);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -125,7 +125,7 @@ fn rewritten_rules_trace_as_written() {
     let endpoint = parents_generic();
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -181,7 +181,7 @@ next(?e, ?n) :- event(?e), triple(?e, <urn:p1>, ?stmt), triple(?stmt, <urn:p2>, 
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -233,7 +233,7 @@ event(?e) :- triple(?e, <urn:type>, <urn:Event>) .
 "#,
     );
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -264,7 +264,7 @@ fn predicates_a_stage_introduced_cannot_be_traced() {
     let endpoint = parents_generic();
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
@@ -440,7 +440,7 @@ fn load_served(source: &str, endpoint: &Responder) -> Engine {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, source);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)

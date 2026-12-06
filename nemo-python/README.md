@@ -15,7 +15,7 @@ assert program.ok
 
 engine = nmo.Engine()
 engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
-engine.load(program)
+engine.set_program(program)
 engine.reason()
 
 print(engine.rows("ancestor"))
@@ -36,12 +36,13 @@ run against the built module, for example `python examples/quickstart.py`.
 
 ## The engine
 
-- Input: `add_rows` gives rows to a predicate declared with `@input`, before or after `load`.
+- Input: `add_rows` gives rows to a predicate declared with `@input`, before or after
+  `set_program`.
   `set_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `set_module` and `set_module_root` provide the modules of `@use`.
-- Running: `load`, `extend_program`, `replace`, `check_program` and `reason`. `reason` releases
-  the GIL. Ctrl-C, or `cancel()` from another thread, stops reasoning, and `reason()` continues
-  where it stopped.
+- Running: `set_program`, `extend_program`, `check_program` and `reason`. `reason` reads the
+  imports and applies the rules, and releases the GIL. Ctrl-C, or `cancel()` from another thread,
+  stops it, and `reason()` continues where it stopped.
   `discard_derived_facts` drops the derived facts, so that `reason()` derives them again.
 - Results: `rows`, `cursor` (in bounded memory), `row_count`, `predicates`, and
   `export(directory)` for the program's exports. `arrow_stream` returns a predicate as an Arrow
@@ -53,23 +54,23 @@ A relative `@import` resource is resolved against the directory of the program f
 (`Program.parse_file`), or the working directory for a parsed text. `set_import_directory`
 changes this.
 
-Remote imports (HTTP and SPARQL) are fetched by `load`, `extend_program`, `replace`,
-`keep_predicates` and `reason`. They send up to five requests at once, and retry a request up to
-five times if the server asks to wait (status 429 or 503) or is overloaded (status 502 or 504).
-A cancelled load changes nothing.
+Remote imports (HTTP and SPARQL) are fetched by `reason`. It sends up to five requests at once,
+and retries a request up to five times if the server asks to wait (status 429 or 503) or is
+overloaded (status 502 or 504).
 Reasoning cancelled while it waits for the network is suspended: `reason()` continues it, and
 `cancel_suspended()` stops it, after which the next `reason()` continues.
 
-Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
+The engine skips the rules, facts and imports that no output needs. The outputs are the `@output` and
 exported predicates, or, if the program declares none, every predicate that rules or facts
 define. An `@input` predicate is kept too. An import keeps only the columns and rows that the rules
 can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
 is not kept in full raises an error. To keep more:
 
-- `keep_import_columns()`, before `load`, to keep every column of the imports;
+- `keep_import_columns()`, before `set_program`, to keep every column of the imports;
 - `keep_predicates(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a
-  role: `"intensional"`, `"extensional"` or `"all"`. After `load`, `p` gains the facts and imports
-  that loading left out, and the next `reason()` derives the rest.
+  role: `"intensional"`, `"extensional"` or `"all"`. After `set_program`, `p` gains the facts that
+  the program left out, and the next `reason()` reads the imports that were left out and derives
+  the rest.
 
 ## Values
 

@@ -31,7 +31,7 @@ fn a_stored_value_outside_the_inferred_types_panics_in_debug_builds() {
 fn a_derived_value_outside_the_inferred_types_panics_in_debug_builds() {
     let mut engine = Engine::new();
     engine
-        .load(parse("p(1) . q(?x) :- p(?x) ."))
+        .set_program(parse("p(1) . q(?x) :- p(?x) ."))
         .expect("the program loads");
 
     // The analysis inferred integers for `q`, and strings stand in for a wrong inference.

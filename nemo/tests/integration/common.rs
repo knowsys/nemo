@@ -43,13 +43,19 @@ pub(crate) fn parse_into(engine: &mut Engine, source: &str) -> Program {
     program
 }
 
-/// Parses, loads, and reasons a program to its fixpoint.
+/// Parses a program, sets it, and reasons to the fixpoint.
 pub(crate) fn run(source: &str) -> Engine {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, source);
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
+}
+
+/// Sets a program and reasons to the fixpoint.
+pub(crate) fn set_and_reason(engine: &mut Engine, program: Program) -> Result<(), Diagnostic> {
+    engine.set_program(program)?;
+    engine.reason()
 }
 
 /// Returns the rows of a predicate as displayed values, sorted.
@@ -86,7 +92,7 @@ pub(crate) fn count(engine: &mut Engine, predicate: &str) -> usize {
     engine.rows(predicate).expect("the predicate exists").len()
 }
 
-/// Loads a program over in-memory resources, given by name and content, and reasons to the
+/// Sets a program over in-memory resources, given by name and content, and reasons to the
 /// fixpoint.
 ///
 /// Returns the engine, with its reports.
@@ -97,7 +103,7 @@ pub(crate) fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine
         engine.set_resource(*name, content.as_bytes().to_vec());
     }
 
-    engine.load(program).expect("the program loads");
+    engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
 }

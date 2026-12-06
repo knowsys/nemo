@@ -13,7 +13,7 @@ const PROGRAM: &str = "
 ";
 
 /// Returns the depth of a derivation:
-/// the number of rule applications on the longest path from the fact to the loaded facts.
+/// the number of rule applications on the longest path from the fact to the input facts.
 fn depth(proof: Proof<'_>) -> usize {
     match proof.derivation() {
         None => 0,
@@ -24,8 +24,8 @@ fn depth(proof: Proof<'_>) -> usize {
 fn main() {
     let mut engine = Engine::new();
     engine
-        .load_source("family.rls", PROGRAM)
-        .expect("the program loads");
+        .set_program_text("family.rls", PROGRAM)
+        .expect("the program is set");
     // Traces describe the facts at the fixpoint, so the engine reasons first.
     engine.reason().expect("reasoning reaches the fixpoint");
 

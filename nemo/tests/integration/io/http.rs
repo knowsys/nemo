@@ -18,7 +18,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::parse;
+use crate::common::{parse, set_and_reason};
 
 use super::{load_into, run};
 
@@ -124,7 +124,7 @@ fn csv_imports_fetch_over_http() {
     );
 }
 
-/// A failed fetch is a load error naming the URL, never quietly empty.
+/// A failed fetch is an error of the run, naming the URL, never quietly empty.
 #[test]
 fn a_failed_fetch_is_an_error() {
     let (base, _requests) = serve("gone", "404 Not Found", 1);
@@ -132,7 +132,7 @@ fn a_failed_fetch_is_an_error() {
         format!(r#"@import p from csv {{ resource: "{base}/missing.csv" }} . @output p ."#);
     let (program, diagnostics) = Program::parse(&source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = Engine::new().load(program).expect_err("the fetch failed");
+    let problem = set_and_reason(&mut Engine::new(), program).expect_err("the fetch failed");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
     assert!(
         problem
@@ -311,7 +311,7 @@ fn sparql_import_conditions_reach_the_endpoint() {
 }
 
 /// The HTTP client retries an overloaded server and a rate limit,
-/// and a request that still fails is the load's error.
+/// and a request that still fails is the run's error.
 #[test]
 fn the_client_retries_overload_and_rate_limits() {
     let retry = Retry {
@@ -337,9 +337,7 @@ fn the_client_retries_overload_and_rate_limits() {
     ]);
     let source = format!(r#"@import p from csv {{ resource: "{base}/data.csv" }} . @output p ."#);
     let mut engine = fast();
-    engine
-        .load(parse(&source))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    set_and_reason(&mut engine, parse(&source)).unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(requests.try_iter().count(), 3, "two retries, then the body");
     let mut rows = engine.rows("p").expect("the predicate loaded");
     rows.sort();
@@ -350,9 +348,7 @@ fn the_client_retries_overload_and_rate_limits() {
 
     let (base, requests) = serve_responses(vec![response("502 Bad Gateway", "", "down"); 4]);
     let source = format!(r#"@import p from csv {{ resource: "{base}/data.csv" }} . @output p ."#);
-    let problem = fast()
-        .load(parse(&source))
-        .expect_err("the server stays down");
+    let problem = set_and_reason(&mut fast(), parse(&source)).expect_err("the server stays down");
     assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
     assert!(
         problem
@@ -395,8 +391,7 @@ fn a_partial_result_fails_its_import() {
         partial("206 Partial Content", ""),
     ] {
         let (base, _requests) = serve_responses(vec![response.clone()]);
-        let problem = Engine::new()
-            .load(import(&base, false))
+        let problem = set_and_reason(&mut Engine::new(), import(&base, false))
             .expect_err("a partial result is no result");
         assert_eq!(problem.code(), codes::PARTIAL_RESULT, "{problem:?}");
         assert!(
@@ -408,8 +403,7 @@ fn a_partial_result_fails_its_import() {
 
         let (base, _requests) = serve_responses(vec![response]);
         let mut engine = Engine::new();
-        engine
-            .load(import(&base, true))
+        set_and_reason(&mut engine, import(&base, true))
             .unwrap_or_else(|problem| panic!("{problem:?}"));
         assert_eq!(engine.row_count("q").expect("registered"), 0);
         assert!(
@@ -448,11 +442,11 @@ joined(?a, ?c) :- first(?a, <urn:p>, ?b), second(?b, <urn:q>, ?c) .
     );
 }
 
-/// A load cancelled while its client waits stops waiting and changes nothing,
-/// and a later load fetches again.
+/// A run cancelled while its client waits stops waiting and stays suspended,
+/// and the responses continue it.
 #[test]
-fn a_load_cancelled_while_waiting_changes_nothing() {
-    // A server that accepts and never responds, then one that does.
+fn a_run_cancelled_while_waiting_stays_suspended() {
+    // A server that accepts and never responds.
     let silent = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let url = format!(
         "http://{}/data.csv",
@@ -460,34 +454,28 @@ fn a_load_cancelled_while_waiting_changes_nothing() {
     );
     let source = format!(r#"@import p from csv {{ resource: "{url}" }} . @output p ."#);
     let mut engine = Engine::new();
+    engine
+        .set_program(parse(&source))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
     let token = engine.cancel_token();
     let canceller = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         token.cancel();
     });
     let started = Instant::now();
-    let problem = engine
-        .load(parse(&source))
-        .expect_err("the load is cancelled");
+    let problem = engine.reason().expect_err("the run is cancelled");
     canceller.join().unwrap();
     assert_eq!(problem.code(), codes::WAIT_CANCELLED, "{problem:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert!(engine.pending_requests().is_empty(), "nothing is suspended");
-    assert!(!engine.has_program(), "nothing was loaded");
-
-    let Progress::Suspended(pending) = engine
-        .start_load(parse(&source))
-        .unwrap_or_else(|problem| panic!("{problem:?}"))
-    else {
-        panic!("the load needs its resource");
-    };
+    let pending = engine.pending_requests();
+    assert_eq!(pending.len(), 1, "the run is still suspended");
 
     let progress = engine
         .resume([(pending[0].id, Ok(Arc::from(&b"5\n"[..])))])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(progress, Progress::Done);
     assert_eq!(
-        engine.rows("p").expect("the predicate loaded"),
+        engine.rows("p").expect("the import was read"),
         vec![vec![DataValue::integer(5)]]
     );
     drop(silent);

@@ -19,7 +19,8 @@ const PROGRAM: &str = r#"
 fn main() {
     let mut engine = Engine::new();
 
-    // Rows computed in memory are given before the load, which checks them as it checks facts.
+    // Rows computed in memory are given before the program,
+    // which checks them as it checks facts once it is set.
     engine
         .add_rows(
             "reading",
@@ -30,7 +31,7 @@ fn main() {
                 ]
             }),
         )
-        .expect("the rows are kept for the load");
+        .expect("the rows wait for the program");
     // An `@import` of a resource with a registered name reads the registered bytes
     // in place of a file.
     engine.set_resource(
@@ -38,8 +39,8 @@ fn main() {
         "sensor7,40000\nsensor23,10000\n".as_bytes().to_vec(),
     );
     engine
-        .load_source("alerts.rls", PROGRAM)
-        .expect("the program loads");
+        .set_program_text("alerts.rls", PROGRAM)
+        .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     // A cursor is plain data, which borrows nothing from the engine.

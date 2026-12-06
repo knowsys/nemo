@@ -1,17 +1,21 @@
-//! Loading, extending and replacing a program,
+//! Setting, extending and replacing the engine's program,
 //! and adding rows through [add_rows](crate::engine::Engine::add_rows).
 //!
-//! A loading method first *stages* its program: it makes a pipeline with the program as the
+//! A *program method* ([set_program](crate::engine::Engine::set_program),
+//! [extend_program](crate::engine::Engine::extend_program),
+//! and [keep_predicates](crate::engine::Engine::keep_predicates) with a program)
+//! first links its program and *stages* it: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the pipeline stages over it.
 //! It then [translates](translate) the staged program, which validates what the stages made
-//! of it and reads its input, and stores the input rows.
-//! The loading methods share these steps, and differ in what they keep:
-//! a first load starts from nothing,
-//! and an extension, a replacement and a `keep_predicates` [change] the loaded program,
+//! of it, and stores the rows of its facts.
+//! The imports are left for the next run to [read](super::evaluate::read).
+//! The program methods share these steps, and differ in what they keep:
+//! a first program starts from nothing,
+//! and a replacement, an extension and a `keep_predicates` [change] the engine's program,
 //! keeping what the statements that it shares with the new program stored.
 //!
-//! A loading method that fails leaves the engine as it was, and its pipeline is dropped.
-//! One that succeeds puts its pipeline in the place of the loaded program's.
+//! A program method that fails leaves the engine as it was, and its pipeline is dropped.
+//! One that succeeds puts its pipeline in the place of the engine's.
 
 mod change;
 mod context;
@@ -37,7 +41,7 @@ pub(in crate::engine) use self::query::{
     InputRows, PredicateReading, QueryProgram, ReadRequest, Reading,
 };
 
-use self::translate::{StagedProgram, Translated};
+use self::translate::StagedProgram;
 use crate::{
     analysis::NameScope,
     diagnostics::EngineError,
@@ -48,7 +52,6 @@ use crate::{
         imported_rows::UnloadedRows,
         link::is_instance_parameter,
         loaded::LoadedProgram,
-        remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
         reports::ReportMark,
         transform::{
             filter_pushdown::FilterPushdown, fold::FoldConstants, parameters::SubstituteParameters,
@@ -115,139 +118,137 @@ impl Default for EngineStages {
     }
 }
 
-/// How far a loading method got with its staged program.
-enum Loaded {
-    /// The program is translated and its data is stored.
-    /// This is the compiled program, which the engine holds from now on.
-    Done(CompiledProgram),
-    /// The method needs the responses to these requests, and has changed nothing.
-    Missing(Vec<ResourceRequest>),
+/// The program methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum LoadKind {
+    /// [set_program](Engine::set_program) in an engine without a program.
+    Load,
+    /// [extend_program](Engine::extend_program).
+    Extend,
+    /// [set_program](Engine::set_program) in an engine with a program.
+    Replace,
+    /// [keep_predicates](Engine::keep_predicates), in an engine with a program.
+    Keep,
 }
 
-/// Fails for a program that is not linked,
-/// which is a program with a `@use` directive or a `@module` block.
-///
-/// [link](Engine::link) instantiates the directives and removes the blocks.
-fn expect_linked(program: &Program) -> Result<(), Diagnostic> {
-    let unlinked = program
-        .statements
-        .iter()
-        .find_map(|statement| match statement {
-            Statement::Directive(Directive::Use(using)) => {
-                Some((using.span, "this module is not linked"))
-            }
-            Statement::Module(block) => Some((block.span, "linking removes this block")),
-            _ => None,
-        });
-    match unlinked {
-        None => Ok(()),
-        Some((span, label)) => {
-            let mut problem = EngineError::NotLinked.diagnostic();
-            if let Some(span) = span {
-                problem = problem.with_label(span, label);
-            }
-
-            Err(problem)
+impl LoadKind {
+    /// Returns what the program method does, for the log.
+    fn activity(self) -> &'static str {
+        match self {
+            LoadKind::Load => "setting the program",
+            LoadKind::Extend => "extending the program",
+            LoadKind::Replace => "replacing the program",
+            LoadKind::Keep => "keeping predicates",
         }
     }
+
+    /// Returns whether the method changes the engine's program and keeps its statements,
+    /// which an extension and a `keep_predicates` do.
+    pub(in crate::engine) fn keeps_loaded(self) -> bool {
+        matches!(self, LoadKind::Extend | LoadKind::Keep)
+    }
+}
+
+/// A program method after the pipeline stages ran over its program.
+pub(in crate::engine) struct StagedLoad {
+    /// The program method.
+    pub(in crate::engine) kind: LoadKind,
+    /// The pipeline of the program: its written revision, and what the stages made of it.
+    ///
+    /// It becomes the engine's if the method succeeds, and is dropped otherwise.
+    pub(in crate::engine) pipeline: Pipeline,
+    /// The values of the program's parameters, by name, which the parameter stage put in
+    /// their place.
+    pub(in crate::engine) parameters: HashMap<String, DataValue>,
 }
 
 impl Engine {
-    /// Runs the pipeline stages over a first program and loads it.
-    pub(in crate::engine) fn begin_load(
-        &mut self,
-        program: Program,
-    ) -> Result<Progress, Diagnostic> {
-        if self.loaded.is_some() {
-            return Err(EngineError::AlreadyLoaded
-                .diagnostic()
-                .with_hint("extend the loaded program to add to it, or replace it"));
-        }
-
-        tracing::info!(statements = program.statements.len(), "loading a program");
-        self.start_loading(LoadKind::Load, program)
+    /// Sets a program: the first, or one that replaces the engine's.
+    pub(in crate::engine) fn begin_set(&mut self, program: Program) -> Result<(), Diagnostic> {
+        let kind = if self.loaded.is_some() {
+            LoadKind::Replace
+        } else {
+            LoadKind::Load
+        };
+        self.start_loading(kind, program)
     }
 
-    /// Returns the loaded program of a method that extends or replaces it.
+    /// Returns the engine's program, for a method that changes it.
     fn held(&self) -> &LoadedProgram {
         self.loaded
             .as_ref()
-            .expect("the method was given a loaded program to change")
+            .expect("the method was given an engine with a program to change")
     }
 
-    /// Stages the program of a loading method, and translates it as far as it gets
-    /// (see [continue_loading](Self::continue_loading)).
+    /// Links, writes and stages the program of a program method, translates it, and stores
+    /// the rows of its facts (see [finish_loading](Self::finish_loading)).
     ///
-    /// A `keep_predicates` stages the loaded program again, with no statement added.
-    /// It leaves a program that was linked for the next loading method as it is,
-    /// with its reports and its sources.
+    /// A `keep_predicates` stages the engine's program again, with no statement added.
     /// A failed extension or `keep_predicates` takes back what it reported
     /// (see [fail](Self::fail)).
-    fn start_loading(&mut self, kind: LoadKind, program: Program) -> Result<Progress, Diagnostic> {
+    pub(in crate::engine) fn start_loading(
+        &mut self,
+        kind: LoadKind,
+        program: Program,
+    ) -> Result<(), Diagnostic> {
+        tracing::info!(statements = program.statements.len(), "{}", kind.activity());
+
         // The reports of linking the program are the program's too.
         let reports = self.reports.mark();
-        let program_reports = match kind {
-            LoadKind::Keep => reports,
-            _ => self.linked_from.take().unwrap_or(reports),
+        let linked = match kind {
+            LoadKind::Keep => Ok(program),
+            _ => self.link_program(program),
         };
-        let marks = LoadMarks {
-            reports,
-            program_reports,
-        };
-        let written = self.write(kind, program);
-        let load = self.stage_for(kind, written, marks)?;
+        let written = linked.and_then(|program| self.write(kind, program));
+        let load = self.stage_for(kind, written, reports)?;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
         if kind != LoadKind::Keep {
             self.sweep_sources(Some(&load.pipeline));
         }
 
-        self.continue_loading(load, reports)
+        self.finish_loading(load, reports)
     }
 
     /// Records a selection of predicates to keep.
-    /// If a program is loaded, it is staged again, so that the stages leave the selected
-    /// predicates whole, and translated as far as it gets
-    /// (see [continue_loading](Self::continue_loading)).
+    /// If the engine has a program, it is staged again, so that the stages leave the selected
+    /// predicates whole, and translated (see [finish_loading](Self::finish_loading)).
     ///
     /// The program is written again with no statement added, and then [changes](change) the
-    /// loaded program, which stores what the loaded program left out and keeps the rest.
-    /// Neither a value set for a parameter nor a program linked for the next loading method
-    /// is touched.
-    /// If the method fails or is discarded, the selection is withdrawn (see [fail](Self::fail)).
+    /// engine's program, which stores what that program left out and keeps the rest.
+    /// A value set for a parameter is not touched.
+    /// If the method fails, the selection is withdrawn (see [fail](Self::fail)).
     pub(in crate::engine) fn keep_selected(
         &mut self,
         selection: PredicateSelection,
-    ) -> Result<Progress, Diagnostic> {
+    ) -> Result<(), Diagnostic> {
         self.settings.kept.push(selection);
         if self.loaded.is_none() {
-            return Ok(Progress::Done);
+            return Ok(());
         }
 
-        tracing::info!("keeping more predicates of the loaded program");
         self.start_loading(LoadKind::Keep, Program::default())
     }
 
-    /// Runs the pipeline stages over the written revision of a loading method,
-    /// which began at `marks`, and returns the method's state before any request.
+    /// Runs the pipeline stages over the written revision of a program method,
+    /// which began at the report mark `reports`.
     ///
     /// The program as written is validated on its own before the stages run,
     /// in stores apart from the engine's, which also resolves its parameters.
     /// So the stages see only a program that passes,
     /// the type analysis and the stratification are checked on the written statements,
-    /// and the translation of the program that the stages make of it reports only what
-    /// reading the data finds.
+    /// and the translation of the program that the stages make of it reports nothing new.
     /// The parameter stage then replaces the parameters by their values,
     /// and the registered stages follow.
     ///
-    /// A method whose program could not be written, or does not pass, ends here
+    /// A method whose program could not be linked or written, or does not pass, ends here
     /// (see [fail](Self::fail)).
     fn stage_for(
         &mut self,
         kind: LoadKind,
         written: Result<Pipeline, Diagnostic>,
-        marks: LoadMarks,
-    ) -> Result<SuspendedLoad, Diagnostic> {
+        reports: ReportMark,
+    ) -> Result<StagedLoad, Diagnostic> {
         let staged = written.and_then(|mut pipeline| {
             let (parameters, label_types) = self.validate_written(&pipeline, kind)?;
             let stages = self.stages_with(&parameters, label_types, &pipeline);
@@ -256,8 +257,12 @@ impl Engine {
         });
 
         match staged {
-            Ok((pipeline, parameters)) => Ok(SuspendedLoad::new(kind, pipeline, parameters, marks)),
-            Err(problem) => Err(self.fail(kind, marks, problem)),
+            Ok((pipeline, parameters)) => Ok(StagedLoad {
+                kind,
+                pipeline,
+                parameters,
+            }),
+            Err(problem) => Err(self.fail(kind, reports, problem)),
         }
     }
 
@@ -266,7 +271,7 @@ impl Engine {
     /// constant folding with the types that `@type` definitions declare,
     /// then the registered stages.
     ///
-    /// The conditions are evaluated in the context of the loading method.
+    /// The conditions are evaluated in the context of the program method.
     pub(in crate::engine) fn stages_with(
         &mut self,
         parameters: &HashMap<String, DataValue>,
@@ -285,33 +290,21 @@ impl Engine {
             .preceded_by(substitution)
     }
 
-    /// Continues a loading method from its staged program.
+    /// Translates the staged program of a program method, and stores the rows of its facts.
     ///
-    /// The method waits while a request it sent has no response.
-    /// Otherwise it translates the program and stores its data.
-    /// If the translation needs remote resources that are not fetched yet,
-    /// the method is suspended for them, having changed nothing.
-    /// A method that fails also changes nothing, and its pipeline is dropped.
+    /// A method that fails changes nothing, and its pipeline is dropped.
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
     /// An extension and a `keep_predicates` drop those that the engine reported already:
-    /// they validate the loaded statements again, whose warnings their load reported.
-    pub(in crate::engine) fn continue_loading(
-        &mut self,
-        mut load: SuspendedLoad,
-        reports: ReportMark,
-    ) -> Result<Progress, Diagnostic> {
-        load.take_responses();
-        if load.slots.has_pending() {
-            return Ok(self.suspend(Suspension::Load(load)));
-        }
-
+    /// they validate the statements of the engine's program again, whose warnings were
+    /// reported when it was set.
+    fn finish_loading(&mut self, load: StagedLoad, reports: ReportMark) -> Result<(), Diagnostic> {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
-            LoadKind::Load => self.load_staged(&mut load, &program),
+            LoadKind::Load => self.load_staged(&load, &program),
             LoadKind::Extend | LoadKind::Keep | LoadKind::Replace => {
-                self.change_staged(&mut load, &program)
+                self.change_staged(&load, &program)
             }
         };
         let known = if load.kind.keeps_loaded() {
@@ -323,7 +316,7 @@ impl Engine {
             .present_since(reports, known, |report| program.written.present(report));
 
         match outcome {
-            Ok(Loaded::Done(compiled)) => {
+            Ok(compiled) => {
                 let (rules, strata) = (compiled.rules.len(), compiled.strata.len());
                 self.run.skeletons.clear();
                 self.run.last_applied.resize(compiled.rules.len(), 0);
@@ -334,75 +327,58 @@ impl Engine {
                 });
 
                 // The reports about a replaced program go with it.
-                // An extension appends to the loaded program, and keeps them.
+                // An extension appends to the engine's program, and keeps them.
                 if load.kind == LoadKind::Replace {
-                    self.reports.forget_before(load.marks.program_reports);
+                    self.reports.forget_before(reports);
                 }
 
                 tracing::debug!(
-                    method = load.kind.method(),
                     rules,
                     strata,
                     predicates = self.stores.predicates.len(),
                     input = self.input_fact_count(),
-                    "program loaded"
+                    unread = self.unread.imports.len(),
+                    "program set"
                 );
 
-                Ok(Progress::Done)
-            }
-            Ok(Loaded::Missing(missing)) => {
-                load.add_requests(missing, &mut self.request_ids);
-                Ok(self.suspend(Suspension::Load(load)))
+                Ok(())
             }
             Err(problem) => {
                 let problem = program.written.present(problem);
-                Err(self.fail(load.kind, load.marks, problem))
+                Err(self.fail(load.kind, reports, problem))
             }
         }
     }
 
-    /// Ends a loading method that failed, and returns its error.
+    /// Ends a program method that failed, and returns its error.
     ///
-    /// A failed extension or `keep_predicates` takes back the warnings that it reported,
-    /// which are about a program that the engine does not hold, as a discarded one does,
+    /// A failed extension or `keep_predicates` takes back the warnings that it reported since
+    /// `reports`, which are about a program that the engine does not hold,
     /// and a failed `keep_predicates` withdraws its selection.
-    /// A failed load or replacement keeps them, so that a front end can show them beside the error.
-    fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
+    /// A failed `set_program` keeps them, so that a front end can show them beside the error.
+    fn fail(&mut self, kind: LoadKind, reports: ReportMark, problem: Diagnostic) -> Diagnostic {
         if kind.keeps_loaded() {
-            self.reports.take_since(marks.reports);
+            self.reports.take_since(reports);
         }
-        self.withdraw_selection(kind);
+        if kind == LoadKind::Keep {
+            self.settings.kept.pop();
+        }
 
         problem
     }
 
-    /// Withdraws the selection of a `keep_predicates` that failed or was discarded,
-    /// so that the engine keeps what it kept before it.
+    /// Translates a staged first program and stores the rows of its facts.
     ///
-    /// The selection is the last one recorded,
-    /// since no other `keep_predicates` runs while a method is suspended.
-    /// Any other method recorded none.
-    pub(in crate::engine) fn withdraw_selection(&mut self, kind: LoadKind) {
-        if kind == LoadKind::Keep {
-            self.settings.kept.pop();
-        }
-    }
-
-    /// Translates a staged first program and stores its data.
-    ///
-    /// The program's facts and imports go into revision 0.
-    /// The rows added through [add_rows](Engine::add_rows) before the load get a revision
-    /// of their own, as such rows do after a load.
+    /// The program's facts go into revision 0.
+    /// The rows added through [add_rows](Engine::add_rows) before the program get a revision
+    /// of their own, as such rows do after it.
     fn load_staged(
         &mut self,
-        load: &mut SuspendedLoad,
+        load: &StagedLoad,
         program: &StagedProgram,
-    ) -> Result<Loaded, Diagnostic> {
+    ) -> Result<CompiledProgram, Diagnostic> {
         let checkpoint = self.checkpoint();
-        let translated = match self.translate(load, program, Vec::new(), checkpoint)? {
-            Translated::Done(translated) => *translated,
-            Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
-        };
+        let translated = self.translate(load, program, Vec::new(), checkpoint)?;
 
         self.assert_stored_types_of(&translated.compiled, &translated.facts);
         self.store_input(translated.facts, Revision(0), ExtensionalOrigin::Load);
@@ -419,11 +395,12 @@ impl Engine {
         }
 
         self.unloaded_rows = UnloadedRows::default();
+        self.unread = translated.unread;
 
-        Ok(Loaded::Done(translated.compiled))
+        Ok(translated.compiled)
     }
 
-    /// Checks the rows that a loading method is about to store against the column types that
+    /// Checks the rows that a program method is about to store against the column types that
     /// its program was analyzed with (see [assert_stored_types](Self::assert_stored_types)).
     fn assert_stored_types_of<'r>(
         &self,
@@ -439,7 +416,7 @@ impl Engine {
     /// rows, and returns the tables that gained rows.
     ///
     /// A table holds each row once (see [unstored_rows](Self::unstored_rows)).
-    fn store_input(
+    pub(in crate::engine) fn store_input(
         &mut self,
         rows: impl IntoIterator<Item = (TableId, RowBuffer)>,
         revision: Revision,
@@ -500,7 +477,7 @@ impl Engine {
     ///
     /// Only the declarations of the program itself are given values.
     /// The values of a module instance's parameters come from its `@use`.
-    /// For an `extension`, the parameters of the loaded program count as declared.
+    /// For an `extension`, the parameters of the engine's program count as declared.
     /// Fails for a value whose parameter is not declared.
     fn supply_parameters(&self, program: &mut Program, extension: bool) -> Result<(), Diagnostic> {
         if self.settings.parameters.is_empty() {
@@ -555,22 +532,21 @@ impl Engine {
         Err(problem)
     }
 
-    /// Makes the pipeline of the program that a loading method or a check is given.
+    /// Makes the pipeline of the program that a program method or a check is given.
     ///
     /// Its written revision is the program, or, for an extension and a `keep_predicates`,
-    /// the loaded written program with the program appended.
+    /// the written program of the engine with the program appended.
     /// The program's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
     /// The stages over the pipeline keep whole the predicates that the calls of
     /// [keep_predicates](Engine::keep_predicates) select.
     /// They keep every column of every import after
     /// [keep_import_columns](Engine::keep_import_columns),
-    /// which an extension and a `keep_predicates` take from the pipeline of the loaded program,
-    /// so that they read no import again that its load narrowed.
+    /// which an extension and a `keep_predicates` take from the pipeline of the engine's
+    /// program, so that they read no import again that its staging narrowed.
     ///
-    /// Fails for a program that is not linked,
-    /// for a value set for a parameter that the program does not declare,
-    /// and for an extension that changes the `@base`, a prefix or a parameter of the loaded
+    /// Fails for a value set for a parameter that the program does not declare,
+    /// and for an extension that changes the `@base`, a prefix or a parameter of the engine's
     /// program.
     /// A `keep_predicates` adds no statement, and checks none of these.
     pub(in crate::engine) fn write(
@@ -579,7 +555,6 @@ impl Engine {
         mut program: Program,
     ) -> Result<Pipeline, Diagnostic> {
         if kind != LoadKind::Keep {
-            expect_linked(&program)?;
             self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
             self.sources.reserve_files(&program);
         }
@@ -636,15 +611,15 @@ impl Engine {
         predicates
     }
 
-    /// Registers `text` under `name` for this call, parses and [links](Self::link) it,
-    /// and passes the linked program to `call`.
+    /// Registers `text` under `name` for this call, parses it,
+    /// and passes the parsed program to `call`.
     ///
     /// The source is dropped once nothing points into it (see [sources](Self::sources)).
-    /// `call` is a loading method, such as [load](Self::load), or another function that
-    /// accepts a linked program;
-    /// [load_source](Self::load_source), [extend_program_text](Self::extend_program_text) and
-    /// [replace_source](Self::replace_source) are this method with [load](Self::load),
-    /// [extend_program](Self::extend_program) and [replace](Self::replace).
+    /// `call` is a program method, such as [set_program](Self::set_program), or another
+    /// function that accepts a program;
+    /// [set_program_text](Self::set_program_text) and
+    /// [extend_program_text](Self::extend_program_text) are this method with
+    /// [set_program](Self::set_program) and [extend_program](Self::extend_program).
     /// If parsing reports an error, the text is rejected with everything parsing reported.
     /// Warnings alone do not stop it.
     ///
@@ -652,7 +627,7 @@ impl Engine {
     ///
     /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more,
     /// every diagnostic of a parse that reported an error,
-    /// or the error of linking or of `call`.
+    /// or the error of `call`.
     pub fn with_program_text(
         &mut self,
         name: impl Into<String>,
@@ -670,8 +645,6 @@ impl Engine {
             return Err(diagnostics);
         }
 
-        self.link(program)
-            .and_then(|linked| call(self, linked))
-            .map_err(|failed| vec![failed])
+        call(self, program).map_err(|failed| vec![failed])
     }
 }

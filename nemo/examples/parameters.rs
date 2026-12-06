@@ -31,25 +31,25 @@ fn main() {
     let report = engine.check_program_text("scores.rls", PROGRAM);
     println!("the check reports {} problems", report.diagnostics().len());
 
-    // A load needs the value.
+    // Setting the program needs the value.
     let refused = engine
-        .load_source("scores.rls", PROGRAM)
+        .set_program_text("scores.rls", PROGRAM)
         .expect_err("`$minimum` has no value");
-    println!("the load reports: {}", refused[0].message());
+    println!("setting the program reports: {}", refused[0].message());
 
-    // The engine gives a parameter its value in the programs that it loads afterwards.
+    // The engine gives a parameter its value in the programs that are set afterwards.
     engine.set_parameter("minimum", 50);
     engine
-        .load_source("scores.rls", PROGRAM)
+        .set_program_text("scores.rls", PROGRAM)
         .expect("every parameter has a value");
     show_passed(&mut engine, "at least 50");
 
-    // The loaded program keeps the values it was loaded with, and a replacement takes the values
-    // set since. A set value also replaces the value that a declaration states.
+    // The engine's program keeps the values that it was set with, and a replacement takes the
+    // values set since. A set value also replaces the value that a declaration states.
     engine.set_parameter("minimum", 80);
     engine.set_parameter("unit", "marks");
     engine
-        .replace_source("scores.rls", PROGRAM)
+        .set_program_text("scores.rls", PROGRAM)
         .expect("every parameter has a value");
     show_passed(&mut engine, "at least 80");
 
@@ -57,7 +57,7 @@ fn main() {
     // so that a misspelled name is noticed.
     engine.set_parameter("minimun", 10);
     let refused = engine
-        .replace_source("scores.rls", PROGRAM)
+        .set_program_text("scores.rls", PROGRAM)
         .expect_err("the program has no `$minimun`");
     println!("the replacement reports: {}", refused[0].message());
     println!("  note: {}", refused[0].notes().join("; "));

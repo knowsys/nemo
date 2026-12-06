@@ -1,4 +1,4 @@
-// Remote imports: the async methods fetch them, or the page fetches them itself.
+// Remote imports: `reasonAsync` fetches them, or the page fetches them itself.
 //
 // Usage: `wasm-pack build --target nodejs nemo-wasm`,
 // then `node nemo-wasm/examples/fetch.mjs`.
@@ -23,25 +23,27 @@ globalThis.fetch = async (url) => {
     return body === undefined ? new Response("", { status: 404 }) : new Response(body);
 };
 
-// The synchronous `load` does not fetch. It throws, and changes nothing.
+// The synchronous `reason` does not fetch. It throws.
+const unfetched = new NemoEngine();
+unfetched.setProgram(program);
 try {
-    new NemoEngine().load(program);
+    unfetched.reason();
 } catch (error) {
-    console.log("load:", error.diagnostics[0].code);
+    console.log("reason:", error.diagnostics[0].code);
 }
 
-// `loadAsync` sends the requests through the global `fetch` and resolves once the
-// program is loaded.
+// `reasonAsync` sends the requests through the global `fetch` and resolves at the fixpoint.
 const fetching = new NemoEngine();
-await fetching.loadAsync(program);
-fetching.reason();
-console.log("loadAsync:", fetching.rowCount("large"), "large cities");
+fetching.setProgram(program);
+await fetching.reasonAsync();
+console.log("reasonAsync:", fetching.rowCount("large"), "large cities");
 
-// `startLoad` returns the requests instead, for a page that fetches in its own way,
-// such as through a proxy or with credentials. The load is suspended, with nothing stored,
+// `startReason` returns the requests instead, for a page that fetches in its own way,
+// such as through a proxy or with credentials. The run is suspended, having read no import,
 // until `resume` has a response to each request.
 const engine = new NemoEngine();
-let pending = engine.startLoad(program);
+engine.setProgram(program);
+let pending = engine.startReason();
 while (pending !== null) {
     const responses = pending.map(({ id, url }) => {
         const body = served.get(url);
@@ -49,5 +51,4 @@ while (pending !== null) {
     });
     pending = engine.resume(responses);
 }
-engine.reason();
-console.log("startLoad and resume:", engine.rowCount("large"), "large cities");
+console.log("startReason and resume:", engine.rowCount("large"), "large cities");

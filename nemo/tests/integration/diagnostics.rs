@@ -20,14 +20,16 @@ use crate::common::parse;
 /// Returns the problem that loading a source fails with.
 fn refusal(source: &str) -> Diagnostic {
     Engine::new()
-        .load(parse(source))
+        .set_program(parse(source))
         .expect_err("the program is refused")
 }
 
 /// Returns the warning of the given code that loading a source reports.
 fn warning(source: &str, code: Code) -> Diagnostic {
     let mut engine = Engine::new();
-    engine.load(parse(source)).expect("the program loads");
+    engine
+        .set_program(parse(source))
+        .expect("the program loads");
 
     engine
         .reports()
@@ -287,7 +289,9 @@ fn a_named_argument_and_a_prefixed_name_point_to_each_other() {
         .expect("the source registers");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine.load(program).expect_err("the program is refused");
+    let problem = engine
+        .set_program(program)
+        .expect_err("the program is refused");
     assert!(
         problem
             .hints()
@@ -339,7 +343,7 @@ impl Client for Unreachable {
 /// Returns the location of the problem that each method fails with for the program `text`,
 /// with the method's name.
 ///
-/// A method marked `true` is called on an engine that has loaded a program,
+/// A method marked `true` is called on an engine that has a program,
 /// and every engine has a client that fails every request.
 fn refused_at(
     text: &str,
@@ -352,7 +356,7 @@ fn refused_at(
             engine.set_client(Some(Box::new(Unreachable)));
             if after_load {
                 engine
-                    .load_source("base.rls", "p(1) .\n")
+                    .set_program_text("base.rls", "p(1) .\n")
                     .expect("the program loads");
             }
 
@@ -378,7 +382,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
         )
         .expect("the name is a module name");
     let refused = engine
-        .load_source(
+        .set_program_text(
             "main.rls",
             "base(1) .\n@use lib::broken { p: base } as b .\n",
         )
@@ -409,9 +413,9 @@ fn a_parse_of_a_registered_source_locates_its_diagnostics() {
     assert_eq!(problem.location(), Some(&at("test.rls", 2, 15)));
 }
 
-/// A link that fails returns its problem with the location of the problem's label.
+/// A program whose modules do not link is refused with the location of the problem's label.
 #[test]
-fn a_link_locates_the_problem_it_returns() {
+fn a_problem_of_linking_is_located() {
     let mut engine = Engine::new();
 
     // The module registered as `lib::m` has no output `q`, which line 2 reads.
@@ -423,39 +427,31 @@ fn a_link_locates_the_problem_it_returns() {
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine.link(program).expect_err("`m` offers no `q`");
+    let problem = engine.set_program(program).expect_err("`m` offers no `q`");
     assert_eq!(problem.location(), Some(&at("main.rls", 2, 10)));
 }
 
-/// A loading method returns the problem of a program with the location of the problem's
-/// label, in its plain form and in its `start_*` form.
+/// A program method returns the problem of a program with the location of the problem's
+/// label.
 #[test]
-fn a_loading_method_locates_the_problem_it_returns() {
-    let methods: [(&str, bool, Method); 6] = [
-        ("load", false, Engine::load),
-        ("start_load", false, |engine, program| {
-            engine.start_load(program).map(drop)
-        }),
+fn a_program_method_locates_the_problem_it_returns() {
+    let methods: [(&str, bool, Method); 3] = [
+        ("set", false, Engine::set_program),
         ("extend", true, Engine::extend_program),
-        ("start_extend", true, |engine, program| {
-            engine.start_extend(program).map(drop)
-        }),
-        ("replace", true, Engine::replace),
-        ("start_replace", true, |engine, program| {
-            engine.start_replace(program).map(drop)
-        }),
+        ("replace", true, Engine::set_program),
     ];
     let expected = methods.map(|(name, _, _)| (name, Some(at("test.rls", 2, 7))));
     assert_eq!(refused_at(UNSAFE, &methods), expected);
 }
 
-/// A loading method that fails when the responses to its requests arrive returns its problem
+/// A run that fails when the responses to its requests arrive returns its problem
 /// with the location of the problem's label,
 /// whether the engine's client sent the requests or `resume` was given the responses.
 #[test]
-fn a_loading_method_locates_a_problem_of_its_responses() {
+fn a_run_locates_a_problem_of_its_responses() {
     let resumed: Method = |engine, program| {
-        let Progress::Suspended(pending) = engine.start_load(program)? else {
+        engine.set_program(program)?;
+        let Progress::Suspended(pending) = engine.start_reason()? else {
             panic!("the import needs its resource");
         };
 
@@ -463,9 +459,18 @@ fn a_loading_method_locates_a_problem_of_its_responses() {
         engine.resume([(pending[0].id, Err(failure))]).map(drop)
     };
     let methods: [(&str, bool, Method); 4] = [
-        ("load", false, Engine::load),
-        ("extend", true, Engine::extend_program),
-        ("replace", true, Engine::replace),
+        ("set", false, |engine, program| {
+            engine.set_program(program)?;
+            engine.reason()
+        }),
+        ("extend", true, |engine, program| {
+            engine.extend_program(program)?;
+            engine.reason()
+        }),
+        ("replace", true, |engine, program| {
+            engine.set_program(program)?;
+            engine.reason()
+        }),
         ("resume", false, resumed),
     ];
     let expected = methods.map(|(name, _, _)| (name, Some(at("test.rls", 2, 1))));
@@ -488,7 +493,7 @@ fn a_check_locates_its_diagnostics() {
     // The first line does not parse, and the head variable `?y` of the second is not bound.
     let whole = engine.check_program_text("test.rls", "p(1 .\nq(?x, ?y) :- p(?x) .\n");
 
-    // A program that is not linked ends the check early, with a label at its `@use`.
+    // A module that cannot be found ends the check early, with a label at its `@use`.
     let file = engine
         .add_source("main.rls", "base(1) .\n@use lib::m { p: base } as m .\n")
         .expect("the text is small");
@@ -522,7 +527,7 @@ fn a_report_has_the_locations_of_its_labels() {
         )
         .expect("the name is a module name");
     engine
-        .load_source(
+        .set_program_text(
             "main.rls",
             "p(1) .\n@use lib::noisy as n .\n@define g(?x) = ?x + 2 .\n",
         )
@@ -597,7 +602,7 @@ fn a_problem_with_a_statement_built_in_code_quotes_the_statement() {
         assert!(!labelled.notes().iter().any(|note| note == quote));
 
         let refused = Engine::new()
-            .load(program)
+            .set_program(program)
             .expect_err("the program is refused");
         assert!(refused.labels().is_empty(), "{refused:?}");
         assert_eq!(refused.notes().last().map(String::as_str), Some(quote));
@@ -618,7 +623,7 @@ fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
     let quote = "in `dead(?x) :- word(?x), value(?x) .`";
 
     let mut engine = Engine::new();
-    engine.load(program()).expect("the program loads");
+    engine.set_program(program()).expect("the program loads");
     let [warning] = engine.reports() else {
         panic!("expected one warning: {:?}", engine.reports());
     };
@@ -685,7 +690,7 @@ fn a_planning_problem_quotes_a_statement_built_in_code() {
         vec![Term::integer(1)],
     );
     let refused = Engine::new()
-        .load(Program::new(vec![Statement::Fact(fact)]))
+        .set_program(Program::new(vec![Statement::Fact(fact)]))
         .expect_err("the prefix is not declared");
     assert!(
         refused.notes().iter().any(|note| note.starts_with("in `")),
@@ -711,7 +716,7 @@ fn arguments_built_in_code_are_all_named_or_none_is() {
         let mut program = parse("@declare p(a: int, b: int) . p(1, 2) .");
         program.statements.push(statement);
         let refused = Engine::new()
-            .load(program)
+            .set_program(program)
             .expect_err("one argument has no name");
         assert_eq!(refused.code(), codes::MIXED_ARGUMENTS, "{refused:?}");
     }

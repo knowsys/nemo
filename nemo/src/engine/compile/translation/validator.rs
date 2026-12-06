@@ -44,7 +44,7 @@ use crate::{
 };
 
 /// The stores that one validation registers and encodes in:
-/// the engine's own for a program that is loaded, and separate ones otherwise.
+/// the engine's own for the engine's program, and separate ones otherwise.
 pub(crate) struct ValidationStores<'a> {
     /// The table store in which the predicates get their tables.
     pub(crate) manager: &'a mut TableManager,
@@ -99,7 +99,7 @@ pub(crate) struct ValidationSetup<'a> {
     /// returns.
     pub(crate) context: EvaluationContext,
     /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
-    /// first load, whose predicates the validation registers after the statements.
+    /// program was set, whose predicates the validation registers after the statements.
     ///
     /// A check, which looks at the program on its own, leaves them out.
     pub(crate) imported: &'a [RowBlock],
@@ -412,14 +412,14 @@ impl<'a> Validator<'a> {
         // Imports are resolved last, when every predicate's arity is known,
         // and so are the export checks that need an arity.
         let imports = self.resolve_imports(statements)?;
-        let opened = self.open_unsized(&imports);
+        self.open_unsized(&imports);
         self.validate_exports()?;
         let compiled = self.finish_program(pipeline, compiled)?;
 
         Ok(Box::new(ValidatedProgram {
             compiled,
             imports,
-            opened,
+            exports: std::mem::take(&mut self.exports),
         }))
     }
 

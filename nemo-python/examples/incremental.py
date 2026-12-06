@@ -22,7 +22,7 @@ def names(engine, predicate):
 
 
 engine = nmo.Engine()
-engine.load(nmo.Program.parse(PROGRAM, name="tasks.rls"))
+engine.set_program(nmo.Program.parse(PROGRAM, name="tasks.rls"))
 engine.reason()
 print("ready at first:", names(engine, "ready"))
 
@@ -49,10 +49,10 @@ engine.extend_program(
 engine.reason()
 print("awaited:", names(engine, "awaited"))
 
-# Replacing the program is how statements are retracted.
+# Setting a new program replaces the engine's, which is how statements are retracted.
 # It keeps what the change does not affect: `task` and `needs` lose facts, so they are
 # stored anew, while `done` keeps the rows given to it.
-engine.replace(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"))
+engine.set_program(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"))
 engine.reason()
 print("ready after the replacement:", names(engine, "ready"))
 print("predicates:", [name for name, _, _ in engine.predicates()])

@@ -246,8 +246,9 @@ pub enum Report {
     /// each output predicate has.
     #[value(alias = "short")]
     Summary,
-    /// The times of parsing, loading, reasoning and exporting, a
-    /// breakdown of the reasoning time, and the size of every predicate.
+    /// The times of parsing, setting the program, reading the imports,
+    /// reasoning and exporting, a breakdown of the reasoning time, and the
+    /// size of every predicate.
     #[value(alias = "time", alias = "mem")]
     Timing,
     /// The timing report plus the rules that took the most time, which

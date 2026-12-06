@@ -98,7 +98,7 @@ fn generic_ancestors() -> Engine {
     let endpoint = parents_generic();
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
     endpoint
-        .serve(&mut engine, |engine| engine.load(program))
+        .serve(&mut engine, |engine| engine.set_program(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)

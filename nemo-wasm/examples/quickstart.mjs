@@ -20,7 +20,7 @@ console.log(program.predicates);
 
 // The engine is synchronous. In a page, it belongs in a worker.
 const engine = new NemoEngine();
-engine.load(program);
+engine.setProgram(program);
 engine.reason();
 
 // A row is an array of values. A string, a boolean and a number are themselves,
@@ -44,7 +44,7 @@ console.log(engine.predicates(), engine.outputs(), engine.columnTypes("adult"));
 // A failure throws an `Error`. Its message is the rendering that a terminal shows,
 // and its `diagnostics` holds the same as data.
 try {
-    engine.load(program);
+    engine.setProgram(NemoProgram.parse("adult(?person) :- age(?someone, ?age) .", "broken.rls"));
 } catch (error) {
     const [diagnostic] = error.diagnostics;
     console.log(diagnostic.code, diagnostic.message, diagnostic.hints);

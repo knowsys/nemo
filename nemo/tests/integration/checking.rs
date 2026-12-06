@@ -104,7 +104,7 @@ fn a_parameter_without_a_value_reads_as_any_value_of_its_type() {
 /// input, and the other imports into that predicate are left out.
 #[test]
 fn an_import_reading_a_parameter_without_a_value_makes_its_predicate_an_input() {
-    // A load given `$dir` reads both resources into `data`. The check instead reads `data`
+    // A run given `$dir` reads both resources into `data`. The check instead reads `data`
     // as an input that may contain any value, so the second import is not an import into
     // an input.
     let problems = check(
@@ -285,7 +285,7 @@ fn a_refused_type_of_a_parameter_is_reported_once() {
 fn a_run_needs_a_value_for_every_parameter() {
     let (program, _) = Program::parse("@parameter $limit: int .\np(1) .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("the parameter has no value");
     assert_eq!(
         problem.code(),
@@ -300,7 +300,7 @@ fn an_input_cannot_also_be_imported() {
     let (program, _) =
         Program::parse("@input p .\n@import p from csv { resource: \"data.csv\" } .");
     let problem = Engine::new()
-        .load(program)
+        .set_program(program)
         .expect_err("an input is supplied from outside");
     assert_eq!(problem.code(), codes::IMPORT_INTO_INPUT, "{problem:?}");
     assert_eq!(problem.field("predicate"), Some("p"));
@@ -331,7 +331,7 @@ fn a_check_leaves_no_registrations_behind() {
         "the check registered nothing"
     );
     engine
-        .load(parse("p(1, 2) . q(?x, ?y) :- p(?x, ?y) ."))
+        .set_program(parse("p(1, 2) . q(?x, ?y) :- p(?x, ?y) ."))
         .expect("the program loads after a check");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 1);

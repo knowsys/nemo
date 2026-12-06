@@ -1,6 +1,6 @@
 # nemo-cli
 
-The `nmo` command-line tool, which runs Nemo rule programs. It loads the imports, reasons, writes
+The `nmo` command-line tool, which runs Nemo rule programs. It reads the imports, reasons, writes
 the exports, and reports errors and warnings.
 
 ```

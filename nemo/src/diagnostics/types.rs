@@ -62,7 +62,7 @@ diagnostic_kinds! {
                 declaration does not allow",
                explain "A declaration arrived after facts that its predicate already has, \
                         and it excludes some of them.",
-               hint "declare the predicate before loading its data, or replace the program";
+               hint "declare the predicate before it has facts, or replace the program";
         ParameterOutsideType { name: String, declared: String, supplied: String }
             => PARAMETER_OUTSIDE_TYPE = 3207, error,
                "parameter `${name}` is declared as {declared}, but its value has type \

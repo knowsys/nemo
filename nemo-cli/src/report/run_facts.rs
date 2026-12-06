@@ -9,7 +9,7 @@ use nemo::{
 
 /// The facts about a run of a program that exist only once it is over.
 ///
-/// A run here is the parsing, loading, reasoning and exporting of one program.
+/// A run here is the parsing, setting, reading, reasoning and exporting of one program.
 /// The facts are the wall times of these parts, the final sizes,
 /// and the row counts of the predicates.
 /// They are the part of the [document](crate::report::ReportDocument)
@@ -19,9 +19,11 @@ use nemo::{
 pub(crate) struct RunFacts {
     /// The wall time of reading and parsing the programs.
     pub(crate) parse: u64,
-    /// The wall time of loading the imported data.
-    pub(crate) load: u64,
-    /// The wall time of reasoning to the fixpoint.
+    /// The wall time of setting the program.
+    pub(crate) program: u64,
+    /// The wall time of reading the imports.
+    pub(crate) read: u64,
+    /// The wall time of reasoning to the fixpoint, apart from reading the imports.
     pub(crate) reason: u64,
     /// The wall time of writing the exports.
     pub(crate) export: u64,
@@ -31,9 +33,9 @@ pub(crate) struct RunFacts {
     ///
     /// A trace follows the results, so the total does not include it.
     pub(crate) trace: Option<u64>,
-    /// The number of facts stored by loading.
-    pub(crate) loaded: u64,
-    /// The number of new facts derived beyond the loaded ones.
+    /// The number of input facts.
+    pub(crate) input: u64,
+    /// The number of new facts derived beyond the input facts.
     pub(crate) derived: u64,
     /// The number of rule applications,
     /// as the engine [counts them](nemo::engine::Engine::rule_application_count).
@@ -46,7 +48,7 @@ pub(crate) struct RunFacts {
     pub(crate) errors: Vec<ErrorCount>,
     /// The stored predicates.
     pub(crate) predicates: Vec<PredicateSize>,
-    /// The program as loaded, and after every pipeline stage that rewrote it, in order.
+    /// The program as written, and after every pipeline stage that rewrote it, in order.
     pub(crate) programs: Vec<RevisionText>,
 }
 
@@ -75,9 +77,11 @@ pub(crate) struct PredicateSize {
 struct StageTimes {
     /// The wall time of reading and parsing the programs.
     parse: u64,
-    /// The wall time of loading the imported data.
-    load: u64,
-    /// The wall time of reasoning to the fixpoint.
+    /// The wall time of setting the program.
+    program: u64,
+    /// The wall time of reading the imports.
+    read: u64,
+    /// The wall time of reasoning to the fixpoint, apart from reading the imports.
     reason: u64,
     /// The wall time of writing the exports.
     export: u64,
@@ -93,9 +97,9 @@ struct StageTimes {
 struct FactsView<'a> {
     /// The wall times of the parts of the run.
     stages: StageTimes,
-    /// The number of facts stored by loading.
-    loaded: u64,
-    /// The number of new facts derived beyond the loaded ones.
+    /// The number of input facts.
+    input: u64,
+    /// The number of new facts derived beyond the input facts.
     derived: u64,
     /// The number of rule applications.
     applications: u64,
@@ -109,7 +113,7 @@ struct FactsView<'a> {
     errors: &'a [ErrorCount],
     /// The stored predicates.
     predicates: &'a [PredicateSize],
-    /// The program as loaded, and after every pipeline stage that rewrote it.
+    /// The program as written, and after every pipeline stage that rewrote it.
     programs: &'a [RevisionText],
 }
 
@@ -121,13 +125,14 @@ impl Serialize for RunFacts {
         FactsView {
             stages: StageTimes {
                 parse: self.parse,
-                load: self.load,
+                program: self.program,
+                read: self.read,
                 reason: self.reason,
                 export: self.export,
                 total: self.total,
                 trace: self.trace,
             },
-            loaded: self.loaded,
+            input: self.input,
             derived: self.derived,
             applications: self.applications,
             memory: self.memory,
@@ -184,10 +189,10 @@ mod tests {
         };
         facts.errors.push(error("division by zero", 2));
         facts.predicates.push(size("p", 2, 9));
-        facts.programs.push(text("loaded", "p(1) .\n"));
+        facts.programs.push(text("written", "p(1) .\n"));
         let out = serde_json::to_string(&facts).expect("the facts serialize");
         assert!(
-            out.contains("\"programs\":[{\"stage\":\"loaded\",\"text\":\"p(1) .\\n\"}]"),
+            out.contains("\"programs\":[{\"stage\":\"written\",\"text\":\"p(1) .\\n\"}]"),
             "{out}"
         );
         assert!(out.starts_with("{\"stages\":{\"parse\":1,"), "{out}");
@@ -218,14 +223,15 @@ mod tests {
         };
         assert_eq!(
             stages(&facts),
-            "{\"stages\":{\"parse\":0,\"load\":0,\"reason\":0,\"export\":4,\"total\":10}"
+            "{\"stages\":{\"parse\":0,\"program\":0,\"read\":0,\"reason\":0,\"export\":4,\
+             \"total\":10}"
         );
 
         facts.trace = Some(3);
         assert_eq!(
             stages(&facts),
-            "{\"stages\":{\"parse\":0,\"load\":0,\"reason\":0,\"export\":4,\"total\":10,\
-             \"trace\":3}"
+            "{\"stages\":{\"parse\":0,\"program\":0,\"read\":0,\"reason\":0,\"export\":4,\
+             \"total\":10,\"trace\":3}"
         );
     }
 
@@ -236,16 +242,18 @@ mod tests {
     fn facts_keep_their_shape() {
         let facts = RunFacts {
             parse: 1,
-            load: 2,
+            program: 2,
+            read: 9,
             reason: 3,
             export: 4,
             total: 10,
             trace: None,
-            loaded: 5,
+            input: 5,
             derived: 6,
             applications: 7,
             memory: 8,
             timings: EngineTimings {
+                read: 9,
                 execution: PhaseTimings {
                     order: 11,
                     join: 12,
@@ -272,15 +280,15 @@ mod tests {
             errors: vec![error("division by zero", 2)],
             predicates: vec![size("p", 2, 9), size("q", 1, 0)],
             programs: vec![
-                text("loaded", "p(1) .\n"),
+                text("written", "p(1) .\n"),
                 text("sparql", "p(1) .\nq(1) .\n"),
             ],
         };
         let out = serde_json::to_string(&facts).expect("the facts serialize");
         assert_eq!(
             out,
-            "{\"stages\":{\"parse\":1,\"load\":2,\"reason\":3,\"export\":4,\"total\":10},\
-             \"loaded\":5,\"derived\":6,\"applications\":7,\"memory\":8,\
+            "{\"stages\":{\"parse\":1,\"program\":2,\"read\":9,\"reason\":3,\"export\":4,\
+             \"total\":10},\"input\":5,\"derived\":6,\"applications\":7,\"memory\":8,\
              \"phases\":{\"order\":11,\"join\":12,\"setup\":13,\"merge\":14,\"build\":15,\
              \"encode\":16,\"glue\":32,\"plan\":50,\"store\":17,\"consolidate\":18},\
              \"counts\":{\"joins\":31,\"blocks\":34,\
@@ -289,7 +297,7 @@ mod tests {
              \"errors\":[{\"kind\":\"division by zero\",\"count\":2}],\
              \"predicates\":[{\"name\":\"p\",\"columns\":2,\"rows\":9},\
              {\"name\":\"q\",\"columns\":1,\"rows\":0}],\
-             \"programs\":[{\"stage\":\"loaded\",\"text\":\"p(1) .\\n\"},\
+             \"programs\":[{\"stage\":\"written\",\"text\":\"p(1) .\\n\"},\
              {\"stage\":\"sparql\",\"text\":\"p(1) .\\nq(1) .\\n\"}]}"
         );
     }

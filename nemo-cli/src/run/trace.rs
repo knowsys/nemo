@@ -66,7 +66,7 @@ fn unwritable(path: &Path, error: io::Error) -> Diagnostic {
 /// - With `--trace-output`, the parts are written to that file as one trace response,
 ///   with one node per line.
 /// - Otherwise, they are printed to standard output, one line per node.
-///   A derived fact is printed as its rule instance, and a loaded fact as a fact statement.
+///   A derived fact is printed as its rule instance, and an input fact as a fact statement.
 struct TraceStream<'a> {
     /// The file, if the trace is written rather than printed.
     path: Option<&'a Path>,
@@ -124,7 +124,7 @@ impl<'a> TraceStream<'a> {
     ///
     /// In a file, a node is written as JSON.
     /// On standard output, a derived fact is written as its rule instance,
-    /// and a loaded fact as a fact statement.
+    /// and an input fact as a fact statement.
     fn write(&mut self, part: TracePart) -> io::Result<()> {
         for node in part.nodes {
             if self.path.is_some() {

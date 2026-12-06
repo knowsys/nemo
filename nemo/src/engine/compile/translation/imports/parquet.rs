@@ -17,6 +17,7 @@ use crate::{
 };
 
 /// What the program fixes of a Parquet import, before anything is read.
+#[derive(Clone)]
 pub(crate) struct ParquetShape {
     /// The resource that the import reads, a file.
     pub(crate) resource: String,
@@ -26,6 +27,7 @@ pub(crate) struct ParquetShape {
 }
 
 /// What reading a Parquet import takes, once its columns are known.
+#[derive(Clone)]
 pub(crate) struct ParquetReading {
     /// The selection of the file's columns and rows.
     selection: RowSelection,

@@ -1,23 +1,17 @@
-//! Remote data: the requests of the engine methods that need data from the network,
-//! the client that sends them, and the methods suspended until their responses arrive.
+//! Remote data: the requests of a run that needs data from the network,
+//! the client that sends them, and the run suspended until their responses arrive.
 //!
-//! A method needs data from the network at one point:
-//! - A loading method ([load](Engine::load), [extend_program](Engine::extend_program),
-//!   [replace](Engine::replace)) needs it for its remote imports,
-//!   before it changes anything.
-//! - [reason](Engine::reason) needs it for the fetches of an import with a `where` clause,
-//!   at the rule application that fetches.
+//! A run needs data from the network at two points:
+//! - before it applies any rule, for the remote imports that no run has read yet;
+//! - at the rule application of an import with a `where` clause, for its fetches.
 //!
-//! The *plain* methods, [load](Engine::load), [extend_program](Engine::extend_program),
-//! [replace](Engine::replace) and [reason](Engine::reason), send the requests through the
-//! engine's [Client] (see [set_client](Engine::set_client)), wait for the responses, and
-//! complete.
-//! The `start_*` methods, such as [start_load](Engine::start_load), send nothing.
-//! They return [Progress::Suspended] with the requests, each under a [RequestId],
-//! and the method is then *suspended*.
-//! [resume](Engine::resume) accepts the responses under these ids and continues the method.
-//! The engine has at most one suspended method.
-//! Until it is completed or [discarded](Engine::cancel_suspended),
+//! [reason](Engine::reason) sends the requests through the engine's [Client]
+//! (see [set_client](Engine::set_client)), waits for the responses, and continues.
+//! [start_reason](Engine::start_reason) sends nothing.
+//! It returns [Progress::Suspended] with the requests, each under a [RequestId],
+//! and the run is then *suspended*.
+//! [resume](Engine::resume) accepts the responses under these ids and continues the run.
+//! Until the run is completed or [cancelled](Engine::cancel_suspended),
 //! the methods that would change the program or the stored data are refused.
 //!
 //! The types of a request and its outcome are re-exported here:
@@ -35,17 +29,16 @@ pub use self::{
 pub use nemo_io::remote::BlockingClient;
 pub use nemo_io::remote::{Client, Failure, Request, Response, Retry};
 
-use std::{
-    collections::{HashMap, HashSet},
-    fmt,
-};
+use std::{collections::HashSet, fmt};
 
-use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
+use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     diagnostics::EngineError,
-    engine::{Engine, evaluate::reason::SuspendedReasoning, reports::ReportMark},
-    pipeline::Pipeline,
+    engine::{
+        Engine,
+        evaluate::{read::SuspendedRead, reason::SuspendedReasoning},
+    },
 };
 
 /// Why requests that the engine sent through its client got no responses.
@@ -56,23 +49,13 @@ pub(super) enum Unanswered {
     Cancelled,
 }
 
-impl Unanswered {
-    /// Returns the diagnostic that reports the failure.
-    pub(super) fn diagnostic(self) -> Diagnostic {
-        match self {
-            Unanswered::NoClient(problem) => problem,
-            Unanswered::Cancelled => EngineError::WaitCancelled.diagnostic(),
-        }
-    }
-}
-
-/// A remote resource that a loading method needs: the import that reads it, its name,
-/// and the request that fetches it.
+/// A remote resource that a run needs before it applies any rule: the import that reads it,
+/// its name, and the request that fetches it.
 #[derive(Debug, Clone)]
 pub(super) struct ResourceRequest {
-    /// The position of the import's directive among the statements translated.
+    /// The position of the import's directive among the statements of the engine's program.
     ///
-    /// The response is passed to the translation under this position.
+    /// The import reads the response by this position.
     pub(super) statement: usize,
     /// The resource name, which diagnostics give.
     ///
@@ -83,7 +66,7 @@ pub(super) struct ResourceRequest {
     pub(super) request: Request,
 }
 
-/// A remote resource that a loading method fetched: the request, and the response to it.
+/// A remote resource that a run fetched: the request, and the response to it.
 #[derive(Debug, Clone)]
 pub(super) struct FetchedResource {
     /// The request.
@@ -92,7 +75,7 @@ pub(super) struct FetchedResource {
     pub(super) response: Response,
 }
 
-/// One request of a suspended method: its id, the key by which the method knows it,
+/// One request of a suspended run: its id, the key by which the run knows it,
 /// and its response once given.
 #[derive(Debug, Clone)]
 pub(super) struct RequestSlot<K> {
@@ -100,13 +83,13 @@ pub(super) struct RequestSlot<K> {
     pub(super) id: u64,
     /// The request.
     pub(super) request: Request,
-    /// The key by which the suspended method knows the request.
+    /// The key by which the suspended run knows the request.
     pub(super) key: K,
     /// The response, once given.
     pub(super) response: Option<Response>,
 }
 
-/// The requests of a suspended method.
+/// The requests of a suspended run.
 #[derive(Debug, Clone)]
 pub(super) struct RequestSlots<K>(pub(super) Vec<RequestSlot<K>>);
 
@@ -158,196 +141,11 @@ impl<K> RequestSlots<K> {
     }
 }
 
-/// The loading methods.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LoadKind {
-    /// [load](Engine::load).
-    Load,
-    /// [extend_program](Engine::extend_program).
-    Extend,
-    /// [replace](Engine::replace).
-    Replace,
-    /// [keep_predicates](Engine::keep_predicates), for a loaded program.
-    Keep,
-}
-
-impl LoadKind {
-    /// Returns the name of the loading method.
-    pub(super) fn method(self) -> &'static str {
-        match self {
-            LoadKind::Load => "load",
-            LoadKind::Extend => "extend",
-            LoadKind::Replace => "replace",
-            LoadKind::Keep => "keep",
-        }
-    }
-
-    /// Returns what the loading method does, in the words of a diagnostic.
-    pub(super) fn activity(self) -> &'static str {
-        match self {
-            LoadKind::Load => "loading",
-            LoadKind::Extend => "extending",
-            LoadKind::Replace => "replacing the program",
-            LoadKind::Keep => "keeping predicates",
-        }
-    }
-
-    /// Returns whether the method changes the loaded program and keeps its statements,
-    /// which an extension and a `keep_predicates` do.
-    pub(super) fn keeps_loaded(self) -> bool {
-        matches!(self, LoadKind::Extend | LoadKind::Keep)
-    }
-}
-
-/// Where a loading method began in the engine's reports.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct LoadMarks {
-    /// Where the method's reports begin.
-    ///
-    /// If the method is discarded, its reports are withdrawn.
-    pub(super) reports: ReportMark,
-    /// Where the reports about the method's program begin,
-    /// which is where those of linking it begin if it was linked just before.
-    ///
-    /// A replacement that succeeds drops the reports made before.
-    pub(super) program_reports: ReportMark,
-}
-
-/// The state of a loading method after the pipeline stages ran:
-/// the pipeline of its program, and the remote resources it fetched and still needs.
-///
-/// A loading method first validates its program, which stores nothing,
-/// and lists the remote resources that its imports ask for.
-/// While the method is suspended for them, it is kept as this state,
-/// and the engine is as it was before the method.
-/// Once every response is in, it validates the program again and stores it,
-/// passing each response to the import that asked for it.
-#[derive(Debug)]
-pub(super) struct SuspendedLoad {
-    /// The loading method.
-    pub(super) kind: LoadKind,
-    /// The pipeline of the program: its written revision, and what the stages made of it.
-    ///
-    /// It becomes the loaded program's if the method succeeds, and is dropped otherwise.
-    pub(super) pipeline: Pipeline,
-    /// The remote resources fetched so far, by the position of the import that reads each.
-    pub(super) fetched: HashMap<usize, FetchedResource>,
-    /// The requests sent, with their responses once given.
-    pub(super) slots: RequestSlots<ResourceRequest>,
-    /// The imports that ask for the same request as one in a slot,
-    /// and receive its response once it arrives.
-    pub(super) sharing: Vec<ResourceRequest>,
-    /// Whether the method chose the evaluation context of the next run.
-    ///
-    /// The choice is undone if the method fails or is discarded.
-    pub(super) chose_context: bool,
-    /// Where the method began in the engine's reports.
-    pub(super) marks: LoadMarks,
-    /// The values of the program's parameters, by name, which the parameter stage put in
-    /// their place.
-    pub(super) parameters: HashMap<String, DataValue>,
-}
-
-impl SuspendedLoad {
-    /// Creates the state of a loading method that began at `marks`, before any request.
-    pub(super) fn new(
-        kind: LoadKind,
-        pipeline: Pipeline,
-        parameters: HashMap<String, DataValue>,
-        marks: LoadMarks,
-    ) -> Self {
-        Self {
-            kind,
-            pipeline,
-            marks,
-            parameters,
-            fetched: HashMap::new(),
-            slots: RequestSlots::default(),
-            sharing: Vec::new(),
-            chose_context: false,
-        }
-    }
-
-    /// Returns the requests, among those a validation listed, whose resources have not been
-    /// fetched.
-    pub(super) fn missing(&self, requests: Vec<ResourceRequest>) -> Vec<ResourceRequest> {
-        requests
-            .into_iter()
-            .filter(|request| !self.fetched.contains_key(&request.statement))
-            .collect()
-    }
-
-    /// Adds the given requests under fresh ids.
-    ///
-    /// Each distinct request is sent once.
-    /// An import that asks for the same request (URL, form and headers) as one that was
-    /// fetched or is pending receives that request's response,
-    /// so that imports of one document read the same bytes.
-    /// `ids` is the last id given, which this advances.
-    pub(super) fn add_requests(&mut self, requests: Vec<ResourceRequest>, ids: &mut u64) {
-        for request in requests {
-            if let Some(response) = self.response_to(&request) {
-                self.fetched
-                    .insert(request.statement, FetchedResource { request, response });
-            } else if self
-                .slots
-                .0
-                .iter()
-                .any(|slot| slot.key.request == request.request)
-            {
-                self.sharing.push(request);
-            } else {
-                self.slots.push(request.request.clone(), request, ids);
-            }
-        }
-    }
-
-    /// Returns the response fetched for the same request as the given one, if there is one.
-    fn response_to(&self, request: &ResourceRequest) -> Option<Response> {
-        self.fetched
-            .values()
-            .find(|fetched| fetched.request.request == request.request)
-            .map(|fetched| fetched.response.clone())
-    }
-
-    /// Moves the responses given so far to the fetched resources,
-    /// and keeps the requests without a response pending.
-    pub(super) fn take_responses(&mut self) {
-        let slots = std::mem::take(&mut self.slots.0);
-        for slot in slots {
-            match slot.response {
-                Some(response) => {
-                    self.fetched.insert(
-                        slot.key.statement,
-                        FetchedResource {
-                            request: slot.key,
-                            response,
-                        },
-                    );
-                }
-                None => self.slots.0.push(slot),
-            }
-        }
-
-        for request in std::mem::take(&mut self.sharing) {
-            match self.response_to(&request) {
-                Some(response) => {
-                    self.fetched
-                        .insert(request.statement, FetchedResource { request, response });
-                }
-                None => self.sharing.push(request),
-            }
-        }
-    }
-}
-
-/// A method suspended for data from the network.
-// An engine has at most one, so the size difference costs nothing worth a box.
-#[allow(clippy::large_enum_variant)]
+/// A run suspended for data from the network.
 #[derive(Debug)]
 pub(in crate::engine) enum Suspension {
-    /// A suspended loading method, with its staged program.
-    Load(SuspendedLoad),
+    /// A run suspended before it read its imports.
+    Read(SuspendedRead),
     /// A run suspended in the rule application of a bound import.
     Reason(SuspendedReasoning),
 }
@@ -356,23 +154,15 @@ impl Suspension {
     /// Returns the requests without a response yet.
     pub(in crate::engine) fn pending(&self) -> Vec<PendingRequest> {
         match self {
-            Suspension::Load(load) => load.slots.pending().collect(),
+            Suspension::Read(read) => read.slots.pending().collect(),
             Suspension::Reason(reasoning) => reasoning.pending(),
-        }
-    }
-
-    /// Returns what the suspended method does, in the words of a diagnostic.
-    fn activity(&self) -> &'static str {
-        match self {
-            Suspension::Load(load) => load.kind.activity(),
-            Suspension::Reason(_) => "reasoning",
         }
     }
 
     /// Stores the response to the pending request with the given id, if there is one.
     pub(in crate::engine) fn respond(&mut self, id: u64, response: Response) {
         match self {
-            Suspension::Load(load) => load.slots.respond(id, response),
+            Suspension::Read(read) => read.slots.respond(id, response),
             Suspension::Reason(reasoning) => reasoning.respond(id, response),
         }
     }
@@ -380,13 +170,13 @@ impl Suspension {
     /// Returns whether some request has no response yet.
     pub(in crate::engine) fn has_pending(&self) -> bool {
         match self {
-            Suspension::Load(load) => load.slots.has_pending(),
+            Suspension::Read(read) => read.slots.has_pending(),
             Suspension::Reason(reasoning) => reasoning.has_pending(),
         }
     }
 }
 
-/// The client through which an engine sends the requests of its methods, if it has one.
+/// The client through which an engine sends the requests of its runs, if it has one.
 pub(super) struct ClientSlot(pub(super) Option<Box<dyn Client + Send>>);
 
 impl Default for ClientSlot {
@@ -411,10 +201,10 @@ impl fmt::Debug for ClientSlot {
 }
 
 impl Engine {
-    /// Fails if a method is suspended for data from the network.
+    /// Fails if a run is suspended for data from the network.
     ///
     /// `refused` says what the method that calls this does, in the words of a diagnostic,
-    /// as `replacing the program` or `giving facts`.
+    /// as `setting the program` or `giving facts`.
     /// The diagnostic names no method, since the frontends name their methods differently.
     /// The calling method would change the program or the stored data, or run a program of
     /// its own.
@@ -425,14 +215,13 @@ impl Engine {
 
         Err(EngineError::MethodSuspended {
             refused: refused.to_owned(),
-            suspended: suspension.activity().to_owned(),
             count: suspension.pending().len().into(),
         }
         .diagnostic())
     }
 
-    /// Passes the responses to the suspended method,
-    /// and continues the method once every request it sent has a response.
+    /// Passes the responses to the suspended run,
+    /// and continues the run once every request it sent has a response.
     ///
     /// # Panics
     ///
@@ -478,14 +267,13 @@ impl Engine {
         self.resume_suspended()
     }
 
-    /// Completes a method by sending the requests it is suspended for through the engine's
+    /// Completes a run by sending the requests it is suspended for through the engine's
     /// client, until it is done.
     ///
-    /// `progress` is what the `start_*` form of the method returned.
-    /// Without a client, the suspended method is discarded, and this fails.
-    /// If the engine's cancel token stops the wait for the client, this fails as cancelled.
-    /// A suspended loading method is then discarded, having changed nothing,
-    /// and a suspended run stays suspended, for the next [reason](Engine::reason) to continue.
+    /// `progress` is what [start_reason](Engine::start_reason) returned.
+    /// Without a client, the suspended run is discarded, and this fails.
+    /// If the engine's cancel token stops the wait for the client, this fails as cancelled,
+    /// and the run stays suspended, for the next [reason](Engine::reason) to continue.
     pub(super) fn complete(
         &mut self,
         progress: Result<Progress, Diagnostic>,
@@ -503,10 +291,6 @@ impl Engine {
                     return Err(problem);
                 }
                 Err(Unanswered::Cancelled) => {
-                    if matches!(self.suspension, Some(Suspension::Load(_))) {
-                        self.abandon();
-                    }
-
                     return Err(EngineError::WaitCancelled.diagnostic());
                 }
             };
@@ -560,48 +344,30 @@ impl Engine {
             .collect())
     }
 
-    /// Continues the suspended method with the responses given, if a method is suspended.
+    /// Continues the suspended run with the responses given, if a run is suspended.
     pub(in crate::engine) fn resume_suspended(&mut self) -> Result<Progress, Diagnostic> {
-        match self.suspension.take() {
-            None => Ok(Progress::Done),
-            Some(Suspension::Load(load)) => {
-                let chose = load.chose_context;
-                let reports = self.reports.mark();
-                let outcome = self.continue_loading(load, reports);
-                self.settle_context(chose, &outcome);
-                outcome
-            }
-            Some(suspension @ Suspension::Reason(_)) => {
-                self.suspension = Some(suspension);
-                self.reason_until_suspended()
-            }
+        if self.suspension.is_none() {
+            return Ok(Progress::Done);
         }
+
+        self.reason_until_suspended()
     }
 
-    /// Discards the suspended method, if any, with its requests and their responses.
+    /// Discards the suspended run, if any, with its requests and their responses.
     ///
-    /// A suspended loading method withdraws its reports, drops the pipeline of its program,
-    /// and undoes its choice of the evaluation context.
-    /// A suspended `keep_predicates` also withdraws its selection.
-    /// A suspended run ends as a cancelled one does, and reports what its fetches skipped.
+    /// A run suspended before it read its imports has read nothing,
+    /// and the next run evaluates in its context.
+    /// A run suspended in a rule application ends as a cancelled one does,
+    /// and reports what its fetches skipped.
     pub(super) fn abandon(&mut self) {
-        let load = match self.suspension.take() {
-            Some(Suspension::Load(load)) => load,
-            Some(Suspension::Reason(_)) => {
-                self.end_discarded_run();
-                return;
-            }
-            None => return,
-        };
-        if load.chose_context {
-            self.run.next_context = None;
+        match self.suspension.take() {
+            Some(Suspension::Read(read)) => self.run.next_context = Some(read.context),
+            Some(Suspension::Reason(_)) => self.end_discarded_run(),
+            None => {}
         }
-
-        self.reports.take_since(load.marks.reports);
-        self.withdraw_selection(load.kind);
     }
 
-    /// Records a suspended method, and returns [Progress::Suspended] with the requests it is
+    /// Records a suspended run, and returns [Progress::Suspended] with the requests it is
     /// suspended for.
     pub(super) fn suspend(&mut self, suspension: Suspension) -> Progress {
         self.suspension = Some(suspension);

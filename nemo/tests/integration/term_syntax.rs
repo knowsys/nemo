@@ -13,7 +13,7 @@ fn program_value(text: &str) -> Option<DataValue> {
     }
 
     let mut engine = Engine::new();
-    engine.load(program).ok()?;
+    engine.set_program(program).ok()?;
     engine.reason().ok()?;
     let mut rows = engine.rows("p").ok()?;
 

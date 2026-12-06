@@ -15,9 +15,9 @@ use crate::model::Operator;
 /// An identifier names a predicate, a constant, a function, a datatype, the label of a tuple
 /// or map, an attribute or a format.
 /// Names are stored as written.
-/// [Engine::link](crate::engine::Engine::link) resolves module-qualified names by the `@use`
-/// directives, and [loading](crate::engine::Engine::load) a program resolves the other names
-/// by `@base` and `@prefix`.
+/// [Setting](crate::engine::Engine::set_program) a program in an engine resolves
+/// module-qualified names by the `@use` directives, and the other names by `@base` and
+/// `@prefix`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Identifier {
     /// A bare name like `parent`, which is an IRI relative to the `@base`, if there is one.

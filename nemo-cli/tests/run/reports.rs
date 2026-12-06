@@ -167,7 +167,7 @@ fn verbosity_logs_the_run_to_the_error_stream() {
     let quiet = run_with_log_variable(&directory, &arguments, None);
     assert_eq!(quiet.status, Some(0), "{}", quiet.stderr);
     assert!(
-        !quiet.stderr.contains("loading a program"),
+        !quiet.stderr.contains("setting the program"),
         "the default level logs nothing: {}",
         quiet.stderr
     );
@@ -175,7 +175,7 @@ fn verbosity_logs_the_run_to_the_error_stream() {
     // The variable sets the default, which a flag overrides.
     let set = run_with_log_variable(&directory, &arguments, Some("info"));
     assert_eq!(set.status, Some(0), "{}", set.stderr);
-    assert!(set.stderr.contains("loading a program"), "{}", set.stderr);
+    assert!(set.stderr.contains("setting the program"), "{}", set.stderr);
     let silenced = run_with_log_variable(
         &directory,
         &["program.rls", "-e", "none", "-q"],
@@ -187,7 +187,7 @@ fn verbosity_logs_the_run_to_the_error_stream() {
     let verbose = run(&directory, &["program.rls", "-e", "none", "-vv"]);
     assert_eq!(verbose.status, Some(0), "{}", verbose.stderr);
     assert!(
-        verbose.stderr.contains("loading a program"),
+        verbose.stderr.contains("setting the program"),
         "{}",
         verbose.stderr
     );
@@ -210,7 +210,7 @@ fn verbosity_logs_the_run_to_the_error_stream() {
     );
     assert_eq!(filtered.status, Some(0), "{}", filtered.stderr);
     assert!(
-        filtered.stderr.contains("program loaded"),
+        filtered.stderr.contains("program set"),
         "{}",
         filtered.stderr
     );

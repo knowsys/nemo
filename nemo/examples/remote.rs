@@ -1,5 +1,5 @@
 //! Remote imports without a network: a client set with `set_client`,
-//! and a load that returns its requests and takes the responses.
+//! and a run that returns its requests and takes the responses.
 //!
 //! Usage: `cargo run -p nemo --example remote`
 
@@ -39,14 +39,14 @@ impl Client for Fixtures {
 }
 
 fn main() {
-    // The plain methods send their requests through the engine's client.
+    // `reason` sends the requests of the program's imports through the engine's client.
     // Built with the `http` feature, a new engine has an HTTP client. This one gets its own.
     let mut engine = Engine::new();
     engine.set_client(Some(Box::new(Fixtures)));
     engine
-        .load_source("cities.rls", PROGRAM)
-        .expect("the client serves the import");
-    engine.reason().expect("reasoning reaches the fixpoint");
+        .set_program_text("cities.rls", PROGRAM)
+        .expect("the program is set");
+    engine.reason().expect("the client serves the import");
     println!(
         "through the client: {} large cities",
         engine
@@ -54,29 +54,25 @@ fn main() {
             .expect("the program derives `large`")
     );
 
-    // The `start_*` methods send nothing. They return the requests, and the method is
-    // suspended, having stored nothing, until `resume` has a response to each of them.
+    // `start_reason` sends nothing. It returns the requests, and the run is suspended,
+    // having read no import, until `resume` has a response to each of them.
     // In between, the requests can be fetched in any way, such as from an event loop.
     let mut engine = Engine::new();
-    let mut progress = Progress::Done;
     engine
-        .with_program_text("cities.rls", PROGRAM, |engine, program| {
-            progress = engine.start_load(program)?;
-            Ok(())
-        })
-        .expect("the program parses");
+        .set_program_text("cities.rls", PROGRAM)
+        .expect("the program is set");
+    let mut progress = engine.start_reason().expect("the run starts");
     while let Progress::Suspended(pending) = progress {
         for waiting in &pending {
             let request = &waiting.request;
-            println!("the load waits for {} {}", request.method(), request.url);
+            println!("the run waits for {} {}", request.method(), request.url);
         }
         let responses: Vec<_> = pending
             .iter()
             .map(|waiting| (waiting.id, respond(&waiting.request)))
             .collect();
-        progress = engine.resume(responses).expect("the load continues");
+        progress = engine.resume(responses).expect("the run continues");
     }
-    engine.reason().expect("reasoning reaches the fixpoint");
     println!(
         "through resume: {} large cities",
         engine

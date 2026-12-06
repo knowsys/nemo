@@ -1,14 +1,15 @@
 //! The reasoning engine, which evaluates a program to its fixpoint.
 //!
 //! An [Engine] holds one program and its facts:
-//! - The *loading methods*, [load](Engine::load), [extend_program](Engine::extend_program) and
-//!   [replace](Engine::replace), give it a program.
-//!   Its facts and imports become the *input facts*, and its rules are ready to apply.
-//! - [reason](Engine::reason) applies the rules until they derive no new facts.
+//! - [set_program](Engine::set_program) and [extend_program](Engine::extend_program) give it a
+//!   program. Its facts become the *input facts*, and its rules are ready to apply.
+//! - [reason](Engine::reason) reads the program's imports, whose rows become input facts too,
+//!   and applies the rules until they derive no new facts.
 //!   One call of it to its end is a *run*.
 //! - [rows](Engine::rows) and the other result methods return the facts.
 //!
-//! The *written program* is the program as the loading methods received it,
+//! The *written program* is the program as [set_program](Engine::set_program) and
+//! [extend_program](Engine::extend_program) received it,
 //! with the copy of a module that each `@use` makes.
 //! The engine may rewrite the program before it evaluates it,
 //! but results, traces and diagnostics always refer to the written program.
@@ -19,18 +20,18 @@
 //! registered with the engine: the name of the source, the line and the column.
 
 // The engine's submodules, in the order a program passes through them:
-// - `link` instantiates the modules a program uses, before the program is loaded.
+// - `link` instantiates the modules a program uses, before the program is staged.
 // - `transform` contains the engine's own pipeline stages.
 // - `compile` translates statements into executable rules.
-// - `evaluate` applies the rules until the fixpoint.
+// - `evaluate` reads the imports and applies the rules until the fixpoint.
 // - `trace` explains why a fact holds.
 // - `results` reads the stored facts back.
 //
 // Alongside them:
-// - `staging` implements the loading methods.
+// - `staging` implements the program methods.
 // - `check` implements the check of a program.
 // - `imported_rows` keeps the rows given through `Engine::add_rows`.
-// - `remote` implements the methods suspended for data from the network.
+// - `remote` implements the runs suspended for data from the network.
 // - `cancel` implements cancellation.
 
 mod cancel;
@@ -81,10 +82,10 @@ use crate::{
     },
     engine::{
         compile::translation::TranslationState,
-        evaluate::run_state::RunState,
+        evaluate::{read::UnreadImports, run_state::RunState},
         loaded::LoadedProgram,
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
-        reports::{ReportMark, Reports},
+        reports::Reports,
         settings::Settings,
         sources::Sources,
         stores::Stores,
@@ -119,7 +120,7 @@ use crate::{
 /// assert!(diagnostics.is_empty());
 ///
 /// let mut engine = Engine::new();
-/// engine.load(program)?;
+/// engine.set_program(program)?;
 /// engine.reason()?;
 /// assert!(engine.is_at_fixpoint());
 /// assert_eq!(engine.row_count("reach")?, 3);
@@ -133,32 +134,30 @@ pub struct Engine {
     reports: Reports,
     /// The stored data: the tables, the dictionary, and the registered predicates.
     stores: Stores,
-    /// The program that the engine holds, or `None` before [load](Self::load).
+    /// The program that the engine holds, or `None` before [set_program](Self::set_program).
     loaded: Option<LoadedProgram>,
+    /// The imports of the program that no run has read yet.
+    unread: UnreadImports,
     /// The translation state kept between translations.
     ///
-    /// An extension, and the rows added through [add_rows](Self::add_rows) after a
-    /// load, are translated against it.
+    /// An extension, and the rows added through [add_rows](Self::add_rows) after the
+    /// program was set, are translated against it.
     translation: TranslationState,
     /// What the runs have done so far, and where the next run continues.
     run: RunState,
     /// What the user set the engine up with, such as its parameters and its client.
     settings: Settings,
-    /// The rows added through [add_rows](Self::add_rows) before a program is loaded,
+    /// The rows added through [add_rows](Self::add_rows) before a program is set,
     /// one block per predicate.
     ///
-    /// The first [load](Self::load) checks them against the program and stores them.
-    /// They stay here until a load succeeds.
+    /// The first [set_program](Self::set_program) checks them against the program and stores
+    /// them.
+    /// They stay here until it succeeds.
     unloaded_rows: imported_rows::UnloadedRows,
-    /// Where the reports about a program that is being linked begin,
-    /// if [link](Self::link) was called since the last loading method or check began.
-    ///
-    /// The loading method that follows counts the reports from here on as its program's.
-    linked_from: Option<ReportMark>,
-    /// The method suspended for data from the network, if any
+    /// The run suspended for data from the network, if any
     /// (see [pending_requests](Self::pending_requests)).
     suspension: Option<Suspension>,
-    /// The last id given to a request of a suspended method.
+    /// The last id given to a request of a suspended run.
     request_ids: u64,
 }
 
@@ -272,13 +271,14 @@ impl Engine {
     /// [add_source_file](Self::add_source_file), these are the sources that the engine registered
     /// itself: the texts given to [with_program_text](Self::with_program_text),
     /// [check_program_text](Self::check_program_text) and the methods built on them,
-    /// and the module files that [link](Self::link) read, with one source for each copy of a
+    /// and the module files that linking a program read, with one source for each copy of a
     /// module that a `@use` makes.
     /// So a diagnostic can be rendered against the text that its spans point into.
     ///
-    /// A source that the engine registered itself stays while the loaded program,
-    /// a suspended loading method or a [report](Self::reports) points into it;
-    /// the next loading method or check drops the others.
+    /// A source that the engine registered itself stays while the engine's program or a
+    /// [report](Self::reports) points into it;
+    /// the next [set_program](Self::set_program), [extend_program](Self::extend_program) or
+    /// check drops the others.
     /// A source id is given to no second source.
     pub fn sources(&self) -> impl Iterator<Item = RegisteredSource<'_>> {
         self.sources.iter()
@@ -326,10 +326,11 @@ impl Engine {
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// The loading methods and [check_program](Self::check_program) give the parameter this value
+    /// [set_program](Self::set_program), [extend_program](Self::extend_program) and
+    /// [check_program](Self::check_program) give the parameter this value
     /// in every program that they are given afterwards, whatever value its declaration states.
-    /// The loaded program keeps the values it was loaded with,
-    /// so a value set after a load takes effect with the next [replacement](Self::replace).
+    /// The engine's program keeps the values that it was set with,
+    /// so a value set afterwards takes effect with the next [set_program](Self::set_program).
     /// `name` is the name of the parameter, with or without its `$`.
     ///
     /// The value is a term, which may read other parameters, as `$limit * 2` does.
@@ -340,7 +341,7 @@ impl Engine {
     /// Only a parameter that the program itself declares takes its value from here:
     /// a parameter of a module gets its value from the `@use` of the module.
     /// While a value is set for a parameter that a program does not declare,
-    /// the loading methods refuse the program.
+    /// [set_program](Self::set_program) refuses the program.
     /// [unset_parameter](Self::unset_parameter) removes a value.
     ///
     /// # Example
@@ -356,7 +357,7 @@ impl Engine {
     ///
     /// let mut engine = Engine::new();
     /// engine.set_parameter("limit", 3);
-    /// engine.load(program)?;
+    /// engine.set_program(program)?;
     /// engine.reason()?;
     /// assert_eq!(engine.row_count("small")?, 2);
     /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
@@ -370,8 +371,8 @@ impl Engine {
     /// Removes the value that [set_parameter](Self::set_parameter) set for a parameter,
     /// and returns whether one was set.
     ///
-    /// The programs given to the loading methods afterwards have the value that the
-    /// parameter's declaration states.
+    /// The programs given to [set_program](Self::set_program) afterwards have the value that
+    /// the parameter's declaration states.
     pub fn unset_parameter(&mut self, name: &str) -> bool {
         self.settings
             .parameters
@@ -392,9 +393,8 @@ impl Engine {
     /// The rows that no rule can use are still discarded.
     /// [keep_predicates](Self::keep_predicates) keeps an import in full.
     ///
-    /// It takes effect when a program is [loaded](Self::load) or [replaced](Self::replace)
-    /// afterwards.
-    /// A program that was loaded before still leaves out the columns that no rule reads,
+    /// It takes effect for the programs [set](Self::set_program) afterwards.
+    /// A program that was set before still leaves out the columns that no rule reads,
     /// also when it is [extended](Self::extend_program)
     /// or told to [keep](Self::keep_predicates) more predicates.
     pub fn keep_import_columns(&mut self) {
@@ -405,63 +405,36 @@ impl Engine {
     /// as it keeps the program's [outputs](Self::outputs).
     ///
     /// A predicate is *kept in full* if the engine stores every one of its facts.
-    /// A selected predicate is loaded or derived even if no output needs it,
+    /// A selected predicate is read or derived even if no output needs it,
     /// and an imported one keeps every column and every row.
     /// [rows](Self::rows), [row_count](Self::row_count), tracing and exports need a predicate
     /// that is kept in full.
     /// [outputs](Self::outputs) still returns only the program's outputs,
     /// and a name that the program does not use selects nothing.
     ///
-    /// Each call adds to the selection, which holds for every program loaded afterwards.
+    /// Each call adds to the selection, which holds for every program set afterwards.
     /// A selection by role selects by the roles that each program gives its predicates.
     ///
-    /// If a program is loaded, the call also takes effect for it:
-    /// the facts and imports that the load left out for the selected predicates are stored
-    /// now, and an import that was stored in part is read again, whole.
-    /// The next [reason](Self::reason) derives what is missing,
-    /// as after an [extension](Self::extend_program) with the same statements.
+    /// If the engine has a program, the call also takes effect for it:
+    /// the facts that the program left out for the selected predicates are stored now.
+    /// The next [reason](Self::reason) reads the imports that were left out,
+    /// reads an import that was read in part again, whole,
+    /// and derives what is missing, as after an [extension](Self::extend_program) with the same
+    /// statements.
     ///
     /// # Errors
     ///
-    /// Without a loaded program, the call fails only with
-    /// [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED),
-    /// if another method is suspended for data from the network.
-    /// With one, it also returns the first problem of the data that it reads,
-    /// and [NO_CLIENT](crate::codes::NO_CLIENT) or
-    /// [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) as [load](Self::load) does.
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for data
+    /// from the network.
     /// A call that fails changes nothing, and selects nothing.
     ///
     /// # Panics
     ///
     /// Panics as [extend_program](Self::extend_program) does.
     pub fn keep_predicates(&mut self, selection: PredicateSelection) -> Result<(), Diagnostic> {
-        self.settings.cancel.clear();
-        let progress = self.start_keep(selection);
-        let kept = self.complete(progress);
-        self.located(kept)
-    }
-
-    /// Selects predicates to keep as [keep_predicates](Self::keep_predicates) does,
-    /// but sends no request.
-    ///
-    /// If the imports that a loaded program must now read need data from the network,
-    /// it returns [Progress::Suspended] with their requests, with the loaded program unchanged.
-    /// [resume](Self::resume) then continues with the responses,
-    /// and [cancel_suspended](Self::cancel_suspended) withdraws the selection.
-    ///
-    /// # Errors
-    ///
-    /// Returns what [keep_predicates](Self::keep_predicates) returns,
-    /// except [NO_CLIENT](crate::codes::NO_CLIENT)
-    /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
-    ///
-    /// # Panics
-    ///
-    /// Panics as [keep_predicates](Self::keep_predicates) does.
-    pub fn start_keep(&mut self, selection: PredicateSelection) -> Result<Progress, Diagnostic> {
         self.refuse_while_suspended("keeping predicates")?;
-        let progress = self.choosing_context(|engine| engine.keep_selected(selection));
-        self.located(progress)
+        let kept = self.choosing_context(|engine| engine.keep_selected(selection));
+        self.located(kept)
     }
 
     /// Returns the stages that rewrite every program before the engine evaluates it.
@@ -480,11 +453,12 @@ impl Engine {
     /// Sets the stages that rewrite every program before the engine evaluates it.
     ///
     /// To add, remove or move a stage, change a copy of [stages](Self::stages) and set it.
-    /// The change takes effect for programs loaded afterwards.
+    /// The change takes effect for the programs set afterwards.
     ///
     /// A stage must write a program that the engine accepts whenever it accepts the program
     /// that the stage read.
-    /// The loading methods panic on a stage that does not.
+    /// [set_program](Self::set_program) and [extend_program](Self::extend_program) panic on a
+    /// stage that does not.
     ///
     /// # Example
     ///
@@ -524,48 +498,23 @@ impl Engine {
         self.settings.cancel.clone()
     }
 
-    /// Links a program: makes the copy of a module that each of its `@use` directives asks for,
-    /// and resolves every module-qualified name.
+    /// Sets the engine's program: its facts become input facts,
+    /// and its imports and rules are ready for [reason](Self::reason), which reads the imports.
     ///
-    /// The result is a program that the loading methods accept.
-    /// Its `@module` blocks are removed, since the copies that the `@use` directives make
-    /// are what a program takes from its blocks.
-    /// A program without a `@use` or a block is returned unchanged.
+    /// The program becomes the written program, which results, traces and diagnostics
+    /// refer to.
+    /// It is linked first: each `@use` makes a copy of the module that it names,
+    /// and every module-qualified name is resolved.
     /// A `@use` names a module relative to the directory of the file that contains it,
     /// or to the working directory for a program without a file,
     /// or inside a [module root](Self::set_module_root).
     /// A text registered with [set_module](Self::set_module) is read instead of the module's file.
-    /// Warnings are added to the [reports](Self::reports).
-    ///
-    /// The module files and the copies of the modules are [sources](Self::sources) of the
-    /// linked program.
-    /// They stay registered only if the next loading method or check is given that program,
-    /// so load or check a linked program before linking another.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first problem with the modules:
-    /// a file that cannot be read or does not parse, a cycle, an alias used twice,
-    /// a name that a module does not offer, or a binding or a parameter that does not fit.
-    pub fn link(&mut self, program: Program) -> Result<Program, Diagnostic> {
-        let mark = self.reports.mark();
-        self.linked_from.get_or_insert(mark);
-
-        let linked = self.link_program(program);
-        self.located(linked)
-    }
-
-    /// Loads a program: its facts and imports become the input facts,
-    /// and its rules are ready for [reason](Self::reason).
-    ///
-    /// The program becomes the written program, which results, traces and diagnostics
-    /// refer to.
-    /// A program that uses modules must be [linked](Self::link) first.
-    /// A relative resource is resolved against the
+    /// The module files and the copies of the modules are [sources](Self::sources) of the program.
+    /// A relative import resource is resolved against the
     /// [import directory](Self::set_import_directory) if one is set,
     /// and otherwise against the directory of the file that contains the import.
     ///
-    /// Only what the program's [outputs](Self::outputs) need is loaded:
+    /// Only what the program's [outputs](Self::outputs) need is kept:
     /// a rule, a fact or an import that no output needs, directly or through rules,
     /// is left out, and its predicate is neither stored nor derived.
     /// A rule with a condition without variables that is false never fires,
@@ -573,140 +522,24 @@ impl Engine {
     /// A predicate that the program declares `@input` is kept as an output is,
     /// so that the rows given to it are stored.
     /// [keep_predicates](Self::keep_predicates) selects more predicates to keep,
-    /// before the load or after it.
+    /// before the program is set or after.
     ///
-    /// Remote imports are fetched through the engine's [client](Self::set_client)
-    /// before the engine changes anything.
     /// Facts and option values evaluate `NOW()` at the same instant as the next run
     /// (see [reason](Self::reason)).
     ///
-    /// # Errors
-    ///
-    /// - Returns [ALREADY_LOADED](crate::codes::ALREADY_LOADED) if the engine already holds a
-    ///   program (see [has_program](Self::has_program)).
-    /// - Returns [NOT_LINKED](crate::codes::NOT_LINKED) for a program that is not linked.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if another method is suspended
-    ///   for data from the network (see [pending_requests](Self::pending_requests)).
-    /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
-    ///   [set](Self::set_parameter) for a parameter that the program does not declare.
-    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if the imports need data from the network but
-    ///   the engine has no client, and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) if the
-    ///   [cancel token](Self::cancel_token) stops the wait for the responses.
-    ///   The load then changes nothing.
-    /// - Otherwise, returns the first problem of the program or its data.
-    ///
-    /// A load that fails changes nothing, so another program can be loaded instead.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
-    /// into one that the engine refuses.
-    pub fn load(&mut self, program: Program) -> Result<(), Diagnostic> {
-        self.settings.cancel.clear();
-        let progress = self.start_load(program);
-        let loaded = self.complete(progress);
-        self.located(loaded)
-    }
-
-    /// Loads a program as [load](Self::load) does, but sends no request.
-    ///
-    /// If the imports need data from the network, it returns [Progress::Suspended] with their
-    /// requests, having changed nothing.
-    /// [resume](Self::resume) then continues the load with the responses.
-    ///
-    /// # Errors
-    ///
-    /// Returns what [load](Self::load) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
-    /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
-    ///
-    /// # Panics
-    ///
-    /// Panics as [load](Self::load) does.
-    pub fn start_load(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("loading")?;
-        let progress = self.choosing_context(|engine| engine.begin_load(program));
-        self.located(progress)
-    }
-
-    /// Extends the loaded program with new statements.
-    ///
-    /// The new facts are stored and the new imports read, and the facts derived so far are kept.
-    ///
-    /// The [outputs](Self::outputs) are those of the extended program,
-    /// and only what they need is kept, as in a [load](Self::load).
-    /// So if the loaded program declares no output and the extension declares one,
-    /// the other predicates, which were outputs until then, are left out
-    /// unless the declared outputs need them.
-    /// The next [reason](Self::reason) continues to the new fixpoint,
-    /// and evaluates `NOW()` at the same instant as the extension's facts and option values.
-    /// If a new statement adds facts to a predicate that a rule reads under negation or
-    /// aggregation, the derived facts that depend on it are dropped and derived again.
-    ///
-    /// # Errors
-    ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
-    ///   [NOT_LINKED](crate::codes::NOT_LINKED) for an extension that is not linked,
-    ///   and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if another method is suspended for
-    ///   data from the network.
-    /// - Returns [EXTENSION_DECLARES_BASE](crate::codes::EXTENSION_DECLARES_BASE),
-    ///   [EXTENSION_REBINDS_PREFIX](crate::codes::EXTENSION_REBINDS_PREFIX) or
-    ///   [EXTENSION_REDEFINES_PARAMETER](crate::codes::EXTENSION_REDEFINES_PARAMETER) for an
-    ///   extension that declares a `@base` other than the loaded program's,
-    ///   binds one of its prefixes to another IRI, or declares one of its parameters again.
-    ///   These would change the meaning of the loaded statements,
-    ///   so they need [replace](Self::replace).
-    /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
-    ///   [set](Self::set_parameter) for a parameter that neither the extension nor the loaded
-    ///   program declares.
-    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) or
-    ///   [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) as [load](Self::load) does,
-    ///   with the loaded program unchanged.
-    /// - Otherwise, returns the first problem of the extension or its data.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
-    /// into one that the engine refuses.
-    pub fn extend_program(&mut self, program: Program) -> Result<(), Diagnostic> {
-        self.settings.cancel.clear();
-        let progress = self.start_extend(program);
-        let extended = self.complete(progress);
-        self.located(extended)
-    }
-
-    /// Extends the loaded program as [extend_program](Self::extend_program) does,
-    /// but sends no request.
-    ///
-    /// If the extension's imports need data from the network, it returns
-    /// [Progress::Suspended] with their requests, with the loaded program unchanged.
-    /// [resume](Self::resume) then continues the extension with the responses.
-    ///
-    /// # Errors
-    ///
-    /// Returns what [extend_program](Self::extend_program) returns,
-    /// except [NO_CLIENT](crate::codes::NO_CLIENT)
-    /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
-    ///
-    /// # Panics
-    ///
-    /// Panics as [extend_program](Self::extend_program) does.
-    pub fn start_extend(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("extending")?;
-        let progress = self.choosing_context(|engine| engine.begin_extension(program));
-        self.located(progress)
-    }
-
-    /// Replaces the loaded program, which is how statements are retracted.
-    ///
-    /// The new program is compared with the loaded one, statement by statement,
+    /// If the engine has a program, the new program replaces it,
+    /// which is how statements are retracted.
+    /// The new program is compared with the engine's, statement by statement,
     /// and the engine keeps what the change does not affect:
     ///
-    /// - A fact or an import that both programs have is not read again.
-    /// - A fact or an import that only the new program has is read,
-    ///   and its facts are added to those of its predicate.
+    /// - A fact that both programs have is not stored again,
+    ///   and an import that both have is not read again once a run has read it.
+    /// - A fact that only the new program has is stored,
+    ///   and an import that only the new program has is read by the next run.
+    ///   Their facts are added to those of their predicates.
     /// - A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-    ///   changes, is *rebuilt*: its facts are dropped,
-    ///   and the facts and imports that the new program has for it are read anew.
+    ///   changes, is *rebuilt*: its facts are dropped, the facts that the new program has for
+    ///   it are stored anew, and the next run reads its imports anew.
     ///   The rows added through [add_rows](Self::add_rows) to a rebuilt predicate
     ///   cannot be reproduced from statements, so they are dropped, with a warning.
     /// - A rule that both programs have keeps the facts that it derived,
@@ -717,8 +550,8 @@ impl Engine {
     ///   and the rules of the new program derive these again,
     ///   with new random values and new nulls.
     ///
-    /// So replacing a program by itself keeps everything,
-    /// and a replacement that only adds facts, imports and rules does what an
+    /// So setting the same program again keeps everything,
+    /// and a new program that only adds facts, imports and rules does what an
     /// [extension](Self::extend_program) with them does.
     /// [discard_derived_facts](Self::discard_derived_facts) makes the engine derive everything
     /// again.
@@ -735,8 +568,8 @@ impl Engine {
     /// The next [reason](Self::reason) drops the derived facts that no longer hold,
     /// and continues to the fixpoint of the new program.
     /// Until then, the predicates that were not rebuilt still hold them.
-    /// The run evaluates `NOW()` at the same instant as the facts and option values that this
-    /// call reads; the facts that are kept hold the values of earlier calls and runs.
+    /// The run evaluates `NOW()` at the same instant as the facts and option values of this
+    /// call; the facts that are kept hold the values of earlier calls and runs.
     ///
     /// The registered resources are kept.
     /// The [reports](Self::reports) about the replaced program are dropped.
@@ -745,69 +578,92 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
-    ///   [NOT_LINKED](crate::codes::NOT_LINKED) for a program that is not linked,
-    ///   and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if another method is suspended for
-    ///   data from the network.
+    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended
+    ///   for data from the network (see [pending_requests](Self::pending_requests)).
     /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
     ///   [set](Self::set_parameter) for a parameter that the program does not declare.
-    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) or
-    ///   [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) as [load](Self::load) does,
-    ///   with the loaded program unchanged.
-    /// - Otherwise, returns the first problem of the program or its data.
+    /// - Returns the first problem with the modules that the program uses:
+    ///   a file that cannot be read or does not parse, a cycle, an alias used twice,
+    ///   a name that a module does not offer, or a binding or a parameter that does not fit.
+    /// - Otherwise, returns the first problem of the program.
+    ///
+    /// A call that fails changes nothing.
     ///
     /// # Panics
     ///
     /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
     /// into one that the engine refuses.
-    pub fn replace(&mut self, program: Program) -> Result<(), Diagnostic> {
-        self.settings.cancel.clear();
-        let progress = self.start_replace(program);
-        let replaced = self.complete(progress);
-        self.located(replaced)
+    pub fn set_program(&mut self, program: Program) -> Result<(), Diagnostic> {
+        self.refuse_while_suspended("setting the program")?;
+        let set = self.choosing_context(|engine| engine.begin_set(program));
+        self.located(set)
     }
 
-    /// Replaces the loaded program as [replace](Self::replace) does, but sends no request.
+    /// Extends the engine's program with new statements.
     ///
-    /// If the changed imports need data from the network, it returns [Progress::Suspended]
-    /// with their requests, with the loaded program unchanged.
-    /// [resume](Self::resume) then continues the replacement with the responses.
+    /// The new facts are stored, the next [reason](Self::reason) reads the new imports,
+    /// and the facts derived so far are kept.
+    /// The statements are linked first, as [set_program](Self::set_program) links a program.
+    ///
+    /// The [outputs](Self::outputs) are those of the extended program,
+    /// and only what they need is kept, as for [set_program](Self::set_program).
+    /// So if the engine's program declares no output and the extension declares one,
+    /// the other predicates, which were outputs until then, are left out
+    /// unless the declared outputs need them.
+    /// The next [reason](Self::reason) continues to the new fixpoint,
+    /// and evaluates `NOW()` at the same instant as the extension's facts and option values.
+    /// If a new statement adds facts to a predicate that a rule reads under negation or
+    /// aggregation, the derived facts that depend on it are dropped and derived again.
     ///
     /// # Errors
     ///
-    /// Returns what [replace](Self::replace) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
-    /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
+    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
+    ///   and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
+    ///   data from the network.
+    /// - Returns [EXTENSION_DECLARES_BASE](crate::codes::EXTENSION_DECLARES_BASE),
+    ///   [EXTENSION_REBINDS_PREFIX](crate::codes::EXTENSION_REBINDS_PREFIX) or
+    ///   [EXTENSION_REDEFINES_PARAMETER](crate::codes::EXTENSION_REDEFINES_PARAMETER) for an
+    ///   extension that declares a `@base` other than the program's,
+    ///   binds one of its prefixes to another IRI, or declares one of its parameters again.
+    ///   These would change the meaning of the program's statements,
+    ///   so they need [set_program](Self::set_program).
+    /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
+    ///   [set](Self::set_parameter) for a parameter that neither the extension nor the
+    ///   program declares.
+    /// - Returns the first problem with the modules that the extension uses,
+    ///   as [set_program](Self::set_program) does.
+    /// - Otherwise, returns the first problem of the extension.
+    ///
+    /// A call that fails changes nothing.
     ///
     /// # Panics
     ///
-    /// Panics as [replace](Self::replace) does.
-    pub fn start_replace(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("replacing the program")?;
-        let progress = self.choosing_context(|engine| engine.begin_replacement(program));
-        self.located(progress)
+    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program
+    /// into one that the engine refuses.
+    pub fn extend_program(&mut self, program: Program) -> Result<(), Diagnostic> {
+        self.refuse_while_suspended("extending the program")?;
+        let extended = self.choosing_context(|engine| engine.begin_extension(program));
+        self.located(extended)
     }
 
-    /// Checks a program without loading it.
+    /// Checks a program without setting it.
     ///
-    /// The check finds every problem that a load would find, but reads no data and stores
-    /// nothing.
-    /// A parameter has the value [set](Self::set_parameter) for it, as in a load.
-    /// A parameter without a value, which a load refuses, stands for any value of its
+    /// The check links the program and finds every problem that
+    /// [set_program](Self::set_program) would find, but stores nothing.
+    /// A parameter has the value [set](Self::set_parameter) for it, as for `set_program`.
+    /// A parameter without a value, which `set_program` refuses, stands for any value of its
     /// declared type, as an `@input` predicate stands for any rows its declaration allows.
     ///
-    /// Unlike [load](Self::load), a check does not stop at the first problem.
+    /// Unlike `set_program`, a check does not stop at the first problem.
     /// It reports every problem it found, warnings included,
     /// with the types that the type analysis inferred.
     /// Its diagnostics are in the returned report only,
     /// and the engine's [reports](Self::reports) stay as they were.
-    /// Since it reads no data, a check suits a program while it is edited,
-    /// and the engine can still load a program afterwards.
-    /// Like a load, it needs a [linked](Self::link) program and an engine without a program.
-    /// Otherwise, the report contains the error that [load](Self::load) would return.
+    /// Since it stores nothing, a check suits a program while it is edited,
+    /// and the engine can still be given a program afterwards.
+    /// It needs an engine without a program, and otherwise reports
+    /// [ALREADY_LOADED](crate::codes::ALREADY_LOADED).
     pub fn check_program(&mut self, program: Program) -> CheckReport {
-        // A check ends the linking of its program, as a loading method does.
-        self.linked_from = None;
-
         let mark = self.reports.mark();
         let checked = self.check_inner(program);
 
@@ -820,22 +676,23 @@ impl Engine {
         CheckReport::new(reports, types)
     }
 
-    /// Registers a program text, parses and [links](Self::link) it, and [loads](Self::load) it.
+    /// Registers a program text, parses it, and [sets](Self::set_program) it as the
+    /// engine's program.
     ///
     /// # Errors
     ///
     /// Returns the diagnostics of the step that failed,
     /// as [with_program_text](Self::with_program_text) does.
-    pub fn load_source(
+    pub fn set_program_text(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_program_text(name, text, |engine, program| engine.load(program))
+        self.with_program_text(name, text, |engine, program| engine.set_program(program))
     }
 
-    /// Registers a program text, parses and [links](Self::link) it,
-    /// and [extends](Self::extend_program) the loaded program with it.
+    /// Registers a program text, parses it,
+    /// and [extends](Self::extend_program) the engine's program with it.
     ///
     /// # Errors
     ///
@@ -849,34 +706,19 @@ impl Engine {
         self.with_program_text(name, text, |engine, program| engine.extend_program(program))
     }
 
-    /// Registers a program text, parses and [links](Self::link) it,
-    /// and [replaces](Self::replace) the loaded program by it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the diagnostics of the step that failed,
-    /// as [with_program_text](Self::with_program_text) does.
-    pub fn replace_source(
-        &mut self,
-        name: impl Into<String>,
-        text: impl Into<String>,
-    ) -> Result<(), Vec<Diagnostic>> {
-        self.with_program_text(name, text, |engine, program| engine.replace(program))
-    }
-
     /// Adds rows computed in memory, rather than read from a file, to a predicate that the
     /// program declares with `@input`.
     ///
     /// The predicate can hold any value that the `@input`'s columns allow.
     /// The rows are checked against the program as its facts are,
-    /// and a [replacement](Self::replace) keeps them unless it rebuilds their predicate,
-    /// which it reports.
-    /// Before [load](Self::load), the rows are kept, and the load checks and stores them with
-    /// the program's facts.
-    /// A load that fails keeps them, so that a corrected program can be loaded with them.
-    /// [discard_added_rows](Self::discard_added_rows) drops a predicate's kept rows,
+    /// and a program that [replaces](Self::set_program) the engine's keeps them unless it
+    /// rebuilds their predicate, which it reports.
+    /// Before a program is set, the rows wait,
+    /// and [set_program](Self::set_program) checks and stores them with the program's facts.
+    /// A call of it that fails keeps them, so that a corrected program can be set with them.
+    /// [discard_added_rows](Self::discard_added_rows) drops a predicate's waiting rows,
     /// for rows that need correcting themselves.
-    /// After a load, the rows are checked against the loaded program,
+    /// With a program, the rows are checked against the program,
     /// and stored as facts of the predicate.
     /// The next [reason](Self::reason) treats them as new facts and continues to the new
     /// fixpoint, dropping and deriving again the facts that depend on the predicate through
@@ -887,18 +729,19 @@ impl Engine {
     ///
     /// A refused call adds no row.
     /// A row that the program refuses gets the diagnostic that a fact with its values would
-    /// get, with a note that names the row; before a load, the load returns it.
+    /// get, with a note that names the row; before a program is set,
+    /// [set_program](Self::set_program) returns it.
     ///
     /// - Returns [FACTS_WITHOUT_INPUT](crate::codes::FACTS_WITHOUT_INPUT) for a predicate that the
-    ///   program does not declare with `@input`: after a load at once,
-    ///   and before one from the load.
+    ///   program does not declare with `@input`: with a program at once,
+    ///   and before one from `set_program`.
     /// - Returns [NULL_IN_FACT](crate::codes::NULL_IN_FACT) for a row that contains a null,
     ///   since nulls are only created by reasoning.
     /// - Returns [ARITY_MISMATCH](crate::codes::ARITY_MISMATCH) for a row with another number of
     ///   values than the predicate's other rows or than the program uses it with,
     ///   and [FACT_OUTSIDE_DECLARATION](crate::codes::FACT_OUTSIDE_DECLARATION) for a value that
     ///   the predicate's declaration does not allow.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
     ///   data from the network.
     pub fn add_rows(
         &mut self,
@@ -906,36 +749,33 @@ impl Engine {
         rows: impl IntoIterator<Item = Vec<DataValue>>,
     ) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("giving facts")?;
-        let admitted = self
-            .choosing_context(|engine| engine.admit_rows(predicate, rows).map(|()| Progress::Done))
-            .map(drop);
+        let admitted = self.choosing_context(|engine| engine.admit_rows(predicate, rows));
         self.located(admitted)
     }
 
     /// Drops the rows given through [add_rows](Self::add_rows) to a predicate that wait
-    /// for the first [load](Self::load), and returns whether there were any.
+    /// for a program, and returns whether there were any.
     ///
-    /// Rows that a load stored stay among the predicate's facts.
+    /// Rows that [set_program](Self::set_program) stored stay among the predicate's facts.
     /// The predicate is given by its resolved name, as for [add_rows](Self::add_rows).
     ///
     /// # Errors
     ///
-    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for data
-    /// from the network, since a suspended load reads the kept rows when it continues.
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for data
+    /// from the network.
     pub fn discard_added_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
         self.refuse_while_suspended("discarding given facts")?;
         Ok(self.unloaded_rows.discard(predicate))
     }
 
-    /// Sets the client through which the plain methods ([load](Self::load),
-    /// [extend_program](Self::extend_program), [replace](Self::replace), [reason](Self::reason))
-    /// send their requests for data from the network, or removes it.
+    /// Sets the client through which [reason](Self::reason) sends its requests for data from
+    /// the network, or removes it.
     ///
     /// A new engine has the HTTP client of the `http` feature if it is built with that
     /// feature, and no client otherwise.
-    /// Without a client, a plain method that needs data from the network fails.
-    /// The `start_*` methods, such as [start_load](Self::start_load), never send a request:
-    /// they return the requests, and [resume](Self::resume) accepts the responses.
+    /// Without a client, a run that needs data from the network fails.
+    /// [start_reason](Self::start_reason) never sends a request:
+    /// it returns the requests, and [resume](Self::resume) accepts the responses.
     ///
     /// Returns the client that was set before, which can be set again later.
     pub fn set_client(
@@ -945,46 +785,45 @@ impl Engine {
         std::mem::replace(&mut self.settings.client, ClientSlot(client)).0
     }
 
-    /// Returns the requests that the suspended method needs responses to,
-    /// or none if no method is suspended.
+    /// Returns the requests that the suspended run needs responses to,
+    /// or none if no run is suspended.
     ///
-    /// A method is suspended after a `start_*` method or [resume](Self::resume) returned
-    /// [Progress::Suspended].
-    /// A run is also suspended after the [cancel token](Self::cancel_token) stopped
-    /// [reason](Self::reason) while its client waited for the responses of a fetch.
+    /// A run is suspended after [start_reason](Self::start_reason) or [resume](Self::resume)
+    /// returned [Progress::Suspended].
+    /// It is also suspended after the [cancel token](Self::cancel_token) stopped
+    /// [reason](Self::reason) while its client waited for the responses.
     pub fn pending_requests(&self) -> Vec<PendingRequest> {
         self.suspension
             .as_ref()
             .map_or_else(Vec::new, Suspension::pending)
     }
 
-    /// Continues the suspended method with responses to its requests.
+    /// Continues the suspended run with responses to its requests.
     ///
     /// Each response is given under the id that [pending_requests](Self::pending_requests) listed
     /// for its request.
     /// It is either the body's bytes or the failure that prevented them.
-    /// While some request has no response yet, the method stays suspended,
+    /// While some request has no response yet, the run stays suspended,
     /// and the result lists the requests still pending.
-    /// Once every request has a response, the method continues where it was suspended:
-    /// a loading method completes,
-    /// and a run continues at the rule application that fetched.
+    /// Once every request has a response, the run continues where it was suspended:
+    /// before it read the imports, or at the rule application that fetched.
     /// It may then be suspended again, for new requests.
     ///
     /// A failure is final, so retry a failed request before passing its failure in.
-    /// A run's request that was too large for the server (status 413 or 414),
+    /// A request of a rule application that was too large for the server (status 413 or 414),
     /// or whose response the server cut off partway, typically at its time limit,
     /// is listed again in smaller pieces if the engine can split it.
-    /// With no method suspended and no response given, this does nothing.
+    /// With no run suspended and no response given, this does nothing.
     ///
     /// # Errors
     ///
-    /// Returns what the continued method returns.
+    /// Returns what the continued run returns.
     ///
     /// # Panics
     ///
     /// Panics if a response is given under an id that
     /// [pending_requests](Self::pending_requests) does not list, or two responses under one id,
-    /// and as the continued method does.
+    /// and as the continued run does.
     pub fn resume(
         &mut self,
         responses: impl IntoIterator<Item = (RequestId, Response)>,
@@ -994,11 +833,11 @@ impl Engine {
         self.located(progress)
     }
 
-    /// Discards the suspended method, if there is one, and returns whether there was.
+    /// Discards the suspended run, if there is one, and returns whether there was.
     ///
-    /// A suspended loading method has changed nothing, so the engine is as before the method.
-    /// A suspended run stops with the facts consistent, as after a cancellation,
-    /// and reports the requests that its fetches skipped so far.
+    /// A run suspended before it read the imports has read nothing.
+    /// A run suspended in a rule application stops with the facts consistent,
+    /// as after a cancellation, and reports the requests that its fetches skipped so far.
     /// The next [reason](Self::reason) continues toward the fixpoint.
     pub fn cancel_suspended(&mut self) -> bool {
         let suspended = self.suspension.is_some();
@@ -1006,33 +845,41 @@ impl Engine {
         suspended
     }
 
-    /// Applies the rules until they derive no new facts, which is the fixpoint.
+    /// Reads the imports that no run has read yet,
+    /// and applies the rules until they derive no new facts, which is the fixpoint.
+    ///
+    /// The rows of the imports become input facts.
+    /// The run fetches remote imports through the engine's [client](Self::set_client)
+    /// before it reads any import, and reads each import once.
+    /// The imports with a `where` clause fetch their data at their rule applications,
+    /// through the client too.
     ///
     /// Every `NOW()` of a run reads the same instant.
-    /// The facts loaded since the last run evaluated their `NOW()` at this instant too.
+    /// The facts set since the last run evaluated their `NOW()` at this instant too.
     /// The instant is that of the first successful call, since the last run,
-    /// of a loading method or of [add_rows](Self::add_rows) after a load.
+    /// of [set_program](Self::set_program), [extend_program](Self::extend_program),
+    /// [keep_predicates](Self::keep_predicates), or [add_rows](Self::add_rows) with a program.
     /// Without such a call, it is the instant at which the run starts.
-    /// The imports with a `where` clause fetch their data during the run,
-    /// through the engine's [client](Self::set_client).
     /// If the cancel token stopped a run while its client waited for responses,
     /// the run is still suspended, and this method continues it.
     ///
     /// # Errors
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
-    ///   and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a loading method is suspended
-    ///   for data from the network.
+    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program.
+    /// - Returns the first problem of the data that an import reads,
+    ///   such as a file that cannot be read or a request that failed.
+    ///   The run then applies no rule, and keeps the rows of the imports that it read whole:
+    ///   the next run reads the others.
     /// - Returns [CANCELLED](crate::codes::CANCELLED) if the [cancel token](Self::cancel_token) is
     ///   cancelled.
-    ///   The run checks the token between rule applications,
+    ///   The run checks the token between imports and between rule applications,
     ///   and stops there with the facts consistent.
     ///   A later call continues toward the fixpoint.
     /// - Returns [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED) if the token stops the wait for the
-    ///   responses of a fetch.
+    ///   responses to the run's requests.
     ///   The run then stays suspended, and a later call continues it.
-    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if an import with a `where` clause needs data
-    ///   from the network but the engine has no client.
+    /// - Returns [NO_CLIENT](crate::codes::NO_CLIENT) if the run needs data from the network but
+    ///   the engine has no client.
     ///   The run then stops as after a cancellation.
     /// - Otherwise, returns the first failure of a rule application.
     pub fn reason(&mut self) -> Result<(), Diagnostic> {
@@ -1043,9 +890,9 @@ impl Engine {
 
     /// Reasons as [reason](Self::reason) does, but sends no request.
     ///
-    /// If an import with a `where` clause needs data from the network, it returns
-    /// [Progress::Suspended] with the requests.
-    /// [resume](Self::resume) then continues the run at that rule application with the
+    /// If the run needs data from the network, for its imports or for an import with a
+    /// `where` clause, it returns [Progress::Suspended] with the requests.
+    /// [resume](Self::resume) then continues the run where it was suspended, with the
     /// responses.
     /// If a run is already suspended, it returns that run's pending requests again.
     ///
@@ -1055,12 +902,10 @@ impl Engine {
     /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
     pub fn start_reason(&mut self) -> Result<Progress, Diagnostic> {
         self.settings.cancel.clear();
-        match &self.suspension {
-            Some(Suspension::Load(_)) => self.refuse_while_suspended("reasoning")?,
-            Some(suspended) if suspended.has_pending() => {
-                return Ok(Progress::Suspended(self.pending_requests()));
-            }
-            _ => {}
+        if let Some(suspended) = &self.suspension
+            && suspended.has_pending()
+        {
+            return Ok(Progress::Suspended(self.pending_requests()));
         }
 
         let progress = self.reason_until_suspended();
@@ -1070,15 +915,15 @@ impl Engine {
     /// Drops every fact that reasoning derived,
     /// so that the next [reason](Self::reason) derives them all again from the input facts.
     ///
-    /// The program stays loaded and its input facts stay stored, so no import is read again.
+    /// The program and its input facts stay, so no import that a run read is read again.
     /// An import with a `where` clause fetches its data again in the next run.
     /// A rule that calls `RAND()` or `NOW()` computes new values,
     /// and a rule with an existential variable creates new nulls.
     ///
     /// # Errors
     ///
-    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
-    /// and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
+    /// and [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
     /// data from the network.
     pub fn discard_derived_facts(&mut self) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("discarding derived facts")?;
@@ -1174,11 +1019,17 @@ impl Engine {
     ///
     /// This reads a [cursor](Self::cursor) to its end in one call.
     /// For large results, read in bounded chunks through the cursor instead.
+    /// A predicate whose number of arguments only its imports give has no rows
+    /// until a run reads a row of them.
     ///
     /// # Errors
     ///
     /// Returns what [cursor](Self::cursor) returns.
     pub fn rows(&mut self, predicate: &str) -> Result<Vec<Vec<DataValue>>, Diagnostic> {
+        if self.is_unsized(predicate) {
+            return Ok(Vec::new());
+        }
+
         let mut cursor = self.cursor(predicate)?;
         let mut rows = Vec::with_capacity(cursor.remaining());
         while !cursor.is_done() {
@@ -1192,7 +1043,7 @@ impl Engine {
     /// Returns whether a cursor still reads the rows it was opened on,
     /// which holds while its predicate's stored rows do not change.
     ///
-    /// A cursor on a predicate that a [replacement](Self::replace) rebuilt is not valid.
+    /// A cursor on a predicate that a [replacement](Self::set_program) rebuilt is not valid.
     /// [read_chunk](Self::read_chunk) refuses a cursor that is not valid.
     pub fn is_cursor_valid(&self, cursor: &PredicateCursor) -> bool {
         // A replacement drops the table of a predicate that it rebuilds,
@@ -1215,10 +1066,17 @@ impl Engine {
 
     /// Returns the number of stored rows of a predicate, counted without decoding any values.
     ///
+    /// A predicate whose number of arguments only its imports give has no rows
+    /// until a run reads a row of them.
+    ///
     /// # Errors
     ///
     /// Returns what [cursor](Self::cursor) returns.
     pub fn row_count(&self, predicate: &str) -> Result<usize, Diagnostic> {
+        if self.is_unsized(predicate) {
+            return Ok(0);
+        }
+
         let table = self.whole_predicate(predicate)?.table;
 
         Ok(self
@@ -1228,7 +1086,7 @@ impl Engine {
     }
 
     /// Returns the program's export directives as specifications, in directive order,
-    /// or none before [load](Self::load).
+    /// or none before [set_program](Self::set_program).
     pub fn exports(&self) -> &[ExportSpec] {
         self.loaded
             .as_ref()
@@ -1244,7 +1102,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
+    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     /// and the failure to write a file.
     pub fn export(&mut self, directory: impl AsRef<Path>) -> Result<(), Diagnostic> {
         let specs = self.exports().to_vec();
@@ -1255,13 +1113,15 @@ impl Engine {
     ///
     /// Each fact must name a predicate of the program and fit it,
     /// as [trace](Self::trace) requires.
-    /// The check needs a loaded program but no fixpoint,
+    /// The check needs a program but no fixpoint,
     /// so it finds a fact that cannot be traced before [reason](Self::reason) does its work.
-    /// It stores nothing.
+    /// A fact of a predicate whose number of arguments only its imports give
+    /// is checked once a run has read a row of them.
+    /// The check stores nothing.
     ///
     /// # Errors
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded.
+    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program.
     /// - Returns the error that [trace](Self::trace) returns for a fact that names no
     ///   predicate of the program, or that does not fit its predicate.
     pub fn check_traceable(&mut self, facts: &[Fact]) -> Result<(), Diagnostic> {
@@ -1269,7 +1129,16 @@ impl Engine {
             return Err(EngineError::NoProgram.diagnostic());
         }
 
-        self.ground_facts(facts).map(drop)
+        let sized: Vec<Fact> = facts
+            .iter()
+            .filter(|fact| {
+                self.translation
+                    .resolve(&fact.predicate)
+                    .is_none_or(|name| !self.is_unsized(&name))
+            })
+            .cloned()
+            .collect();
+        self.ground_facts(&sized).map(drop)
     }
 
     /// Traces facts: returns for each whether it holds after reasoning,
@@ -1284,7 +1153,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
+    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     ///   [PENDING_UPDATES](crate::codes::PENDING_UPDATES) if facts or statements were added
     ///   since the last run, and [UNFINISHED](crate::codes::UNFINISHED) if the last run did
     ///   not reach the fixpoint.
@@ -1308,7 +1177,7 @@ impl Engine {
     /// [PENDING_UPDATES](crate::codes::PENDING_UPDATES) or [UNFINISHED](crate::codes::UNFINISHED)
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
-    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
     /// data from the network.
     pub fn tree_for_table(
         &mut self,
@@ -1331,7 +1200,7 @@ impl Engine {
     /// [PENDING_UPDATES](crate::codes::PENDING_UPDATES) or [UNFINISHED](crate::codes::UNFINISHED)
     /// as [trace](Self::trace) does, and an error for a query that does not fit the written
     /// program.
-    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
+    /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
     /// data from the network.
     pub fn table_entries_for_tree_nodes(
         &mut self,
@@ -1363,7 +1232,7 @@ impl Engine {
 
     /// Returns whether the engine holds a program.
     ///
-    /// [load](Self::load) needs an engine without a program,
+    /// [check_program](Self::check_program) needs an engine without a program,
     /// and most other methods need one with a program.
     pub fn has_program(&self) -> bool {
         self.loaded.is_some()
@@ -1396,7 +1265,8 @@ impl Engine {
     }
 
     /// Returns whether the stored facts are at the fixpoint of the program,
-    /// which holds if the last run reached it and nothing was added since.
+    /// which holds if the last run reached it and nothing was added since,
+    /// so that nothing is left for [reason](Self::reason) to read or derive.
     ///
     /// The tracing methods, such as [trace](Self::trace), require it.
     pub fn is_at_fixpoint(&self) -> bool {
@@ -1431,9 +1301,10 @@ impl Engine {
     /// Returns the written program, and the program after every stage that rewrote it
     /// (see [stages](Self::stages)), each as text.
     ///
-    /// After an [extension](Self::extend_program), the written program is the loaded program
+    /// The written program has the stage name `written`.
+    /// After an [extension](Self::extend_program), it is the program that was set
     /// followed by the extension.
-    /// Returns none before [load](Self::load).
+    /// Returns none before [set_program](Self::set_program).
     pub fn revisions(&self) -> Vec<RevisionText> {
         let Some(LoadedProgram { pipeline, .. }) = &self.loaded else {
             return Vec::new();
@@ -1443,7 +1314,7 @@ impl Engine {
         pipeline
             .distinct_revisions()
             .map(|revision| RevisionText {
-                stage: pipeline.stage(revision).unwrap_or("loaded"),
+                stage: pipeline.stage(revision).unwrap_or("written"),
                 text: pipeline.program(revision).to_string(),
             })
             .collect()
@@ -1457,7 +1328,7 @@ impl Engine {
     /// Telemetry events name rules by their position,
     /// while traces name them by statement index (see [written_rule](Self::written_rule)).
     /// An import with a `where` clause is a rule here too, rendered as its directive.
-    /// Returns none before [load](Self::load).
+    /// Returns none before [set_program](Self::set_program).
     pub fn compiled_rules(&self) -> Vec<&str> {
         let Some(loaded) = &self.loaded else {
             return Vec::new();
@@ -1485,10 +1356,10 @@ impl Engine {
     }
 
     /// Returns the diagnostics that the methods reported so far,
-    /// such as the warnings of loading and reasoning.
+    /// such as the warnings about the program, its imports and its runs.
     ///
-    /// A [replacement](Self::replace) that succeeds drops the reports about the program that it
-    /// replaces: those made before the new program was [linked](Self::link) and loaded.
+    /// A [replacement](Self::set_program) that succeeds drops the reports about the program that
+    /// it replaces: those made before the call began.
     pub fn reports(&self) -> &[Diagnostic] {
         self.reports.all()
     }

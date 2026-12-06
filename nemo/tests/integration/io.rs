@@ -1,4 +1,4 @@
-//! Resources beyond the program's text: remote imports over HTTP and SPARQL, a load that
+//! Resources beyond the program's text: remote imports over HTTP and SPARQL, a run that
 //! is suspended for its remote data, RDF and Parquet serializations, and the options and
 //! directories that resolve an import's resource.
 
@@ -26,7 +26,7 @@ fn run(source: &str) -> Engine {
 fn load_into(engine: &mut Engine, source: &str) {
     let program = parse_into(engine, source);
     engine
-        .load(program)
+        .set_program(program)
         .unwrap_or_else(|report| panic!("{report:?}"));
     engine
         .reason()

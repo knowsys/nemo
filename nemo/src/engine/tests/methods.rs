@@ -1,5 +1,5 @@
-//! What the loading methods leave in the engine: its registered predicates, its program,
-//! its sources, and the instant of the next run.
+//! What the program methods and runs leave in the engine: its registered predicates,
+//! its program, its sources, and the instant of the next run.
 
 use super::*;
 
@@ -28,119 +28,59 @@ fn outputs_are_declared_or_intensional() {
     assert_eq!(stored(&undeclared, "p"), (2, 1));
 }
 
-/// A loading method that fails, or is suspended and discarded, leaves the choice of the
-/// instant to the next one, while a failure after a successful load keeps the load's instant.
+/// A program method that fails chooses no instant,
+/// and a run that stops before it applies a rule leaves its instant to the next run.
 #[test]
-fn only_a_successful_loading_call_chooses_the_instant() {
-    let missing = || parse("@import p from csv { resource: \"no-such-file.csv\" } . @output p .");
+fn a_run_that_reads_no_import_keeps_its_instant() {
     let mut engine = Engine::new();
-    assert!(engine.load(missing()).is_err(), "the resource is missing");
+    engine
+        .set_program(parse("r(1, 2) . q(?x) :- r(?x) ."))
+        .expect_err("`r` is used with two numbers of columns");
     assert!(
         engine.run.next_context.is_none(),
-        "a failed load chooses no instant"
+        "a failed call chooses no instant"
     );
 
-    let progress = engine
-        .start_load(parse(
+    let missing = "@import p from csv { resource: \"no-such-file.csv\" } . @output p .";
+    engine
+        .set_program(parse(missing))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let chosen = engine.run.next_context;
+    assert!(chosen.is_some(), "a successful call chooses the instant");
+    engine.reason().expect_err("the resource is missing");
+    assert_eq!(
+        engine.run.next_context, chosen,
+        "a run that fails to read keeps the instant"
+    );
+
+    engine
+        .set_program(parse(
             "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .",
         ))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let progress = engine
+        .start_reason()
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(
         matches!(progress, Progress::Suspended(_)),
-        "the import is suspended for its resource"
-    );
-    assert!(
-        engine.run.next_context.is_some(),
-        "a suspended load keeps its choice"
+        "the run is suspended for the resource"
     );
     assert!(engine.cancel_suspended());
-    assert!(
-        engine.run.next_context.is_none(),
-        "a discarded load chooses no instant"
-    );
-
-    engine
-        .load(parse("p(1) ."))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    let chosen = engine.run.next_context;
-    assert!(chosen.is_some(), "a successful load chooses the instant");
-    assert!(
-        engine.extend_program(missing()).is_err(),
-        "the resource is missing"
-    );
     assert_eq!(
         engine.run.next_context, chosen,
-        "a failed extension keeps the load's instant"
+        "a discarded run keeps the instant"
+    );
+
+    engine
+        .extend_program(parse("r(1, 2) . q(?x) :- r(?x) ."))
+        .expect_err("`r` is used with two numbers of columns");
+    assert_eq!(
+        engine.run.next_context, chosen,
+        "a failed extension keeps the instant"
     );
 }
 
-/// A loading method that fails when it reads its data, or that is discarded while it is
-/// suspended, leaves the engine with the program that it had, or with none.
-#[test]
-fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
-    let missing = "@import p from csv { resource: \"no-such-file.csv\" } . @output p .";
-    let mut engine = Engine::new();
-    engine
-        .load(parse(missing))
-        .expect_err("the resource is missing");
-    assert!(!engine.has_program());
-
-    let progress = engine
-        .start_load(parse(
-            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .",
-        ))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(matches!(progress, Progress::Suspended(_)));
-    assert!(engine.cancel_suspended());
-    assert!(!engine.has_program());
-
-    engine
-        .load(parse("r(1) . q(?x) :- r(?x) ."))
-        .expect("the program loads");
-    let loaded = engine.revisions();
-    engine
-        .extend_program(parse(missing))
-        .expect_err("the resource is missing");
-    assert_eq!(engine.revisions(), loaded);
-    engine
-        .replace(parse(missing))
-        .expect_err("the resource is missing");
-    assert_eq!(engine.revisions(), loaded);
-
-    // The loaded program is still the one that runs.
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), [["1"]]);
-}
-
-/// A check while a loading method is suspended keeps the sources of the suspended program,
-/// which the method still points into when it is resumed.
-#[test]
-fn a_check_keeps_the_sources_of_a_suspended_method() {
-    let mut engine = Engine::new();
-    let file = engine
-        .add_transient_source(
-            "main.rls",
-            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .
-",
-        )
-        .expect("the text is small");
-    let (program, problems) = engine.parse_source(file);
-    assert!(problems.is_empty(), "{problems:?}");
-    let progress = engine
-        .start_load(program)
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(matches!(progress, Progress::Suspended(_)));
-
-    let report = engine.check_program_text(
-        "other.rls",
-        "q(1) .
-",
-    );
-    assert!(report.diagnostics().is_empty(), "{report:?}");
-    assert!(engine.source_text(file).is_some());
-}
-
-/// What an engine holds stays level over repeated checks, failed loads and replacements of
+/// What an engine holds stays level over repeated checks, failed calls and replacements of
 /// programs of one size, each followed by a run: its statements, its sources,
 /// its registered predicates and its log of rule applications.
 #[test]
@@ -160,19 +100,19 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
 
     let mut engine = Engine::new();
     engine
-        .load_source("main.rls", program(0))
+        .set_program_text("main.rls", program(0))
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     engine.reason().expect("reasoning reaches the fixpoint");
 
-    // The second round settles what the first call after a load still holds.
+    // The second round settles what the first call after the first program still holds.
     let mut settled = None;
     for round in 1..6 {
         engine
-            .replace_source("main.rls", program(round))
+            .set_program_text("main.rls", program(round))
             .unwrap_or_else(|problems| panic!("{problems:?}"));
         engine.reason().expect("reasoning reaches the fixpoint");
         engine
-            .replace_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
+            .set_program_text("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
             .expect_err("`r` is used with two numbers of columns");
         engine
             .extend_program_text("more.rls", "r(1) . r(")
@@ -210,7 +150,7 @@ fn a_rule_with_a_kept_head_keeps_its_logged_applications() {
     let rule = "a(?x), b(?x) :- s(?x) .";
     let mut engine = Engine::new();
     engine
-        .load_source(
+        .set_program_text(
             "main.rls",
             format!("s(1) . t(2) . {rule} a(?x) :- t(?x) .\n"),
         )
@@ -225,7 +165,7 @@ fn a_rule_with_a_kept_head_keeps_its_logged_applications() {
 
     // `a` loses a rule, so its derived facts are dropped, and `b` keeps its own.
     engine
-        .replace_source("main.rls", format!("s(1) . t(2) . {rule}\n"))
+        .set_program_text("main.rls", format!("s(1) . t(2) . {rule}\n"))
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "a"), [["1"]]);
@@ -241,19 +181,19 @@ fn a_rule_with_a_kept_head_keeps_its_logged_applications() {
     assert!(!first.contains(&steps[1]), "{first:?} {steps:?}");
 }
 
-/// A load that fails registers no predicate, so that a corrected program loads,
+/// A program that fails registers no predicate, so that a corrected program can be set,
 /// even one that uses a predicate of the failed program with another number of columns.
 #[test]
-fn a_failed_load_registers_no_predicate() {
+fn a_failed_program_registers_no_predicate() {
     let mut engine = Engine::new();
     engine
-        .load(parse("r(1, 2) . q(?x) :- r(?x) ."))
+        .set_program(parse("r(1, 2) . q(?x) :- r(?x) ."))
         .expect_err("`r` is used with two numbers of columns");
     let registered: Vec<&String> = engine.stores.predicates.keys().collect();
     assert!(registered.is_empty(), "{registered:?}");
     engine
-        .load(parse("r(1) . q(?x) :- r(?x) ."))
-        .expect("the corrected program loads");
+        .set_program(parse("r(1) . q(?x) :- r(?x) ."))
+        .expect("the corrected program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), [["1"]]);
 }

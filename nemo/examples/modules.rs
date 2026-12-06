@@ -34,10 +34,10 @@ fn main() {
         .set_module("graph::closure", CLOSURE)
         .expect("`graph::closure` is a module name");
 
-    // `load_source` links the program, which instantiates the modules, before it loads it.
+    // Setting the program makes a copy of each module that a `@use` names.
     engine
-        .load_source("routes.rls", PROGRAM)
-        .expect("the program links and loads");
+        .set_program_text("routes.rls", PROGRAM)
+        .expect("the program links");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     // The two instances are independent copies, each with predicates of its own.

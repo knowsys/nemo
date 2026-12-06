@@ -166,8 +166,7 @@ fn a_cycle_is_a_block_used_inside_its_own_copy() {
     assert_eq!(problem.code(), codes::USED_IN_CYCLE, "{problem:?}");
 }
 
-/// A program with blocks and no `@use` links to a program without the blocks,
-/// and loading the program without linking it fails.
+/// A program with blocks and no `@use` links to a program without the blocks.
 #[test]
 fn linking_removes_the_blocks() {
     let source = "p(1) .\n@module m { q(2) . }";
@@ -178,13 +177,8 @@ fn linking_removes_the_blocks() {
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let linked = engine.link(program.clone()).expect("the program links");
+    let linked = engine.link_program(program).expect("the program links");
     assert_eq!(linked.to_string(), "p(1) .");
-
-    let problem = Engine::new()
-        .load(program)
-        .expect_err("the program is not linked");
-    assert_eq!(problem.code(), codes::NOT_LINKED, "{problem:?}");
 }
 
 /// A warning about a block of the program used twice names each copy,

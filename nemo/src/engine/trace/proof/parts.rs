@@ -43,7 +43,7 @@ impl Engine {
     ///
     /// let (program, _) = Program::parse("edge(1, 2) . reach(?x, ?y) :- edge(?x, ?y) .");
     /// let mut engine = Engine::new();
-    /// engine.load(program)?;
+    /// engine.set_program(program)?;
     /// engine.reason()?;
     ///
     /// let mut parts = Vec::new();

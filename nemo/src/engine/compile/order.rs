@@ -161,7 +161,7 @@ mod tests {
     fn order_of(source: &str) -> Vec<VariableId> {
         let program = parse(source);
         let mut engine = Engine::new();
-        engine.load(program).expect("the program loads");
+        engine.set_program(program).expect("the program loads");
         engine.join_order(0).expect("the program has a rule")
     }
 

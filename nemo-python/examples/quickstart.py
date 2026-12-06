@@ -16,8 +16,8 @@ assert program.ok, program.diagnostics
 print(program.predicates)
 
 engine = nmo.Engine()
-engine.load(program)  # raises `nmo.DiagnosticsError` for a program that does not load
-engine.reason()  # releases the GIL, and Ctrl-C cancels it
+engine.set_program(program)  # raises `nmo.DiagnosticsError` for a program with an error
+engine.reason()  # reads the imports and reasons; releases the GIL, and Ctrl-C cancels it
 
 # A row is a tuple of values. A name such as `alice` is an `nmo.Iri`, never a `str`,
 # and an integer is an `int`.

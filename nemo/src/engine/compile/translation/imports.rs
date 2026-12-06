@@ -4,6 +4,7 @@
 //! *Resolving* an import settles what its directive and the program fix of it, without its
 //! data: its options, its columns and their types, the condition on its rows, and its table.
 //! *Reading* takes what was resolved, and loads the rows of the resource.
+//! A run reads the imports that no run has read yet, before it applies any rule.
 //! An import whose number of columns the program does not fix is [unsized](UnsizedImport),
 //! and is resolved when it is read, once its resource says how wide it is.
 //!
@@ -12,7 +13,7 @@
 //! - registering the table that an import loads into, and recording its column types;
 //! - reporting the rows that a load dropped.
 //!
-//! [prefetch] takes out the remote resources before the imports read their data,
+//! [prefetch] gives an import the bytes that were fetched for it,
 //! and [options](super::options) reads the directive options.
 
 mod dsv;
@@ -42,7 +43,7 @@ use nemo_physical::{diagnostics::Diagnostic, function::Outcome, management::Tabl
 #[cfg(feature = "parquet")]
 use self::parquet::{ParquetReading, ParquetShape};
 use self::{
-    dsv::{DsvReading, DsvShape},
+    dsv::{DsvReading, DsvShape, PreparedDsv},
     json::{JsonReading, PlainShape},
     rdf::RdfReading,
     sparql::SparqlReading,
@@ -50,11 +51,10 @@ use self::{
 use crate::{
     diagnostics::{AboutPredicate, AboutResource, TranslationError, TypeError},
     engine::{
-        compile::compiled::CompiledProgram,
         compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
         compile::translation::{
-            InputReader, ValidationStores, Validator,
-            exports::export_arity_problems,
+            ImportsRead, InputReader, ReadingStop, ValidationStores, Validator,
+            exports::{ResolvedExport, export_arity_problems},
             options::{DirectiveOptions, distinct_options, named_format},
         },
         link::directory_of,
@@ -71,6 +71,7 @@ use crate::{
 };
 
 /// One import directive awaiting execution.
+#[derive(Clone)]
 pub(crate) struct PendingImport {
     /// The resolved predicate that receives the rows.
     pub(crate) predicate: String,
@@ -94,7 +95,7 @@ pub(crate) struct PendingImport {
     /// The position of the directive among the translated statements,
     /// by which its remote resource is fetched, if it reads one.
     pub(crate) statement: usize,
-    /// Whether the import reads nothing: its data is already stored,
+    /// Whether the import reads nothing: a run read its data already,
     /// or the fetch of its resource failed under `on_error: warn`.
     ///
     /// Its options are still validated and its predicate is registered.
@@ -113,6 +114,7 @@ impl PendingImport {
 }
 
 /// An import as its directive and the program fix it, before any of its data is read.
+#[derive(Clone)]
 pub(crate) struct ResolvedImport {
     /// The directive.
     pub(crate) import: PendingImport,
@@ -120,15 +122,17 @@ pub(crate) struct ResolvedImport {
     pub(crate) options: DirectiveOptions,
     /// What reading the import takes.
     pub(crate) reading: ImportReading,
-    /// The request for the import's resource, if it is remote and read when the program is
-    /// loaded.
+    /// The request for the import's resource, if it is remote and read before the run
+    /// applies any rule.
     pub(crate) request: Option<ResourceRequest>,
 }
 
 /// What reading a resolved import takes.
+#[derive(Clone)]
 pub(crate) enum ImportReading {
-    /// Nothing is read when the program is loaded:
-    /// the import's rows are already stored, or it fetches them during reasoning.
+    /// Nothing is read before the run applies its rules:
+    /// a run read the import's rows already, or the import fetches them in its rule
+    /// applications.
     Nothing,
     /// The program does not fix the import's number of columns, so its resource does.
     Unsized(UnsizedImport),
@@ -138,7 +142,7 @@ pub(crate) enum ImportReading {
     Json(JsonReading),
     /// The statements of an RDF resource.
     Rdf(RdfReading),
-    /// The solutions of a SPARQL query, fetched before the load.
+    /// The solutions of a SPARQL query, fetched before the run applies any rule.
     Sparql(Box<SparqlReading>),
     /// The rows of a Parquet file.
     #[cfg(feature = "parquet")]
@@ -149,6 +153,7 @@ pub(crate) enum ImportReading {
 ///
 /// Neither the directive, nor a declaration, nor another use of the predicate gives the number,
 /// so it is read from the resource.
+#[derive(Clone)]
 pub(crate) enum UnsizedImport {
     /// A DSV import, whose resource's first row has the number of columns.
     Dsv(DsvShape),
@@ -387,24 +392,19 @@ impl<'a> Validator<'a> {
         self.directive_options(import.format, &import.options, &bindings, true)
     }
 
-    /// Marks the predicates of the unsized imports among `imports` as open,
-    /// and returns those that were not open before.
+    /// Marks the predicates of the unsized imports among `imports` as open.
     ///
-    /// Such a predicate is unregistered, and its data could be any value.
-    pub(super) fn open_unsized(&mut self, imports: &[ResolvedImport]) -> Vec<String> {
-        let mut opened = Vec::new();
+    /// Such a predicate is unregistered, and its data could be any value,
+    /// until a run reads an import of it whose resource gives its number of columns.
+    pub(super) fn open_unsized(&mut self, imports: &[ResolvedImport]) {
         for ResolvedImport {
             import, reading, ..
         } in imports
         {
-            if matches!(reading, ImportReading::Unsized(_))
-                && self.state.open.insert(import.predicate.clone())
-            {
-                opened.push(import.predicate.clone());
+            if matches!(reading, ImportReading::Unsized(_)) {
+                self.state.open.insert(import.predicate.clone());
             }
         }
-
-        opened
     }
 
     /// Returns the number of columns that an import keeps if its predicate is registered,
@@ -705,6 +705,19 @@ impl<'a> Validator<'a> {
     }
 }
 
+/// A predicate that an unsized import registered once its resource gave its number of columns.
+///
+/// The compiled program has no column types for it, since no fact, rule or declaration
+/// mentions it.
+pub(crate) struct SizedPredicate {
+    /// The resolved name of the predicate.
+    pub(crate) predicate: String,
+    /// The predicate's table.
+    pub(crate) table: TableId,
+    /// The types of the predicate's columns, which the formats of its imports give.
+    pub(crate) column_types: Vec<Type>,
+}
+
 /// An unsized import, resolved with the number of columns of its resource.
 struct SizedImport {
     /// How the import reads its resource.
@@ -714,117 +727,156 @@ struct SizedImport {
 }
 
 impl InputReader<'_> {
-    /// Reads the resolved imports of a program that is compiled as `program`.
+    /// Reads imports that no run has read yet, in directive order,
+    /// the DSV imports as one batch after the others.
     ///
-    /// The rows are read in the formats of their columns, and are added to the predicate's
-    /// facts.
+    /// The rows are read in the formats of their columns.
     /// Malformed rows are skipped, counted and reported.
-    /// The DSV imports are loaded as one batch, after the other formats,
-    /// which are loaded one by one in directive order.
+    /// The rows of each import that was read whole are returned apart,
+    /// so that a later run can read the imports that this reading did not.
+    /// The reading stops at the first import that fails, which fails the whole batch for a
+    /// DSV import, and before an import or the batch once `cancelled` returns true.
     ///
-    /// An unsized import is resolved first, with the number of columns of its resource.
-    /// `opened` contains the predicates that [open_unsized](Validator::open_unsized) opened,
-    /// which stay open only if their resources give no number of columns.
-    /// A predicate that an unsized import registers gets its column types in `program`.
-    pub(super) fn read_imports(
+    /// An unsized import is resolved first, with the number of columns of its resource,
+    /// and a predicate that it registers must fit the `exports`.
+    pub(crate) fn read_unread(
         &mut self,
-        mut imports: Vec<ResolvedImport>,
-        opened: &[String],
-        program: &mut CompiledProgram,
-    ) -> Result<(), Diagnostic> {
-        // The remote resources were fetched before the program is stored,
-        // and their bytes are taken out before any import reads.
-        let fetched = self.prefetch(&mut imports)?;
-        for predicate in opened {
-            self.validator.state.open.remove(predicate);
-        }
-
+        imports: &[ResolvedImport],
+        exports: &[ResolvedExport],
+        cancelled: &dyn Fn() -> bool,
+    ) -> ImportsRead {
+        let mut read = ImportsRead::default();
         let mut sized = Vec::new();
         let mut batch = Vec::new();
-        for (resolved, fetched) in imports.into_iter().zip(fetched) {
-            let ResolvedImport {
-                import, reading, ..
-            } = resolved;
-            let reading = match reading {
-                ImportReading::Unsized(shape) => {
-                    let SizedImport {
-                        reading,
-                        registers_predicate,
-                    } = self.size_import(&import, shape, fetched.as_ref())?;
-                    if registers_predicate {
-                        sized.push(import.predicate.clone());
-                    }
-
-                    reading
-                }
-                reading => reading,
-            };
-
-            if import.reads_nothing {
-                continue;
+        let mut stop = None;
+        for resolved in imports {
+            if cancelled() {
+                stop = Some(ReadingStop::Cancelled);
+                break;
             }
 
-            match reading {
-                ImportReading::Nothing => {}
-                ImportReading::Unsized(_) => {
-                    unreachable!("an unsized import was resolved with its resource's width")
+            let statement = resolved.import.statement;
+            match self.read_import(resolved.clone(), exports, &mut sized) {
+                Ok(Some(prepared)) => batch.push((statement, prepared)),
+                Ok(None) => read
+                    .read
+                    .push((statement, std::mem::take(&mut self.validator.facts))),
+                Err(problem) => {
+                    stop = Some(ReadingStop::Failed(problem));
+                    break;
                 }
-                ImportReading::Dsv(reading) => {
-                    batch.push(self.dsv_source(&import, reading, fetched));
-                }
-                ImportReading::Json(reading) => self.read_json(&import, reading, fetched)?,
-                ImportReading::Rdf(reading) => self.read_rdf(&import, reading, fetched)?,
-                ImportReading::Sparql(reading) => self.read_sparql(&import, *reading, fetched)?,
-                #[cfg(feature = "parquet")]
-                ImportReading::Parquet(reading) => self.read_parquet(&import, reading)?,
             }
         }
 
-        self.load_dsv_batch(batch)?;
-        self.admit_sized_predicates(program, &sized)
+        if stop.is_none() && !batch.is_empty() {
+            if cancelled() {
+                stop = Some(ReadingStop::Cancelled);
+            } else {
+                match self.load_dsv_batch(batch) {
+                    Ok(rows) => read.read.extend(rows),
+                    Err(problem) => stop = Some(ReadingStop::Failed(problem)),
+                }
+            }
+        }
+
+        self.validator.facts.clear();
+        let inputs = self.validator.analysis_inputs();
+        read.sized = sized
+            .into_iter()
+            .map(|predicate| {
+                let table = self.validator.stores.predicates[&predicate].table;
+                let column_types = inputs.input_column_types(&predicate);
+                SizedPredicate {
+                    predicate,
+                    table,
+                    column_types,
+                }
+            })
+            .collect();
+        read.stop = stop;
+        read
     }
 
-    /// Completes `program` for the predicates that unsized imports registered while they were
-    /// read, which the program was compiled without.
+    /// Reads one import, and returns a DSV import prepared for the
+    /// [batched load](Self::load_dsv_batch) instead of reading it.
+    ///
+    /// `sized` receives the predicate that an unsized import registers.
+    fn read_import(
+        &mut self,
+        resolved: ResolvedImport,
+        exports: &[ResolvedExport],
+        sized: &mut Vec<String>,
+    ) -> Result<Option<PreparedDsv>, Diagnostic> {
+        let ResolvedImport {
+            mut import,
+            options,
+            reading,
+            request,
+        } = resolved;
+        let fetched = self.fetched_bytes(&mut import, &options, request.as_ref())?;
+        let reading = match reading {
+            ImportReading::Unsized(shape) => {
+                let SizedImport {
+                    reading,
+                    registers_predicate,
+                } = self.size_import(&import, shape, fetched.as_ref())?;
+                if registers_predicate {
+                    sized.push(import.predicate.clone());
+                    self.check_sized_exports(&import.predicate, exports)?;
+                }
+
+                reading
+            }
+            reading => reading,
+        };
+
+        if import.reads_nothing {
+            return Ok(None);
+        }
+
+        match reading {
+            ImportReading::Nothing => {}
+            ImportReading::Unsized(_) => {
+                unreachable!("an unsized import was resolved with its resource's width")
+            }
+            ImportReading::Dsv(reading) => {
+                return Ok(Some(self.dsv_source(&import, reading, fetched)));
+            }
+            ImportReading::Json(reading) => self.read_json(&import, reading, fetched)?,
+            ImportReading::Rdf(reading) => self.read_rdf(&import, reading, fetched)?,
+            ImportReading::Sparql(reading) => self.read_sparql(&import, *reading, fetched)?,
+            #[cfg(feature = "parquet")]
+            ImportReading::Parquet(reading) => self.read_parquet(&import, reading)?,
+        }
+
+        Ok(None)
+    }
+
+    /// Fails for an export that does not fit a predicate that an unsized import registered.
     ///
     /// No fact, rule or declaration mentions such a predicate.
     /// So its columns hold what its imports deliver, and only its exports depend on its
     /// number of columns.
-    /// Fails for an export that does not fit that number.
-    fn admit_sized_predicates(
-        &mut self,
-        program: &mut CompiledProgram,
-        sized: &[String],
+    fn check_sized_exports(
+        &self,
+        predicate: &str,
+        exports: &[ResolvedExport],
     ) -> Result<(), Diagnostic> {
-        let predicates = &*self.validator.stores.predicates;
         // An exported predicate is never pruned, so its table's width is its arity.
-        let arity_of = |predicate: &str| {
-            sized
-                .iter()
-                .any(|name| name == predicate)
-                .then(|| predicates[predicate].width)
-        };
-        let problems = export_arity_problems(&self.validator.exports, &arity_of);
-        if let Some(problem) = problems.into_iter().next() {
-            return Err(problem);
+        let width = self.validator.stores.predicates[predicate].width;
+        let arity_of = |name: &str| (name == predicate).then_some(width);
+        match export_arity_problems(exports, &arity_of).into_iter().next() {
+            Some(problem) => Err(problem),
+            None => Ok(()),
         }
-
-        let inputs = self.validator.analysis_inputs();
-        for name in sized {
-            let column_types = inputs.input_column_types(name);
-            program
-                .column_types
-                .insert(predicates[name].table, column_types);
-        }
-
-        Ok(())
     }
 
     /// Resolves an unsized import with the number of columns that its resource has,
     /// or that its predicate has if an import read before it registered the predicate.
     ///
+    /// The predicate is then no longer open.
     /// A resource without rows gives no number.
-    /// The predicate then stays unregistered and is marked open, and nothing is read.
+    /// The predicate then stays unregistered and open, and nothing is read.
     /// A problem of the directive that depends on the number of columns is found here.
     fn size_import(
         &mut self,
@@ -860,10 +912,17 @@ impl InputReader<'_> {
 
         // Resolving the import with a number of columns registers its predicate.
         let registers_predicate = registered.is_none() && reading.is_some();
-        let reading = reading.unwrap_or_else(|| {
-            self.validator.state.open.insert(import.predicate.clone());
-            ImportReading::Nothing
-        });
+        let open = &mut self.validator.state.open;
+        let reading = match reading {
+            Some(reading) => {
+                open.remove(&import.predicate);
+                reading
+            }
+            None => {
+                open.insert(import.predicate.clone());
+                ImportReading::Nothing
+            }
+        };
         Ok(SizedImport {
             reading,
             registers_predicate,

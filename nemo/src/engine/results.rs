@@ -34,7 +34,7 @@ use nemo_physical::{
 ///
 /// let (program, _) = Program::parse("n(1) . n(2) . n(3) . n(4) . n(5) .");
 /// let mut engine = Engine::new();
-/// engine.load(program)?;
+/// engine.set_program(program)?;
 /// engine.reason()?;
 ///
 /// let mut cursor = engine.cursor("n")?;
@@ -98,7 +98,7 @@ impl PredicateCursor {
 ///
 /// let (program, _) = Program::parse("pair(1, 2) . pair(3, 4) .");
 /// let mut engine = Engine::new();
-/// engine.load(program)?;
+/// engine.set_program(program)?;
 /// engine.reason()?;
 ///
 /// let mut cursor = engine.cursor("pair")?;

@@ -1,5 +1,5 @@
-//! The kinds of problems in a program that parses but cannot be loaded, imported or exported
-//! as written.
+//! The kinds of problems in a program that parses but that the engine refuses as written,
+//! and of its imports and exports.
 
 use nemo_io::sparql::QueryError;
 use nemo_physical::{
@@ -10,7 +10,7 @@ use nemo_physical::{
 use crate::model::Span;
 
 diagnostic_kinds! {
-    /// A problem in a program that parses but cannot be loaded as written.
+    /// A problem in a program that parses but that the engine refuses as written.
     ///
     /// It concerns names, rules, values, declarations or directives that do not fit together.
     pub enum TranslationError {
@@ -169,7 +169,7 @@ diagnostic_kinds! {
             => PARAMETER_WITHOUT_VALUE = 2402, error, "parameter `${name}` has no value",
                explain "A parameter is declared without a value, and no value was supplied \
                         from outside.",
-               hint "set its value before the program is loaded";
+               hint "supply its value along with the program";
         ParameterCycle { name: String }
             => PARAMETER_CYCLE = 2403, error,
                "parameter `${name}` depends on itself",

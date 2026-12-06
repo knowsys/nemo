@@ -1,4 +1,4 @@
-//! Checking a program without loading it, and what a
+//! Checking a program without setting it, and what a
 //! [check_program](crate::engine::Engine::check_program) reports:
 //! its diagnostics, and the types that its analysis inferred.
 
@@ -13,14 +13,14 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     analysis::NameScope,
     diagnostics::EngineError,
-    engine::{Engine, remote::LoadKind, written::WrittenProgram},
+    engine::{Engine, staging::LoadKind, written::WrittenProgram},
     model::Program,
 };
 
 impl Engine {
-    /// Registers a program text and checks it without loading it.
+    /// Registers a program text and checks it without setting it.
     ///
-    /// The report contains what parsing, linking and [check_program](Self::check_program) reported,
+    /// The report contains what parsing and [check_program](Self::check_program) reported,
     /// warnings included, or the error of a failed registration.
     /// The engine's [reports](Self::reports) stay as they were.
     pub fn check_program_text(
@@ -33,30 +33,18 @@ impl Engine {
             Err(refused) => return CheckReport::new(vec![refused], None),
         };
         let (program, mut diagnostics) = self.parse_source(file);
-        let mark = self.reports.mark();
-        let linked = self.link(program);
-        diagnostics.extend(self.reports.take_since(mark));
-        let types = match linked {
-            Ok(linked) => {
-                let (checked, types) = self.check_program(linked).into_parts();
-                diagnostics.extend(checked);
-                types
-            }
-            Err(problem) => {
-                diagnostics.push(problem);
-                None
-            }
-        };
+        let (checked, types) = self.check_program(program).into_parts();
+        diagnostics.extend(checked);
 
         CheckReport::new(diagnostics, types)
     }
 
-    /// Runs a check: validates the written program in stores apart from the engine's,
-    /// with every problem reported.
+    /// Runs a check: links the program, and validates the written program in stores apart
+    /// from the engine's, with every problem reported.
     ///
     /// Returns the types that the validation's type analysis inferred.
     /// Fails for a problem that ends the check early:
-    /// the engine holds a program, or the program is not linked.
+    /// the engine holds a program, or the program does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
         program: Program,
@@ -66,7 +54,8 @@ impl Engine {
         }
 
         tracing::debug!(statements = program.statements.len(), "checking a program");
-        let pipeline = self.write(LoadKind::Load, program)?;
+        let linked = self.link_program(program)?;
+        let pipeline = self.write(LoadKind::Load, linked)?;
 
         // The sources that only earlier calls needed go, now that this call's program is written.
         self.sweep_sources(Some(&pipeline));
