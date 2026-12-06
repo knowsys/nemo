@@ -1,4 +1,4 @@
-//! The compiler of one rule, from its [normal form](crate::analysis::normalize):
+//! The compiler of one rule, from its [normal form](mod@crate::analysis::normalize):
 //! its body atoms and their conditions, negated atoms, heads and aggregates.
 //!
 //! The compiler refers to values by [rule column](crate::engine::compile::compiled).

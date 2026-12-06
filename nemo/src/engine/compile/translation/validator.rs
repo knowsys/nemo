@@ -194,7 +194,8 @@ pub(super) struct FetchRule {
 /// The validator of a program's statements, which checks them, resolves names,
 /// registers tables, encodes facts, resolves imports and exports, and compiles rules.
 ///
-/// It reads no data. An [InputReader] takes over from it to read the program's input.
+/// It reads no data. An [InputReader](super::InputReader) takes over from it to read the
+/// program's input.
 pub(crate) struct Validator<'a> {
     /// The stores that the validation registers and encodes in.
     pub(crate) stores: ValidationStores<'a>,
@@ -813,7 +814,7 @@ impl<'a> Validator<'a> {
         normalization(&self.state.normalization_context(self, &text))
     }
 
-    /// Returns a rule in normal form, as [normalize](crate::analysis::normalize) does.
+    /// Returns a rule in normal form, as [normalize](fn@crate::analysis::normalize) does.
     pub(super) fn normalize(&self, rule: &Rule) -> Result<NormalizedRule, Diagnostic> {
         self.with_normalization(|context| analysis::normalize(rule, context))
     }

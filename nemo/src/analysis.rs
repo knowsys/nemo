@@ -15,7 +15,7 @@
 //! - [declarations]: the declared columns of a predicate, and the placement of named arguments.
 //! - [expressions]: the evaluation of ground terms and the compilation of expressions.
 //! - [label_types]: the checks of values and constructions against the `@type` definitions.
-//! - [normalize]: the normal form of rules, which the compilation reads.
+//! - [normalize](mod@normalize): the normal form of rules, which the compilation reads.
 //! - [terms]: helpers for terms: tests of their form, and the destructuring of patterns.
 //! - [hidden]: the names of the predicates and variables that the engine adds to a program.
 

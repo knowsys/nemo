@@ -4,7 +4,6 @@
 //! - [layout] describes how an import's source columns map to its predicate's table.
 //! - [optimize] has the optimization pass, and [types] the type analysis.
 //! - [order] and [strata] choose the rules' join orders and strata.
-//! - [hidden] names what the engine adds to a program.
 
 pub(super) mod compiled;
 pub(super) mod layout;
