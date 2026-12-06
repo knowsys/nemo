@@ -1184,3 +1184,28 @@ fn the_innermost_violated_label_is_reported() {
     assert_eq!(problem.code(), codes::VALUE_OUTSIDE_TYPE, "{problem:?}");
     assert_eq!(problem.field("label"), Some("point"));
 }
+
+/// A replacement that gives facts to a predicate that the engine's program left open,
+/// an `@input` or an import that no run read, types the predicate by its facts.
+#[test]
+fn a_replaced_open_predicate_is_typed_by_its_facts() {
+    for first in [
+        "@input p . @output p .",
+        "@import p from csv { resource: \"p.csv\" } . @output p .",
+    ] {
+        let mut engine = Engine::new();
+        engine
+            .set_program(parse(first))
+            .expect("the program is set");
+        engine
+            .set_program(parse("p(1) . @output p ."))
+            .expect("the replacement is set");
+        let types: Vec<String> = engine
+            .column_types("p")
+            .expect("the facts register `p`")
+            .iter()
+            .map(|datatype| TypeSyntax::of(datatype).to_string())
+            .collect();
+        assert_eq!(types, ["int"], "{first}");
+    }
+}

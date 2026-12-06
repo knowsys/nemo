@@ -230,6 +230,10 @@ impl Engine {
         let mut state = self.translation.clone();
         state.clear_statement_state();
         state.globals = load.parameters.clone();
+        // A predicate without a table is open only while a statement opens it:
+        // an `@input`, or an import whose number of columns is not known yet.
+        let registered = &self.stores.predicates;
+        state.open.retain(|name| registered.contains_key(name));
 
         let (stores, mut setup, reading) = self.translation_parts(purpose);
         setup.written = Some(&program.written);
