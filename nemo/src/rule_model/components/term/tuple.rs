@@ -259,6 +259,8 @@ impl IterableVariables for Tuple {
 }
 
 impl IterablePrimitives for Tuple {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         Box::new(self.terms.iter().flat_map(|term| term.primitive_terms()))
     }

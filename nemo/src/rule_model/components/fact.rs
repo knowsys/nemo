@@ -265,6 +265,8 @@ impl IterableComponent for Fact {
 }
 
 impl IterablePrimitives for Fact {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         Box::new(self.terms().flat_map(|term| term.primitive_terms()))
     }

@@ -131,10 +131,11 @@ fn merge_and_push_constants(
 
         Some(import)
     } else {
-        imports
-            .into_iter()
-            .try_reduce(|left, right| ImportClause::try_merge(left, right, equalities))
-            .flatten()
+        let mut imports = imports.into_iter();
+        let first = imports.next()?;
+        imports.try_fold(first, |left, right| {
+            ImportClause::try_merge(left, right, equalities)
+        })
     }
 }
 

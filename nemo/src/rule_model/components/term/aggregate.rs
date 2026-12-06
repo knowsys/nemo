@@ -402,6 +402,8 @@ impl IterableVariables for Aggregate {
 }
 
 impl IterablePrimitives for Aggregate {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         self.aggregate.primitive_terms()
     }

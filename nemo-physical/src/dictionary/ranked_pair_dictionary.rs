@@ -88,7 +88,7 @@ impl LruArray {
             } else if idx != self.top {
                 // intemediate element was found, bubble up to the top
                 for k in idx..self.top + self.len {
-                    unsafe { self.cache.swap_unchecked(k % self.len, (k + 1) % self.len) }
+                    self.cache.swap(k % self.len, (k + 1) % self.len);
                 }
             }
             unsafe { self.cache.get_unchecked(self.top).1 }

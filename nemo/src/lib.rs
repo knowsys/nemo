@@ -14,10 +14,6 @@
     unused_extern_crates,
     variant_size_differences
 )]
-#![feature(iter_intersperse)]
-#![feature(iterator_try_reduce)]
-#![feature(str_from_raw_parts)]
-#![feature(associated_type_defaults)]
 
 /// The crate for underlying physical operations.
 pub extern crate nemo_physical;

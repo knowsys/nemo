@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use itertools::Itertools;
+
 use super::{AnyDataValue, DataValue, IriDataValue, ValueDomain, syntax::map};
 
 /// Physical representation of a finite map on [DataValue]s.
@@ -57,8 +59,7 @@ impl DataValue for MapDataValue {
                     + map::KEY_VALUE_ASSIGN
                     + DataValue::canonical_string(v.1).as_str()
             })
-            .intersperse(map::SEPARATOR.to_string())
-            .collect::<String>();
+            .join(map::SEPARATOR);
 
         if let Some(iri) = self.label() {
             iri.canonical_string() + map::OPEN + pairs.as_str() + map::CLOSE

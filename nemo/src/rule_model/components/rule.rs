@@ -626,6 +626,8 @@ impl IterableVariables for Rule {
 }
 
 impl IterablePrimitives for Rule {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         let head_primitives = self.head().iter().flat_map(|atom| atom.primitive_terms());
         let body_primitives = self

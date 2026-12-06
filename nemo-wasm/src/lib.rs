@@ -1,6 +1,6 @@
-#![feature(alloc_error_hook)]
+#![cfg_attr(nightly, feature(alloc_error_hook))]
 
-use std::{alloc::Layout, collections::HashMap, fmt::Formatter, io::Cursor};
+use std::{collections::HashMap, fmt::Formatter, io::Cursor};
 
 use gloo_utils::format::JsValueSerdeExt;
 use indexmap::IndexSet;
@@ -495,7 +495,8 @@ pub fn set_panic_hook() {
     console_error_panic_hook::set_once();
 }
 
-fn custom_alloc_error_hook(layout: Layout) {
+#[cfg(nightly)]
+fn custom_alloc_error_hook(layout: std::alloc::Layout) {
     panic!(
         "memory allocation of {} bytes (align {}) failed",
         layout.size(),
@@ -503,8 +504,10 @@ fn custom_alloc_error_hook(layout: Layout) {
     );
 }
 
+/// Installs the allocation failure diagnostic on nightly. Stable keeps the default handler.
 #[wasm_bindgen(js_name = "setAllocErrorHook")]
 pub fn set_alloc_error_hook() {
+    #[cfg(nightly)]
     std::alloc::set_alloc_error_hook(custom_alloc_error_hook);
 }
 

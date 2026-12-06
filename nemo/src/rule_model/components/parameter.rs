@@ -179,6 +179,8 @@ impl IterableVariables for ParameterDeclaration {
 }
 
 impl IterablePrimitives for ParameterDeclaration {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         Box::new(std::iter::empty())
     }

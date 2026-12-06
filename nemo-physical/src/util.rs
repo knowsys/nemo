@@ -40,40 +40,44 @@ pub(crate) mod bitset;
 #[macro_export]
 macro_rules! generate_forwarder {
     ($name:ident; $( $variant:ident ),*) => {
+        // Pass a literal dollar sign through to the repetitions in the generated macro.
+        $crate::generate_forwarder!(@define $name; $( $variant ),*; $);
+    };
+    (@define $name:ident; $( $variant:ident ),*; $d:tt) => {
         macro_rules! $name {
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?) => {
-                match $$self {
-                    $( Self::$variant(value) => value.$$func($$($$($$arg),*)?) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?) => {
+                match $self {
+                    $( Self::$variant(value) => value.$func($d($d($arg),*)?) ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?;) => {
-                match $$self {
-                    $( Self::$variant(value) => { value.$$func($$($$($$arg),*)?); } ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?;) => {
+                match $self {
+                    $( Self::$variant(value) => { value.$func($d($d($arg),*)?); } ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?.map_to($$enum:ident) ) => {
-                match $$self {
-                    $( Self::$variant(value) => value.$$func($$($$($$arg),*)?).map($$enum::$variant) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?.map_to($enum:ident) ) => {
+                match $self {
+                    $( Self::$variant(value) => value.$func($d($d($arg),*)?).map($enum::$variant) ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?.wrap_with($$wrap:path) ) => {
-                match $$self {
-                    $( Self::$variant(value) => $$wrap(value.$$func($$($$($$arg),*)?)) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?.wrap_with($wrap:path) ) => {
+                match $self {
+                    $( Self::$variant(value) => $wrap(value.$func($d($d($arg),*)?)) ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?.as_variant_of($$enum:ident) ) => {
-                match $$self {
-                    $( Self::$variant(value) => $$enum::$variant(value.$$func($$($$($$arg),*)?)) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?.as_variant_of($enum:ident) ) => {
+                match $self {
+                    $( Self::$variant(value) => $enum::$variant(value.$func($d($d($arg),*)?)) ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?.wrap_with($$wrap:path).as_variant_of($$enum:ident) ) => {
-                match $$self {
-                    $( Self::$variant(value) => $$enum::$variant($$wrap(value.$$func($$($$($$arg),*)?))) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?.wrap_with($wrap:path).as_variant_of($enum:ident) ) => {
+                match $self {
+                    $( Self::$variant(value) => $enum::$variant($wrap(value.$func($d($d($arg),*)?))) ),*
                 }
             };
-            ($$self:ident, $$func:ident$$( ($$( $$arg:tt ),*) )?.as_variant_of($$enum:ident).wrap_with($$wrap:path) ) => {
-                match $$self {
-                    $( Self::$variant(value) => $$wrap($$enum::$variant(value.$$func($$($$($$arg),*)?))) ),*
+            ($self:ident, $func:ident $d( ($d( $arg:tt ),*) )?.as_variant_of($enum:ident).wrap_with($wrap:path) ) => {
+                match $self {
+                    $( Self::$variant(value) => $wrap($enum::$variant(value.$func($d($d($arg),*)?))) ),*
                 }
             };
         }

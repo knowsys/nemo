@@ -7,6 +7,11 @@ use std::ops::{Deref, Range};
 use line_index::{LineIndex, TextSize};
 use nom::{Offset, Slice};
 
+/// The caller must provide a valid, immutable UTF-8 slice for the lifetime `'a`.
+unsafe fn str_from_raw_parts<'a>(ptr: *const u8, len: usize) -> &'a str {
+    unsafe { str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
+}
+
 /// Locates a certain character within a file,
 /// giving its offset, line and column number
 #[derive(Debug, Default, Clone, Copy, Eq)]
@@ -199,14 +204,13 @@ impl<'a> Span<'a> {
 
         let start = self.location_offset();
         let end = rest.location_offset();
+        assert!(end >= start);
 
-        // SAFETY: By the assertion above, self and rest are derived from the same allocation
-        // because there is no safe way to create those spans otherwise.
-        let fragment =
-            unsafe { std::str::from_raw_parts(self.allocation_start.add(start), end - start) };
+        // SAFETY: Both offsets are UTF-8 boundaries, and rest's source covers the range.
+        let fragment = unsafe { str_from_raw_parts(rest.allocation_start.add(start), end - start) };
 
         Self {
-            allocation_start: self.allocation_start,
+            allocation_start: rest.allocation_start,
             fragment,
             line: self.line,
         }
@@ -221,13 +225,12 @@ impl<'a> Span<'a> {
 
         assert!(end >= start);
 
-        // SAFETY: By the assertion above, self and rest are derived from the same allocation,
-        // because there is no safe way to create them otherwise
+        // SAFETY: Both offsets are UTF-8 boundaries, and second's source covers the range.
         let fragment =
-            unsafe { std::str::from_raw_parts(first.allocation_start.add(start), end - start) };
+            unsafe { str_from_raw_parts(second.allocation_start.add(start), end - start) };
 
         Self {
-            allocation_start: first.allocation_start,
+            allocation_start: second.allocation_start,
             fragment,
             line: first.line,
         }
@@ -258,7 +261,7 @@ impl<'a> Span<'a> {
     fn get_slice_before(&self) -> &str {
         // SAFETY: since the outer slice starts at self.allocation_start
         // everything from there to self.fragment is also a valid slice.
-        unsafe { str::from_raw_parts(self.allocation_start, self.location_offset()) }
+        unsafe { str_from_raw_parts(self.allocation_start, self.location_offset()) }
     }
 
     /// The offset represents the position of the fragment relatively to the input of the parser. It starts at offset 0.
@@ -404,7 +407,18 @@ impl nom::Compare<&str> for Span<'_> {
 
 #[cfg(test)]
 mod test {
-    use super::SourcePositions;
+    use super::{SourcePositions, Span};
+    use nom::Slice;
+
+    #[test]
+    fn combine_utf8_spans() {
+        let text = "aβz";
+        let first = Span::new(&text[..1]);
+        let last = Span::new(text).slice(3..);
+        assert_eq!(first.until_rest(&last).fragment(), "aβ");
+        assert_eq!(Span::enclose(&first, &last).fragment(), text);
+        assert_eq!(last.get_utf8_column(), 3);
+    }
 
     #[test]
     fn source_positions_line_and_column() {
