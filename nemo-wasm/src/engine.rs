@@ -655,7 +655,8 @@ impl NemoEngine {
     /// so that the next `reason()` derives them all again from the input facts.
     ///
     /// The program and its input facts stay, so no import that a run read is read again.
-    /// An import with a `where` clause fetches its data again.
+    /// An import with a `where` clause fetches its data again,
+    /// and the reports about its earlier fetches are dropped.
     /// Throws if the engine has no program, and with code N6304 while a run is suspended.
     #[wasm_bindgen(js_name = "discardDerivedFacts")]
     pub fn discard_derived_facts(&mut self) -> Result<(), JsValue> {

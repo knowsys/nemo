@@ -270,7 +270,7 @@ impl Engine {
         tallies.sort_unstable_by_key(|(rule, _)| *rule);
         for (_, tally) in tallies {
             if tally.malformed > 0 {
-                self.reports.add(
+                self.reports.add_fetch_report(
                     TranslationError::MalformedRows {
                         count: tally.malformed.into(),
                         resource: tally.endpoint.clone(),
@@ -282,7 +282,7 @@ impl Engine {
                 );
             }
             if tally.blank_bindings > 0 {
-                self.reports.add(
+                self.reports.add_fetch_report(
                     TranslationError::BlankNodeBindings {
                         count: tally.blank_bindings.into(),
                         resource: tally.endpoint.clone(),
@@ -310,7 +310,7 @@ impl Engine {
                 warning = warning.with_note(format!("the first failure was: {first}"));
             }
 
-            self.reports.add(warning, &self.sources);
+            self.reports.add_fetch_report(warning, &self.sources);
         }
     }
 

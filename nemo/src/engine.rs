@@ -1102,7 +1102,8 @@ impl Engine {
     /// so that the next [reason](Self::reason) derives them all again from the input facts.
     ///
     /// The program and its input facts stay, so no import that a run read is read again.
-    /// An import with a `where` clause fetches its data again in the next run.
+    /// An import with a `where` clause fetches its data again in the next run,
+    /// and the [reports](Self::reports) about its earlier fetches are dropped.
     /// A rule that calls `RAND()` computes new values,
     /// and a rule with an existential variable creates new nulls.
     ///
@@ -1118,6 +1119,7 @@ impl Engine {
         }
 
         self.drop_every_derived();
+        self.reports.drop_fetch_reports();
         Ok(())
     }
 

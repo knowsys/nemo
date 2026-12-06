@@ -632,6 +632,7 @@ fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
 /// Under `on_error: warn`, a bound import keeps the solutions of the
 /// requests that succeeded, never asks a failed request's bindings
 /// again, and warns once with the counts.
+/// The warning goes with the derived facts, and the run that fetches again warns again.
 #[test]
 fn failed_requests_under_warn_keep_what_arrived() {
     let endpoint = Responder::failing_endpoint(|text| {
@@ -692,6 +693,22 @@ fn failed_requests_under_warn_keep_what_arrived() {
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(endpoint.queries().len(), 2);
+
+    let warned = |engine: &Engine| {
+        engine
+            .reports()
+            .iter()
+            .filter(|report| report.code() == codes::REQUESTS_FAILED)
+            .count()
+    };
+    engine
+        .discard_derived_facts()
+        .expect("the engine has a program");
+    assert_eq!(warned(&engine), 0);
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(warned(&engine), 1);
 }
 
 /// Imports whose failures are handled differently are not merged into

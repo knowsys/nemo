@@ -424,7 +424,8 @@ impl Engine {
     /// so that the next `reason()` derives them all again from the input facts.
     ///
     /// The program and its input facts stay, so no import that a run read is read again.
-    /// An import with a `where` clause fetches its data again.
+    /// An import with a `where` clause fetches its data again,
+    /// and the reports about its earlier fetches are dropped.
     /// Raises `DiagnosticsError` if the engine has no program,
     /// and with code N6304 while reasoning is suspended.
     fn discard_derived_facts(&self, py: Python<'_>) -> PyResult<()> {
