@@ -67,6 +67,9 @@ fn a_whole_last_row_is_recognized_by_its_syntax() {
         "?a\t?b\n<urn:a>\t\"say \\\"hi\\\"\"@en-gb",
         "?a\t?b\n_:b0\t42",
         "?a\t?b\n<urn:a>\t",
+        "?a\t?b\n<urn:a>\t'it\\'s'@en",
+        "?a\t?b\n<urn:a>\tPOINT(13.738144 51.049329)",
+        "?a\t?b\n<urn:a>\tNaN",
     ];
     for body in whole {
         assert!(
@@ -82,6 +85,8 @@ fn a_whole_last_row_is_recognized_by_its_syntax() {
         "?a\t?b\n<urn:a>\t\"typed\"^^<http://www.w3.org/2001/XML",
         "?a\t?b\n<urn:a>\t\"\"\"long\"\"\"",
         "?a\t?b\n<urn:a>",
+        "?a\t?b\n<urn:a>\t'unfinish",
+        "?a\t?b\n<urn:a>\tPOINT(13.738144 51.04",
     ];
     for body in cut {
         assert!(

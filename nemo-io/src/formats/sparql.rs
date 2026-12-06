@@ -10,6 +10,7 @@
 pub mod compose;
 
 mod algebra;
+mod bare;
 mod cut_off;
 mod error;
 mod query;

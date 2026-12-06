@@ -4,7 +4,7 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{AboutResource, error::IoError};
 
-use super::{response::starts_as_number, turtle};
+use super::{bare, response::starts_as_number, turtle};
 
 /// Checks that a response is whole, and returns an error naming `endpoint` otherwise.
 ///
@@ -69,14 +69,16 @@ fn is_row(line: &str, columns: usize) -> bool {
 }
 
 /// Returns whether a cell looks like a term by its first characters:
-/// an IRI, a literal, a blank node, a boolean, a number, or an unbound cell.
+/// an IRI, a literal, a blank node, a boolean, a number, or an unbound cell,
+/// or whether it is one of the [bare forms](bare::value) that QLever writes.
 fn is_cell(cell: &str) -> bool {
     cell.is_empty()
         || (cell.starts_with('<') && cell.ends_with('>'))
-        || cell.starts_with('"')
+        || turtle::open_quote(cell).is_some()
         || cell.starts_with("_:")
         || matches!(cell, "true" | "false")
         || starts_as_number(cell)
+        || bare::value(cell).is_some()
 }
 
 /// Returns whether a line is a whole solution row with `columns` cells,
@@ -90,7 +92,7 @@ fn is_whole_row(line: &str, columns: usize) -> bool {
 ///
 /// A whole term is an unbound cell, a blank node, an IRI closed by `>`,
 /// a literal closed by its quote and possibly followed by a language tag or a datatype IRI,
-/// a boolean, or a number.
+/// a boolean, a number, or one of QLever's bare forms.
 /// A literal whose datatype rejects its lexical form is whole, and is read as a malformed row.
 /// An IRI or a literal that stops before its end is not whole.
 fn is_whole_cell(cell: &str) -> bool {
@@ -100,12 +102,12 @@ fn is_whole_cell(cell: &str) -> bool {
     if cell.starts_with('<') {
         return cell.ends_with('>');
     }
-    let Some(rest) = cell.strip_prefix('"') else {
+    let Some((quote, rest)) = turtle::open_quote(cell) else {
         return is_cell(cell);
     };
 
     // The literal ends where the reader of cells finds its closing quote.
-    let Some((_, suffix)) = turtle::split(rest) else {
+    let Some((_, suffix)) = turtle::split(quote, rest) else {
         return false;
     };
 

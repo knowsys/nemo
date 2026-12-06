@@ -102,6 +102,45 @@ fn a_solution_without_columns_is_an_empty_line() {
     assert_eq!((loaded.rows.len(), loaded.counts.malformed), (0, 1));
 }
 
+/// The values that QLever writes bare are read with their datatypes, as are literals in single
+/// quotes, while a bare year stays the integer that it also spells.
+#[test]
+fn qlevers_bare_values_and_single_quoted_literals_are_read() {
+    let body = "?city\t?born\t?where\t?label\t?year\n\
+        <http://www.wikidata.org/entity/Q1731>\t1952-03-11T00:00:00Z\t\
+        POINT(13.738144 51.049329)\t'say \"hi\"'@en\t2024\n";
+    let mut dictionary = Dictionary::new();
+    let loaded = read_response(body, 5, &mut dictionary);
+    assert_eq!((loaded.rows.len(), loaded.counts.malformed), (1, 0));
+    let row: Vec<DataValue> = loaded
+        .rows
+        .row(0)
+        .iter()
+        .map(|&value| dictionary.decode(value).expect("decodes").to_owned())
+        .collect();
+    assert_eq!(
+        row[1],
+        DataValue::typed_literal(
+            "http://www.w3.org/2001/XMLSchema#dateTime",
+            "1952-03-11T00:00:00Z"
+        )
+        .expect("a valid dateTime")
+    );
+    assert_eq!(
+        row[2],
+        DataValue::other(
+            "http://www.opengis.net/ont/geosparql#wktLiteral",
+            "POINT(13.738144 51.049329)"
+        )
+        .expect("not a native datatype")
+    );
+    assert_eq!(
+        row[3],
+        DataValue::language_string("say \"hi\"", "en").expect("valid tag")
+    );
+    assert_eq!(row[4], DataValue::integer(2024));
+}
+
 /// A cell that is not a term makes its row malformed, reported at its line.
 #[test]
 fn a_cell_that_is_no_term_makes_the_row_malformed() {

@@ -13,7 +13,7 @@ use crate::{
     selection::RowSelection,
 };
 
-use super::{ValuesBlock, cut_off, turtle, values::ValuesLookup};
+use super::{ValuesBlock, bare, cut_off, turtle, values::ValuesLookup};
 
 /// The prefix of the name of each label scope in which an endpoint's blank nodes are named.
 const BLANK_NODE_SCOPE: &str = "sparql ";
@@ -140,6 +140,8 @@ impl SparqlReader {
 ///
 /// The cells are terms in Turtle syntax:
 /// `<iri>`, quoted literals with language tags and datatypes, and bare numbers and booleans.
+/// The dates, durations, points and special doubles that QLever writes bare are read as the
+/// values they spell ([bare::value]).
 /// - A blank node is the null that its label names in `blanks`.
 /// - An *unbound* cell, as from an `OPTIONAL` that did not match, becomes a fresh null of its
 ///   own, since the value exists but is unknown.
@@ -278,23 +280,26 @@ fn read_cell(cell: &str, blanks: &BlankNodes, dictionary: &mut Dictionary) -> Op
 }
 
 /// Parses a TSV cell that is neither unbound nor a blank node as a term in Turtle syntax,
-/// or returns `None` for a cell that is not a term.
+/// or in one of the [bare forms](bare::value) that QLever writes,
+/// or returns `None` for a cell that is neither.
 fn ground_cell(cell: &str) -> Option<DataValue> {
     if let Some(iri) = turtle::iri(cell) {
         return Some(DataValue::iri(iri.as_ref()));
     }
-    if let Some(rest) = cell.strip_prefix('"') {
-        return turtle::literal(rest);
+    if let Some((quote, rest)) = turtle::open_quote(cell) {
+        return turtle::literal(quote, rest);
     }
 
     match cell {
-        "true" => return Some(DataValue::boolean(true)),
-        "false" => return Some(DataValue::boolean(false)),
-        _ => {}
+        "true" => Some(DataValue::boolean(true)),
+        "false" => Some(DataValue::boolean(false)),
+        _ => number(cell).or_else(|| bare::value(cell)),
     }
+}
 
-    // Bare numbers have Turtle's three forms: a number with an exponent is a double,
-    // and any other is an exact integer or decimal.
+/// Parses a bare number in one of Turtle's three forms: a number with an exponent is a double,
+/// and any other is an exact integer or decimal.
+fn number(cell: &str) -> Option<DataValue> {
     if !starts_as_number(cell) {
         return None;
     }
