@@ -2,6 +2,6 @@
 
 @input source .
 @output far .
-@use util::closure { edge: source } as inner .
+@use util::closure { edge: source } .
 
-far(?x, ?y) :- inner::reach(?x, ?y) .
+far(?x, ?y) :- closure::reach(?x, ?y) .

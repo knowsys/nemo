@@ -64,6 +64,8 @@ const ROUND_TRIPS: &[&str] = &[
     "@use tc { edge: link } as t .",
     "@use tc { ex:in: mine, $limit: 3 } as t .",
     "@use super::super::lib::tc { edge: link, $limit: 3 } as u .",
+    "@use lib::tc { edge: link } .",
+    "@use super::util::pairs .",
     "@define is_adult(?p) = ?p >= 18 .",
     "@extern geodistance(any, any) -> double .",
     "q(?x) :- p(?t), ?x = ?t[1][0] .",

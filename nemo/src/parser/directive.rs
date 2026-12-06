@@ -144,6 +144,9 @@ impl Parser<'_> {
     }
 
     /// Parses `@use lib::tc { input: actual, $x: value, … } as alias`.
+    ///
+    /// The bindings and the `as alias` are optional.
+    /// Without `as`, the alias is the last part of the module name.
     fn use_directive(&mut self) -> Result<UseDirective, Diagnostic> {
         let module = self.module_name()?;
         let mut bindings = Vec::new();
@@ -175,10 +178,18 @@ impl Parser<'_> {
             )?;
         }
 
-        self.expect_word("as", "`as` before the module alias", || {
-            ParseError::ExpectedAlias
-        })?;
-        let alias = self.name("the module alias")?;
+        let alias = if self.at_word("as") {
+            self.advance();
+            self.name("the module alias")?
+        } else if self.at(&TokenKind::Ident) {
+            return Err(self.unexpected("`as` or `.`"));
+        } else {
+            module
+                .segments
+                .last()
+                .expect("a parsed module name ends with a name")
+                .clone()
+        };
 
         Ok(UseDirective {
             module,

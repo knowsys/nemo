@@ -225,7 +225,7 @@ diagnostic_kinds! {
                "`{module}::{name}` refers to a module, but the program uses no modules",
                explain "A qualified name (`module::name`) appears in a program without a \
                         `@use`.",
-               hint "use a module with `@use lib::tc { … } as alias .`";
+               hint "use a module with `@use lib::tc { … } .`";
         ImportIntoInput { predicate: String }
             => IMPORT_INTO_INPUT = 4307, error,
                "cannot import into `{predicate}`, which is declared with `@input`",

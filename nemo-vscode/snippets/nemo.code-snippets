@@ -90,7 +90,7 @@
   },
   "Use a module": {
     "prefix": "use",
-    "body": ["@use ${1:module} { ${2:input}: ${3:predicate} } as ${4:alias} ."],
+    "body": ["@use ${1:module} { ${2:input}: ${3:predicate} } ."],
     "description": "Use a module, binding its input to a predicate of this program"
   },
   "Format string": {

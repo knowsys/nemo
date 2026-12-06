@@ -21,6 +21,8 @@ pub struct UseDirective {
     /// The parameter bindings, each from a parameter's name, without the `$`, to a value.
     pub values: Vec<(String, Term)>,
     /// The alias that qualifies the names of the module's outputs.
+    ///
+    /// A `@use` written without `as` has the last part of the module name as its alias.
     pub alias: String,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
@@ -55,6 +57,11 @@ impl Display for UseDirective {
             f.write_str(" }")?;
         }
 
-        write!(f, " as {} .", self.alias)
+        // Without `as`, a `@use` reads the last part of the module name as the alias.
+        if self.module.segments.last() != Some(&self.alias) {
+            write!(f, " as {}", self.alias)?;
+        }
+
+        f.write_str(" .")
     }
 }

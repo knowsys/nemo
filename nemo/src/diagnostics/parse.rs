@@ -121,9 +121,6 @@ diagnostic_kinds! {
                explain "The `where` clause of an import holds atoms and conditions over the \
                         import's columns. A negated atom would ask for the values that no \
                         fact of its predicate has, which no import can fetch.";
-        ExpectedAlias
-            => EXPECTED_ALIAS = 1404, error, "expected `as` before the module alias",
-               explain "A `@use` directive lacks the `as` keyword before its alias.";
         SuperInsideModuleName
             => SUPER_INSIDE_MODULE_NAME = 1405, error, "`super` can only begin a module name",
                explain "A module name begins with any number of `super` steps, each going \

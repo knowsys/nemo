@@ -42,7 +42,10 @@ diagnostic_kinds! {
         DuplicateAlias { alias: String }
             => DUPLICATE_ALIAS = 4101, error, "alias `{alias}` is used by two `@use` directives",
                explain "Two `@use` directives have the same alias. An alias names the copy \
-                        of a module that one `@use` makes.";
+                        of a module that one `@use` makes. A `@use` without `as` takes the \
+                        last part of the module name as its alias, so `@use lib::tc .` and \
+                        `@use other::tc .` both use the alias `tc`.",
+               hint "give one of them another alias with `as`, as in `@use lib::tc as t .`";
         UnknownModule { module: String }
             => UNKNOWN_MODULE = 4102, error, "no module is used under the alias `{module}`",
                explain "A qualified name (`alias::name`) refers to an alias that no `@use` \
