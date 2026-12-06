@@ -1820,6 +1820,7 @@ dependencies = [
  "nemo",
  "nemo-language-server",
  "nemo-physical",
+ "rustversion",
  "serde",
  "serde_json",
  "thiserror",

@@ -18,9 +18,6 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap
 )]
-#![feature(macro_metavar_expr)]
-#![feature(iter_intersperse)]
-#![feature(slice_swap_unchecked)]
 
 pub(crate) mod columnar;
 

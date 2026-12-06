@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use itertools::Itertools;
+
 use super::{AnyDataValue, DataValue, IriDataValue, ValueDomain, syntax::tuple};
 
 /// Physical representation of a fixed-length tuple of [DataValue]s.
@@ -45,9 +47,7 @@ impl DataValue for TupleDataValue {
             .values
             .iter()
             .map(DataValue::canonical_string)
-            //.by_ref()
-            .intersperse(tuple::SEPARATOR.to_string())
-            .collect::<String>();
+            .join(tuple::SEPARATOR);
 
         if let Some(iri) = self.label() {
             iri.canonical_string() + tuple::OPEN + values.as_str() + tuple::CLOSE

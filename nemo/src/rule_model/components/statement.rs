@@ -183,6 +183,8 @@ impl IterableVariables for Statement {
 }
 
 impl IterablePrimitives for Statement {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         match self {
             Self::Rule(statement) => statement.primitive_terms(),

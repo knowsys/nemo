@@ -420,6 +420,8 @@ impl IterableVariables for Term {
 }
 
 impl IterablePrimitives for Term {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         match self {
             Term::Primitive(term) => Box::new(Some(term).into_iter()),

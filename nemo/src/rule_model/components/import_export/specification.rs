@@ -236,6 +236,8 @@ impl IterableVariables for ImportExportSpec {
 }
 
 impl IterablePrimitives for ImportExportSpec {
+    type TermType = Term;
+
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a> {
         Box::new(
             self.map

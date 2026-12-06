@@ -361,7 +361,8 @@ pub trait IterableVariables {
 
 /// Trait implemented by program components that allow iterating over [Primitive] terms
 pub trait IterablePrimitives {
-    type TermType = Term;
+    /// Type of the terms yielded by the mutable iterator.
+    type TermType;
 
     /// Return an iterator over all [Primitive] terms contained within this program component.
     fn primitive_terms<'a>(&'a self) -> Box<dyn Iterator<Item = &'a Primitive> + 'a>;

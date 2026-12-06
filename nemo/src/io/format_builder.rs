@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use itertools::Itertools;
 use nemo_physical::{
     datavalues::{AnyDataValue, DataValue},
     resource::{Resource, ResourceBuilder, ResourceValidationError},
@@ -67,11 +68,7 @@ pub(super) fn value_type_matches(
             given: value_type.name().into(),
             expected: format!(
                 "one of {}",
-                supported_types
-                    .iter()
-                    .map(|typ| typ.name())
-                    .intersperse(", ")
-                    .collect::<String>()
+                supported_types.iter().map(|typ| typ.name()).format(", ")
             ),
         },
     )
