@@ -354,6 +354,19 @@ const CASES = [
     ],
   },
   {
+    name: "a module block names a namespace and holds statements",
+    source: "@module graph {\n  @module tc { reach(?x, ?y) :- edge(?x, ?y) . }\n}\n@use graph::tc .",
+    expect: [
+      { text: "@module", scope: "keyword.control.directive" },
+      { text: "graph", scope: "entity.name.namespace" },
+      { text: "{", scope: "punctuation.section" },
+      { text: "tc", scope: "entity.name.namespace" },
+      { text: "reach", scope: "entity.name.function" },
+      { text: "?x", scope: "variable.other" },
+      { text: "}", scope: "punctuation.section" },
+    ],
+  },
+  {
     name: "a module name climbs with super, and its parts may hold hyphens",
     source: "@use super::graph-tools::my-closure {} as my-c .\nout(?x) :- my-c::reach(?x) .",
     expect: [

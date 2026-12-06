@@ -60,7 +60,7 @@ STARTS_NEGATED = rf"[{LETTER}_0-9?$\"]|!(?!=)|<(?![=\s])|:(?=[{LETTER}_0-9])"
 
 DIRECTIVES = [
     "base", "declare", "define", "export", "extern", "import",
-    "input", "output", "parameter", "prefix", "type", "use",
+    "input", "module", "output", "parameter", "prefix", "type", "use",
 ]
 # The base types and the column formats: one vocabulary where a type
 # has a strict reading, plus the lexical formats `nemo` and `skip`.
@@ -128,6 +128,7 @@ def grammar():
                     {"include": "#declare-statement"},
                     {"include": "#type-statement"},
                     {"include": "#parameter-statement"},
+                    {"include": "#module-block"},
                     {"include": "#directive-statement"},
                     {"include": "#directive"},
                     {"include": "#aggregate"},
@@ -327,6 +328,16 @@ def grammar():
                     {"match": "::", "name": "punctuation.separator.namespace.nemo"},
                     {"match": rf"{AFTER_NAME}{NAME}", "name": "entity.name.namespace.nemo"},
                 ],
+            },
+            # The name of a `@module` block is the namespace that a `@use`
+            # of the block names. The statements inside are those of a
+            # file, so the block needs no region of its own.
+            "module-block": {
+                "match": rf"(@module){NOT_MARKED_NAME}(?:\s+({NAME}))?",
+                "captures": {
+                    "1": DIRECTIVE,
+                    "2": {"name": "entity.name.namespace.nemo"},
+                },
             },
             # `as t` of a `@use`: the alias is the namespace its
             # `t::name` references wear.

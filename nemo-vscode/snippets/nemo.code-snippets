@@ -88,6 +88,18 @@
     ],
     "description": "A file used as a module, with an input and a predicate it offers"
   },
+  "Module block": {
+    "prefix": "module-block",
+    "body": [
+      "@module ${1:name} {",
+      "    @input ${2:source} .",
+      "    @output ${3:result} .",
+      "",
+      "    ${3:result}(?x) :- ${2:source}(?x) .",
+      "}"
+    ],
+    "description": "A module inside this file, with an input and a predicate it offers"
+  },
   "Use a module": {
     "prefix": "use",
     "body": ["@use ${1:module} { ${2:input}: ${3:predicate} } ."],
