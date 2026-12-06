@@ -36,65 +36,37 @@ const FTYPE_BIT_MASK: u8 = 0b1100_0000;
 /// used to encode the type.
 const FID_BIT_MASK: u8 = 0b0011_1111;
 
-/// Simple least-recently used data structure that can be used as a cache for
-/// mappings from byte arrays to usize ids. The implementation is intended for
-/// very small cache sizes, where the most efficient way of getting an item is
-/// to iterate over all entries.
+/// Small cache of dictionary IDs, ordered from most to least recently used.
 #[derive(Debug)]
 struct LruArray {
-    cache: Vec<(Vec<u8>, usize)>,
-    top: usize,
-    len: usize,
+    entries: Vec<(Vec<u8>, usize)>,
+    capacity: usize,
 }
+
 impl LruArray {
     fn new(capacity: NonZero<usize>) -> Self {
-        LruArray {
-            cache: vec![(vec![0], usize::MAX); capacity.into()],
-            top: 0,
-            len: capacity.into(),
+        Self {
+            entries: Vec::with_capacity(capacity.get()),
+            capacity: capacity.get(),
         }
     }
 
-    /// Puts a new entry into the cache, replacing the oldest entry.
-    /// There is not duplicate check, i.e., the implementation allows
-    /// the same byte array to occur in several entries. This should be
-    /// checked before.
+    /// Inserts a key after a cache miss, evicting the oldest entry if full.
     fn put(&mut self, data: &[u8], id: usize) {
-        self.top = (self.top + 1) % self.len;
-        let mut data_vec = vec![0; data.len()];
-        data_vec.copy_from_slice(data);
-        self.cache[self.top] = (data_vec, id);
+        if self.entries.len() == self.capacity {
+            self.entries.pop();
+        }
+        self.entries.insert(0, (data.to_vec(), id));
     }
 
-    /// Gets the index stored for a given byte array. If the byte array is
-    /// not in the cache, `usize::MAX` is returned instead.
-    /// Getting a known entry will move it up to the highest position,
-    /// shifting other entries down to maintain order.
+    /// Promotes a hit to the front, or returns `usize::MAX` on a miss.
     fn get(&mut self, data: &[u8]) -> usize {
-        let mut idx = usize::MAX;
-        // Iterate cache in order of recency, to minimize unsuccessful comparisons
-        for i in self.top + self.len..self.top {
-            let v = unsafe { &self.cache.get_unchecked(i % self.len).0 };
-            if data.len() == v.len() && data == v.as_slice() {
-                idx = i % self.len;
-                break;
-            }
-        }
+        let Some(index) = self.entries.iter().position(|(key, _)| key == data) else {
+            return usize::MAX;
+        };
 
-        if idx != usize::MAX {
-            if idx == (self.top + 1) % self.len {
-                // lowest element was found, simply move "top" to reorder
-                self.top = (self.top + 1) % self.len;
-            } else if idx != self.top {
-                // intemediate element was found, bubble up to the top
-                for k in idx..self.top + self.len {
-                    unsafe { self.cache.swap_unchecked(k % self.len, (k + 1) % self.len) }
-                }
-            }
-            unsafe { self.cache.get_unchecked(self.top).1 }
-        } else {
-            usize::MAX
-        }
+        self.entries[..=index].rotate_right(1);
+        self.entries[0].1
     }
 }
 
@@ -413,10 +385,37 @@ mod test {
         bytes_buffer::{BytesBuffer, GlobalBytesBuffer},
     };
 
-    use super::GenericRankedPairDictionary;
+    use super::{GenericRankedPairDictionary, LruArray, NonZero};
 
     crate::dictionary::bytes_buffer::declare_bytes_buffer!(TestBytesBuffer, TEST_BUFFER);
     type TestPairDictionary = GenericRankedPairDictionary<TestBytesBuffer>;
+
+    #[test]
+    fn cache_promotes_hits_and_evicts_the_least_recent_entry() {
+        let mut cache = LruArray::new(NonZero::new(3).unwrap());
+        cache.put(b"a", 10);
+        cache.put(b"b", 20);
+        cache.put(b"c", 30);
+        assert_eq!(cache.get(b"b"), 20); // Middle entry becomes most recent.
+        assert_eq!(cache.get(b"a"), 10); // Oldest entry becomes most recent.
+        assert_eq!(cache.get(b"d"), usize::MAX); // A miss leaves the order unchanged.
+        cache.put(b"d", 40);
+        assert_eq!(cache.get(b"c"), usize::MAX);
+        assert_eq!(cache.get(b"d"), 40);
+        assert_eq!(cache.get(b"a"), 10);
+        assert_eq!(cache.get(b"b"), 20);
+    }
+
+    #[test]
+    fn cache_distinguishes_empty_and_zero_byte_keys() {
+        let mut cache = LruArray::new(NonZero::new(1).unwrap());
+        assert_eq!(cache.get(&[0]), usize::MAX);
+        cache.put(&[], 0);
+        assert_eq!(cache.get(&[]), 0);
+        cache.put(&[0], 1);
+        assert_eq!(cache.get(&[]), usize::MAX);
+        assert_eq!(cache.get(&[0]), 1);
+    }
 
     #[test]
     fn add_and_get() {
