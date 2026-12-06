@@ -52,6 +52,9 @@ fn cells_that_resemble_bare_forms_are_not_read() {
         "2024+05:60",
         "2024-03-01é",
         "2024ééé",
+        // A year of more than four digits has no leading zero.
+        "02024Z",
+        "-00044-03",
         // A duration with months is not written bare.
         "P1Y",
         "Paris",

@@ -230,11 +230,13 @@ pub(crate) fn object_term(value: ValueRef<'_>) -> Option<oxrdf::Term> {
             oxrdf::NamedOrBlankNode::BlankNode(node) => oxrdf::Term::BlankNode(node),
         }),
         ValueRef::String(text) => Some(oxrdf::Literal::new_simple_literal(text).into()),
-        ValueRef::LanguageString(value) => {
-            oxrdf::Literal::new_language_tagged_literal(value.text(), value.language())
-                .ok()
-                .map(Into::into)
-        }
+        // The tag is well-formed and lowercase, as every language string's is. It may still
+        // fail BCP 47, which limits subtags to eight characters, as Wikidata's `en-x-q59342809`
+        // does, and is written all the same.
+        ValueRef::LanguageString(value) => Some(
+            oxrdf::Literal::new_language_tagged_literal_unchecked(value.text(), value.language())
+                .into(),
+        ),
         ValueRef::Boolean(boolean) => typed(boolean.to_string(), native_datatype(value)),
         ValueRef::Number(number) => typed(number.to_string(), native_datatype(value)),
         ValueRef::DateTime(lexical) => typed(lexical.to_string(), native_datatype(value)),

@@ -101,6 +101,8 @@ pub enum ExportFormat {
         /// The column formats, or `None` to write every column in the
         /// [Any](crate::values::ValueFormat::Any) format,
         /// in which each value says what it is.
+        /// The [Nemo](crate::values::ValueFormat::Nemo) format is refused,
+        /// since JSON has no cells of text.
         formats: Option<Vec<ColumnFormat>>,
         /// The keys of the columns, with which a record is an object,
         /// or `None` to write each record as an array.
@@ -330,6 +332,8 @@ impl Engine {
     ///   [COLUMN_NAME_COUNT](crate::codes::COLUMN_NAME_COUNT) or
     ///   [RDF_EXPORT_ARITY](crate::codes::RDF_EXPORT_ARITY) for a specification whose column
     ///   formats, column names or RDF layout do not fit the predicate's number of columns,
+    ///   [JSON_TEXT_FORMAT](crate::codes::JSON_TEXT_FORMAT) for a JSON export with a column in
+    ///   the [Nemo](crate::values::ValueFormat::Nemo) format,
     ///   and [FEATURE_UNAVAILABLE](crate::codes::FEATURE_UNAVAILABLE) for Parquet in a build
     ///   without the `parquet` feature.
     /// - Otherwise, returns the failure to write a file.
@@ -502,6 +506,16 @@ impl Engine {
                 formats,
                 columns,
             } => {
+                if let Some(text) = formats
+                    .iter()
+                    .flatten()
+                    .find(|column| column.value == ValueFormat::Nemo)
+                {
+                    return Err(TranslationError::JsonTextFormat {
+                        format: text.to_string(),
+                    }
+                    .diagnostic());
+                }
                 let arity = self.arity_of(&spec.predicate).unwrap_or(0);
                 let formats = formats
                     .clone()

@@ -64,6 +64,7 @@ fn is_decimal(text: &str) -> bool {
 /// Returns the value of a bare date, or `None` for a cell that is not one.
 ///
 /// A date starts with a year of at least four digits, after an optional minus.
+/// A year of more than four digits starts with a digit other than zero.
 fn date(cell: &str) -> Option<DataValue> {
     // An ASCII cell can be cut at any byte.
     if !cell.is_ascii() {
@@ -72,7 +73,7 @@ fn date(cell: &str) -> Option<DataValue> {
 
     let unsigned = cell.strip_prefix('-').unwrap_or(cell);
     let year = unsigned.bytes().take_while(u8::is_ascii_digit).count();
-    if year < 4 {
+    if year < 4 || (year > 4 && unsigned.starts_with('0')) {
         return None;
     }
 

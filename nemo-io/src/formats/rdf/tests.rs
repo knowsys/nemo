@@ -174,6 +174,24 @@ fn the_limit_counts_statements_before_the_condition() {
     );
 }
 
+/// A language tag is written even with a subtag longer than BCP 47 allows,
+/// as Wikidata's labels have them.
+#[test]
+fn a_tag_with_a_long_subtag_is_written() {
+    let rows = [vec![
+        DataValue::iri("http://example.org/a"),
+        DataValue::iri("http://example.org/p"),
+        DataValue::language_string("Dresden", "en-x-Q59342809").expect("a well-formed tag"),
+    ]];
+    let mut target = Vec::new();
+    let written = RdfWriter::new(RdfWriterOptions::new(RdfVariant::NTriples))
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the row writes");
+    assert_eq!((written.rows, written.dropped), (1, 0));
+    let text = String::from_utf8(target).expect("text");
+    assert!(text.contains("\"Dresden\"@en-x-q59342809"), "{text}");
+}
+
 /// Quads are written with the graph column first,
 /// and [DEFAULT_GRAPH] becomes the default graph.
 #[test]

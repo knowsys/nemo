@@ -6,9 +6,10 @@ use std::{sync::Arc, time::Duration};
 
 use nemo::{
     codes,
-    engine::{Engine, ExportSpec, PredicateRole, remote::Progress},
+    engine::{Engine, ExportFormat, ExportSpec, PredicateRole, remote::Progress},
     model::{Fact, FileId},
     telemetry::Recorder,
+    values::{ColumnFormat, ValueFormat},
 };
 use nemo_io::compression::Compression;
 use nemo_physical::{
@@ -315,6 +316,31 @@ fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
         .expect_err("p is not loaded");
     assert_eq!(exported.code(), codes::NOT_KEPT_IN_FULL);
     assert_eq!(exported.message(), read.message());
+}
+
+/// A JSON export refuses the `nemo` format also when it is given through the API,
+/// since the format writes no JSON value.
+#[test]
+fn a_json_export_refuses_the_nemo_format() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse("p(1, \"a\") ."))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let mut spec = ExportSpec::csv("p");
+    spec.format = ExportFormat::Json {
+        lines: false,
+        formats: Some(vec![
+            ColumnFormat::new(ValueFormat::Any),
+            ColumnFormat::new(ValueFormat::Nemo),
+        ]),
+        columns: None,
+    };
+    let problem = engine
+        .export_bytes(&spec)
+        .expect_err("JSON has no cells of text");
+    assert_eq!(problem.code(), codes::JSON_TEXT_FORMAT, "{problem:?}");
 }
 
 /// An export directive with an option that only applies to reading fails the load.

@@ -92,9 +92,13 @@ fn is_whole_row(line: &str, columns: usize) -> bool {
 ///
 /// A whole term is an unbound cell, a blank node, an IRI closed by `>`,
 /// a literal closed by its quote and possibly followed by a language tag or a datatype IRI,
-/// a boolean, a number, or one of QLever's bare forms.
+/// a boolean, or a number.
 /// A literal whose datatype rejects its lexical form is whole, and is read as a malformed row.
 /// An IRI or a literal that stops before its end is not whole.
+///
+/// None of QLever's [bare forms](bare::value) is whole: QLever ends every row with a line end,
+/// so a last line without one was cut, possibly inside the form, as `1952-03-11` is the start
+/// of `1952-03-11T00:00:00Z`.
 fn is_whole_cell(cell: &str) -> bool {
     if let Some(label) = cell.strip_prefix("_:") {
         return !label.is_empty();
@@ -103,7 +107,7 @@ fn is_whole_cell(cell: &str) -> bool {
         return cell.ends_with('>');
     }
     let Some((quote, rest)) = turtle::open_quote(cell) else {
-        return is_cell(cell);
+        return is_cell(cell) && bare::value(cell).is_none();
     };
 
     // The literal ends where the reader of cells finds its closing quote.

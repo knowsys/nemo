@@ -373,6 +373,11 @@ fn ground_terms_render_values_in_their_lexical_forms() {
         render(DataValue::language_string("café", "fr").expect("valid")).as_deref(),
         Some("\"café\"@fr")
     );
+    let wikidata = DataValue::language_string("Dresden", "en-x-Q59342809");
+    assert_eq!(
+        render(wikidata.expect("a well-formed tag")).as_deref(),
+        Some("\"Dresden\"@en-x-q59342809")
+    );
     assert_eq!(
         render(DataValue::integer(42)).as_deref(),
         Some("\"42\"^^<http://www.w3.org/2001/XMLSchema#integer>")

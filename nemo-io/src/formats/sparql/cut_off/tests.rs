@@ -68,8 +68,6 @@ fn a_whole_last_row_is_recognized_by_its_syntax() {
         "?a\t?b\n_:b0\t42",
         "?a\t?b\n<urn:a>\t",
         "?a\t?b\n<urn:a>\t'it\\'s'@en",
-        "?a\t?b\n<urn:a>\tPOINT(13.738144 51.049329)",
-        "?a\t?b\n<urn:a>\tNaN",
     ];
     for body in whole {
         assert!(
@@ -92,6 +90,24 @@ fn a_whole_last_row_is_recognized_by_its_syntax() {
         assert!(
             check_complete("http://e/sparql", body.as_bytes()).is_err(),
             "{body}"
+        );
+    }
+}
+
+/// QLever ends every row with a line end, so a last line without one that ends in one of its
+/// bare forms was cut, even if what is left is a bare form too.
+#[test]
+fn a_bare_form_ends_a_whole_response_only_with_a_line_end() {
+    for cell in ["1952-03-11", "PT1H", "POINT(13.738144 51.049329)", "NaN"] {
+        let cut = format!("?a\t?b\n<urn:a>\t{cell}");
+        assert!(
+            check_complete("http://e/sparql", cut.as_bytes()).is_err(),
+            "{cut}"
+        );
+        let whole = format!("{cut}\n");
+        assert!(
+            check_complete("http://e/sparql", whole.as_bytes()).is_ok(),
+            "{whole}"
         );
     }
 }
