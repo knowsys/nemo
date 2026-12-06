@@ -1,7 +1,10 @@
 //! Tests of the parser: the syntax it accepts, how operators bind,
 //! how it recovers from errors, and what its diagnostics say.
 
-use super::{cursor::MAX_NESTING, *};
+use super::{
+    cursor::{MAX_BLOCK_NESTING, MAX_NESTING},
+    *,
+};
 
 use nemo_physical::value::{DataValue, Number, ValueDomain};
 
@@ -66,6 +69,22 @@ const ROUND_TRIPS: &[&str] = &[
     "@use super::super::lib::tc { edge: link, $limit: 3 } as u .",
     "@use lib::tc { edge: link } .",
     "@use super::util::pairs .",
+    "@module tc {}",
+    "@module tc {
+    @input edge .
+    @output reach .
+    reach(?x, ?y) :- edge(?x, ?y) .
+}",
+    "@module graph {
+    @module tc {
+        p(1) .
+    }
+    @use tc .
+}",
+    "@module named {
+    #[name(\"copy\")]
+    p(?x) :- q(?x) .
+}",
     "@define is_adult(?p) = ?p >= 18 .",
     "@extern geodistance(any, any) -> double .",
     "q(?x) :- p(?t), ?x = ?t[1][0] .",
@@ -640,6 +659,139 @@ fn recovery_keeps_the_healthy_statements() {
     assert_eq!(program.statements.len(), 2);
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(program.to_string(), "good(1) .\ngood(2) .");
+}
+
+/// A `@module` block ends at its `}` without a `.`, and the statements after it still parse.
+#[test]
+fn a_module_block_holds_statements_and_ends_at_its_brace() {
+    let source = "@module tc {
+    reach(?x, ?y) :- edge(?x, ?y) .
+}
+p(1) .";
+    let (program, diagnostics) = Program::parse(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let [Statement::Module(block), Statement::Fact(_)] = program.statements.as_slice() else {
+        panic!("{:?}", program.statements);
+    };
+    assert_eq!(block.name, "tc");
+    assert_eq!(block.statements.len(), 1);
+    let span = block.span.expect("parsed blocks have spans");
+    assert!(source[span.start as usize..span.end as usize].ends_with('}'));
+}
+
+/// A `.` after a block's `}` is an error with a hint, and the block and what follows still
+/// parse.
+#[test]
+fn a_dot_after_a_module_block_is_an_error() {
+    let (program, diagnostics) = Program::parse(
+        "@module m { p(1) . } .
+q(2) .",
+    );
+    assert_eq!(program.statements.len(), 2, "{:?}", program.statements);
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(problem.code(), codes::DOT_AFTER_BLOCK, "{problem:?}");
+    assert_eq!(problem.hints(), ["remove the `.`"]);
+}
+
+/// A statement that does not parse inside a block is skipped up to its `.`,
+/// or up to the `}` that closes the block, and the block's other statements still parse,
+/// even when the broken statement leaves braces of its own open.
+#[test]
+fn recovery_inside_a_block_keeps_the_block() {
+    for (source, inner) in [
+        (
+            "@module m {
+    good(1) .
+    broken( .
+    good(2) .
+}
+after(1) .",
+            2,
+        ),
+        (
+            "@module m {
+    good(1) .
+    good(2) 
+}
+after(1) .",
+            1,
+        ),
+        (
+            "@module m {
+    @import p from csv { resource: \"p.csv\" broken } .
+    good(1) .
+}
+after(1) .",
+            1,
+        ),
+        (
+            "@module m {
+    @import p from csv { resource: \"p.csv\" broken }
+}
+after(1) .",
+            0,
+        ),
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        let [Statement::Module(block), Statement::Fact(_)] = program.statements.as_slice() else {
+            panic!("{source}: {:?}", program.statements);
+        };
+        assert_eq!(block.statements.len(), inner, "{source}");
+    }
+}
+
+/// A block without its `}` is an error that points to where the block begins.
+#[test]
+fn a_module_block_without_its_brace_is_an_error() {
+    let (program, diagnostics) = Program::parse(
+        "p(0) .
+@module m {
+    p(1) .",
+    );
+    assert_eq!(program.statements.len(), 2, "{:?}", program.statements);
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(problem.code(), codes::EXPECTED, "{problem:?}");
+    assert!(
+        problem
+            .labels()
+            .iter()
+            .any(|label| label.message == "the module begins here"),
+        "{problem:?}"
+    );
+}
+
+/// Blocks nested more deeply than [MAX_BLOCK_NESTING] are an error.
+#[test]
+fn blocks_nested_deeper_than_the_limit_are_an_error() {
+    let nested = |depth: usize| format!("{}{}", "@module m {".repeat(depth), "}".repeat(depth));
+    let (_, diagnostics) = Program::parse(&nested(MAX_BLOCK_NESTING));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let (_, diagnostics) = Program::parse(&nested(MAX_BLOCK_NESTING + 1));
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(problem.code(), codes::BLOCKS_TOO_DEEP, "{problem:?}");
+}
+
+/// A string with line breaks inside a block reads back as itself:
+/// the block indents its statements, but not the lines of a string.
+#[test]
+fn a_block_keeps_the_line_breaks_of_its_strings() {
+    let source = "@module m {
+    q(\"\"\"SELECT ?s
+WHERE { ?s ?p ?o }\"\"\") .
+}";
+    let (program, diagnostics) = Program::parse(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (again, diagnostics) = Program::parse(&program.to_string());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(again, program, "{program}");
 }
 
 /// The `parse` function of a component fails for input

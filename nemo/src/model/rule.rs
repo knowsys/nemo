@@ -30,6 +30,17 @@ impl Rule {
             span: None,
         }
     }
+
+    /// Writes the rule without its attributes, which [Display] writes on lines of their own.
+    pub(crate) fn fmt_without_attributes(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        fmt_list(f, &self.head)?;
+        if !self.body.is_empty() {
+            f.write_str(" :- ")?;
+            fmt_list(f, &self.body)?;
+        }
+
+        f.write_str(" .")
+    }
 }
 
 impl Display for Rule {
@@ -38,12 +49,6 @@ impl Display for Rule {
             writeln!(f, "{attribute}")?;
         }
 
-        fmt_list(f, &self.head)?;
-        if !self.body.is_empty() {
-            f.write_str(" :- ")?;
-            fmt_list(f, &self.body)?;
-        }
-
-        f.write_str(" .")
+        self.fmt_without_attributes(f)
     }
 }

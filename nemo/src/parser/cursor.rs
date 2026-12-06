@@ -44,6 +44,8 @@ pub(super) struct Parser<'a> {
     diagnostics: Vec<Diagnostic>,
     /// The current nesting depth of terms.
     depth: usize,
+    /// How many `@module` blocks the parser is inside.
+    blocks: usize,
     /// The name of the end of the token buffer in messages, such as `the end of the input`.
     end: &'static str,
 }
@@ -53,6 +55,11 @@ pub(super) struct Parser<'a> {
 /// The term parser is recursive,
 /// so deeper nesting is reported as an error instead of overflowing the stack.
 pub(super) const MAX_NESTING: usize = 128;
+
+/// The deepest nesting of `@module` blocks that the parser accepts.
+///
+/// A block is parsed recursively, as a term is.
+pub(super) const MAX_BLOCK_NESTING: usize = 64;
 
 impl<'a> Parser<'a> {
     /// Creates a parser over a token buffer, starting at the given nesting depth.
@@ -65,6 +72,7 @@ impl<'a> Parser<'a> {
             position: 0,
             diagnostics: Vec::new(),
             depth,
+            blocks: 0,
             end,
         }
     }
@@ -109,26 +117,10 @@ impl<'a> Parser<'a> {
     /// Parses the statements of a whole source text.
     ///
     /// A statement that does not parse becomes a diagnostic,
-    /// and parsing resumes after the next ` .`.
-    /// A statement that fails only because it reaches a token that the lexer rejected
-    /// adds no diagnostic, since the lexer has already reported one.
+    /// and parsing resumes after it (see [statements_until](Self::statements_until)).
     pub(super) fn program(source: &'a str, file: FileId) -> (Vec<Statement>, Vec<Diagnostic>) {
         let mut parser = Self::new(source, file);
-        let mut statements = Vec::new();
-        while !parser.at(&TokenKind::End) {
-            match parser.statement() {
-                Ok(statement) => statements.push(statement),
-                Err(diagnostic) => {
-                    let repeats_lexer =
-                        parser.at(&TokenKind::Error) && diagnostic.code() == codes::EXPECTED;
-                    if !repeats_lexer {
-                        parser.diagnostics.push(diagnostic);
-                    }
-
-                    parser.recover();
-                }
-            }
-        }
+        let statements = parser.statements_until(&TokenKind::End);
 
         if parser.diagnostics.is_empty() {
             return (statements, parser.diagnostics);
@@ -141,6 +133,69 @@ impl<'a> Parser<'a> {
             .map(|diagnostic| located(diagnostic, source, &lines))
             .collect();
         (statements, diagnostics)
+    }
+
+    /// Parses statements up to the next token of kind `end`, which is left unconsumed,
+    /// or up to the end of the input.
+    ///
+    /// A statement that does not parse becomes a diagnostic,
+    /// and parsing resumes after the next ` .`.
+    /// A statement that fails only because it reaches a token that the lexer rejected
+    /// adds no diagnostic, since the lexer has already reported one.
+    pub(super) fn statements_until(&mut self, end: &TokenKind) -> Vec<Statement> {
+        let mut statements = Vec::new();
+        while !self.at(end) && !self.at(&TokenKind::End) {
+            let begin = self.position;
+            match self.statement() {
+                Ok(statement) => statements.push(statement),
+                Err(diagnostic) => {
+                    let repeats_lexer =
+                        self.at(&TokenKind::Error) && diagnostic.code() == codes::EXPECTED;
+                    if !repeats_lexer {
+                        self.diagnostics.push(diagnostic);
+                    }
+
+                    let open =
+                        self.tokens[begin..self.position]
+                            .iter()
+                            .fold(0usize, |open, token| match token.kind {
+                                TokenKind::BraceOpen => open + 1,
+                                TokenKind::BraceClose => open.saturating_sub(1),
+                                _ => open,
+                            });
+                    self.recover(open);
+                }
+            }
+        }
+
+        statements
+    }
+
+    /// Runs `parse` inside one more `@module` block,
+    /// or returns an error at `start` if that would nest blocks deeper than
+    /// [MAX_BLOCK_NESTING].
+    pub(super) fn inside_block<T>(
+        &mut self,
+        start: Span,
+        parse: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, Diagnostic> {
+        if self.blocks >= MAX_BLOCK_NESTING {
+            return Err(ParseError::BlocksTooDeep {
+                limit: MAX_BLOCK_NESTING,
+            }
+            .at(Some(start)));
+        }
+
+        self.blocks += 1;
+        let parsed = parse(self);
+        self.blocks -= 1;
+        Ok(parsed)
+    }
+
+    /// Adds a diagnostic about a part that the parser reads anyway,
+    /// such as a `.` after a block.
+    pub(super) fn report(&mut self, diagnostic: Diagnostic) {
+        self.diagnostics.push(diagnostic);
     }
 
     /// Parses one component with `parse`, and requires it to span the whole input.
@@ -350,7 +405,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Skips past the next ` .` token, which ends a statement, or to the end of the input.
-    fn recover(&mut self) {
+    ///
+    /// Inside a `@module` block, it stops before a `}` that closes the block,
+    /// so that the block's other statements are parsed.
+    /// `braces` is the number of braces that the failed statement opened and left open,
+    /// so that the `}` of a map or of options does not close the block.
+    fn recover(&mut self, mut braces: usize) {
         loop {
             match self.peek() {
                 TokenKind::End => return,
@@ -358,10 +418,13 @@ impl<'a> Parser<'a> {
                     self.advance();
                     return;
                 }
-                _ => {
-                    self.advance();
-                }
+                TokenKind::BraceOpen => braces += 1,
+                TokenKind::BraceClose if braces == 0 && self.blocks > 0 => return,
+                TokenKind::BraceClose => braces = braces.saturating_sub(1),
+                _ => {}
             }
+
+            self.advance();
         }
     }
 }

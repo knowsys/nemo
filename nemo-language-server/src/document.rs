@@ -484,7 +484,7 @@ fn derivation_comments(program: &Program, text: &str) -> HashMap<String, Vec<Str
                 note(&import.predicate, import.span);
             }
             Statement::Directive(Directive::Input(input)) => note(&input.predicate, input.span),
-            Statement::Directive(_) => {}
+            Statement::Directive(_) | Statement::Module(_) => {}
         }
     }
     comments
@@ -584,7 +584,7 @@ fn column_hints(program: &Program) -> Vec<ColumnHint> {
                     atom(predicate, terms, labels);
                 }
             }
-            Statement::Directive(_) => {}
+            Statement::Directive(_) | Statement::Module(_) => {}
         }
     }
     hints.sort_by_key(|hint| hint.offset);

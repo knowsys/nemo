@@ -63,7 +63,8 @@ impl Program {
     ///
     /// Each predicate is named as its [Identifier] is displayed,
     /// without resolving prefixes.
-    /// The predicates of directives are left out.
+    /// The predicates of directives are left out,
+    /// and so are those of `@module` blocks, which belong to the modules they define.
     /// A predicate written with two different arities appears once for each.
     pub fn predicates(&self) -> Vec<(String, usize)> {
         let mut predicates = Vec::new();
@@ -81,7 +82,7 @@ impl Program {
                         predicates.push((atom.predicate.to_string(), atom.terms.len()));
                     }
                 }
-                Statement::Directive(_) => {}
+                Statement::Directive(_) | Statement::Module(_) => {}
             }
         }
 

@@ -110,8 +110,8 @@ diagnostic_kinds! {
             => UNKNOWN_DIRECTIVE = 1401, error, "unknown directive `@{name}`",
                explain "The name after `@` is not a directive.",
                hint "use one of `@base`, `@prefix`, `@import`, `@export`, `@input`, \
-                     `@output`, `@declare`, `@type`, `@parameter`, `@use`, `@define`, or \
-                     `@extern`";
+                     `@output`, `@declare`, `@type`, `@parameter`, `@use`, `@module`, \
+                     `@define`, or `@extern`";
         ExpectedConnective { connective: String }
             => EXPECTED_CONNECTIVE = 1402, error, "expected `{connective}` before the format",
                explain "An import or export directive lacks the keyword (`from` or `to`) \
@@ -128,5 +128,15 @@ diagnostic_kinds! {
                         name, as in `super::util::pairs`. A `super` after a name would go \
                         back up a directory the name just went into.",
                hint "remove `super` together with the name before it";
+        DotAfterBlock
+            => DOT_AFTER_BLOCK = 1406, error, "unexpected `.` after a `@module` block",
+               explain "A `@module` block holds statements as a file does, and ends at its \
+                        closing `}` without a `.`.",
+               hint "remove the `.`";
+        BlocksTooDeep { limit: usize }
+            => BLOCKS_TOO_DEEP = 1407, error,
+               "`@module` blocks are nested more than {limit} levels deep",
+               explain "`@module` blocks are nested inside each other deeper than the parser \
+                        allows.";
     }
 }

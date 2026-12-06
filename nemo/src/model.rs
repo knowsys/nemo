@@ -8,7 +8,8 @@
 //! Equality and hashing ignore spans.
 //!
 //! Every `Display` implementation writes valid Nemo syntax,
-//! and a statement is written with its terminating ` .`.
+//! and a statement is written with its terminating ` .`,
+//! or a `@module` block with its closing `}`.
 
 mod atom;
 mod attribute;
@@ -18,6 +19,7 @@ mod fact;
 mod identifier;
 mod literal;
 pub mod macros;
+mod module_block;
 mod program;
 mod rule;
 mod statement;
@@ -41,6 +43,7 @@ pub use self::{
     fact::Fact,
     identifier::Identifier,
     literal::Literal,
+    module_block::ModuleBlock,
     program::Program,
     rule::Rule,
     statement::Statement,

@@ -410,7 +410,7 @@ impl<'a> ProgramWriter<'a> {
             Statement::Directive(Directive::Import(import)) => names(&import.predicate),
             Statement::Directive(Directive::Declare(declare)) => names(&declare.predicate),
             Statement::Directive(Directive::Input(input)) => names(&input.predicate),
-            Statement::Directive(_) => false,
+            Statement::Directive(_) | Statement::Module(_) => false,
         }
     }
 
@@ -441,7 +441,7 @@ impl<'a> ProgramWriter<'a> {
             Statement::Directive(Directive::Input(input)) => {
                 input.predicate = self.written_head(&input.predicate);
             }
-            Statement::Directive(_) => {}
+            Statement::Directive(_) | Statement::Module(_) => {}
         }
 
         statement

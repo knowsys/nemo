@@ -1,0 +1,15 @@
+% Modules over the edges of a graph, each a `@module` block.
+
+@module closure {
+    @input edge .
+    @output reach .
+    reach(?x, ?y) :- edge(?x, ?y) .
+    reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
+}
+
+@module components {
+    @input edge .
+    @output together .
+    @use closure { edge: edge } .
+    together(?x, ?y) :- closure::reach(?x, ?y) .
+}

@@ -412,6 +412,11 @@ impl Walk for Statement {
             Statement::Fact(fact) => fact.walk(visit),
             Statement::Rule(rule) => rule.walk(visit),
             Statement::Directive(directive) => directive.walk(visit),
+            Statement::Module(block) => {
+                for statement in &block.statements {
+                    statement.walk(visit);
+                }
+            }
         }
     }
 
@@ -420,6 +425,11 @@ impl Walk for Statement {
             Statement::Fact(fact) => fact.walk_mut(visit),
             Statement::Rule(rule) => rule.walk_mut(visit),
             Statement::Directive(directive) => directive.walk_mut(visit),
+            Statement::Module(block) => {
+                for statement in &mut block.statements {
+                    statement.walk_mut(visit);
+                }
+            }
         }
     }
 }

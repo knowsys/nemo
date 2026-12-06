@@ -10,30 +10,47 @@ diagnostic_kinds! {
     pub enum ModuleError {
         NoSuchModule { module: String }
             => NO_SUCH_MODULE = 4001, error, "cannot find module `{module}`",
-               explain "A `@use` names a module that is neither a file nor a text \
-                        registered with the engine.\n\n\
-                        A module name is relative to the \
-                        directory of the file containing the `@use`: `lib::tc` is the file \
-                        `lib/tc.rls` there, and each leading `super` goes one directory up. \
-                        A name of two or more parts whose first part is a module root names \
-                        a file inside the root's directory instead. Every part must match \
-                        its directory or file name exactly, case included.";
+               explain "A `@use` names a module that is neither a `@module` block, nor a \
+                        file, nor a text registered with the engine.\n\n\
+                        The first part of a module name is looked up among the `@module` \
+                        blocks around the `@use`, innermost first, and then in the directory \
+                        of the file containing the `@use`: there, `lib::tc` is the file \
+                        `lib/tc.rls`, or the block `tc` in `lib.rls`. Each leading `super` \
+                        goes one directory up. A name of two or more parts whose first part \
+                        is a module root names a module inside the root's directory instead. \
+                        Every part must match its directory or file name exactly, case \
+                        included.";
         ModuleUnreadable { module: String, reason: String }
             => MODULE_UNREADABLE = 4002, error, "could not read module `{module}`: {reason}",
                explain "The file of a module that a `@use` names could not be read.";
-        AmbiguousRoot { root: String }
+        AmbiguousRoot { root: String, local: String }
             => AMBIGUOUS_ROOT = 4003, error,
-               "`{root}` is both a module root and a directory next to this file",
-               explain "A module name begins with the name of a module root, and a \
-                        directory of the same name lies next to the file containing the \
-                        `@use`. The name could mean a module in either.",
-               hint "rename the directory, or declare the root under another name";
+               "`{root}` is both a module root and {local}",
+               explain "A module name begins with the name of a module root, and a module \
+                        of the same name is in reach of the `@use` without the root: a \
+                        `@module` block in the same file, or a file or a directory next to \
+                        it. The name could mean a module in either.",
+               hint "rename the local module, or declare the root under another name";
         LeavesRoot { module: String, root: String }
             => LEAVES_ROOT = 4004, error, "`{module}` leads out of module root `{root}`",
                explain "A module inside a module root names a module with more `super` \
                         steps than lead back to the root's directory. A root can be placed \
                         anywhere, so its modules can only name modules inside it.",
                hint "name a module outside the root through a root of its own";
+        AmbiguousModule { module: String, file: String, other: String }
+            => AMBIGUOUS_MODULE = 4006, error,
+               "`{module}` is both a `@module` block in `{file}` and `{other}`",
+               explain "A file and a directory of the same name, such as `graph.rls` and \
+                        `graph/`, form one module, whose parts are the `@module` blocks of \
+                        the file and the files and directories in the directory. A module \
+                        name leads to a part that both define, such as a block `tc` in \
+                        `graph.rls` together with `graph/tc.rls`, so it could mean either.",
+               hint "rename the block, or the file or directory";
+        DuplicateModule { name: String }
+            => DUPLICATE_MODULE = 4007, error, "module `{name}` is defined twice",
+               explain "Two `@module` blocks in the same file, or in the same block, have the \
+                        same name.",
+               hint "rename one of the blocks";
         NotARootName { name: String }
             => NOT_A_ROOT_NAME = 4005, error, "`{name}` cannot name a module root",
                explain "A module root is named by one plain name other than `super`, such \

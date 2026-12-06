@@ -2,6 +2,8 @@
 //!
 //! A name is resolved in the file that it is written in,
 //! so the declarations of a module apply to that module alone.
+//! A `@module` block inherits the scope around it, and its own declarations replace
+//! inherited ones.
 //! A linked program has one scope,
 //! since the statements of its module instances contain resolved names.
 
@@ -45,6 +47,21 @@ impl NameScope {
             }
         }
 
+        scope
+    }
+
+    /// Returns the scope of a `@module` block inside this scope,
+    /// given the block's statements.
+    ///
+    /// The block's `@base` replaces the inherited one,
+    /// and its `@prefix` declarations replace inherited ones of the same prefixes.
+    pub(crate) fn within<'s>(&self, statements: impl IntoIterator<Item = &'s Statement>) -> Self {
+        let own = Self::of(statements);
+        let mut scope = self.clone();
+        if own.base.is_some() {
+            scope.base = own.base;
+        }
+        scope.prefixes.extend(own.prefixes);
         scope
     }
 

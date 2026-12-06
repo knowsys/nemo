@@ -1,7 +1,8 @@
-//! Where a module name leads.
+//! Where a module file or a directory of modules lies.
 //!
 //! A `@use` names its module rather than locating it:
 //! `lib::tc` is the file `lib/tc.rls` next to the file that contains the `@use`,
+//! unless a `@module` block is in scope (see [find](super::find)),
 //! each leading `super` goes one directory up,
 //! and a name that begins with a module root names a file inside the root's directory.
 //! A location's *tree* is the directory it is relative to:
@@ -44,6 +45,34 @@ impl Location {
         directory
     }
 
+    /// Returns the location of the file or directory of the given name in this directory.
+    pub(super) fn child(&self, name: &str) -> Self {
+        let mut child = self.clone();
+        child.segments.push(name.to_owned());
+        child
+    }
+
+    /// Returns the location `steps` directories above this directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns the name of the root this location lies in if the steps lead out of it.
+    pub(super) fn up(&self, steps: usize) -> Result<Self, String> {
+        let mut location = self.clone();
+        for _ in 0..steps {
+            if location.segments.pop().is_some() {
+                continue;
+            }
+            if let Some(root) = &location.root {
+                return Err(root.clone());
+            }
+
+            location.parents += 1;
+        }
+
+        Ok(location)
+    }
+
     /// Resolves a module name written in a file in the directory `from`.
     ///
     /// A name of two or more parts whose first part is one of `roots` names a module in that root.
@@ -65,21 +94,12 @@ impl Location {
             });
         }
 
-        let mut location = from.clone();
-        for _ in 0..name.parents {
-            if location.segments.pop().is_some() {
-                continue;
-            }
-            if let Some(root) = &location.root {
-                return Err(ModuleError::LeavesRoot {
-                    module: name.to_string(),
-                    root: root.clone(),
-                });
-            }
-
-            location.parents += 1;
-        }
-
+        let mut location = from
+            .up(name.parents)
+            .map_err(|root| ModuleError::LeavesRoot {
+                module: name.to_string(),
+                root,
+            })?;
         location.segments.extend(name.segments.iter().cloned());
         Ok(location)
     }

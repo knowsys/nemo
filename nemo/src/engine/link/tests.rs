@@ -5,6 +5,8 @@ use super::{files::identity, *};
 
 use crate::{codes, engine::Engine, model::Program, testing::TempDirectory};
 
+mod blocks;
+
 /// Links, loads and reasons over a program whose modules are given in memory,
 /// under the names that their `@use`s write.
 fn run(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {

@@ -564,6 +564,9 @@ impl<'a> Validator<'a> {
 
                     self.directive(directive, index, compiled.rules.len())
                 }
+                // Linking removed the blocks, and the loading methods refuse a program that
+                // was not linked.
+                Statement::Module(_) => Ok(()),
             };
 
             // What the statement's translation reported is about the statement,

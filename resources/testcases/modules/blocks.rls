@@ -1,0 +1,21 @@
+% `@module` blocks define modules inside a file. The program uses a block of its own,
+% and a block of `sources/graph.rls`, which uses another block of that file.
+
+@module undirected {
+    @input edge .
+    @output both .
+    both(?x, ?y) :- edge(?x, ?y) .
+    both(?y, ?x) :- edge(?x, ?y) .
+}
+
+link(1, 2) .
+link(2, 3) .
+link(4, 5) .
+
+@use undirected { edge: link } .
+@use sources::graph::components { edge: symmetric } .
+
+symmetric(?x, ?y) :- undirected::both(?x, ?y) .
+joined(?x, ?y) :- components::together(?x, ?y), ?x < ?y .
+
+@output joined .

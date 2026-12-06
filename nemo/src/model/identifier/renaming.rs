@@ -160,6 +160,9 @@ fn statement(
         }
         Statement::Rule(rule) => self::rule(rule, rename),
         Statement::Directive(directive) => self::directive(directive, rename),
+        // The names of a block belong to the module it defines, and are resolved in the
+        // block's own scope, which the copy of the module that a `@use` makes renames.
+        Statement::Module(_) => Ok(()),
     }
 }
 

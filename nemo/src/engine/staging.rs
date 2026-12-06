@@ -94,23 +94,27 @@ enum Loaded {
     Missing(Vec<ResourceRequest>),
 }
 
-/// Fails for a program that is not linked, which is a program with a `@use` directive.
+/// Fails for a program that is not linked,
+/// which is a program with a `@use` directive or a `@module` block.
 ///
-/// [link](Engine::link) instantiates these directives.
+/// [link](Engine::link) instantiates the directives and removes the blocks.
 fn expect_linked(program: &Program) -> Result<(), Diagnostic> {
-    let using = program
+    let unlinked = program
         .statements
         .iter()
         .find_map(|statement| match statement {
-            Statement::Directive(Directive::Use(using)) => Some(using),
+            Statement::Directive(Directive::Use(using)) => {
+                Some((using.span, "this module is not linked"))
+            }
+            Statement::Module(block) => Some((block.span, "linking removes this block")),
             _ => None,
         });
-    match using {
+    match unlinked {
         None => Ok(()),
-        Some(using) => {
+        Some((span, label)) => {
             let mut problem = EngineError::NotLinked.diagnostic();
-            if let Some(span) = using.span {
-                problem = problem.with_label(span, "this module is not linked");
+            if let Some(span) = span {
+                problem = problem.with_label(span, label);
             }
 
             Err(problem)

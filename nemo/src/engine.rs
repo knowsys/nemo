@@ -501,7 +501,9 @@ impl Engine {
     /// and resolves every module-qualified name.
     ///
     /// The result is a program that the loading methods accept.
-    /// A program without a `@use` is returned unchanged.
+    /// Its `@module` blocks are removed, since the copies that the `@use` directives make
+    /// are what a program takes from its blocks.
+    /// A program without a `@use` or a block is returned unchanged.
     /// A `@use` names a module relative to the directory of the file that contains it,
     /// or to the working directory for a program without a file,
     /// or inside a [module root](Self::add_module_root).

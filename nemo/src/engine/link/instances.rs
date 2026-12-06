@@ -7,6 +7,7 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     diagnostics::ModuleError,
+    engine::link::module::holds_blocks,
     model::{Identifier, Span, UseDirective},
 };
 
@@ -115,6 +116,8 @@ impl InstancesByAlias {
             .at(span);
             if !known.is_empty() {
                 problem = problem.with_note(format!("`{module}` offers: {}", known.join(", ")));
+            } else if let Some(block) = instance.blocks.first() {
+                problem = problem.with_note(holds_blocks(&instance.module, block));
             }
 
             return Err(problem);
@@ -133,6 +136,11 @@ pub(super) struct InstanceInterface {
     /// A name of the module's own maps to what the instantiation renamed it to.
     /// An input maps to the predicate it was bound to, which belongs to the using program.
     pub(super) public: HashMap<String, Identifier>,
+    /// The names of the `@module` blocks directly inside the module,
+    /// which a note names when the module offers nothing.
+    pub(super) blocks: Vec<String>,
+    /// The module's name, as the `@use` writes it.
+    pub(super) module: String,
     /// The span of the `@use`, for diagnostics.
     pub(super) span: Option<Span>,
 }

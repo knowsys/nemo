@@ -273,6 +273,7 @@ impl Symbols {
                 }
             }
             Statement::Directive(directive) => self.directive(directive, text),
+            Statement::Module(_) => {}
         }
     }
 

@@ -1,5 +1,5 @@
-//! The module files: finding the text of the module that a `@use` names,
-//! reading it, and parsing it for each instance.
+//! The module files: whether a module file or a directory lies at a location,
+//! reading a file's text, and parsing it for each instance.
 //!
 //! A module's text is read once per linking and registered under the file's path.
 //! Each instance parses it under a file id of its own.
@@ -13,10 +13,7 @@ use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 use crate::{
     diagnostics::{AboutResource, EngineError, ModuleError},
-    engine::link::{
-        Linker,
-        location::{Location, root_of},
-    },
+    engine::link::{Linker, find::Blocks, location::Location},
     model::{
         Directive, FileId, Identifier, OptionValue, Program, Statement, TermKind, UseDirective,
     },
@@ -75,47 +72,94 @@ pub(in crate::engine) fn directory_of(path: &Path) -> PathBuf {
 }
 
 impl Linker<'_> {
-    /// Returns the location of the module that a `@use` in the directory `from` names.
+    /// Returns whether a module file lies at a location,
+    /// either on disk, with every part matching exactly, or as a registered module text.
     ///
     /// `program` is the directory of the program that contains the outermost `@use`.
-    /// Returns an error for a name that leads out of a root,
-    /// and for a name that begins with a root while a directory of the same name lies in
-    /// `from`.
-    pub(super) fn locate(
-        &self,
-        directive: &UseDirective,
-        from: &Location,
-        program: &Path,
-    ) -> Result<Location, Diagnostic> {
-        let location = Location::resolve(&directive.module, from, self.roots)
-            .map_err(|problem| problem.at(directive.span))?;
-        if let Some(root) = root_of(&directive.module, self.roots)
-            && self.is_directory(from, root, program)
-        {
-            return Err(ModuleError::AmbiguousRoot {
-                root: root.to_owned(),
-            }
-            .at(directive.span));
-        }
-
-        Ok(location)
+    pub(super) fn exists(&self, location: &Location, program: &Path) -> bool {
+        self.texts.contains_key(location)
+            || find_exactly(location, location.tree(program, self.roots)).is_ok()
     }
 
-    /// Returns whether a directory of the given name lies in the directory `from`,
-    /// either on disk or as the directory of a registered module text.
-    fn is_directory(&self, from: &Location, name: &str, program: &Path) -> bool {
-        let mut location = from.clone();
-        location.segments.push(name.to_owned());
+    /// Returns whether a directory lies at a location,
+    /// either on disk, with every part matching exactly,
+    /// or as the directory of a registered module text.
+    pub(super) fn directory_exists(&self, location: &Location, program: &Path) -> bool {
         let registered = self.texts.keys().any(|text| {
             text.root == location.root
                 && text.parents == location.parents
                 && text.segments.len() > location.segments.len()
                 && text.segments.starts_with(&location.segments)
         });
-        let directory = from.path(from.tree(program, self.roots));
 
-        registered
-            || (matches!(entry(&directory, name), Entry::Exact) && directory.join(name).is_dir())
+        registered || directory_exactly(location, location.tree(program, self.roots))
+    }
+
+    /// Returns the `@module` blocks of the module file at a location,
+    /// or `None` if no module file lies there.
+    ///
+    /// The file is read and parsed once per linking.
+    /// Fails for a file that cannot be read, that does not parse,
+    /// or that has two blocks of one name.
+    pub(super) fn file_blocks(
+        &mut self,
+        location: &Location,
+        program: &Path,
+        directive: &UseDirective,
+    ) -> Result<Option<&Blocks>, Diagnostic> {
+        if !self.exists(location, program) {
+            return Ok(None);
+        }
+
+        let tree = location.tree(program, self.roots).to_path_buf();
+        let file = self.read(location, &tree, directive)?;
+        if !self.blocks.contains_key(&file) {
+            let text = self.sources.text(file).unwrap_or_default().to_owned();
+            let (parsed, diagnostics) = Program::parse_with_file(&text, file);
+            if let Some(problem) = diagnostics
+                .into_iter()
+                .find(|diagnostic| diagnostic.severity() == Severity::Error)
+            {
+                return Err(problem);
+            }
+
+            self.blocks.insert(file, Blocks::of(&parsed.statements)?);
+        }
+
+        Ok(self.blocks.get(&file))
+    }
+
+    /// Returns the error that no module file lies at a location,
+    /// with notes on what lies there instead.
+    ///
+    /// `tree` is the location's tree (see [Location::tree]).
+    /// `lacking` is a file in the same tree that the name passed on its way,
+    /// with the name of the block that the file does not hold.
+    pub(super) fn missing(
+        &self,
+        location: &Location,
+        tree: &Path,
+        directive: &UseDirective,
+        lacking: Option<(Location, String)>,
+    ) -> Diagnostic {
+        let path = location.file(tree);
+        // The file does not exist, so the problem is not *in* it.
+        let mut problem = ModuleError::NoSuchModule {
+            module: directive.module.to_string(),
+        }
+        .at(directive.span)
+        .with_note(format!("looked for `{}`", identity(&path)));
+        if let Err(missing) = find_exactly(location, tree)
+            && let Some(note) = self.missing_note(missing, directive)
+        {
+            problem = problem.with_note(note);
+        }
+        if let Some((file, block)) = lacking {
+            let file = identity(&file.file(tree));
+            problem = problem.with_note(format!("`{file}` holds no `@module` block `{block}`"));
+        }
+
+        problem
     }
 
     /// Reads a module's text once per linking, and returns the file id it is registered under.
@@ -161,17 +205,8 @@ impl Linker<'_> {
         path: &Path,
         directive: &UseDirective,
     ) -> Result<String, Diagnostic> {
-        if let Err(missing) = find_exactly(location, tree) {
-            // The file does not exist, so the problem is not *in* it.
-            let problem = ModuleError::NoSuchModule {
-                module: directive.module.to_string(),
-            }
-            .at(directive.span)
-            .with_note(format!("looked for `{}`", identity(path)));
-            return Err(match self.missing_note(missing, directive) {
-                Some(note) => problem.with_note(note),
-                None => problem,
-            });
+        if find_exactly(location, tree).is_err() {
+            return Err(self.missing(location, tree, directive, None));
         }
 
         fs::read_to_string(path).map_err(|error| {
@@ -312,6 +347,27 @@ enum Missing {
     Directory(String),
     /// Nothing lies there.
     Nothing,
+}
+
+/// Returns whether a directory lies at a location,
+/// with every part of its name matching a directory exactly.
+///
+/// `tree` is the location's tree (see [Location::tree]).
+fn directory_exactly(location: &Location, tree: &Path) -> bool {
+    let mut directory = Location {
+        segments: Vec::new(),
+        ..location.clone()
+    }
+    .path(tree);
+    for part in &location.segments {
+        if !matches!(entry(&directory, part), Entry::Exact) {
+            return false;
+        }
+
+        directory.push(part);
+    }
+
+    directory.is_dir()
 }
 
 /// Checks that a module file lies at a location,

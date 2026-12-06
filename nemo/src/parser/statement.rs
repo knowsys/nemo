@@ -5,22 +5,28 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{
-        Atom, Attribute, Fact, Identifier, Literal, Operator, Rule, Span, Statement, Term, TermKind,
+        Atom, Attribute, Fact, Identifier, Literal, ModuleBlock, Operator, Rule, Span, Statement,
+        Term, TermKind,
     },
     parser::{cursor::Parser, lexer::TokenKind},
 };
 
 impl Parser<'_> {
-    /// Parses one statement, through its terminating ` .`.
+    /// Parses one statement, through its terminating ` .`,
+    /// or a `@module` block through its closing `}`.
     ///
-    /// A statement is a directive, a rule or a fact.
-    /// Attributes may come before a rule, and are an error before a directive or a fact.
+    /// A statement is a directive, a rule, a fact or a block.
+    /// Attributes may come before a rule, and are an error before anything else.
     pub(super) fn statement(&mut self) -> Result<Statement, Diagnostic> {
         let attributes = self.attributes()?;
 
         if self.at(&TokenKind::At) {
             if let Some(attribute) = attributes.first() {
                 return Err(ParseError::MisplacedAttribute.at(attribute.span));
+            }
+
+            if self.marked_text(self.lookahead(0)) == "module" {
+                return Ok(Statement::Module(self.module_block()?));
             }
 
             return Ok(Statement::Directive(self.directive()?));
@@ -54,6 +60,44 @@ impl Parser<'_> {
             labels: atom.labels,
             span: Some(self.span_from(start)),
         }))
+    }
+
+    /// Parses a `@module` block, `@module name { … }`, from its `@module`.
+    ///
+    /// The statements inside are parsed as those of a file are:
+    /// one that does not parse is reported, and parsing goes on after it.
+    /// A block without its `}` is reported, and holds the statements up to the end of the
+    /// input.
+    /// A `.` after the `}` is reported and skipped.
+    fn module_block(&mut self) -> Result<ModuleBlock, Diagnostic> {
+        let start = self.peek_span();
+        self.advance();
+        // A module name begins with its `super` steps, so no module can be named `super`.
+        if self.at_word("super") {
+            return Err(self.unexpected("the module's name"));
+        }
+        let name = self.name("the module's name")?;
+        self.expect(&TokenKind::BraceOpen, "`{` opening the module")?;
+        let statements = self.inside_block(start, |parser| {
+            parser.statements_until(&TokenKind::BraceClose)
+        })?;
+
+        let closed = self.eat(&TokenKind::BraceClose).is_some();
+        let span = self.span_from(start);
+        if !closed {
+            let problem = self
+                .unexpected("`}` closing the module")
+                .with_label(start, "the module begins here");
+            self.report(problem);
+        } else if let Some(dot) = self.eat(&TokenKind::Dot) {
+            self.report(ParseError::DotAfterBlock.at(Some(dot.span)));
+        }
+
+        Ok(ModuleBlock {
+            name,
+            statements,
+            span: Some(span),
+        })
     }
 
     /// Parses the attributes `#[name(…)]` before a statement, if there are any.

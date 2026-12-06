@@ -17,9 +17,11 @@ diagnostic_kinds! {
                         given to the engine is longer.";
         NotLinked
             => NOT_LINKED = 6003, error, "the program uses modules and is not linked",
-               explain "A program with a `@use` directive was loaded, extended, replaced or \
-                        checked before it was linked. Linking reads the modules that the \
-                        program uses and makes them part of it.",
+               explain "A program with a `@use` directive or a `@module` block was loaded, \
+                        extended, replaced or checked before it was linked. Linking reads \
+                        the modules that the program uses and makes them part of it, and \
+                        removes the blocks, whose modules become part of the program only \
+                        where a `@use` names them.",
                hint "link the program first";
         AlreadyLoaded
             => ALREADY_LOADED = 6004, error, "the engine already holds a program",

@@ -8,7 +8,7 @@
 //! which records the `@use` that created it,
 //! so that diagnostics and traces can name the instance a statement belongs to.
 //!
-//! Any file is a module.
+//! Any file is a module, and so is each `@module` block in a file.
 //! Its `@input` directives name the predicates that the using program binds,
 //! its `@parameter` directives the values, and its `@output` directives the predicates it
 //! offers.
@@ -31,15 +31,20 @@
 //!
 //! Names are resolved *in the file they are written in*:
 //! a module's `@base` and `@prefix` declarations apply to the module only,
-//! and never reach the program that uses it.
+//! and to the blocks inside it, and never reach the program that uses it.
 //! The same holds for its parameters and for the files it reads:
-//! a `@use` and an `@import` in a module are resolved against the module's directory
-//! ([location] describes how a `@use` names its module).
+//! a `@use` and an `@import` in a module file are resolved against the module's directory
+//! ([find] describes how a `@use` names its module).
+//! A block sees nothing of the module around it but these declarations,
+//! and adds nothing to a program until a `@use` names it,
+//! so a linked program has no blocks.
 
 mod files;
+mod find;
 mod instances;
 mod location;
 mod module;
+mod program;
 mod renaming;
 mod sources;
 #[cfg(test)]
@@ -54,14 +59,16 @@ use std::{
 
 use nemo_physical::diagnostics::Diagnostic;
 
+pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
 use self::{
-    files::anchor_import_resources,
+    files::{anchor_import_resources, identity},
+    find::{Blocks, Context, Definition},
     instances::{InstanceInterface, InstancesByAlias},
     location::Location,
-    module::InstantiatedModule,
+    module::{InstantiatedModule, ModuleFile, take_block},
+    program::ProgramBlocks,
     renaming::InstanceRenaming,
 };
-pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
 
 use crate::{
     analysis::NameScope,
@@ -109,14 +116,18 @@ impl Engine {
         // The module files must get file ids apart from the program's,
         // whose text need not be registered.
         self.sources.reserve_files(&program);
+        let blocks = ProgramBlocks::of(&program, &self.sources)?;
 
         Linker {
             sources: &mut self.sources,
             reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
+            program: blocks,
             files: HashMap::new(),
+            blocks: HashMap::new(),
             reported: HashSet::new(),
+            warned: HashSet::new(),
             count: 0,
         }
         .link(program)
@@ -134,16 +145,27 @@ struct Linker<'a> {
     roots: &'a HashMap<String, PathBuf>,
     /// The registered module texts by location, read instead of the files.
     texts: HashMap<Location, Arc<str>>,
+    /// The program being linked, as far as the copies of its blocks need it.
+    program: ProgramBlocks,
     /// The module files read so far, by the name they are registered under.
     files: HashMap<String, FileId>,
-    /// The module files whose warnings were reported.
+    /// The blocks of the module files read so far.
+    blocks: HashMap<FileId, Blocks>,
+    /// The module files whose parser warnings were reported.
     ///
     /// A module used twice is parsed and instantiated once per instance,
     /// but its warnings are reported once.
     reported: HashSet<FileId>,
+    /// The modules, by [cycle key](Linker::key), whose names offered but never written were
+    /// reported.
+    warned: HashSet<ModuleKey>,
     /// How many instantiations have been expanded so far.
     count: usize,
 }
+
+/// A module as the chain of instantiations knows it: the canonical path of its file,
+/// and the names of the blocks down to the module.
+type ModuleKey = (PathBuf, Vec<String>);
 
 impl Linker<'_> {
     /// Returns the directory of the program file containing a `@use` at the given span,
@@ -157,13 +179,19 @@ impl Linker<'_> {
 
     /// Links a program (see [link](Engine::link)).
     fn link(mut self, program: Program) -> Result<Program, Diagnostic> {
-        // A program without a `@use` instantiates nothing, and is returned
-        // without being walked. A qualified name in it belongs to no
-        // instantiation, and translation reports it.
+        // A program without a `@use` instantiates nothing. A qualified name
+        // in it belongs to no instantiation, and translation reports it.
         let is_use =
             |statement: &Statement| matches!(statement, Statement::Directive(Directive::Use(_)));
         if !program.statements.iter().any(is_use) {
-            return Ok(program);
+            return Ok(Program {
+                statements: program
+                    .statements
+                    .into_iter()
+                    .filter(|statement| !matches!(statement, Statement::Module(_)))
+                    .collect(),
+                span: program.span,
+            });
         }
 
         // The program's own scope, which resolves its names. The ownership
@@ -180,13 +208,18 @@ impl Linker<'_> {
             .collect();
 
         // Instantiate first, so every alias is known before the
-        // statements that reference it are rewritten. Each statement
-        // notes whether the program wrote it itself.
+        // statements that reference it are rewritten.
         let mut instances = InstancesByAlias::default();
-        let mut linked: Vec<(Statement, bool)> = Vec::with_capacity(program.statements.len());
-        for statement in program.statements {
+        let mut copies = Vec::with_capacity(aliases.len());
+        let blocks = self.program.blocks.clone();
+        let context = Context {
+            file: None,
+            directory: &Location::program(),
+            blocks: &blocks,
+            path: &[],
+        };
+        for statement in &program.statements {
             let Statement::Directive(Directive::Use(directive)) = statement else {
-                linked.push((statement, true));
                 continue;
             };
 
@@ -198,18 +231,27 @@ impl Linker<'_> {
                 }
             }
 
-            let program = self.directory(directive.span);
+            let directory = self.directory(directive.span);
             let mut chain = Vec::new();
-            let (statements, instance) = self.instantiate(
-                &directive,
-                &directive,
-                &Location::program(),
-                &program,
-                "",
-                &mut chain,
-            )?;
-            instances.add(&directive, instance)?;
-            linked.extend(statements.into_iter().map(|statement| (statement, false)));
+            let (statements, instance) =
+                self.instantiate(directive, directive, &context, &directory, "", &mut chain)?;
+            instances.add(directive, instance)?;
+            copies.push(statements);
+        }
+
+        // Each copy takes the place of its `@use`, and the blocks are dropped.
+        // Each statement notes whether the program wrote it itself.
+        let mut copies = copies.into_iter();
+        let mut linked: Vec<(Statement, bool)> = Vec::with_capacity(program.statements.len());
+        for statement in program.statements {
+            match statement {
+                Statement::Directive(Directive::Use(_)) => {
+                    let copy = copies.next().expect("every `@use` made a copy");
+                    linked.extend(copy.into_iter().map(|statement| (statement, false)));
+                }
+                Statement::Module(_) => {}
+                statement => linked.push((statement, true)),
+            }
         }
 
         // Every remaining `alias::name` is resolved here, including one in
@@ -289,18 +331,32 @@ fn forbid_owned_name(
 }
 
 impl Linker<'_> {
-    /// Counts one more instantiation, of the module file at `canonical` by the given `@use`.
+    /// Returns the key by which the chain of instantiations knows a module:
+    /// the canonical path of its file, and the names of its blocks.
+    fn key(&self, definition: &Definition, program: &Path) -> ModuleKey {
+        let path = match &definition.file {
+            Some(location) => {
+                let path = location.file(location.tree(program, self.roots));
+                fs::canonicalize(&path).unwrap_or(path)
+            }
+            None => self.program.canonical(),
+        };
+
+        (path, definition.blocks.clone())
+    }
+
+    /// Counts one more instantiation, of the module `key` by the given `@use`.
     ///
-    /// `chain` lists the files being instantiated.
-    /// Returns an error for a file already being instantiated (a cycle),
+    /// `chain` lists the modules being instantiated.
+    /// Returns an error for a module already being instantiated (a cycle),
     /// a chain deeper than [MAX_DEPTH], and more instantiations than [MAX_INSTANTIATIONS].
     fn enter(
         &mut self,
         directive: &UseDirective,
-        canonical: &Path,
-        chain: &[PathBuf],
+        key: &ModuleKey,
+        chain: &[ModuleKey],
     ) -> Result<(), Diagnostic> {
-        if chain.iter().any(|file| file == canonical) {
+        if chain.contains(key) {
             return Err(ModuleError::UsedInCycle {
                 module: directive.module.to_string(),
             }
@@ -320,47 +376,84 @@ impl Linker<'_> {
 
         Ok(())
     }
-}
 
-impl Linker<'_> {
+    /// Reads the module file at a location, or the block at `path` in it,
+    /// for the copy that the `@use` `written` makes.
+    ///
+    /// Returns the file, and the module's statements and scope.
+    fn read_module(
+        &mut self,
+        location: &Location,
+        path: &[String],
+        program: &Path,
+        directive: &UseDirective,
+        written: &UseDirective,
+    ) -> Result<(ModuleFile, (Vec<Statement>, NameScope)), Diagnostic> {
+        let tree = location.tree(program, self.roots).to_path_buf();
+        let file_path = location.file(&tree);
+        let file = self.read(location, &tree, directive)?;
+        let instance = self.sources.add_instance(file, written.clone());
+        let statements = self.parse(file, instance)?;
+        let blocks = match self.blocks.get(&file) {
+            Some(blocks) => blocks.clone(),
+            None => {
+                let blocks = Blocks::of(&statements)?;
+                self.blocks.insert(file, blocks.clone());
+                blocks
+            }
+        };
+
+        let scope = NameScope::of(&statements);
+        let module = take_block(statements, scope, path)?;
+        let file = ModuleFile {
+            location: Some(location.clone()),
+            directory: location.directory(),
+            blocks,
+            imports: Some(directory_of(&file_path)),
+            name: Some(identity(&file_path)),
+        };
+
+        Ok((file, module))
+    }
+
     /// Instantiates one `@use`, and returns the statements it contributes
     /// and the instance that a reference is resolved against.
     ///
     /// `directive` is the `@use` with its bindings renamed for the using
     /// program or module, and `written` the same `@use` as written, which
     /// the instance's source records.
-    /// `from` is the location of the directory of the file that contains the `@use`,
-    /// and `program` the directory of the program that contains the outermost `@use`.
+    /// `context` says where the `@use` is written,
+    /// and `program` is the directory of the program that contains the outermost `@use`.
     /// `namespace` is the prefix of the using program's or module's own names,
     /// so that the names of a module used inside a module carry the whole path of aliases.
-    /// `chain` lists the files being instantiated, so that a cycle is an error rather than
+    /// `chain` lists the modules being instantiated, so that a cycle is an error rather than
     /// a hang.
     fn instantiate(
         &mut self,
         directive: &UseDirective,
         written: &UseDirective,
-        from: &Location,
+        context: &Context<'_>,
         program: &Path,
         namespace: &str,
-        chain: &mut Vec<PathBuf>,
+        chain: &mut Vec<ModuleKey>,
     ) -> Result<(Vec<Statement>, InstanceInterface), Diagnostic> {
-        let location = self.locate(directive, from, program)?;
-        let tree = location.tree(program, self.roots);
-        let path = location.file(tree);
-        let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        self.enter(directive, &canonical, chain)?;
-        let file = self.read(&location, tree, directive)?;
-        let instance = self.sources.add_instance(file, written.clone());
+        let definition = self.find(directive, context, program)?;
+        let key = self.key(&definition, program);
+        self.enter(directive, &key, chain)?;
+        let (file, module) = match &definition.file {
+            Some(location) => {
+                self.read_module(location, &definition.blocks, program, directive, written)?
+            }
+            None => self.read_program_block(&definition.blocks, written)?,
+        };
 
-        // A module used twice reports only once the names it offers but never writes.
-        let first = !self.reported.contains(&file);
-        let statements = self.parse(file, instance)?;
-        let module = InstantiatedModule::new(location, path, statements, directive, namespace)?;
+        let module =
+            InstantiatedModule::new(file, definition.blocks, module, directive, namespace)?;
         let public = module.public()?;
 
-        // A module's own `@use`s are resolved against *its* directory, and
+        // A module's own `@use`s are resolved where it is defined, and
         // their instances nest inside this one.
-        chain.push(canonical);
+        chain.push(key.clone());
         let nested = self.expand_nested(&module, program, chain);
         chain.pop();
         let (nested, mut expanded) = nested?;
@@ -368,7 +461,11 @@ impl Linker<'_> {
         let mut renaming = InstanceRenaming::new(&module, &nested);
         expanded.extend(module.own_statements(&mut renaming)?);
         module.parameters(&mut expanded, directive)?;
-        if first && let Some(warning) = module.unwritten_names(directive, &public) {
+
+        // A module used twice reports only once the names it offers but never writes.
+        if self.warned.insert(key)
+            && let Some(warning) = module.unwritten_names(directive, &public)
+        {
             self.reports.add(warning, self.sources);
         }
 
@@ -376,6 +473,8 @@ impl Linker<'_> {
             expanded,
             InstanceInterface {
                 public,
+                blocks: module.inner_blocks(),
+                module: directive.module.to_string(),
                 span: directive.span,
             },
         ))
@@ -389,7 +488,7 @@ impl Linker<'_> {
         &mut self,
         module: &InstantiatedModule,
         program: &Path,
-        chain: &mut Vec<PathBuf>,
+        chain: &mut Vec<ModuleKey>,
     ) -> Result<(InstancesByAlias, Vec<Statement>), Diagnostic> {
         // Every alias the module declares, so that a reference to an alias
         // of a later `@use` gets its own diagnostic.
@@ -402,6 +501,7 @@ impl Linker<'_> {
             })
             .collect();
 
+        let context = module.context();
         let mut nested = InstancesByAlias::default();
         let mut expanded = Vec::new();
         for statement in &module.statements {
@@ -432,14 +532,8 @@ impl Linker<'_> {
                 value.rename_identifiers(&mut renaming)?;
             }
 
-            let (inner_statements, inner_instance) = self.instantiate(
-                &inner,
-                written,
-                &module.location.directory(),
-                program,
-                &module.namespace,
-                chain,
-            )?;
+            let (inner_statements, inner_instance) =
+                self.instantiate(&inner, written, &context, program, &module.namespace, chain)?;
             nested.add(&inner, inner_instance)?;
             expanded.extend(inner_statements);
         }

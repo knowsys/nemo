@@ -342,7 +342,7 @@ fn note_statement(
         Statement::Directive(Directive::Input(input)) => {
             note(&input.predicate, PredicateUse::Input, None);
         }
-        Statement::Directive(_) => {}
+        Statement::Directive(_) | Statement::Module(_) => {}
     }
 
     // Every other predicate the statement names, as a declaration or an
@@ -360,6 +360,6 @@ fn defined(statement: &Statement) -> Option<&Identifier> {
             [head] => Some(&head.predicate),
             _ => None,
         },
-        Statement::Directive(_) => None,
+        Statement::Directive(_) | Statement::Module(_) => None,
     }
 }

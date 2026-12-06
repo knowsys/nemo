@@ -178,7 +178,7 @@ impl ProgramUses {
                         uses.givers.entry(name).or_default().inputs += 1;
                     }
                 }
-                Statement::Directive(_) => {}
+                Statement::Directive(_) | Statement::Module(_) => {}
             }
         }
 

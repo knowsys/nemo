@@ -1,4 +1,4 @@
-//! A module file as one instantiation reads it: its statements, scope, inputs and bindings.
+//! A module as one instantiation reads it: its statements, scope, inputs and bindings.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -11,25 +11,41 @@ use crate::{
     analysis::NameScope,
     diagnostics::{AboutResource, ModuleError},
     engine::link::{
-        INSTANCE_SEPARATOR, InstanceRenaming, anchor_import_resources, directory_of,
-        files::identity, location::Location,
+        INSTANCE_SEPARATOR, InstanceRenaming, anchor_import_resources,
+        find::{Blocks, Context},
+        location::Location,
     },
     model::{Directive, Identifier, Statement, UseDirective},
 };
 
-/// A module file as one instantiation reads it.
+/// The file that a module is defined in, as one instantiation reads it.
+pub(super) struct ModuleFile {
+    /// The module file, or `None` for the program being linked.
+    pub(super) location: Option<Location>,
+    /// The location of the file's directory, which the module's own `@use`s are resolved
+    /// against.
+    pub(super) directory: Location,
+    /// The file's `@module` blocks.
+    pub(super) blocks: Blocks,
+    /// The directory that the module's own `@import`s are resolved against,
+    /// or `None` for a block of the program being linked,
+    /// whose imports are resolved as the program's own are.
+    pub(super) imports: Option<PathBuf>,
+    /// The file's name in diagnostics,
+    /// or `None` for a program whose text is not registered.
+    pub(super) name: Option<String>,
+}
+
+/// A module file or a `@module` block, as one instantiation reads it.
 pub(super) struct InstantiatedModule {
-    /// Where the module lies.
-    ///
-    /// Its own `@use`s are resolved against the directory of this location.
-    pub(super) location: Location,
-    /// The path of its file.
-    path: PathBuf,
-    /// The directory that its own `@import`s are resolved against.
-    directory: PathBuf,
+    /// The file that the module is defined in.
+    pub(super) file: ModuleFile,
+    /// The names of the blocks from the file's top level down to the module,
+    /// which are none for the file itself.
+    pub(super) path: Vec<String>,
     /// Its statements, as parsed.
     pub(super) statements: Vec<Statement>,
-    /// Its own name scope.
+    /// Its own name scope, which a block inherits from the blocks and the file around it.
     pub(super) scope: NameScope,
     /// The input predicates it declares: each resolved in its scope, and as written.
     inputs: Vec<(String, Identifier)>,
@@ -45,23 +61,23 @@ impl InstantiatedModule {
     /// Creates a module as the given `@use` instantiates it,
     /// inside the `namespace` of the using program or module.
     ///
-    /// Fails for a problem with the module's `@base` or `@input` directives,
+    /// `path` leads from the file's top level to the module's block,
+    /// and `statements` and `scope` are the module's own.
+    /// Fails for a problem with the module's `@input` directives,
     /// or with the bindings of the `@use`.
     pub(super) fn new(
-        location: Location,
-        path: PathBuf,
-        statements: Vec<Statement>,
+        file: ModuleFile,
+        path: Vec<String>,
+        (statements, scope): (Vec<Statement>, NameScope),
         directive: &UseDirective,
         namespace: &str,
     ) -> Result<Self, Diagnostic> {
-        NameScope::check_base(&statements)?;
-        let scope = NameScope::of(&statements);
         let inputs = inputs(&statements, &scope)?;
-        let bindings = bindings(directive, &inputs, &scope)?;
+        let blocks = file.blocks.at(&path).map(Blocks::names);
+        let bindings = bindings(directive, &inputs, &scope, blocks.into_iter().flatten())?;
 
         Ok(Self {
-            location,
-            directory: directory_of(&path),
+            file,
             path,
             statements,
             scope,
@@ -69,6 +85,25 @@ impl InstantiatedModule {
             bindings,
             namespace: format!("{namespace}{}{INSTANCE_SEPARATOR}", directive.alias),
         })
+    }
+
+    /// Returns where the module's own `@use`s are written.
+    pub(super) fn context(&self) -> Context<'_> {
+        Context {
+            file: self.file.location.as_ref(),
+            directory: &self.file.directory,
+            blocks: &self.file.blocks,
+            path: &self.path,
+        }
+    }
+
+    /// Returns the names of the `@module` blocks directly inside the module.
+    pub(super) fn inner_blocks(&self) -> Vec<String> {
+        self.file
+            .blocks
+            .at(&self.path)
+            .map(|blocks| blocks.names().map(str::to_owned).collect())
+            .unwrap_or_default()
     }
 
     /// Returns the names the module offers with `@output`, by the unqualified name a
@@ -109,8 +144,9 @@ impl InstantiatedModule {
     /// Returns the module's own statements renamed for the instantiation.
     ///
     /// Its `@input`, `@output`, `@use`, `@base`, and `@prefix` directives
-    /// are consumed by the instantiation and not copied into the using program.
-    /// The relative resources of its imports are made absolute
+    /// are consumed by the instantiation and not copied into the using program,
+    /// and its `@module` blocks are modules of their own.
+    /// The relative resources of the imports of a module file are made absolute
     /// (see [anchor_import_resources]).
     pub(super) fn own_statements(
         &self,
@@ -126,14 +162,16 @@ impl InstantiatedModule {
                         | Directive::Use(_)
                         | Directive::Base(_)
                         | Directive::Prefix(_)
-                )
+                ) | Statement::Module(_)
             ) {
                 continue;
             }
 
             let mut statement = statement.clone();
             statement.rename_identifiers(renaming)?;
-            anchor_import_resources(&mut statement, &self.directory);
+            if let Some(directory) = &self.file.imports {
+                anchor_import_resources(&mut statement, directory);
+            }
             renamed.push(statement);
         }
 
@@ -164,11 +202,20 @@ impl InstantiatedModule {
             }
 
             if !found {
-                return Err(ModuleError::NoSuchParameter {
-                    module: directive.module.to_string(),
+                let module = directive.module.to_string();
+                let mut problem = ModuleError::NoSuchParameter {
+                    module: module.clone(),
                     name: name.to_owned(),
                 }
-                .at(directive.span));
+                .at(directive.span);
+                let declares = self.statements.iter().any(|statement| {
+                    matches!(statement, Statement::Directive(Directive::Parameter(_)))
+                });
+                if !declares && let Some(block) = self.inner_blocks().first() {
+                    problem = problem.with_note(holds_blocks(&module, block));
+                }
+
+                return Err(problem);
             }
         }
 
@@ -242,8 +289,8 @@ impl InstantiatedModule {
             }
         }
 
-        if !offered {
-            problem = problem.with_resource(identity(&self.path));
+        if !offered && let Some(name) = &self.file.name {
+            problem = problem.with_resource(name.clone());
         }
 
         Some(problem)
@@ -306,15 +353,24 @@ fn inputs(
     Ok(inputs)
 }
 
+/// Returns a note for a module that lacks what a `@use` asks of it but holds `@module`
+/// blocks, one of which the `@use` may have meant.
+pub(super) fn holds_blocks(module: &str, block: &str) -> String {
+    format!(
+        "`{module}` holds `@module` blocks, which are modules of their own, as `{module}::{block}`"
+    )
+}
+
 /// Returns the input bindings of a `@use`, from each input's resolved name to
 /// the predicate it is bound to.
 ///
 /// Fails for a binding of a name that is not an input, for an input bound twice,
 /// and for an input left unbound.
-fn bindings(
+fn bindings<'a>(
     directive: &UseDirective,
     inputs: &[(String, Identifier)],
     scope: &NameScope,
+    mut blocks: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, Identifier>, Diagnostic> {
     let mut bindings = HashMap::new();
     for (input, actual) in &directive.bindings {
@@ -329,6 +385,8 @@ fn bindings(
                     "the module's inputs are: {}",
                     listed(inputs.iter())
                 ));
+            } else if let Some(block) = blocks.next() {
+                problem = problem.with_note(holds_blocks(&directive.module.to_string(), block));
             }
 
             return Err(problem);
@@ -366,4 +424,36 @@ fn listed<'a>(inputs: impl Iterator<Item = &'a (String, Identifier)>) -> String 
         .map(|(_, written)| format!("`{written}`"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Returns the statements of the `@module` block that `path` leads to among `statements`,
+/// and the block's scope, which it inherits from `scope`, the scope of `statements`.
+/// An empty path leads to `statements` themselves.
+///
+/// Fails for a block that declares two different base IRIs.
+///
+/// # Panics
+///
+/// Panics if `path` leads to no block. A module is read along the path that finding it
+/// took, in a text that was parsed again.
+pub(super) fn take_block(
+    mut statements: Vec<Statement>,
+    mut scope: NameScope,
+    path: &[String],
+) -> Result<(Vec<Statement>, NameScope), Diagnostic> {
+    NameScope::check_base(&statements)?;
+    for name in path {
+        let block = statements
+            .into_iter()
+            .find_map(|statement| match statement {
+                Statement::Module(block) if block.name == *name => Some(block),
+                _ => None,
+            })
+            .expect("a module is read along the path that finding it took");
+        NameScope::check_base(&block.statements)?;
+        scope = scope.within(&block.statements);
+        statements = block.statements;
+    }
+
+    Ok((statements, scope))
 }
