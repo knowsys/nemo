@@ -237,6 +237,23 @@ fn the_outline_lists_the_statements_of_the_file() {
     session.finish();
 }
 
+#[test]
+fn the_outline_nests_the_statements_of_a_block() {
+    let mut session = Session::start();
+    session.open(
+        URI,
+        "@module tc {\n    reach(?x, ?y) :- edge(?x, ?y) .\n}\n",
+    );
+    let response = session.request(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": URI } }),
+    );
+    let block = &response["result"][0];
+    assert_eq!(block["name"], "tc", "{response}");
+    assert_eq!(block["children"][0]["name"], "reach", "{response}");
+    session.finish();
+}
+
 /// The Markdown a hover at a position shows.
 fn hovered(session: &mut Session, line: u32, character: u32) -> String {
     let response = session.ask("textDocument/hover", URI, line, character);

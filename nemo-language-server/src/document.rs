@@ -29,6 +29,18 @@ use crate::{position::Lines, symbols::Symbols};
 /// The modules that the check reads get other ids from the engine.
 const DOCUMENT: FileId = FileId::new(0);
 
+/// A predicate or a value label of a document: the names of the `@module` blocks it is
+/// written in, outermost first, and its name as written.
+///
+/// A name inside a block belongs to the module that the block defines,
+/// and means something else outside the block.
+type Key = (Vec<String>, String);
+
+/// Returns the key of a name written inside the given blocks.
+fn key(module: &[String], name: &str) -> Key {
+    (module.to_vec(), name.to_owned())
+}
+
 /// One open document, parsed and checked.
 ///
 /// It is parsed and checked once per edit, and every request after that only looks up what
@@ -41,18 +53,21 @@ pub(crate) struct Document {
     lines: Lines,
     /// The diagnostics of parsing and of the engine's check.
     diagnostics: Vec<Diagnostic>,
+    /// The file ids of the copies of the text that the check made for the `@use`s of the
+    /// document's own `@module` blocks, whose spans point into this text too.
+    copies: Vec<FileId>,
     /// The index of the names in the text.
     symbols: Symbols,
     /// The parsed program, kept for formatting, which prints it back.
     program: Program,
     /// The column names that the editor shows before arguments, in offset order.
     hints: Vec<ColumnHint>,
-    /// The documentation of each declared predicate, by name.
-    documentation: HashMap<String, Documentation>,
-    /// The documentation of each value label that a `@type` declares, by label.
-    labels: HashMap<String, Documentation>,
-    /// The comment blocks directly above the statements that derive each predicate, by name.
-    comments: HashMap<String, Vec<String>>,
+    /// The documentation of each declared predicate.
+    documentation: HashMap<Key, Documentation>,
+    /// The documentation of each value label that a `@type` declares.
+    labels: HashMap<Key, Documentation>,
+    /// The comment blocks directly above the statements that derive each predicate.
+    comments: HashMap<Key, Vec<String>>,
     /// The types inferred by the last check of a text that parsed.
     types: Arc<KnownTypes>,
     /// Whether the types were inferred from this text.
@@ -134,15 +149,14 @@ impl Document {
         // that engine. The document is registered first, so its id is `DOCUMENT` and the
         // check's spans point into this text.
         let mut inferred = None;
+        let mut copies = Vec::new();
         diagnostics.extend(checked(|| {
             let mut engine = Engine::new();
-            let registered = engine.add_source(
-                path.as_deref().map_or_else(
-                    || String::from("this document"),
-                    |path| path.display().to_string(),
-                ),
-                text.clone(),
+            let name = path.as_deref().map_or_else(
+                || String::from("this document"),
+                |path| path.display().to_string(),
             );
+            let registered = engine.add_source(name.clone(), text.clone());
             match registered {
                 Ok(registered) => debug_assert!(
                     registered == DOCUMENT,
@@ -173,6 +187,12 @@ impl Document {
                 }
                 Err(problem) => found.push(problem),
             }
+            copies = engine
+                .sources()
+                .filter(|source| source.file != DOCUMENT)
+                .filter(|source| source.name == name && source.text == text)
+                .map(|source| source.file)
+                .collect();
             found
         }));
 
@@ -207,6 +227,7 @@ impl Document {
             text,
             lines,
             diagnostics,
+            copies,
             symbols,
             program,
             hints,
@@ -256,20 +277,24 @@ impl Document {
         &self.hints
     }
 
-    /// Returns the documentation of a predicate, if the document declares it.
-    pub(crate) fn documentation(&self, name: &str) -> Option<&Documentation> {
-        self.documentation.get(name)
+    /// Returns the documentation of a predicate written inside the given `@module` blocks,
+    /// if the module declares it.
+    pub(crate) fn documentation(&self, module: &[String], name: &str) -> Option<&Documentation> {
+        self.documentation.get(&key(module, name))
     }
 
-    /// Returns the documentation of a value label, if a `@type` of the document declares it.
-    pub(crate) fn label(&self, name: &str) -> Option<&Documentation> {
-        self.labels.get(name)
+    /// Returns the documentation of a value label written inside the given `@module` blocks,
+    /// if a `@type` of the module declares it.
+    pub(crate) fn label(&self, module: &[String], name: &str) -> Option<&Documentation> {
+        self.labels.get(&key(module, name))
     }
 
-    /// Returns the comment blocks directly above the statements that derive a predicate,
-    /// in source order, without repeats.
-    pub(crate) fn comments(&self, name: &str) -> &[String] {
-        self.comments.get(name).map_or(&[], Vec::as_slice)
+    /// Returns the comment blocks directly above the statements that derive a predicate
+    /// written inside the given `@module` blocks, in source order, without repeats.
+    pub(crate) fn comments(&self, module: &[String], name: &str) -> &[String] {
+        self.comments
+            .get(&key(module, name))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Returns the protocol position of a byte offset.
@@ -288,7 +313,7 @@ impl Document {
     /// A span in another file, such as a label of a diagnostic in a module, has no place in
     /// this document, and placing it in this text would be wrong.
     pub(crate) fn range(&self, span: Span) -> ((u32, u32), (u32, u32)) {
-        if span.file != DOCUMENT {
+        if !self.holds(span) {
             return ((0, 0), (0, 0));
         }
         (
@@ -297,9 +322,9 @@ impl Document {
         )
     }
 
-    /// Returns whether a span is in this document.
+    /// Returns whether a span is in this document, or in a copy of it.
     pub(crate) fn holds(&self, span: Span) -> bool {
-        span.file == DOCUMENT
+        span.file == DOCUMENT || self.copies.contains(&span.file)
     }
 
     /// Returns the name characters immediately before a byte offset,
@@ -391,15 +416,12 @@ fn is_name(byte: u8) -> bool {
 fn documentation(
     program: &Program,
     text: &str,
-) -> (
-    HashMap<String, Documentation>,
-    HashMap<String, Documentation>,
-) {
+) -> (HashMap<Key, Documentation>, HashMap<Key, Documentation>) {
     let mut predicates = HashMap::new();
     let mut labels = HashMap::new();
-    for statement in &program.statements {
+    each_statement(&program.statements, &mut |statement, module| {
         let Statement::Directive(directive) = statement else {
-            continue;
+            return;
         };
         let comment = directive
             .span()
@@ -408,7 +430,7 @@ fn documentation(
         match directive {
             Directive::Declare(declare) => {
                 predicates.insert(
-                    declare.predicate.to_string(),
+                    key(module, &declare.predicate.to_string()),
                     Documentation {
                         signature: signature(&declare.predicate, &declare.columns),
                         comment,
@@ -417,10 +439,10 @@ fn documentation(
             }
             Directive::Input(input) => {
                 let Some(columns) = &input.columns else {
-                    continue;
+                    return;
                 };
                 predicates
-                    .entry(input.predicate.to_string())
+                    .entry(key(module, &input.predicate.to_string()))
                     .or_insert(Documentation {
                         signature: signature(&input.predicate, columns),
                         comment,
@@ -436,10 +458,10 @@ fn documentation(
                     ..
                 }) = &declaration.definition
                 else {
-                    continue;
+                    return;
                 };
                 labels.insert(
-                    label.to_string(),
+                    key(module, &label.to_string()),
                     Documentation {
                         signature: format!("@type {}", declaration.definition),
                         comment,
@@ -448,8 +470,34 @@ fn documentation(
             }
             _ => {}
         }
-    }
+    });
     (predicates, labels)
+}
+
+/// Calls `visit` with each statement of a program other than a `@module` block,
+/// and with the names of the blocks around it, outermost first.
+fn each_statement<'p>(
+    statements: &'p [Statement],
+    visit: &mut impl FnMut(&'p Statement, &[String]),
+) {
+    fn walk<'p>(
+        statements: &'p [Statement],
+        module: &mut Vec<String>,
+        visit: &mut impl FnMut(&'p Statement, &[String]),
+    ) {
+        for statement in statements {
+            match statement {
+                Statement::Module(block) => {
+                    module.push(block.name.clone());
+                    walk(&block.statements, module, visit);
+                    module.pop();
+                }
+                other => visit(other, module),
+            }
+        }
+    }
+
+    walk(statements, &mut Vec::new(), visit);
 }
 
 /// Returns the comment blocks directly above the statements that derive each predicate,
@@ -458,35 +506,40 @@ fn documentation(
 /// These statements are the predicate's facts, the rules with it in the head,
 /// its imports and its `@input`.
 /// A comment that a blank line separates from the next statement belongs to no statement.
-fn derivation_comments(program: &Program, text: &str) -> HashMap<String, Vec<String>> {
-    let mut comments: HashMap<String, Vec<String>> = HashMap::new();
-    let mut note = |predicate: &Identifier, span: Option<Span>| {
+fn derivation_comments(program: &Program, text: &str) -> HashMap<Key, Vec<String>> {
+    let mut comments: HashMap<Key, Vec<String>> = HashMap::new();
+    let mut note = |module: &[String], predicate: &Identifier, span: Option<Span>| {
         let Some(comment) = span
             .map(|span| comment_above(text, span.start as usize))
             .filter(|comment| !comment.is_empty())
         else {
             return;
         };
-        let noted = comments.entry(predicate.to_string()).or_default();
+        let noted = comments
+            .entry(key(module, &predicate.to_string()))
+            .or_default();
         if !noted.contains(&comment) {
             noted.push(comment);
         }
     };
-    for statement in &program.statements {
-        match statement {
-            Statement::Fact(fact) => note(&fact.predicate, fact.span),
+    each_statement(
+        &program.statements,
+        &mut |statement, module| match statement {
+            Statement::Fact(fact) => note(module, &fact.predicate, fact.span),
             Statement::Rule(rule) => {
                 for head in &rule.head {
-                    note(&head.predicate, rule.span);
+                    note(module, &head.predicate, rule.span);
                 }
             }
             Statement::Directive(Directive::Import(import)) => {
-                note(&import.predicate, import.span);
+                note(module, &import.predicate, import.span);
             }
-            Statement::Directive(Directive::Input(input)) => note(&input.predicate, input.span),
+            Statement::Directive(Directive::Input(input)) => {
+                note(module, &input.predicate, input.span);
+            }
             Statement::Directive(_) | Statement::Module(_) => {}
-        }
-    }
+        },
+    );
     comments
 }
 
@@ -523,13 +576,13 @@ fn comment_above(text: &str, offset: usize) -> String {
 /// An atom that names its own columns gets no hints,
 /// and neither does an atom whose number of arguments differs from the declaration's.
 fn column_hints(program: &Program) -> Vec<ColumnHint> {
-    let mut declarations: HashMap<String, Vec<Option<String>>> = HashMap::new();
-    for statement in &program.statements {
+    let mut declarations: HashMap<Key, Vec<Option<String>>> = HashMap::new();
+    each_statement(&program.statements, &mut |statement, module| {
         if let Statement::Directive(Directive::Declare(declare)) = statement
             && declare.columns.iter().any(|column| column.name.is_some())
         {
             declarations.insert(
-                declare.predicate.to_string(),
+                key(module, &declare.predicate.to_string()),
                 declare
                     .columns
                     .iter()
@@ -537,35 +590,38 @@ fn column_hints(program: &Program) -> Vec<ColumnHint> {
                     .collect(),
             );
         }
-    }
+    });
     if declarations.is_empty() {
         return Vec::new();
     }
 
     let mut hints = Vec::new();
-    let mut atom =
-        |predicate: &Identifier, terms: &[nemo::model::Term], labels: &Option<Vec<String>>| {
-            if labels.is_some() {
-                return;
-            }
-            let Some(names) = declarations.get(&predicate.to_string()) else {
-                return;
-            };
-            if names.len() != terms.len() {
-                return;
-            }
-            for (term, name) in terms.iter().zip(names) {
-                if let (Some(span), Some(name)) = (term.span, name) {
-                    hints.push(ColumnHint {
-                        offset: span.start,
-                        label: format!("{name}:"),
-                    });
-                }
-            }
+    let mut atom = |module: &[String],
+                    predicate: &Identifier,
+                    terms: &[nemo::model::Term],
+                    labels: &Option<Vec<String>>| {
+        if labels.is_some() {
+            return;
+        }
+        let Some(names) = declarations.get(&key(module, &predicate.to_string())) else {
+            return;
         };
-    for statement in &program.statements {
-        match statement {
-            Statement::Fact(fact) => atom(&fact.predicate, &fact.terms, &fact.labels),
+        if names.len() != terms.len() {
+            return;
+        }
+        for (term, name) in terms.iter().zip(names) {
+            if let (Some(span), Some(name)) = (term.span, name) {
+                hints.push(ColumnHint {
+                    offset: span.start,
+                    label: format!("{name}:"),
+                });
+            }
+        }
+    };
+    each_statement(
+        &program.statements,
+        &mut |statement, module| match statement {
+            Statement::Fact(fact) => atom(module, &fact.predicate, &fact.terms, &fact.labels),
             Statement::Rule(rule) => {
                 let atoms = rule
                     .head
@@ -581,12 +637,12 @@ fn column_hints(program: &Program) -> Vec<ColumnHint> {
                     ..
                 } in atoms
                 {
-                    atom(predicate, terms, labels);
+                    atom(module, predicate, terms, labels);
                 }
             }
             Statement::Directive(_) | Statement::Module(_) => {}
-        }
-    }
+        },
+    );
     hints.sort_by_key(|hint| hint.offset);
     hints
 }
@@ -649,7 +705,7 @@ mod tests {
             "the tail does not parse"
         );
         // The fact before the error can still be navigated to.
-        assert_eq!(document.symbols().occurrences("p").count(), 1);
+        assert_eq!(document.symbols().occurrences("p", &[]).count(), 1);
     }
 
     /// The check finds a problem that parsing cannot, without reading the imported data,
@@ -753,13 +809,15 @@ mod tests {
             None,
             &[],
         );
-        let documentation = document.documentation("person").expect("it is declared");
+        let documentation = document
+            .documentation(&[], "person")
+            .expect("it is declared");
         assert_eq!(
             documentation.comment.as_deref(),
             Some("A person and their age.\nExtra detail.")
         );
         assert_eq!(documentation.signature, "person(name: string, age: int)");
-        assert!(document.documentation("q").is_none());
+        assert!(document.documentation(&[], "q").is_none());
     }
 
     /// A value label's documentation is its `@type` declaration and the comment above it.
@@ -770,7 +828,7 @@ mod tests {
             None,
             &[],
         );
-        let documentation = document.label("angle").expect("it is declared");
+        let documentation = document.label(&[], "angle").expect("it is declared");
         assert_eq!(documentation.signature, "@type angle(decimal)");
         assert_eq!(
             documentation.comment.as_deref(),
@@ -871,5 +929,48 @@ mod tests {
             end: 13,
         };
         assert_eq!(document.range(span), ((1, 0), (1, 6)));
+    }
+
+    /// A declaration inside a `@module` block documents the block's predicate,
+    /// and names the columns of the block's atoms, not of those outside.
+    #[test]
+    fn a_block_has_declarations_of_its_own() {
+        let source =
+            "@declare p(x: int) .\np(1) .\n@module m {\n    @declare p(y: int) .\n    p(2) .\n}\n";
+        let document = Document::new(source.to_string(), None, &[]);
+        let m = [String::from("m")];
+        let signature = |module: &[String]| {
+            document
+                .documentation(module, "p")
+                .map(|documentation| documentation.signature.as_str())
+        };
+        assert_eq!(signature(&[]), Some("p(x: int)"));
+        assert_eq!(signature(&m), Some("p(y: int)"));
+
+        let hints: Vec<(&str, &str)> = document
+            .hints()
+            .iter()
+            .map(|hint| (&source[hint.offset as usize..][..1], hint.label.as_str()))
+            .collect();
+        assert_eq!(hints, [("1", "x:"), ("2", "y:")]);
+    }
+
+    /// A problem in a `@module` block of the document that a `@use` copies is placed at the
+    /// statement in the block.
+    #[test]
+    fn a_problem_in_a_used_block_is_placed_in_the_block() {
+        let source = "@module m {\n    @output q .\n    q(?x) :- r(?x) .\n}\n@use m .\n";
+        let document = Document::new(source.to_string(), None, &[]);
+        let report = document
+            .diagnostics()
+            .iter()
+            .find(|report| report.code() == nemo::codes::NEVER_FIRES)
+            .unwrap_or_else(|| panic!("the rule never fires: {:?}", document.diagnostics()));
+        let label = report
+            .labels()
+            .iter()
+            .find(|label| document.holds(label.span))
+            .expect("a label is in the document");
+        assert_eq!(document.range(label.span).0, (2, 4), "{report:?}");
     }
 }

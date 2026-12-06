@@ -120,15 +120,15 @@ mod tests {
                 .get("file:///a.rls")
                 .expect("it is open")
                 .symbols()
-                .occurrences("p")
+                .occurrences("p", &[])
                 .count(),
             1
         );
 
         workspace.set("file:///a.rls", "q(1) .\n".to_string());
         let document = workspace.get("file:///a.rls").expect("it is still open");
-        assert_eq!(document.symbols().occurrences("p").count(), 0);
-        assert_eq!(document.symbols().occurrences("q").count(), 1);
+        assert_eq!(document.symbols().occurrences("p", &[]).count(), 0);
+        assert_eq!(document.symbols().occurrences("q", &[]).count(), 1);
 
         workspace.remove("file:///a.rls");
         assert!(workspace.get("file:///a.rls").is_none());

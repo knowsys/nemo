@@ -2,6 +2,8 @@
 //!
 //! The index records the occurrences of predicates, the other names that hovers describe,
 //! the outline of the statements, and the variables of each rule.
+//! A predicate belongs to the module it is written in: the file,
+//! or the `@module` block around it, so a lookup by name is a lookup within one module.
 //! Every navigation request, such as what is under the cursor, where a predicate is derived,
 //! or what a file contains, is a lookup in this index, which is built once per parse.
 
@@ -40,6 +42,9 @@ pub(crate) struct Occurrence {
     pub name: String,
     /// The predicate's identifier, which resolves against the program's prefixes.
     pub identifier: Identifier,
+    /// The names of the `@module` blocks around the occurrence, outermost first,
+    /// which are none for a statement of the file itself.
+    pub module: Vec<String>,
     /// The predicate's arity, if the atom or directive of this occurrence states one.
     ///
     /// For example, an `@import` names a predicate without its arity.
@@ -93,6 +98,8 @@ pub(crate) struct Entry {
     pub kind: Kind,
     /// The span of the whole statement.
     pub span: Span,
+    /// The entries of the statements inside a `@module` block, in source order.
+    pub children: Vec<Entry>,
 }
 
 /// The kind of a statement, as an outline shows it.
@@ -104,6 +111,8 @@ pub(crate) enum Kind {
     Rule,
     /// A directive.
     Directive,
+    /// A `@module` block.
+    Module,
 }
 
 /// A rule and the variables it names, which completion offers inside the rule.
@@ -128,8 +137,13 @@ pub(crate) struct Symbols {
     scopes: Vec<Scope>,
     /// The variables, builtins, aggregates and labels the statements mention, in source order.
     mentions: Vec<Mentioned>,
-    /// The predicates an `@output` or an `@export` names, as they are written.
-    outputs: Vec<String>,
+    /// The predicates an `@output` or an `@export` names, as they are written,
+    /// each with the module it is written in.
+    outputs: Vec<(Vec<String>, String)>,
+    /// The `@module` blocks, each with its path of names, outermost first.
+    blocks: Vec<(Vec<String>, Span)>,
+    /// The names of the blocks around the statement being indexed.
+    module: Vec<String>,
 }
 
 impl Symbols {
@@ -159,30 +173,54 @@ impl Symbols {
             .find(|mentioned| mentioned.span.start <= offset && offset < mentioned.span.end)
     }
 
-    /// Returns whether a predicate is an output of the program.
+    /// Returns the names of the innermost `@module` block around a byte offset,
+    /// outermost first, or none outside every block.
+    pub(crate) fn module_at(&self, offset: u32) -> &[String] {
+        self.blocks
+            .iter()
+            .filter(|(_, span)| span.start <= offset && offset < span.end)
+            .map(|(path, _)| path.as_slice())
+            .max_by_key(|path| path.len())
+            .unwrap_or(&[])
+    }
+
+    /// Returns whether a predicate of a module is an output of the module.
     ///
-    /// It is one if an `@output` or an `@export` names it,
+    /// It is one if an `@output` or an `@export` of the module names it,
     /// or if they name no predicate at all and it is intensional: a rule or a fact gives it
     /// facts.
-    pub(crate) fn is_output(&self, name: &str) -> bool {
-        if self.outputs.is_empty() {
-            self.definitions(name)
+    pub(crate) fn is_output(&self, name: &str, module: &[String]) -> bool {
+        let mut outputs = self
+            .outputs
+            .iter()
+            .filter(|(within, _)| within == module)
+            .peekable();
+        if outputs.peek().is_none() {
+            self.definitions(name, module)
                 .any(|occurrence| matches!(occurrence.origin, Some(Origin::Rule | Origin::Fact)))
         } else {
-            self.outputs.iter().any(|output| output == name)
+            outputs.any(|(_, output)| output == name)
         }
     }
 
-    /// Returns every occurrence of a predicate.
-    pub(crate) fn occurrences<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Occurrence> {
+    /// Returns every occurrence of a predicate of a module.
+    pub(crate) fn occurrences<'a>(
+        &'a self,
+        name: &'a str,
+        module: &'a [String],
+    ) -> impl Iterator<Item = &'a Occurrence> {
         self.occurrences
             .iter()
-            .filter(move |occurrence| occurrence.name == name)
+            .filter(move |occurrence| occurrence.name == name && occurrence.module == module)
     }
 
-    /// Returns the occurrences that derive a predicate.
-    pub(crate) fn definitions<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Occurrence> {
-        self.occurrences(name)
+    /// Returns the occurrences that derive a predicate of a module.
+    pub(crate) fn definitions<'a>(
+        &'a self,
+        name: &'a str,
+        module: &'a [String],
+    ) -> impl Iterator<Item = &'a Occurrence> {
+        self.occurrences(name, module)
             .filter(|occurrence| occurrence.used == Use::Derives)
     }
 
@@ -198,11 +236,15 @@ impl Symbols {
             .find(|scope| scope.span.start <= offset && offset < scope.span.end)
     }
 
-    /// Returns every predicate that the file names, in source order and without repeats,
+    /// Returns every predicate that a module names, in source order and without repeats,
     /// each with the first arity stated for it, if there is one.
-    pub(crate) fn predicates(&self) -> Vec<(&str, Option<usize>)> {
+    pub(crate) fn predicates(&self, module: &[String]) -> Vec<(&str, Option<usize>)> {
         let mut seen: Vec<(&str, Option<usize>)> = Vec::new();
-        for occurrence in &self.occurrences {
+        for occurrence in self
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.module == module)
+        {
             match seen
                 .iter_mut()
                 .find(|(name, _)| *name == occurrence.name.as_str())
@@ -273,7 +315,28 @@ impl Symbols {
                 }
             }
             Statement::Directive(directive) => self.directive(directive, text),
-            Statement::Module(_) => {}
+            Statement::Module(block) => {
+                // The block's statements are entries of their own, inside the block's.
+                let outer = std::mem::take(&mut self.outline);
+                self.module.push(block.name.clone());
+                if let Some(span) = block.span {
+                    self.blocks.push((self.module.clone(), span));
+                }
+                for statement in &block.statements {
+                    self.statement(statement, text);
+                }
+                self.module.pop();
+                let children = std::mem::replace(&mut self.outline, outer);
+                if let Some(span) = block.span {
+                    self.outline.push(Entry {
+                        name: block.name.clone(),
+                        detail: None,
+                        kind: Kind::Module,
+                        span,
+                        children,
+                    });
+                }
+            }
         }
     }
 
@@ -308,13 +371,15 @@ impl Symbols {
             }
             Directive::Export(export) => {
                 self.record(&export.predicate, None, None, written(&export.predicate));
-                self.outputs.push(export.predicate.to_string());
+                self.outputs
+                    .push((self.module.clone(), export.predicate.to_string()));
                 export.predicate.to_string()
             }
             Directive::Output(output) => {
                 for predicate in &output.predicates {
                     self.record(predicate, None, None, written(predicate));
-                    self.outputs.push(predicate.to_string());
+                    self.outputs
+                        .push((self.module.clone(), predicate.to_string()));
                 }
                 names(&output.predicates)
             }
@@ -372,6 +437,7 @@ impl Symbols {
         self.occurrences.push(Occurrence {
             name: predicate.to_string(),
             identifier: predicate.clone(),
+            module: self.module.clone(),
             arity,
             used: if origin.is_some() {
                 Use::Derives
@@ -450,6 +516,7 @@ impl Symbols {
             detail,
             kind,
             span,
+            children: Vec::new(),
         });
     }
 }
@@ -621,9 +688,9 @@ mod tests {
         assert_eq!(found.used, Use::Reads);
         assert_eq!(found.arity, Some(2));
 
-        assert_eq!(symbols.occurrences("edge").count(), 2);
+        assert_eq!(symbols.occurrences("edge", &[]).count(), 2);
         assert_eq!(
-            symbols.definitions("edge").count(),
+            symbols.definitions("edge", &[]).count(),
             1,
             "the fact derives it"
         );
@@ -637,8 +704,8 @@ mod tests {
             "@import edge from csv { resource: \"e.csv\" } .\nreach(?x) :- edge(?x, 1) .\n";
         let symbols = symbols(source);
         // The rows come from the import, so the import is the definition.
-        assert_eq!(symbols.definitions("edge").count(), 1);
-        assert_eq!(symbols.occurrences("edge").count(), 2);
+        assert_eq!(symbols.definitions("edge", &[]).count(), 1);
+        assert_eq!(symbols.occurrences("edge", &[]).count(), 2);
         // The cursor on the predicate's name in the import finds the occurrence.
         let found = at(&symbols, source, "edge from");
         assert_eq!(found.name, "edge");
@@ -671,10 +738,14 @@ mod tests {
     #[test]
     fn a_directive_that_only_names_a_predicate_reads_it() {
         let symbols = symbols("p(1) .\n@output p .\n@export p to csv {} .\n@declare p(int) .\n");
-        assert_eq!(symbols.definitions("p").count(), 1, "only the fact derives");
-        assert_eq!(symbols.occurrences("p").count(), 4);
+        assert_eq!(
+            symbols.definitions("p", &[]).count(),
+            1,
+            "only the fact derives"
+        );
+        assert_eq!(symbols.occurrences("p", &[]).count(), 4);
         // The fact is the first statement that states the arity.
-        assert_eq!(symbols.predicates(), vec![("p", Some(1))]);
+        assert_eq!(symbols.predicates(&[]), vec![("p", Some(1))]);
     }
 
     /// A fact's occurrence ends with its atom, before the terminator.
@@ -709,9 +780,9 @@ mod tests {
     #[test]
     fn a_negated_atom_reads_its_predicate() {
         let symbols = symbols("p(1) . q(2) .\nr(?x) :- p(?x), ~q(?x) .\n");
-        assert_eq!(symbols.occurrences("q").count(), 2);
+        assert_eq!(symbols.occurrences("q", &[]).count(), 2);
         assert_eq!(
-            symbols.definitions("q").count(),
+            symbols.definitions("q", &[]).count(),
             1,
             "only the fact derives it"
         );
@@ -781,5 +852,65 @@ mod tests {
             "p",
             "a rule is named by its head"
         );
+    }
+
+    /// A predicate inside a `@module` block belongs to the block's module,
+    /// so a predicate of the same name outside is another one.
+    #[test]
+    fn a_predicate_inside_a_block_belongs_to_the_block() {
+        let source = "edge(1, 2) .\n@module tc {\n    @input edge .\n    reach(?x, ?y) :- edge(?x, ?y) .\n}\n";
+        let symbols = symbols(source);
+        let tc = [String::from("tc")];
+
+        assert_eq!(symbols.occurrences("edge", &[]).count(), 1);
+        assert_eq!(symbols.occurrences("edge", &tc).count(), 2);
+        assert_eq!(
+            symbols.definitions("edge", &tc).count(),
+            1,
+            "the `@input` derives it"
+        );
+        assert_eq!(at(&symbols, source, "edge(?x").module, tc);
+        assert_eq!(
+            symbols.predicates(&tc),
+            vec![("edge", Some(2)), ("reach", Some(2))]
+        );
+
+        let inside = source.find("reach").expect("the block holds a rule");
+        assert_eq!(symbols.module_at(u32::try_from(inside).expect("small")), tc);
+        assert!(symbols.module_at(0).is_empty());
+    }
+
+    /// Whether a predicate is an output is decided within its module.
+    #[test]
+    fn outputs_are_those_of_the_module() {
+        let symbols = symbols("@output a .\na(1) .\nb(1) .\n@module m {\n    c(1) .\n}\n");
+        let m = [String::from("m")];
+        assert!(symbols.is_output("a", &[]));
+        assert!(!symbols.is_output("b", &[]), "the file names its outputs");
+        assert!(
+            symbols.is_output("c", &m),
+            "the block names none, so its facts are outputs"
+        );
+    }
+
+    /// A `@module` block is an entry of the outline, with its statements as children.
+    #[test]
+    fn a_block_holds_its_statements_in_the_outline() {
+        let symbols = symbols("@module m {\n    p(1) .\n    @module n {}\n}\nq(1) .\n");
+        let names: Vec<&str> = symbols
+            .outline()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["m", "q"]);
+
+        let block = &symbols.outline()[0];
+        assert_eq!(block.kind, Kind::Module);
+        let children: Vec<(&str, Kind)> = block
+            .children
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.kind))
+            .collect();
+        assert_eq!(children, [("p", Kind::Fact), ("n", Kind::Module)]);
     }
 }

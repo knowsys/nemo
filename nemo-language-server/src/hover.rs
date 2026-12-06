@@ -18,7 +18,8 @@ use crate::{
 pub(crate) fn describe(document: &Document, offset: u32) -> Option<(String, Span)> {
     let symbols = document.symbols();
     if let Some(mentioned) = symbols.mention_at(offset) {
-        return mention(document, &mentioned.mention).map(|text| (text, mentioned.span));
+        let module = symbols.module_at(offset);
+        return mention(document, &mentioned.mention, module).map(|text| (text, mentioned.span));
     }
     let occurrence = symbols.at(offset)?;
     Some((predicate(document, occurrence), occurrence.span))
@@ -32,10 +33,17 @@ pub(crate) fn describe(document: &Document, offset: u32) -> Option<(String, Span
 /// if they are known.
 fn predicate(document: &Document, occurrence: &Occurrence) -> String {
     let name = &occurrence.name;
-    let documentation = document.documentation(name);
+    let module = occurrence.module.as_slice();
+    let documentation = document.documentation(module, name);
+    // The check knows the types of a block's predicates only under the names of the copies
+    // that `@use`s make, so a predicate inside a block shows none.
+    let inferred = match module {
+        [] => document.types().predicate(&occurrence.identifier),
+        _ => None,
+    };
     let signature = match documentation {
         Some(documentation) => documentation.signature.clone(),
-        None => match document.types().predicate(&occurrence.identifier) {
+        None => match inferred {
             Some(types) => {
                 let columns: Vec<String> = types
                     .iter()
@@ -46,12 +54,16 @@ fn predicate(document: &Document, occurrence: &Occurrence) -> String {
             None => name.clone(),
         },
     };
-    let mut text = format!("{}\n\n{}", code(&signature), sources(document, name));
+    let mut text = format!(
+        "{}\n\n{}",
+        code(&signature),
+        sources(document, name, module)
+    );
     // The comment above the declaration documents the predicate.
     // Without one, the comments above the statements that derive it do.
     let comments = match documentation.and_then(|documentation| documentation.comment.as_ref()) {
         Some(comment) => std::slice::from_ref(comment),
-        None => document.comments(name),
+        None => document.comments(module, name),
     };
     for comment in comments {
         text.push_str("\n\n");
@@ -60,12 +72,12 @@ fn predicate(document: &Document, occurrence: &Occurrence) -> String {
     text
 }
 
-/// Returns where a predicate's facts come from, and whether it is an output of the program,
-/// as `stated as facts, derived by rules · output` or `imported from csv`.
-fn sources(document: &Document, name: &str) -> String {
+/// Returns where a predicate of a module comes from, and whether it is an output of the
+/// module, as `stated as facts, derived by rules · output` or `imported from csv`.
+fn sources(document: &Document, name: &str, module: &[String]) -> String {
     let symbols = document.symbols();
     let origins: Vec<&Origin> = symbols
-        .definitions(name)
+        .definitions(name, module)
         .filter_map(|occurrence| occurrence.origin.as_ref())
         .collect();
     let mut formats: Vec<&str> = Vec::new();
@@ -96,7 +108,7 @@ fn sources(document: &Document, name: &str) -> String {
     } else {
         phrases.join(", ")
     };
-    if symbols.is_output(name) {
+    if symbols.is_output(name, module) {
         text.push_str(" · output");
     }
     text
@@ -107,7 +119,9 @@ fn sources(document: &Document, name: &str) -> String {
 ///
 /// There is nothing to say, for example, about a variable whose type is not known,
 /// about a parameter, or about a value label that no `@type` declares.
-fn mention(document: &Document, mention: &Mention) -> Option<String> {
+///
+/// `module` names the `@module` blocks around the mention, whose `@type`s declare its labels.
+fn mention(document: &Document, mention: &Mention, module: &[String]) -> Option<String> {
     match mention {
         Mention::Variable(variable, rule) => {
             let datatype = match variable.kind {
@@ -125,7 +139,7 @@ fn mention(document: &Document, mention: &Mention) -> Option<String> {
         Mention::Builtin(operator) => Some(builtin(&operator.documentation())),
         Mention::Aggregate(kind) => Some(builtin(&kind.documentation())),
         Mention::Label(label) => {
-            let documentation = document.label(label)?;
+            let documentation = document.label(module, label)?;
             let mut text = code(&documentation.signature);
             if let Some(comment) = &documentation.comment {
                 text.push_str("\n\n");

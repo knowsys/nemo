@@ -23,9 +23,15 @@ pub(crate) struct Edit {
 /// since printing it would drop a comment inside it.
 /// This check cannot distinguish a comment marker inside a string from one that starts a
 /// comment, so such a statement is left as written too, which is the safe choice.
+/// The statements inside a `@module` block are normalized where they stand,
+/// and the block's own lines are left as written.
 pub(crate) fn edits(statements: &[Statement], text: &str) -> Vec<Edit> {
     let mut edits = Vec::new();
     for statement in statements {
+        if let Statement::Module(block) = statement {
+            edits.extend(self::edits(&block.statements, text));
+            continue;
+        }
         let Some(span) = statement.span() else {
             continue;
         };
@@ -161,5 +167,16 @@ mod tests {
     #[test]
     fn directives_are_normalized_too() {
         assert_eq!(formatted("@output   p ,q .\n"), "@output p, q .\n");
+    }
+
+    /// The statements inside a `@module` block are normalized where they stand,
+    /// and a comment in the block keeps the other statements from being left alone.
+    #[test]
+    fn statements_inside_a_block_are_normalized_one_by_one() {
+        let source = "@module m {\n    p(1,2)   .\n    % why\n    q(?x):-p(?x,1) .\n}\n";
+        assert_eq!(
+            formatted(source),
+            "@module m {\n    p(1, 2) .\n    % why\n    q(?x) :- p(?x, 1) .\n}\n"
+        );
     }
 }

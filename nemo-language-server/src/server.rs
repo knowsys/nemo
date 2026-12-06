@@ -32,7 +32,7 @@ use tower_lsp_server::{
 use crate::{
     document::Document,
     hover,
-    symbols::{Kind, Use},
+    symbols::{Entry, Kind, Use},
     workspace::Workspace,
 };
 
@@ -166,29 +166,7 @@ impl LanguageServer for Server {
         let Some(document) = workspace.get(params.text_document.uri.as_str()) else {
             return Ok(None);
         };
-        let symbols: Vec<DocumentSymbol> = document
-            .symbols()
-            .outline()
-            .iter()
-            .map(|entry| {
-                let range = range(document, entry.span);
-                #[allow(deprecated)]
-                DocumentSymbol {
-                    name: entry.name.clone(),
-                    detail: entry.detail.clone(),
-                    kind: match entry.kind {
-                        Kind::Fact => SymbolKind::CONSTANT,
-                        Kind::Rule => SymbolKind::FUNCTION,
-                        Kind::Directive => SymbolKind::NAMESPACE,
-                    },
-                    tags: None,
-                    deprecated: None,
-                    range,
-                    selection_range: range,
-                    children: None,
-                }
-            })
-            .collect();
+        let symbols = outline(document, document.symbols().outline());
         Ok(Some(DocumentSymbolResponse::Nested(symbols)))
     }
 
@@ -228,7 +206,7 @@ impl LanguageServer for Server {
         // that derive its rows.
         let locations: Vec<Location> = document
             .symbols()
-            .definitions(&occurrence.name)
+            .definitions(&occurrence.name, &occurrence.module)
             .map(|definition| Location {
                 uri: uri.clone(),
                 range: range(document, definition.span),
@@ -253,7 +231,7 @@ impl LanguageServer for Server {
         let include_declaration = params.context.include_declaration;
         let locations: Vec<Location> = document
             .symbols()
-            .occurrences(&occurrence.name)
+            .occurrences(&occurrence.name, &occurrence.module)
             .filter(|other| include_declaration || other.used != Use::Derives)
             .map(|other| Location {
                 uri: uri.clone(),
@@ -299,9 +277,9 @@ impl LanguageServer for Server {
                 })
                 .collect(),
             _ => {
-                let mut items: Vec<CompletionItem> = document
-                    .symbols()
-                    .predicates()
+                let symbols = document.symbols();
+                let mut items: Vec<CompletionItem> = symbols
+                    .predicates(symbols.module_at(offset))
                     .into_iter()
                     .map(|(name, arity)| {
                         item(
@@ -350,7 +328,7 @@ impl LanguageServer for Server {
         };
         let highlights: Vec<DocumentHighlight> = document
             .symbols()
-            .occurrences(&occurrence.name)
+            .occurrences(&occurrence.name, &occurrence.module)
             .filter_map(|other| {
                 let span = document.name_span(&other.name, other.span)?;
                 Some(DocumentHighlight {
@@ -427,7 +405,10 @@ impl LanguageServer for Server {
         // Either every occurrence of the name is renamed or none is,
         // since renaming only some of them would change the program's meaning.
         let mut edits = Vec::new();
-        for other in document.symbols().occurrences(&occurrence.name) {
+        for other in document
+            .symbols()
+            .occurrences(&occurrence.name, &occurrence.module)
+        {
             let Some(span) = document.name_span(&other.name, other.span) else {
                 return Err(jsonrpc::Error::invalid_params(format!(
                     "`{}` cannot be renamed: one of its occurrences could not be \
@@ -501,6 +482,33 @@ fn item(label: String, kind: CompletionItemKind, detail: Option<String>) -> Comp
 fn at(document: &Document, position: Position) -> Option<&crate::symbols::Occurrence> {
     let offset = document.offset(position.line, position.character);
     document.symbols().at(offset)
+}
+
+/// Returns outline entries as the protocol's document symbols, with the entries inside a
+/// `@module` block as the block's children.
+fn outline(document: &Document, entries: &[Entry]) -> Vec<DocumentSymbol> {
+    entries
+        .iter()
+        .map(|entry| {
+            let range = range(document, entry.span);
+            #[allow(deprecated)]
+            DocumentSymbol {
+                name: entry.name.clone(),
+                detail: entry.detail.clone(),
+                kind: match entry.kind {
+                    Kind::Fact => SymbolKind::CONSTANT,
+                    Kind::Rule => SymbolKind::FUNCTION,
+                    Kind::Directive => SymbolKind::NAMESPACE,
+                    Kind::Module => SymbolKind::MODULE,
+                },
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: (!entry.children.is_empty()).then(|| outline(document, &entry.children)),
+            }
+        })
+        .collect()
 }
 
 /// Returns a span as the protocol's range.
