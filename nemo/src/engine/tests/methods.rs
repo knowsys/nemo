@@ -53,7 +53,7 @@ fn only_a_successful_loading_call_chooses_the_instant() {
         engine.run.next_context.is_some(),
         "a suspended load keeps its choice"
     );
-    assert!(engine.discard_pending());
+    assert!(engine.discard_suspended());
     assert!(
         engine.run.next_context.is_none(),
         "a discarded load chooses no instant"
@@ -88,7 +88,7 @@ fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));
-    assert!(engine.discard_pending());
+    assert!(engine.discard_suspended());
     assert!(!engine.has_program());
 
     engine
@@ -100,7 +100,7 @@ fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
         .expect_err("the resource is missing");
     assert_eq!(engine.revisions(), loaded);
     engine
-        .reload(parse(missing))
+        .replace(parse(missing))
         .expect_err("the resource is missing");
     assert_eq!(engine.revisions(), loaded);
 
@@ -137,7 +137,7 @@ fn a_check_keeps_the_sources_of_a_suspended_method() {
     assert!(engine.source(file).is_some());
 }
 
-/// What an engine holds stays level over repeated checks, failed loads and reloads of
+/// What an engine holds stays level over repeated checks, failed loads and replacements of
 /// programs of one size, each followed by a run: its statements, its sources,
 /// its registered predicates and its log of rule applications.
 #[test]
@@ -165,11 +165,11 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     let mut settled = None;
     for round in 1..6 {
         engine
-            .reload_source("main.rls", program(round))
+            .replace_source("main.rls", program(round))
             .unwrap_or_else(|problems| panic!("{problems:?}"));
         engine.reason().expect("reasoning reaches the fixpoint");
         engine
-            .reload_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
+            .replace_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
             .expect_err("`r` is used with two numbers of columns");
         engine
             .extend_source("more.rls", "r(1) . r(")
@@ -222,7 +222,7 @@ fn a_rule_with_a_kept_head_keeps_its_logged_applications() {
 
     // `a` loses a rule, so its derived facts are dropped, and `b` keeps its own.
     engine
-        .reload_source("main.rls", format!("s(1) . t(2) . {rule}\n"))
+        .replace_source("main.rls", format!("s(1) . t(2) . {rule}\n"))
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "a"), [["1"]]);

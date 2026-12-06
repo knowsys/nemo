@@ -1,4 +1,4 @@
-//! Rows given through [import_rows](Engine::import_rows) before the first load,
+//! Rows given through [add_rows](Engine::add_rows) before the first load,
 //! which are kept apart from the program's statements.
 
 use super::*;
@@ -16,7 +16,7 @@ fn integers(values: &[i64]) -> Vec<DataValue> {
 fn imported_rows_add_no_statements() {
     let mut engine = Engine::new();
     engine
-        .import_rows("p", (0..100).map(|value| integers(&[value])))
+        .add_rows("p", (0..100).map(|value| integers(&[value])))
         .expect("the rows are kept for the load");
     engine
         .load(parse("@input p . q(?x) :- p(?x) ."))
@@ -30,7 +30,7 @@ fn imported_rows_add_no_statements() {
         );
     }
 
-    assert_eq!(engine.loaded_facts(), 100);
+    assert_eq!(engine.input_facts(), 100);
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(engine.count("q").expect("q is derived"), 100);
 }

@@ -62,7 +62,7 @@ impl Run<'_> {
                 engine.memory_bytes() as f64 / (1024.0 * 1024.0)
             );
             eprintln!("applied {:>12}", engine.applications());
-            eprintln!("loaded  {:>12}", engine.loaded_facts());
+            eprintln!("loaded  {:>12}", engine.input_facts());
             Self::phases(engine);
             if let Some(recorder) = recorder {
                 Self::rules(recorder);

@@ -48,7 +48,7 @@ pub(in crate::engine) struct RunState {
     /// A cancelled run leaves it false.
     pub(in crate::engine) fixpoint: bool,
     /// The evaluation context of the next run, if a loading method or
-    /// [import_rows](crate::engine::Engine::import_rows) chose it since the last run began.
+    /// [add_rows](crate::engine::Engine::add_rows) chose it since the last run began.
     ///
     /// The first such call chooses it at its own instant,
     /// and it evaluates the `NOW()` of facts and option values in it.
@@ -89,7 +89,7 @@ pub(in crate::engine) struct RunState {
 impl RunState {
     /// Forgets what the runs derived, once every derived row is dropped:
     /// by [discard_derived](crate::engine::Engine::discard_derived),
-    /// or by a reload that rebuilds every predicate.
+    /// or by a replacement that rebuilds every predicate.
     ///
     /// No rule was applied, no table is marked as having gained input facts,
     /// the fixpoint is not reached,

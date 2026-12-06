@@ -1,5 +1,5 @@
 //! Imported rows: checking a block of rows given through
-//! [import_rows](crate::engine::Engine::import_rows) against the program,
+//! [add_rows](crate::engine::Engine::add_rows) against the program,
 //! and encoding it for its predicate's table.
 
 use nemo_physical::{diagnostics::Diagnostic, management::TableId, trie::RowBuffer};

@@ -378,12 +378,12 @@ fn selections_that_do_not_fit_are_refused() {
 #[test]
 fn rules_are_found_by_their_statement_id() {
     let mut engine = chain();
-    let rule = engine.rule(4).expect("statement 4 is a rule");
+    let rule = engine.written_rule(4).expect("statement 4 is a rule");
     assert_eq!(rule.text, "reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .");
     let source = rule.source.expect("the rule has a source");
     assert_eq!((source.file.as_str(), source.line), ("test.rls", 4));
-    assert!(engine.rule(0).is_none(), "statement 0 is a fact");
-    assert!(engine.rule(99).is_none());
+    assert!(engine.written_rule(0).is_none(), "statement 0 is a fact");
+    assert!(engine.written_rule(99).is_none());
 
     // The query names the same rule.
     let response = engine

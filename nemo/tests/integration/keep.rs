@@ -71,7 +71,7 @@ fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
 }
 
 /// A `keep` that fails changes nothing and selects nothing:
-/// the loaded program reads as before, and a reload leaves the import out again.
+/// the loaded program reads as before, and a replacement leaves the import out again.
 #[test]
 fn a_keep_that_fails_selects_nothing() {
     let source = r#"@import p from csv { resource: "missing.csv", format: (int) } .
@@ -88,7 +88,7 @@ fn a_keep_that_fails_selects_nothing() {
     let refusal = engine.rows("p").expect_err("p is still left out");
     assert_eq!(refusal.code(), codes::NOT_KEPT_IN_FULL);
     engine
-        .reload(parse(source))
+        .replace(parse(source))
         .expect("nothing is selected, so the import is not read");
 }
 
@@ -178,13 +178,13 @@ fn a_keep_is_suspended_for_remote_resources_like_an_extension() {
         "{refused:?}"
     );
 
-    assert!(engine.discard_pending());
-    let reloaded = engine
-        .start_reload(parse(source))
+    assert!(engine.discard_suspended());
+    let replaced = engine
+        .start_replace(parse(source))
         .expect("the program loads");
     assert!(
-        matches!(reloaded, Progress::Done),
-        "nothing is selected, so the import is not fetched: {reloaded:?}"
+        matches!(replaced, Progress::Done),
+        "nothing is selected, so the import is not fetched: {replaced:?}"
     );
 
     let progress = engine
@@ -227,8 +227,8 @@ fn a_keep_leaves_parameters_and_linked_sources_to_the_next_loading_method() {
     assert_eq!(rows(&mut engine, "m::r"), ["2"]);
 }
 
-/// A `keep` between the linking of a program and its reload leaves what the linking
-/// reported with the program, so the reload keeps it among the reports about the new program.
+/// A `keep` between the linking of a program and its replacement leaves what the linking
+/// reported with the program, so the replacement keeps it among the reports about the new program.
 #[test]
 fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
     let codes_of =
@@ -248,7 +248,7 @@ fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 
     engine.keep(named(&["p"])).expect("the predicate is kept");
-    engine.reload(linked).expect("the program reloads");
+    engine.replace(linked).expect("the program is replaced");
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 }
 
@@ -268,7 +268,7 @@ fn an_input_predicate_is_kept_though_no_output_needs_it() {
         ))
         .expect("the program loads");
     engine
-        .import_rows("given", [vec![DataValue::integer(3)]])
+        .add_rows("given", [vec![DataValue::integer(3)]])
         .expect("the predicate takes rows");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "given"), ["1", "2", "3"]);

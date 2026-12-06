@@ -1,4 +1,4 @@
-//! Adding rows through [import_rows](crate::engine::Engine::import_rows).
+//! Adding rows through [add_rows](crate::engine::Engine::add_rows).
 
 use std::collections::HashMap;
 
@@ -20,7 +20,7 @@ use crate::{
 };
 
 impl Engine {
-    /// Adds rows given through [import_rows](Engine::import_rows) to a predicate:
+    /// Adds rows given through [add_rows](Engine::add_rows) to a predicate:
     /// as a block for the first load before one, and as a new revision after one.
     ///
     /// The predicate is an `@input` of the loaded program,
@@ -92,7 +92,7 @@ impl Engine {
 
         let revision = Revision(self.run.step);
         self.run.step += 1;
-        let grown = self.store_input([(table, rows)], revision, ExtensionalOrigin::ImportRows);
+        let grown = self.store_input([(table, rows)], revision, ExtensionalOrigin::AddRows);
         if !grown.is_empty() {
             self.run.dirty.insert(table);
             self.run.fixpoint = false;

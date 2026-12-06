@@ -62,7 +62,7 @@ impl Run<'_> {
             export: nanos(times.export),
             total: nanos(times.total),
             trace: self.arguments.traces().then(|| nanos(times.trace)),
-            loaded: engine.loaded_facts() as u64,
+            loaded: engine.input_facts() as u64,
             derived: engine.derived_facts() as u64,
             applications: engine.applications(),
             memory: engine.memory_bytes() as u64,

@@ -48,11 +48,11 @@ fn main() {
     engine.reason().expect("reasoning reaches the fixpoint");
     println!("ready at first: {}", names(&mut engine, "ready"));
 
-    // Rows given through `import_rows` are new facts. `done` is read under a negation, so the next run
+    // Rows given through `add_rows` are new facts. `done` is read under a negation, so the next run
     // drops the conclusions that depended on it and derives them again:
     // `blocked(test)` goes, and `ready(test)` comes.
     engine
-        .import_rows("done", [vec![DataValue::iri("build")]])
+        .add_rows("done", [vec![DataValue::iri("build")]])
         .expect("the program reads `done`");
     println!(
         "at the fixpoint after the import: {}",
@@ -69,23 +69,26 @@ fn main() {
     engine.reason().expect("reasoning continues");
     println!("awaited: {}", names(&mut engine, "awaited"));
 
-    // A reload replaces the program, which is how statements are retracted.
+    // Replacing the program is how statements are retracted.
     // It keeps what the change does not affect: `task` and `needs` lose facts, so they are
     // stored anew, while `done` keeps the rows given to it.
     // The next run drops the derived facts that no longer hold, and derives what is missing.
     engine
-        .reload_source("tasks.rls", REPLACEMENT)
+        .replace_source("tasks.rls", REPLACEMENT)
         .expect("the replacement loads");
     engine.reason().expect("reasoning continues");
-    println!("ready after the reload: {}", names(&mut engine, "ready"));
+    println!(
+        "ready after the replacement: {}",
+        names(&mut engine, "ready")
+    );
     println!(
         "awaited is gone: {}, done is kept: {} row",
         engine.predicate("awaited").is_none(),
         engine.count("done").expect("the program reads `done`")
     );
     println!(
-        "{} loaded and {} derived facts, and {} warnings along the way",
-        engine.loaded_facts(),
+        "{} input and {} derived facts, and {} warnings along the way",
+        engine.input_facts(),
         engine.derived_facts(),
         engine.reports().len()
     );

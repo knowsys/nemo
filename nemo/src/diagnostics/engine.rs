@@ -17,7 +17,7 @@ diagnostic_kinds! {
                         given to the engine is longer.";
         NotLinked
             => NOT_LINKED = 6003, error, "the program uses modules and is not linked",
-               explain "A program with a `@use` directive was loaded, extended, reloaded or \
+               explain "A program with a `@use` directive was loaded, extended, replaced or \
                         checked before it was linked. Linking reads the modules that the \
                         program uses and makes them part of it.",
                hint "link the program first";
@@ -40,24 +40,24 @@ diagnostic_kinds! {
                explain "An extension declares a `@base` other than the loaded program's. \
                         The names of the loaded program were already resolved against the \
                         old base, or without one, so the extension cannot change it.",
-               hint "reload to replace the loaded program instead";
+               hint "replace the loaded program instead";
         ExtensionRebindsPrefix
             => EXTENSION_REBINDS_PREFIX = 6102, error, "an extension cannot redefine a prefix",
                explain "An extension declares a prefix that the loaded program declared \
                         differently. Names of the loaded program were already resolved \
                         through the old definition.",
-               hint "reload to replace the loaded program instead";
+               hint "replace the loaded program instead";
         ExtensionRedefinesParameter { name: String }
             => EXTENSION_REDEFINES_PARAMETER = 6103, error,
                "an extension cannot redefine parameter `${name}`",
                explain "An extension declares a parameter that the loaded program already \
                         declares. The loaded rules already use its value.",
-               hint "reload to replace the loaded program instead";
+               hint "replace the loaded program instead";
         GivenFactsRemoved { predicate: String }
             => GIVEN_FACTS_REMOVED = 6105, warning,
                "the facts given to the input `{predicate}` from outside the program were \
-                removed, since the reload derives `{predicate}` anew",
-               explain "A reload derives anew the predicates that lost a fact, an import or \
+                removed, since the replacement derives `{predicate}` anew",
+               explain "A replacement derives anew the predicates that lost a fact, an import or \
                         their `@input`, or whose declaration changed, and every predicate if \
                         a directive such as `@parameter`, `@prefix` or `@type` changed. The \
                         facts that such a predicate was given from outside the program \
@@ -123,7 +123,7 @@ diagnostic_kinds! {
         WaitCancelled
             => WAIT_CANCELLED = 6303, error, "the wait for remote responses was cancelled",
                explain "A method was cancelled while the engine waited for the responses to \
-                        its remote requests. A load, extension or reload changes nothing. A \
+                        its remote requests. A load, extension or replacement changes nothing. A \
                         reasoning run stays suspended, with its facts consistent, and \
                         reasoning again continues it.",
                hint "repeat what was cancelled";

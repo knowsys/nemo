@@ -186,12 +186,7 @@ impl Engine {
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
     /// or with code N6202 for a predicate without `@input`.
-    fn import_rows(
-        &self,
-        py: Python<'_>,
-        predicate: &str,
-        rows: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
+    fn add_rows(&self, py: Python<'_>, predicate: &str, rows: &Bound<'_, PyAny>) -> PyResult<()> {
         let mut converted: Vec<Vec<DataValue>> = Vec::new();
         for row in rows.try_iter()? {
             let row = row?;
@@ -204,20 +199,20 @@ impl Engine {
         let mut inner = self.lock()?;
         inner
             .engine
-            .import_rows(predicate, converted)
+            .add_rows(predicate, converted)
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Drops the rows given through `import_rows` to a predicate that wait for `load`,
+    /// Drops the rows given through `add_rows` to a predicate that wait for `load`,
     /// and returns whether there were any.
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` accepted are input facts and stay.
-    fn discard_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
+    fn discard_waiting_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
         inner
             .engine
-            .discard_rows(predicate)
+            .discard_waiting_rows(predicate)
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
@@ -261,10 +256,10 @@ impl Engine {
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// `load`, `extend`, `reload` and `check` give the parameter this value in every program
+    /// `load`, `extend`, `replace` and `check` give the parameter this value in every program
     /// that they are given afterwards, whatever value its declaration states.
     /// The loaded program keeps the values it was loaded with,
-    /// so a value set after `load` takes effect with the next `reload`.
+    /// so a value set after `load` takes effect with the next `replace`.
     /// `name` is the name of the parameter, with or without its `$`,
     /// and `value` is a Python value, which is converted to a Nemo value.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
@@ -316,7 +311,7 @@ impl Engine {
     /// `rows`, `cursor`, `count`, tracing and exports need a predicate that is kept in full.
     /// `predicates` is an iterable of predicate names, or a role: `"intensional"` selects every
     /// predicate that rules or facts define, `"extensional"` every one that gets its facts
-    /// from imports or `import_rows`, and `"all"` both. A predicate with the role `"both"` is
+    /// from imports or `add_rows`, and `"all"` both. A predicate with the role `"both"` is
     /// selected by either.
     /// A selected import keeps every column and row.
     ///
@@ -373,7 +368,7 @@ impl Engine {
     /// and the next `reason()` continues to the new fixpoint.
     /// An extension cannot change what the loaded statements mean,
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-    /// raises `DiagnosticsError`, since these need a `reload`.
+    /// raises `DiagnosticsError`, since these need `replace`.
     /// Ctrl-C cancels it as it cancels `load`.
     fn extend(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
         self.with_source(py, program, |engine, model| engine.extend(model))
@@ -385,7 +380,7 @@ impl Engine {
     /// A fact or an import that both programs have is not read again,
     /// and a rule that both have keeps the facts that it derived.
     /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-    /// changes, is read anew, and the rows added to it through `import_rows` are dropped,
+    /// changes, is read anew, and the rows added to it through `add_rows` are dropped,
     /// with a warning.
     /// The next `reason()` drops the derived facts that no longer hold,
     /// and continues to the fixpoint of the new program.
@@ -394,8 +389,8 @@ impl Engine {
     /// name or value, so every predicate is then read anew and every derived fact dropped.
     /// Ctrl-C cancels it as it cancels `load`.
     /// Raises `DiagnosticsError` if the program does not parse or load.
-    fn reload(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_source(py, program, |engine, model| engine.reload(model))
+    fn replace(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
+        self.with_source(py, program, |engine, model| engine.replace(model))
     }
 
     /// Drops every fact that reasoning derived,
@@ -460,11 +455,11 @@ impl Engine {
     ///
     /// Reasoning that is cancelled while it waits for data from the network is *suspended*:
     /// `reason()` continues it, and until then the methods that change the program or its
-    /// facts, such as `load` and `import_rows`, raise `DiagnosticsError` with code N6304.
+    /// facts, such as `load` and `add_rows`, raise `DiagnosticsError` with code N6304.
     /// Discarding it stops it as a cancellation between rule applications does,
     /// and the next `reason()` continues toward the fixpoint.
-    fn discard_pending(&self) -> PyResult<bool> {
-        Ok(self.lock()?.engine.discard_pending())
+    fn discard_suspended(&self) -> PyResult<bool> {
+        Ok(self.lock()?.engine.discard_suspended())
     }
 
     /// Traces facts, and returns the trace response as a dict.
@@ -552,9 +547,9 @@ impl Engine {
     /// first, for a rule of a module.
     /// A `source` is a dict with `file`, `start`, `end`, `line` and `column`,
     /// and an instance a dict with `text` and `source`.
-    fn rule(&self, py: Python<'_>, id: usize) -> PyResult<Py<PyAny>> {
+    fn written_rule(&self, py: Python<'_>, id: usize) -> PyResult<Py<PyAny>> {
         let inner = self.lock()?;
-        match inner.engine.rule(id) {
+        match inner.engine.written_rule(id) {
             Some(rule) => into_python(py, &rule),
             None => Ok(py.None()),
         }
@@ -698,10 +693,10 @@ impl Engine {
     }
 
     /// Returns the number of input facts: the program's facts, the rows of its imports,
-    /// and the rows given through `import_rows`.
+    /// and the rows given through `add_rows`.
     #[getter]
-    fn loaded_facts(&self) -> PyResult<usize> {
-        Ok(self.lock()?.engine.loaded_facts())
+    fn input_facts(&self) -> PyResult<usize> {
+        Ok(self.lock()?.engine.input_facts())
     }
 
     /// Returns the number of facts that reasoning added: the derived facts,
@@ -744,7 +739,7 @@ impl Engine {
             Ok(inner) => format!(
                 "Engine({} predicates, {} facts)",
                 inner.engine.predicates().len(),
-                inner.engine.loaded_facts() + inner.engine.derived_facts()
+                inner.engine.input_facts() + inner.engine.derived_facts()
             ),
             Err(_) => String::from("Engine(busy)"),
         }

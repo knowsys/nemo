@@ -19,7 +19,7 @@
 //! - `N5…`: imports and exports (`N50` the directive and its options, `N51` columns and
 //!   formats, `N52` the `where` clause, `N53` SPARQL, `N54` remote resources,
 //!   `N55` reading and writing data);
-//! - `N6…`: the engine (`N60` loading, `N61` extending and reloading, `N62` facts given and
+//! - `N6…`: the engine (`N60` loading, `N61` extending and replacing, `N62` facts given and
 //!   read, `N63` running and remote requests);
 //! - `N7…`: tracing (`N70` tracing a fact, `N71` trace queries).
 //!
@@ -140,7 +140,7 @@ mod tests {
     /// No text of a code names a method of the API.
     ///
     /// Every frontend shows these texts, and the frontends name their methods differently:
-    /// the command line has options instead, and JavaScript writes `importRows`.
+    /// the command line has options instead, and JavaScript writes `addRows`.
     /// So a text says what to do in words, as "reason again to continue".
     #[test]
     fn no_code_names_a_method() {

@@ -44,12 +44,12 @@ fn main() {
         .expect("every parameter has a value");
     show_passed(&mut engine, "at least 50");
 
-    // The loaded program keeps the values it was loaded with, and a reload takes the values
+    // The loaded program keeps the values it was loaded with, and a replacement takes the values
     // set since. A set value also replaces the value that a declaration states.
     engine.set_parameter("minimum", 80);
     engine.set_parameter("unit", "marks");
     engine
-        .reload_source("scores.rls", PROGRAM)
+        .replace_source("scores.rls", PROGRAM)
         .expect("every parameter has a value");
     show_passed(&mut engine, "at least 80");
 
@@ -57,8 +57,8 @@ fn main() {
     // so that a misspelled name is noticed.
     engine.set_parameter("minimun", 10);
     let refused = engine
-        .reload_source("scores.rls", PROGRAM)
+        .replace_source("scores.rls", PROGRAM)
         .expect_err("the program has no `$minimun`");
-    println!("the reload reports: {}", refused[0].message());
+    println!("the replacement reports: {}", refused[0].message());
     println!("  note: {}", refused[0].notes().join("; "));
 }

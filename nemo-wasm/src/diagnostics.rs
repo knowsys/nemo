@@ -86,7 +86,7 @@ fn with_browser_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagno
     } else if code == nemo::codes::METHOD_SUSPENDED {
         diagnostic
             .without_hints()
-            .with_hint("pass the responses to `resume`, or call `discardPending`")
+            .with_hint("pass the responses to `resume`, or call `discardSuspended`")
     } else if code == nemo::codes::PARAMETER_WITHOUT_VALUE {
         diagnostic
             .without_hints()

@@ -440,9 +440,9 @@ fn a_loading_method_locates_the_problem_it_returns() {
         ("start_extend", true, |engine, program| {
             engine.start_extend(program).map(drop)
         }),
-        ("reload", true, Engine::reload),
-        ("start_reload", true, |engine, program| {
-            engine.start_reload(program).map(drop)
+        ("replace", true, Engine::replace),
+        ("start_replace", true, |engine, program| {
+            engine.start_replace(program).map(drop)
         }),
     ];
     let expected = methods.map(|(name, _, _)| (name, Some(at("test.rls", 2, 7))));
@@ -465,7 +465,7 @@ fn a_loading_method_locates_a_problem_of_its_responses() {
     let methods: [(&str, bool, Method); 4] = [
         ("load", false, Engine::load),
         ("extend", true, Engine::extend),
-        ("reload", true, Engine::reload),
+        ("replace", true, Engine::replace),
         ("resume", false, resumed),
     ];
     let expected = methods.map(|(name, _, _)| (name, Some(at("test.rls", 2, 1))));

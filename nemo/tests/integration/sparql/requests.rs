@@ -147,7 +147,7 @@ anc(?m) :- mother(?c, ?m) .
     }
 
     assert_eq!(failed_requests(&engine), 0, "a run reports when it ends");
-    assert!(engine.discard_pending());
+    assert!(engine.discard_suspended());
     assert_eq!(failed_requests(&engine), 1, "{:?}", engine.reports());
 }
 
@@ -303,7 +303,7 @@ fn a_change_is_refused_while_a_run_is_suspended() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)), "{progress:?}");
     let refused = engine
-        .import_rows("anc", vec![vec![DataValue::iri("urn:x")]])
+        .add_rows("anc", vec![vec![DataValue::iri("urn:x")]])
         .expect_err("a run is suspended");
     assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
     assert_eq!(
@@ -314,10 +314,10 @@ fn a_change_is_refused_while_a_run_is_suspended() {
     assert_eq!(refused.field("suspended"), Some("reasoning"), "{refused:?}");
     assert_eq!(engine.count("anc").expect("readable"), 1, "nothing changed");
 
-    assert!(engine.discard_pending());
+    assert!(engine.discard_suspended());
     assert!(engine.pending().is_empty(), "the suspended run is gone");
     engine
-        .import_rows("anc", vec![vec![DataValue::iri("urn:x")]])
+        .add_rows("anc", vec![vec![DataValue::iri("urn:x")]])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
     let endpoint = parents();

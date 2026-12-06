@@ -120,9 +120,9 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
 }
 
 /// The loaded program keeps the value it was loaded with,
-/// and a reload gives it the value set since.
+/// and a replacement gives it the value set since.
 #[test]
-fn a_reload_takes_the_value_set_since_the_load() {
+fn a_replacement_takes_the_value_set_since_the_load() {
     let mut engine = Engine::new();
     engine.set_parameter("limit", 2);
     engine
@@ -136,7 +136,7 @@ fn a_reload_takes_the_value_set_since_the_load() {
     assert_eq!(count(&mut engine, "small"), 1, "the load's value stands");
 
     engine
-        .reload(parse(BELOW_LIMIT))
+        .replace(parse(BELOW_LIMIT))
         .expect("the parameter has a value");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "small"), 3);

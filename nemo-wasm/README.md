@@ -16,7 +16,7 @@ console.log(program.ok, program.predicates);
 
 const engine = new NemoEngine();
 engine.addResource("data.csv", "a,1\nb,2\n");
-engine.importRows("extra", [["a", 1]]);
+engine.addRows("extra", [["a", 1]]);
 await engine.loadAsync(program);
 await engine.reasonAsync();
 
@@ -35,16 +35,16 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 
 ## The engine
 
-- Input: `addResource` provides the bytes or text of an `@import` resource, `importRows` gives
+- Input: `addResource` provides the bytes or text of an `@import` resource, `addRows` gives
   rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `addModule`
   provides a module for `@use`.
-- Running: `load`, `extend`, `reload`, `check` and `reason`, and the async forms described below.
+- Running: `load`, `extend`, `replace`, `check` and `reason`, and the async forms described below.
   `check` reports the diagnostics of a program without loading any data.
   `discardDerived` drops the derived facts, so that `reason` derives them again.
 - Results: `rows`, `cursor` with `readChunk`, `count`, `predicates`, `exportTables` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
-- Tracing: `trace`, `traceAscii`, `rule`, and `treeForTable` and `tableEntriesForTreeNodes`, the
-  queries of the Nemo web application's explanation view.
+- Tracing: `trace`, `traceAscii`, `writtenRule`, and `treeForTable` and
+  `tableEntriesForTreeNodes`, the queries of the Nemo web application's explanation view.
 
 The engine is synchronous, so run it in a web worker to keep a page responsive. Results are plain
 data and can be sent with `postMessage`.
@@ -63,21 +63,21 @@ is not kept in full throws. To keep more:
 
 ## Remote imports
 
-The synchronous methods do not fetch. If `load`, `extend`, `reload`, `keep` or `reason` needs data
+The synchronous methods do not fetch. If `load`, `extend`, `replace`, `keep` or `reason` needs data
 from the network, it throws with code N6302 and changes nothing.
 
-`loadAsync`, `extendAsync`, `reloadAsync`, `keepAsync` and `reasonAsync` fetch the data with the
+`loadAsync`, `extendAsync`, `replaceAsync`, `keepAsync` and `reasonAsync` fetch the data with the
 global `fetch`. They send up to five requests at once, and retry a request up to five times if the
 server asks to wait (status 429 or 503) or is overloaded (status 502 or 504). While they wait, the
 engine can be read, and the methods that change it throw.
 
 To fetch the data yourself, for example through a proxy or with credentials, use `startLoad`,
-`startExtend`, `startReload`, `startKeep` or `startReason`. Each returns the requests the engine
+`startExtend`, `startReplace`, `startKeep` or `startReason`. Each returns the requests the engine
 needs (`id`,
 `url`, `method`, `headers`, `accept`, `parameters`, `form`), or `null` when it is done. Pass the
 responses to `resume([{id, body}, …])`, and a failed one as `{id, status, message}`. `resume`
 returns the next requests, or `null`. A failure is final, so retry before passing it in.
-`pendingRequests()` lists the open requests, and `discardPending()` abandons the method.
+`pendingRequests()` lists the open requests, and `discardSuspended()` abandons the method.
 
 A response that holds only part of the result must be passed as
 `{id, status, message, partial: true}`, without its body. The request then comes back as several

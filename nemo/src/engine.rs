@@ -2,7 +2,7 @@
 //!
 //! An [Engine] holds one program and its facts:
 //! - The *loading methods*, [load](Engine::load), [extend](Engine::extend) and
-//!   [reload](Engine::reload), give it a program.
+//!   [replace](Engine::replace), give it a program.
 //!   Its facts and imports become the *input facts*, and its rules are ready to apply.
 //! - [reason](Engine::reason) applies the rules until they derive no new facts.
 //!   One call of it to its end is a *run*.
@@ -17,11 +17,6 @@
 //! A diagnostic that a method returns or [reports](Engine::reports) has the
 //! [location](crate::diagnostics::Location) of every label that points into a source
 //! registered with the engine: the name of the source, the line and the column.
-//!
-//! The engine covers Datalog with expressions (filters, assignments, head computations),
-//! stratified negation, aggregates, existential rules (the restricted chase),
-//! and global parameters.
-//! Other features are reported as unsupported.
 
 // The engine's submodules, in the order a program passes through them:
 // - `link` instantiates the modules a program uses, before the program is loaded.
@@ -34,7 +29,7 @@
 // Alongside them:
 // - `staging` implements the loading methods.
 // - `check` implements the check of a program.
-// - `imported_rows` keeps the rows given through `Engine::import_rows`.
+// - `imported_rows` keeps the rows given through `Engine::add_rows`.
 // - `remote` implements the methods suspended for data from the network.
 // - `cancel` implements cancellation.
 
@@ -142,14 +137,14 @@ pub struct Engine {
     loaded: Option<LoadedProgram>,
     /// The translation state kept between translations.
     ///
-    /// An extension, and the rows added through [import_rows](Self::import_rows) after a
+    /// An extension, and the rows added through [add_rows](Self::add_rows) after a
     /// load, are translated against it.
     translation: TranslationState,
     /// What the runs have done so far, and where the next run continues.
     run: RunState,
     /// What the user set the engine up with, such as its parameters and its client.
     settings: Settings,
-    /// The rows added through [import_rows](Self::import_rows) before a program is loaded,
+    /// The rows added through [add_rows](Self::add_rows) before a program is loaded,
     /// one block per predicate.
     ///
     /// The first [load](Self::load) checks them against the program and stores them.
@@ -333,7 +328,7 @@ impl Engine {
     /// The loading methods and [check](Self::check) give the parameter this value in every
     /// program that they are given afterwards, whatever value its declaration states.
     /// The loaded program keeps the values it was loaded with,
-    /// so a value set after a load takes effect with the next [reload](Self::reload).
+    /// so a value set after a load takes effect with the next [replacement](Self::replace).
     /// `name` is the name of the parameter, with or without its `$`.
     ///
     /// The value is a term, which may read other parameters, as `$limit * 2` does.
@@ -396,7 +391,7 @@ impl Engine {
     /// The rows that no rule can use are still discarded.
     /// [keep](Self::keep) keeps an import in full.
     ///
-    /// It takes effect when a program is [loaded](Self::load) or [reloaded](Self::reload)
+    /// It takes effect when a program is [loaded](Self::load) or [replaced](Self::replace)
     /// afterwards.
     /// A program that was loaded before still leaves out the columns that no rule reads,
     /// also when it is [extended](Self::extend) or told to [keep](Self::keep) more predicates.
@@ -449,7 +444,7 @@ impl Engine {
     /// If the imports that a loaded program must now read need data from the network,
     /// it returns [Progress::Suspended] with their requests, with the loaded program unchanged.
     /// [resume](Self::resume) then continues with the responses,
-    /// and [discard_pending](Self::discard_pending) withdraws the selection.
+    /// and [discard_suspended](Self::discard_suspended) withdraws the selection.
     ///
     /// # Errors
     ///
@@ -629,7 +624,7 @@ impl Engine {
     ///   extension that declares a `@base` other than the loaded program's,
     ///   binds one of its prefixes to another IRI, or declares one of its parameters again.
     ///   These would change the meaning of the loaded statements,
-    ///   so they need [reload](Self::reload).
+    ///   so they need [replace](Self::replace).
     /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
     ///   [set](Self::set_parameter) for a parameter that neither the extension nor the loaded
     ///   program declares.
@@ -680,7 +675,7 @@ impl Engine {
     /// - A predicate that loses a fact, an import or its `@input`, or whose `@declare`
     ///   changes, is *rebuilt*: its facts are dropped,
     ///   and the facts and imports that the new program has for it are read anew.
-    ///   The rows added through [import_rows](Self::import_rows) to a rebuilt predicate
+    ///   The rows added through [add_rows](Self::add_rows) to a rebuilt predicate
     ///   cannot be reproduced from statements, so they are dropped, with a warning.
     /// - A rule that both programs have keeps the facts that it derived,
     ///   unless the change removes facts that they depend on, or a rule for the same predicate.
@@ -690,8 +685,8 @@ impl Engine {
     ///   and the rules of the new program derive these again,
     ///   with new random values and new nulls.
     ///
-    /// So a reload of the same program keeps everything,
-    /// and a reload that only adds facts, imports and rules does what an
+    /// So replacing a program by itself keeps everything,
+    /// and a replacement that only adds facts, imports and rules does what an
     /// [extension](Self::extend) with them does.
     /// [discard_derived](Self::discard_derived) makes the engine derive everything again.
     ///
@@ -732,30 +727,30 @@ impl Engine {
     ///
     /// Panics if a stage added through [stages_mut](Self::stages_mut) rewrites the program
     /// into one that the engine refuses.
-    pub fn reload(&mut self, program: Program) -> Result<(), Diagnostic> {
+    pub fn replace(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.settings.cancel.clear();
-        let progress = self.start_reload(program);
-        let reloaded = self.complete(progress);
-        self.located(reloaded)
+        let progress = self.start_replace(program);
+        let replaced = self.complete(progress);
+        self.located(replaced)
     }
 
-    /// Replaces the loaded program as [reload](Self::reload) does, but sends no request.
+    /// Replaces the loaded program as [replace](Self::replace) does, but sends no request.
     ///
     /// If the changed imports need data from the network, it returns [Progress::Suspended]
     /// with their requests, with the loaded program unchanged.
-    /// [resume](Self::resume) then continues the reload with the responses.
+    /// [resume](Self::resume) then continues the replacement with the responses.
     ///
     /// # Errors
     ///
-    /// Returns what [reload](Self::reload) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
+    /// Returns what [replace](Self::replace) returns, except [NO_CLIENT](crate::codes::NO_CLIENT)
     /// and [WAIT_CANCELLED](crate::codes::WAIT_CANCELLED).
     ///
     /// # Panics
     ///
-    /// Panics as [reload](Self::reload) does.
-    pub fn start_reload(&mut self, program: Program) -> Result<Progress, Diagnostic> {
-        self.refuse_while_suspended("reloading")?;
-        let progress = self.choosing_context(|engine| engine.reload_program(program));
+    /// Panics as [replace](Self::replace) does.
+    pub fn start_replace(&mut self, program: Program) -> Result<Progress, Diagnostic> {
+        self.refuse_while_suspended("replacing the program")?;
+        let progress = self.choosing_context(|engine| engine.replace_program(program));
         self.located(progress)
     }
 
@@ -820,17 +815,17 @@ impl Engine {
     }
 
     /// Registers a program text, parses and [links](Self::link) it,
-    /// and [replaces](Self::reload) the loaded program by it.
+    /// and [replaces](Self::replace) the loaded program by it.
     ///
     /// # Errors
     ///
     /// Returns the diagnostics of the step that failed, as [with_source](Self::with_source) does.
-    pub fn reload_source(
+    pub fn replace_source(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_source(name, text, |engine, program| engine.reload(program))
+        self.with_source(name, text, |engine, program| engine.replace(program))
     }
 
     /// Adds rows computed in memory, rather than read from a file, to a predicate that the
@@ -838,13 +833,13 @@ impl Engine {
     ///
     /// The predicate can hold any value that the `@input`'s columns allow.
     /// The rows are checked against the program as its facts are,
-    /// and a [reload](Self::reload) keeps them unless it rebuilds their predicate,
+    /// and a [replacement](Self::replace) keeps them unless it rebuilds their predicate,
     /// which it reports.
     /// Before [load](Self::load), the rows are kept, and the load checks and stores them with
     /// the program's facts.
     /// A load that fails keeps them, so that a corrected program can be loaded with them.
-    /// [discard_rows](Self::discard_rows) drops a predicate's kept rows, for rows that need
-    /// correcting themselves.
+    /// [discard_waiting_rows](Self::discard_waiting_rows) drops a predicate's kept rows,
+    /// for rows that need correcting themselves.
     /// After a load, the rows are checked against the loaded program,
     /// and stored as facts of the predicate.
     /// The next [reason](Self::reason) treats them as new facts and continues to the new
@@ -869,7 +864,7 @@ impl Engine {
     ///   the predicate's declaration does not allow.
     /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for
     ///   data from the network.
-    pub fn import_rows(
+    pub fn add_rows(
         &mut self,
         predicate: &str,
         rows: impl IntoIterator<Item = Vec<DataValue>>,
@@ -881,23 +876,23 @@ impl Engine {
         self.located(admitted)
     }
 
-    /// Drops the rows given through [import_rows](Self::import_rows) to a predicate that wait
+    /// Drops the rows given through [add_rows](Self::add_rows) to a predicate that wait
     /// for the first [load](Self::load), and returns whether there were any.
     ///
     /// Rows that a load stored stay among the predicate's facts.
-    /// The predicate is given by its resolved name, as for [import_rows](Self::import_rows).
+    /// The predicate is given by its resolved name, as for [add_rows](Self::add_rows).
     ///
     /// # Errors
     ///
     /// Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a method is suspended for data
     /// from the network, since a suspended load reads the kept rows when it continues.
-    pub fn discard_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
+    pub fn discard_waiting_rows(&mut self, predicate: &str) -> Result<bool, Diagnostic> {
         self.refuse_while_suspended("discarding given facts")?;
         Ok(self.unloaded_rows.discard(predicate))
     }
 
     /// Sets the client through which the plain methods ([load](Self::load),
-    /// [extend](Self::extend), [reload](Self::reload), [reason](Self::reason)) send their
+    /// [extend](Self::extend), [replace](Self::replace), [reason](Self::reason)) send their
     /// requests for data from the network, or removes it.
     ///
     /// A new engine has the HTTP client of the `http` feature if it is built with that
@@ -968,7 +963,7 @@ impl Engine {
     /// A suspended run stops with the facts consistent, as after a cancellation,
     /// and reports the requests that its fetches skipped so far.
     /// The next [reason](Self::reason) continues toward the fixpoint.
-    pub fn discard_pending(&mut self) -> bool {
+    pub fn discard_suspended(&mut self) -> bool {
         let suspended = self.suspension.is_some();
         self.abandon();
         suspended
@@ -979,7 +974,7 @@ impl Engine {
     /// Every `NOW()` of a run reads the same instant.
     /// The facts loaded since the last run evaluated their `NOW()` at this instant too.
     /// The instant is that of the first successful call, since the last run,
-    /// of a loading method or of [import_rows](Self::import_rows) after a load.
+    /// of a loading method or of [add_rows](Self::add_rows) after a load.
     /// Without such a call, it is the instant at which the run starts.
     /// The imports with a `where` clause fetch their data during the run,
     /// through the engine's [client](Self::set_client).
@@ -1096,7 +1091,7 @@ impl Engine {
     /// Its [role](PredicateRole) follows the written program.
     /// A predicate is intensional if a written rule or fact gives it facts.
     /// It is extensional if a written import or `@input` gives it facts,
-    /// or if rows were added to it through [import_rows](Self::import_rows).
+    /// or if rows were added to it through [add_rows](Self::add_rows).
     /// A predicate that is only read counts as extensional, even if it holds no facts.
     pub fn predicate(&self, name: &str) -> Option<PredicateInfo> {
         Some(PredicateInfo {
@@ -1127,8 +1122,8 @@ impl Engine {
 
     /// Returns the number of input facts that the program's predicates hold:
     /// the rows of its facts and imports, and the rows added through
-    /// [import_rows](Self::import_rows).
-    pub fn loaded_facts(&self) -> usize {
+    /// [add_rows](Self::add_rows).
+    pub fn input_facts(&self) -> usize {
         self.fact_counts().loaded
     }
 
@@ -1160,10 +1155,10 @@ impl Engine {
     /// Returns whether a cursor still reads the rows it was opened on,
     /// which holds while its predicate's stored rows do not change.
     ///
-    /// A cursor on a predicate that a [reload](Self::reload) rebuilt is not valid.
+    /// A cursor on a predicate that a [replacement](Self::replace) rebuilt is not valid.
     /// [read_chunk](Self::read_chunk) refuses a cursor that is not valid.
     pub fn is_valid(&self, cursor: &PredicateCursor) -> bool {
-        // A reload drops the table of a predicate that it rebuilds,
+        // A replacement drops the table of a predicate that it rebuilds,
         // and the table manager answers only for the tables it holds.
         let held = self
             .stores
@@ -1232,7 +1227,7 @@ impl Engine {
     /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded.
     /// - Returns the error that [trace](Self::trace) returns for a fact that names no
     ///   predicate of the program, or that does not fit its predicate.
-    pub fn check_facts(&mut self, facts: &[Fact]) -> Result<(), Diagnostic> {
+    pub fn check_traceable(&mut self, facts: &[Fact]) -> Result<(), Diagnostic> {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
         }
@@ -1317,7 +1312,7 @@ impl Engine {
     /// The rule is a rule of the written program or an import with a `where` clause,
     /// with its text, `#[name]` and source position.
     /// Returns `None` for an index that names no such statement.
-    pub fn rule(&self, id: usize) -> Option<WrittenRule> {
+    pub fn written_rule(&self, id: usize) -> Option<WrittenRule> {
         let loaded = self.loaded.as_ref()?;
         let statement = loaded.pipeline.written_statement(id)?;
         match loaded.pipeline.statement(statement) {
@@ -1423,7 +1418,7 @@ impl Engine {
     /// which are the written rules after the stages rewrote them
     /// (see [stages_mut](Self::stages_mut)).
     /// Telemetry events and [join_order](Self::join_order) name rules by their position,
-    /// while traces name them by statement index (see [rule](Self::rule)).
+    /// while traces name them by statement index (see [written_rule](Self::written_rule)).
     /// An import with a `where` clause is a rule here too, rendered as its directive.
     /// Returns none before [load](Self::load).
     pub fn compiled_rules(&self) -> Vec<&str> {
@@ -1454,7 +1449,7 @@ impl Engine {
     /// Returns the diagnostics that the methods reported so far,
     /// such as the warnings of loading and reasoning.
     ///
-    /// A [reload](Self::reload) that succeeds drops the reports about the program that it
+    /// A [replacement](Self::replace) that succeeds drops the reports about the program that it
     /// replaces: those made before the new program was [linked](Self::link) and loaded.
     pub fn reports(&self) -> &[Diagnostic] {
         self.reports.all()

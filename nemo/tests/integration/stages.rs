@@ -525,7 +525,7 @@ fn the_listings_name_the_written_predicates_only() {
     assert_eq!(refusal.code(), codes::UNKNOWN_PREDICATE);
 
     // The folded predicate's row counts toward neither figure.
-    assert_eq!((engine.loaded_facts(), engine.derived_facts()), (3, 1));
+    assert_eq!((engine.input_facts(), engine.derived_facts()), (3, 1));
 }
 
 /// A stage replacing the rule of `event` by an import of what it
@@ -645,7 +645,7 @@ fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     );
 
     // What the import stored for `event` counts as derived.
-    assert_eq!((engine.loaded_facts(), engine.derived_facts()), (2, 4));
+    assert_eq!((engine.input_facts(), engine.derived_facts()), (2, 4));
 }
 
 /// A stage that applies another only to a program without `@output` directives,

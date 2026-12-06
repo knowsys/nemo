@@ -1,4 +1,4 @@
-//! Programs with SPARQL imports from check to report: reloads and extensions, declarations,
+//! Programs with SPARQL imports from check to report: replacements and extensions, declarations,
 //! stratification, failed fetches, warnings, and the predicates they list and store.
 
 use nemo::{
@@ -13,10 +13,10 @@ use super::{
     ANCESTORS, ANCESTORS_GENERIC, generic_ancestors, parents, parents_generic, values_blocks,
 };
 
-/// A reload projecting a bound import differently gives its fetch a
+/// A replacement projecting a bound import differently gives its fetch a
 /// scratch table of the new width.
 #[test]
-fn reloads_replace_a_bound_imports_scratch_with_its_width() {
+fn replacements_give_a_bound_import_a_scratch_of_its_width() {
     let fetcher = Responder::endpoint(|text| {
         let wide = text.contains("SELECT ?x ?y");
         let mut body = String::from(if wide { "?x\t?y\n" } else { "?x\n" });
@@ -62,7 +62,7 @@ fn reloads_replace_a_bound_imports_scratch_with_its_width() {
     );
     let program = parse_into(&mut engine, narrow);
     fetcher
-        .serve(&mut engine, |engine| engine.reload(program))
+        .serve(&mut engine, |engine| engine.replace(program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -355,7 +355,7 @@ fn an_import_matched_at_its_endpoint_is_listed_but_not_stored() {
 
     // The fetched bindings live under hidden names and count toward
     // neither figure.
-    assert_eq!((engine.loaded_facts(), engine.derived_facts()), (1, 3));
+    assert_eq!((engine.input_facts(), engine.derived_facts()), (1, 3));
 }
 
 /// An import that the engine is told to keep is fetched by its written query and stored
@@ -433,7 +433,7 @@ kind(?t) :- event(_, ?t) .
             ("triple".into(), PredicateRole::Extensional),
         ]
     );
-    assert_eq!((engine.loaded_facts(), engine.derived_facts()), (0, 3));
+    assert_eq!((engine.input_facts(), engine.derived_facts()), (0, 3));
 }
 
 #[test]

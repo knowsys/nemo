@@ -349,9 +349,9 @@ mod tests {
     fn a_layer_above_replaces_the_hints() {
         let diagnostic = Diagnostic::error(Code::new(1), "refused")
             .with_hint("call `resume()`")
-            .with_hint("call `discard_pending()`")
+            .with_hint("call `discard_suspended()`")
             .without_hints()
-            .with_hint("call `discardPending`");
-        assert_eq!(diagnostic.hints(), ["call `discardPending`"]);
+            .with_hint("call `discardSuspended`");
+        assert_eq!(diagnostic.hints(), ["call `discardSuspended`"]);
     }
 }

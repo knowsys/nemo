@@ -18,7 +18,7 @@ fn main() {
     // The edges form one chain, so reasoning derives one fact per iteration.
     let mut engine = Engine::new();
     engine
-        .import_rows(
+        .add_rows(
             "edge",
             (0..LENGTH).map(|node| vec![DataValue::integer(node), DataValue::integer(node + 1)]),
         )

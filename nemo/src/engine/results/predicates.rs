@@ -39,7 +39,7 @@ pub enum PredicateRole {
     /// Given facts by no written rule or fact.
     ///
     /// Its facts, if any, come from imports,
-    /// or from rows added through [import_rows](Engine::import_rows) to an `@input`.
+    /// or from rows added through [add_rows](Engine::add_rows) to an `@input`.
     Extensional,
     /// Given facts by written rules and facts only.
     Intensional,

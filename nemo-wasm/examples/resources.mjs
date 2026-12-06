@@ -29,7 +29,7 @@ engine.addResource("cities.csv", "Dresden,563000\nPrague,1357000\nVienna,1973000
 // A JavaScript string is a string value, which no name equals, and the join below
 // would find nothing for it.
 const city = (name) => ({ kind: "iri", value: name });
-engine.importRows("trip", [
+engine.addRows("trip", [
     [city("Prague"), 1],
     [city("Vienna"), 2],
 ]);
@@ -48,6 +48,6 @@ for (const [name, bytes] of Object.entries(engine.exportTables())) {
 console.log(decoder.decode(engine.exportPredicate("visited")));
 
 // Rows given after the load are new facts, and the next run continues from them.
-engine.importRows("trip", [[city("Dresden"), 3]]);
+engine.addRows("trip", [[city("Dresden"), 3]]);
 engine.reason();
 console.log(engine.count("visited"), "cities visited");

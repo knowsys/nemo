@@ -370,7 +370,7 @@ fn known_binding_keys_are_not_asked_again() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(engine.count("q").expect("derived"), 1);
     engine
-        .import_rows("b", [vec![DataValue::iri("urn:a"), DataValue::integer(2)]])
+        .add_rows("b", [vec![DataValue::iri("urn:a"), DataValue::integer(2)]])
         .expect("the row lands");
     fetcher
         .serve(&mut engine, Engine::reason)

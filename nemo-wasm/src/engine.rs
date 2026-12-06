@@ -34,8 +34,8 @@ enum LoadKind {
     Load,
     /// [Engine::extend](nemo::engine::Engine::extend).
     Extend,
-    /// [Engine::reload](nemo::engine::Engine::reload).
-    Reload,
+    /// [Engine::replace](nemo::engine::Engine::replace).
+    Replace,
 }
 
 /// The state that a [NemoEngine] shares with its async methods in progress.
@@ -76,14 +76,14 @@ impl Inner {
                 progress = match kind {
                     LoadKind::Load => engine.start_load(model),
                     LoadKind::Extend => engine.start_extend(model),
-                    LoadKind::Reload => engine.start_reload(model),
+                    LoadKind::Replace => engine.start_replace(model),
                 }?;
                 return Ok(());
             }
             match kind {
                 LoadKind::Load => engine.load(model),
                 LoadKind::Extend => engine.extend(model),
-                LoadKind::Reload => engine.reload(model),
+                LoadKind::Replace => engine.replace(model),
             }
         });
         // Linking reads the program's modules, so their sources are added before the
@@ -101,7 +101,7 @@ impl Inner {
 /// `reason()` applies the rules until they derive no new facts, the *fixpoint*.
 /// A `start` method that needs data from the network is *suspended*: `pendingRequests()`
 /// lists what it needs, and `resume()` continues it.
-/// A suspended `load`, `extend`, `reload` or `keep` has changed nothing.
+/// A suspended `load`, `extend`, `replace` or `keep` has changed nothing.
 /// The methods are synchronous, so the engine should run in a worker.
 /// A method that needs data from the network has an async form, such as `loadAsync`,
 /// which fetches the data, and a `start` form, such as `startLoad`,
@@ -424,17 +424,17 @@ impl NemoEngine {
     /// Rows given after it are new facts, and the next `reason()` continues to the new fixpoint.
     /// Throws for a value that does not convert, for a row that the predicate does not accept,
     /// and with code N6202 for a predicate without `@input`.
-    #[wasm_bindgen(js_name = "importRows")]
-    pub fn import_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {
+    #[wasm_bindgen(js_name = "addRows")]
+    pub fn add_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {
         let rows = rows
             .clone()
             .dyn_into::<Array>()
-            .map_err(|_| js_sys::Error::new("`importRows` takes an array of arrays"))?;
+            .map_err(|_| js_sys::Error::new("`addRows` takes an array of arrays"))?;
         let mut converted: Vec<Vec<DataValue>> = Vec::new();
         for row in rows.iter() {
             let row = row
                 .dyn_into::<Array>()
-                .map_err(|_| js_sys::Error::new("`importRows` takes an array of arrays"))?;
+                .map_err(|_| js_sys::Error::new("`addRows` takes an array of arrays"))?;
             converted.push(
                 row.iter()
                     .map(|value| to_value(&value))
@@ -444,21 +444,21 @@ impl NemoEngine {
         let mut inner = self.state_mut()?;
         inner
             .engine
-            .import_rows(predicate, converted)
+            .add_rows(predicate, converted)
             .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
-    /// Drops the rows given through `importRows` to a predicate that wait for `load`,
+    /// Drops the rows given through `addRows` to a predicate that wait for `load`,
     /// and returns whether there were any.
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
     /// The rows that `load` accepted are input facts and stay.
-    #[wasm_bindgen(js_name = "discardRows")]
-    pub fn discard_rows(&mut self, predicate: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = "discardWaitingRows")]
+    pub fn discard_waiting_rows(&mut self, predicate: &str) -> Result<bool, JsValue> {
         let mut inner = self.state_mut()?;
         inner
             .engine
-            .discard_rows(predicate)
+            .discard_waiting_rows(predicate)
             .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
@@ -475,13 +475,13 @@ impl NemoEngine {
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// `load`, `extend` and `reload`, their `start` and async forms, and `check` give the
+    /// `load`, `extend` and `replace`, their `start` and async forms, and `check` give the
     /// parameter this value in every program that they are given afterwards, whatever value
     /// its declaration states.
     /// The loaded program keeps the values it was loaded with,
-    /// so a value set after `load` takes effect with the next `reload`.
+    /// so a value set after `load` takes effect with the next `replace`.
     /// `name` is the name of the parameter, with or without its `$`,
-    /// and `value` is converted as a value of `importRows` is.
+    /// and `value` is converted as a value of `addRows` is.
     /// Throws for a value that does not convert, and for a null.
     /// While a value is set for a parameter that a program does not declare,
     /// loading the program throws with code N6006, until `unsetParameter` removes the value.
@@ -536,7 +536,7 @@ impl NemoEngine {
     /// `rows`, `cursor`, `count`, tracing and exports need a predicate that is kept in full.
     /// `predicates` is an array of predicate names, or a role: `"intensional"` selects every
     /// predicate that rules or facts define, `"extensional"` every one that gets its facts
-    /// from imports or `importRows`, and `"all"` both. A predicate with the role `"both"` is
+    /// from imports or `addRows`, and `"all"` both. A predicate with the role `"both"` is
     /// selected by either.
     /// A selected import keeps every column and row.
     ///
@@ -563,7 +563,7 @@ impl NemoEngine {
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
     /// The loaded program is unchanged until the method completes,
-    /// and `discardPending` withdraws the selection.
+    /// and `discardSuspended` withdraws the selection.
     #[wasm_bindgen(js_name = "startKeep")]
     pub fn start_keep(&mut self, predicates: &JsValue) -> Result<JsValue, JsValue> {
         let selection = selection_of(predicates)?;
@@ -630,14 +630,14 @@ impl NemoEngine {
 
     /// Discards the suspended method, and returns whether there was one.
     ///
-    /// A suspended `load`, `extend`, `reload` or `keep` has changed nothing.
+    /// A suspended `load`, `extend`, `replace` or `keep` has changed nothing.
     /// A suspended `reason` stops, and the next `reason()` continues toward the fixpoint.
     /// While a method is suspended, the methods that change the program or its facts,
-    /// such as `load` and `importRows`, throw with code N6304.
+    /// such as `load` and `addRows`, throw with code N6304.
     /// Throws while an async method waits for responses.
-    #[wasm_bindgen(js_name = "discardPending")]
-    pub fn discard_pending(&mut self) -> Result<bool, JsValue> {
-        Ok(self.state_mut()?.engine.discard_pending())
+    #[wasm_bindgen(js_name = "discardSuspended")]
+    pub fn discard_suspended(&mut self) -> Result<bool, JsValue> {
+        Ok(self.state_mut()?.engine.discard_suspended())
     }
 
     /// Loads a program: its facts and imports become the input facts, and its rules are ready
@@ -688,7 +688,7 @@ impl NemoEngine {
     /// and the next `reason()` continues to the new fixpoint.
     /// An extension cannot change what the loaded statements mean,
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again throws,
-    /// since these need a `reload`.
+    /// since these need `replace`.
     /// It also throws as `load` does.
     pub fn extend(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
         let text = program.text.clone();
@@ -724,7 +724,7 @@ impl NemoEngine {
     /// A fact or an import that both programs have is not read again,
     /// and a rule that both have keeps the facts that it derived.
     /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-    /// changes, is read anew, and the rows added to it through `importRows` are dropped,
+    /// changes, is read anew, and the rows added to it through `addRows` are dropped,
     /// with a warning.
     /// The next `reason()` drops the derived facts that no longer hold,
     /// and continues to the fixpoint of the new program.
@@ -732,32 +732,32 @@ impl NemoEngine {
     /// A changed `@prefix`, `@base`, `@parameter` or `@type` can change the meaning of any
     /// name or value, so every predicate is then read anew and every derived fact dropped.
     /// It throws as `load` does.
-    pub fn reload(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
+    pub fn replace(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
         let text = program.text.clone();
         self.state_mut()?
-            .with_source(&program.name, text, LoadKind::Reload, false)
+            .with_source(&program.name, text, LoadKind::Replace, false)
             .map(drop)
     }
 
-    /// Replaces the loaded program as `reload` does,
+    /// Replaces the loaded program as `replace` does,
     /// but returns the requests that it is suspended for, as `startLoad` does.
     ///
-    /// The loaded program is unchanged until the reload completes.
-    #[wasm_bindgen(js_name = "startReload")]
-    pub fn start_reload(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
+    /// The loaded program is unchanged until the replacement completes.
+    #[wasm_bindgen(js_name = "startReplace")]
+    pub fn start_replace(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let text = program.text.clone();
         let progress =
             self.state_mut()?
-                .with_source(&program.name, text, LoadKind::Reload, true)?;
+                .with_source(&program.name, text, LoadKind::Replace, true)?;
         progress_js(progress)
     }
 
-    /// Replaces the loaded program as `reload` does,
+    /// Replaces the loaded program as `replace` does,
     /// and fetches its remote resources as `loadAsync` does.
-    #[wasm_bindgen(js_name = "reloadAsync")]
-    pub fn reload_async(&self, program: &NemoProgram) -> Result<Promise, JsValue> {
+    #[wasm_bindgen(js_name = "replaceAsync")]
+    pub fn replace_async(&self, program: &NemoProgram) -> Result<Promise, JsValue> {
         let (name, text) = (program.name.clone(), program.text.clone());
-        self.drive(move |inner| inner.with_source(&name, text, LoadKind::Reload, true))
+        self.drive(move |inner| inner.with_source(&name, text, LoadKind::Replace, true))
     }
 
     /// Drops every fact that reasoning derived,
@@ -920,8 +920,9 @@ impl NemoEngine {
     /// its number, its text as written, its `#[name]`, where it is written, and, for a rule of
     /// a module, the `@use` directives through which the module is used, outermost first,
     /// each `{text, source?}`.
-    pub fn rule(&self, id: usize) -> Result<JsValue, JsValue> {
-        match self.state().engine.rule(id) {
+    #[wasm_bindgen(js_name = "writtenRule")]
+    pub fn written_rule(&self, id: usize) -> Result<JsValue, JsValue> {
+        match self.state().engine.written_rule(id) {
             Some(rule) => protocol_value(&rule),
             None => Ok(JsValue::UNDEFINED),
         }
@@ -1116,10 +1117,10 @@ impl NemoEngine {
     }
 
     /// Returns the number of input facts: the program's facts, the rows of its imports,
-    /// and the rows given through `importRows`.
-    #[wasm_bindgen(getter, js_name = "loadedFacts")]
-    pub fn loaded_facts(&self) -> usize {
-        self.state().engine.loaded_facts()
+    /// and the rows given through `addRows`.
+    #[wasm_bindgen(getter, js_name = "inputFacts")]
+    pub fn input_facts(&self) -> usize {
+        self.state().engine.input_facts()
     }
 
     /// Returns the number of facts that reasoning added: the derived facts,

@@ -14,7 +14,7 @@ program = nmo.Program.parse("""
 assert program.ok
 
 engine = nmo.Engine()
-engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
+engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
 engine.load(program)
 engine.reason()
 
@@ -36,10 +36,10 @@ run against the built module, for example `python examples/quickstart.py`.
 
 ## The engine
 
-- Input: `import_rows` gives rows to a predicate declared with `@input`, before or after `load`.
+- Input: `add_rows` gives rows to a predicate declared with `@input`, before or after `load`.
   `add_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `add_module` and `add_module_root` provide the modules of `@use`.
-- Running: `load`, `extend`, `reload`, `check` and `reason`. `reason` releases the GIL. Ctrl-C, or
+- Running: `load`, `extend`, `replace`, `check` and `reason`. `reason` releases the GIL. Ctrl-C, or
   `cancel()` from another thread, stops reasoning, and `reason()` continues where it stopped.
   `discard_derived` drops the derived facts, so that `reason()` derives them again.
 - Results: `rows`, `cursor` (in bounded memory), `count`, `predicates`, and `export(directory)` for
@@ -52,11 +52,11 @@ A relative `@import` resource is resolved against the directory of the program f
 (`Program.parse_file`), or the working directory for a parsed text. `set_import_directory`
 changes this.
 
-Remote imports (HTTP and SPARQL) are fetched by `load`, `extend`, `reload`, `keep` and `reason`.
+Remote imports (HTTP and SPARQL) are fetched by `load`, `extend`, `replace`, `keep` and `reason`.
 They send up to five requests at once, and retry a request up to five times if the server asks to
 wait (status 429 or 503) or is overloaded (status 502 or 504). A cancelled load changes nothing.
 Reasoning cancelled while it waits for the network is suspended: `reason()` continues it, and
-`discard_pending()` stops it, after which the next `reason()` continues.
+`discard_suspended()` stops it, after which the next `reason()` continues.
 
 Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
 exported predicates, or, if the program declares none, every predicate that rules or facts

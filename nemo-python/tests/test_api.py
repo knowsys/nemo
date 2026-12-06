@@ -16,7 +16,7 @@ ANCESTORS = """
     ancestor(?x, ?z) :- parent(?x, ?y), ancestor(?y, ?z) .
 """
 
-# The ancestors program, which takes more parents through `import_rows`.
+# The ancestors program, which takes more parents through `add_rows`.
 ANCESTORS_INPUT = "@input parent .\n" + ANCESTORS
 
 
@@ -51,7 +51,7 @@ def test_reasoning_and_rows():
     assert (nmo.Iri("alice"), nmo.Iri("carol")) in rows
     assert engine.count("ancestor") == 3
     assert engine.derived_facts == 3
-    assert engine.loaded_facts == 2
+    assert engine.input_facts == 2
     assert engine.column_types("ancestor") == ["iri", "iri"]
 
 
@@ -112,7 +112,7 @@ VALUES = [
 
 def test_the_conversion_table_round_trips():
     engine = nmo.Engine()
-    engine.import_rows("p", [(value,) for value in VALUES])
+    engine.add_rows("p", [(value,) for value in VALUES])
     engine.load(nmo.Program.parse("@input p . q(?x) :- p(?x) ."))
     engine.reason()
     back = [row[0] for row in engine.rows("q")]
@@ -141,7 +141,7 @@ def test_values_render_canonical_term_syntax():
 def test_nulls_do_not_import():
     engine = nmo.Engine()
     with pytest.raises(ValueError):
-        engine.import_rows("p", [(nmo.Null(1),)])
+        engine.add_rows("p", [(nmo.Null(1),)])
 
 
 def test_map_keys_that_collapse_in_python_raise():
@@ -175,13 +175,13 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
     # A value for a parameter that the program does not declare refuses the program.
     engine.set_parameter("limt", 4)
     with pytest.raises(nmo.DiagnosticsError) as refused:
-        engine.reload(program)
+        engine.replace(program)
     assert refused.value.diagnostics[0].code == "N6006"
     assert engine.unset_parameter("limt")
 
-    # The loaded program keeps its value until a reload.
+    # The loaded program keeps its value until a replacement.
     engine.set_parameter("limit", 4)
-    engine.reload(program)
+    engine.replace(program)
     engine.reason()
     assert sorted(engine.rows("small")) == [(1,), (2,), (3,)]
 
@@ -328,7 +328,7 @@ def test_programs_parse_from_files_and_predicates_have_roles(tmp_path):
 def test_arrow_stream_types_uniform_columns():
     pytest.importorskip("pyarrow")
     engine = nmo.Engine()
-    engine.import_rows("m", [(i, float(i) / 2, f"row{i}") for i in range(100)])
+    engine.add_rows("m", [(i, float(i) / 2, f"row{i}") for i in range(100)])
     engine.load(nmo.Program.parse("@input m . out(?a, ?b, ?c) :- m(?a, ?b, ?c) ."))
     engine.reason()
     table = engine.to_arrow("out")
@@ -348,22 +348,22 @@ def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
 
 def test_rows_import_after_the_fixpoint():
     engine = reasoned(ANCESTORS_INPUT)
-    engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
+    engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
     engine.reason()
     assert engine.count("ancestor") == 6
     with pytest.raises(nmo.DiagnosticsError):
-        engine.import_rows("unknown", [(1,)])
+        engine.add_rows("unknown", [(1,)])
 
 
 def test_discarded_rows_can_be_given_again():
     engine = nmo.Engine()
-    engine.import_rows("p", [("x",)])
+    engine.add_rows("p", [("x",)])
     program = nmo.Program.parse("@input p . @declare p(int) . q(?x) :- p(?x) .")
     with pytest.raises(nmo.DiagnosticsError):
         engine.load(program)
-    assert engine.discard_rows("p")
-    assert not engine.discard_rows("p")
-    engine.import_rows("p", [(2,)])
+    assert engine.discard_waiting_rows("p")
+    assert not engine.discard_waiting_rows("p")
+    engine.add_rows("p", [(2,)])
     engine.load(program)
     engine.reason()
     assert engine.count("q") == 1
@@ -380,10 +380,10 @@ def test_extend_adds_rules_and_facts():
         engine.extend(nmo.Program.parse("parent(too, many, columns) ."))
 
 
-def test_reload_replaces_the_program():
+def test_replace_retracts_statements():
     engine = reasoned()
     # Without the recursive rule, only the direct pairs remain.
-    engine.reload(
+    engine.replace(
         nmo.Program.parse(
             "parent(alice, bob) . parent(bob, carol) . ancestor(?x, ?y) :- parent(?x, ?y) ."
         )
@@ -394,9 +394,9 @@ def test_reload_replaces_the_program():
 
 def test_discarded_derived_facts_are_derived_again():
     engine = reasoned()
-    loaded, derived = engine.loaded_facts, engine.derived_facts
+    loaded, derived = engine.input_facts, engine.derived_facts
     engine.discard_derived()
-    assert (engine.loaded_facts, engine.derived_facts) == (loaded, 0)
+    assert (engine.input_facts, engine.derived_facts) == (loaded, 0)
     engine.reason()
     assert engine.derived_facts == derived
     with pytest.raises(nmo.DiagnosticsError):
@@ -448,9 +448,9 @@ def test_a_run_cancelled_while_waiting_continues_or_is_discarded():
 
     try:
         discarded = cancelled_while_waiting()
-        assert discarded.discard_pending()
-        assert not discarded.discard_pending()
-        discarded.reload(nmo.Program.parse("anc(<urn:x>) ."))
+        assert discarded.discard_suspended()
+        assert not discarded.discard_suspended()
+        discarded.replace(nmo.Program.parse("anc(<urn:x>) ."))
         assert discarded.count("anc") == 1
 
         continued = cancelled_while_waiting()
@@ -610,7 +610,7 @@ def test_trace_raises_on_a_dirty_engine():
     engine = reasoned(ANCESTORS_INPUT)
     # Strings would import as plain strings; the program's constants
     # are IRIs.
-    engine.import_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dan"))])
+    engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dan"))])
     with pytest.raises(nmo.DiagnosticsError):
         engine.trace("ancestor(alice, carol)")
     engine.reason()
@@ -638,8 +638,8 @@ def test_tree_queries_expand_server_side():
         pending.extend(node.get("childInformation", {}).get("children", []))
     assert predicates == {"ancestor", "parent"}
     # The rule's source, for an editor to jump to.
-    assert engine.rule(rule["id"])["text"] == rule["stringRepresentation"]
-    assert engine.rule(0) is None
+    assert engine.written_rule(rule["id"])["text"] == rule["stringRepresentation"]
+    assert engine.written_rule(0) is None
 
 
 def test_node_queries_return_every_node_of_the_given_shape():

@@ -1,7 +1,7 @@
 //! Changing the loaded program: extending it, replacing it, and keeping more of its predicates.
 //!
 //! Each of these methods stages a whole program.
-//! An extension and a `keep` append to the written program, and a reload brings a new one.
+//! An extension and a `keep` append to the written program, and a replacement brings a new one.
 //! The pipeline stages run over the whole of it,
 //! so that the loaded statements are rewritten with the change in view.
 //! The program that the stages make is compared with the loaded one, statement by statement,
@@ -22,7 +22,7 @@
 //! Since the stages are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 //!
-//! A reload accepts two changes that an extension cannot make:
+//! A replacement accepts two changes that an extension cannot make:
 //!
 //! - A `@declare` that only one of the programs has makes its predicate rebuilt.
 //!   An extension checks a new declaration against the stored rows.
@@ -105,21 +105,21 @@ impl Engine {
     }
 
     /// Runs the pipeline stages over a replacement program and loads it.
-    pub(in crate::engine) fn reload_program(
+    pub(in crate::engine) fn replace_program(
         &mut self,
         program: Program,
     ) -> Result<Progress, Diagnostic> {
         tracing::info!(
             statements = program.statements.len(),
-            "reloading the program"
+            "replacing the program"
         );
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram
                 .diagnostic()
-                .with_hint("load a program first; a reload replaces a loaded program"));
+                .with_hint("load a program first; only a loaded program can be replaced"));
         }
 
-        self.start_loading(LoadKind::Reload, program)
+        self.start_loading(LoadKind::Replace, program)
     }
 
     /// Checks that an extension changes no `@base`, prefix, or parameter of the loaded
@@ -266,7 +266,7 @@ impl Engine {
 
         let mut all = false;
         let mut named: Vec<&Identifier> = dropped().filter_map(input_predicate).collect();
-        if kind == LoadKind::Reload {
+        if kind == LoadKind::Replace {
             for statement in dropped().chain(added()) {
                 let Statement::Directive(directive) = statement else {
                     continue;

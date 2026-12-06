@@ -139,7 +139,7 @@ fn with_python_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagnos
     if code == nemo::codes::METHOD_SUSPENDED {
         diagnostic
             .without_hints()
-            .with_hint("call `reason()` to continue reasoning, or `discard_pending()` to stop it")
+            .with_hint("call `reason()` to continue reasoning, or `discard_suspended()` to stop it")
     } else if code == nemo::codes::PARAMETER_WITHOUT_VALUE {
         diagnostic
             .without_hints()

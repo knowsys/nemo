@@ -3,13 +3,13 @@
 //!
 //! A method needs data from the network at one point:
 //! - A loading method ([load](Engine::load), [extend](Engine::extend),
-//!   [reload](Engine::reload)) needs it for its remote imports,
+//!   [replace](Engine::replace)) needs it for its remote imports,
 //!   before it changes anything.
 //! - [reason](Engine::reason) needs it for the fetches of an import with a `where` clause,
 //!   at the rule application that fetches.
 //!
 //! The *plain* methods, [load](Engine::load), [extend](Engine::extend),
-//! [reload](Engine::reload) and [reason](Engine::reason), send the requests through the
+//! [replace](Engine::replace) and [reason](Engine::reason), send the requests through the
 //! engine's [Client] (see [set_client](Engine::set_client)), wait for the responses, and
 //! complete.
 //! The `start_*` methods, such as [start_load](Engine::start_load), send nothing.
@@ -17,7 +17,7 @@
 //! and the method is then *suspended*.
 //! [resume](Engine::resume) accepts the responses under these ids and continues the method.
 //! The engine has at most one suspended method.
-//! Until it is completed or [discarded](Engine::discard_pending),
+//! Until it is completed or [discarded](Engine::discard_suspended),
 //! the methods that would change the program or the stored data are refused.
 //!
 //! The types of a request and its outcome are re-exported here:
@@ -165,8 +165,8 @@ pub(super) enum LoadKind {
     Load,
     /// [extend](Engine::extend).
     Extend,
-    /// [reload](Engine::reload).
-    Reload,
+    /// [replace](Engine::replace).
+    Replace,
     /// [keep](Engine::keep), for a loaded program.
     Keep,
 }
@@ -177,7 +177,7 @@ impl LoadKind {
         match self {
             LoadKind::Load => "load",
             LoadKind::Extend => "extend",
-            LoadKind::Reload => "reload",
+            LoadKind::Replace => "replace",
             LoadKind::Keep => "keep",
         }
     }
@@ -187,7 +187,7 @@ impl LoadKind {
         match self {
             LoadKind::Load => "loading",
             LoadKind::Extend => "extending",
-            LoadKind::Reload => "reloading",
+            LoadKind::Replace => "replacing the program",
             LoadKind::Keep => "keeping predicates",
         }
     }
@@ -209,7 +209,7 @@ pub(super) struct LoadMarks {
     /// Where the reports about the method's program begin,
     /// which is where those of linking it begin if it was linked just before.
     ///
-    /// A reload that succeeds drops the reports made before.
+    /// A replacement that succeeds drops the reports made before.
     pub(super) program_reports: ReportMark,
 }
 
@@ -414,7 +414,7 @@ impl Engine {
     /// Fails if a method is suspended for data from the network.
     ///
     /// `refused` says what the method that calls this does, in the words of a diagnostic,
-    /// as `reloading` or `giving facts`.
+    /// as `replacing the program` or `giving facts`.
     /// The diagnostic names no method, since the frontends name their methods differently.
     /// The calling method would change the program or the stored data, or run a program of
     /// its own.

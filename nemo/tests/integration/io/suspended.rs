@@ -1,4 +1,4 @@
-//! Loads suspended for their remote data: a load, an extension, or a reload prepares its
+//! Loads suspended for their remote data: a load, an extension, or a replacement prepares its
 //! translation, is suspended until its requests have responses, and the responses complete or
 //! fail it. The plain methods send the requests through the engine's client, and the `start_*`
 //! methods return them, for `resume` to take their responses.
@@ -256,13 +256,13 @@ s(?o) :- q(?s, ?p, ?o) ."#,
 }
 
 /// While a load is suspended, the methods that would change the program or the data are refused
-/// rather than drop it, and discarding it gives the rows added through `import_rows` back for the
+/// rather than drop it, and discarding it gives the rows added through `add_rows` back for the
 /// next load.
 #[test]
 fn a_suspended_load_refuses_changes_until_discarded() {
     let mut engine = Engine::new();
     engine
-        .import_rows("h", vec![vec![DataValue::integer(1)]])
+        .add_rows("h", vec![vec![DataValue::integer(1)]])
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let remote = parse(
         r#"@input h .
@@ -283,9 +283,12 @@ fn a_suspended_load_refuses_changes_until_discarded() {
         ),
         (
             "giving facts",
-            engine.import_rows("h", vec![vec![DataValue::integer(2)]]),
+            engine.add_rows("h", vec![vec![DataValue::integer(2)]]),
         ),
-        ("discarding given facts", engine.discard_rows("h").map(drop)),
+        (
+            "discarding given facts",
+            engine.discard_waiting_rows("h").map(drop),
+        ),
         ("discarding derived facts", engine.discard_derived()),
         ("reasoning", engine.reason()),
         ("reasoning", engine.start_reason().map(drop)),
@@ -303,8 +306,8 @@ fn a_suspended_load_refuses_changes_until_discarded() {
 
     assert_eq!(engine.pending(), pending, "the load is still suspended");
 
-    assert!(engine.discard_pending());
-    assert!(!engine.discard_pending(), "nothing is suspended any more");
+    assert!(engine.discard_suspended());
+    assert!(!engine.discard_suspended(), "nothing is suspended any more");
     load_into(&mut engine, "@input h . g(?x) :- h(?x) .");
     assert_eq!(
         engine.rows("g").expect("the rule derived"),
@@ -312,10 +315,10 @@ fn a_suspended_load_refuses_changes_until_discarded() {
     );
 }
 
-/// An extension and a reload are suspended for their remote resources like a load,
+/// An extension and a replacement are suspended for their remote resources like a load,
 /// the loaded program readable and untouched until they complete.
 #[test]
-fn extensions_and_reloads_are_suspended_like_loads() {
+fn extensions_and_replacements_are_suspended_like_loads() {
     let mut engine = Engine::new();
     load_into(&mut engine, "a(1) .");
     let canned = Responder::canned(&[
@@ -353,13 +356,13 @@ c(?x) :- b(?x) ."#,
         vec![vec![DataValue::integer(2)]]
     );
 
-    let reloaded = parse(
+    let replacement = parse(
         r#"a(1) .
 @import b from csv { resource: "https://example.org/b2.csv" } .
 c(?x) :- b(?x), a(?x) ."#,
     );
     canned
-        .serve(&mut engine, |engine| engine.reload(reloaded))
+        .serve(&mut engine, |engine| engine.replace(replacement))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     engine
         .reason()
@@ -371,7 +374,7 @@ c(?x) :- b(?x), a(?x) ."#,
     assert_eq!(
         canned.seen().len(),
         2,
-        "the extension and the reload asked once each"
+        "the extension and the replacement asked once each"
     );
 }
 

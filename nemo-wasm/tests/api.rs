@@ -144,7 +144,7 @@ fn discarded_rows_can_be_given_again() {
     let one_row = |value: JsValue| JsValue::from(Array::of1(&Array::of1(&value).into()));
     let mut engine = NemoEngine::new();
     engine
-        .import_rows("p", &one_row(JsValue::from_str("x")))
+        .add_rows("p", &one_row(JsValue::from_str("x")))
         .expect("rows import");
     let program = NemoProgram::parse(
         String::from("@input p . @declare p(int) . q(?x) :- p(?x) ."),
@@ -154,10 +154,10 @@ fn discarded_rows_can_be_given_again() {
         engine.load(&program).is_err(),
         "the declaration refuses the row"
     );
-    assert!(engine.discard_rows("p").expect("not suspended"));
-    assert!(!engine.discard_rows("p").expect("not suspended"));
+    assert!(engine.discard_waiting_rows("p").expect("not suspended"));
+    assert!(!engine.discard_waiting_rows("p").expect("not suspended"));
     engine
-        .import_rows("p", &one_row(JsValue::from_f64(2.0)))
+        .add_rows("p", &one_row(JsValue::from_f64(2.0)))
         .expect("rows import");
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -204,7 +204,7 @@ fn imported_rows_round_trip() {
         .map(|value| JsValue::from(Array::of1(&value)))
         .collect();
     let mut engine = NemoEngine::new();
-    engine.import_rows("p", &rows.into()).expect("rows import");
+    engine.add_rows("p", &rows.into()).expect("rows import");
     let program = NemoProgram::parse(String::from("@input p . q(?x) :- p(?x) ."), None);
     engine.load(&program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -246,7 +246,7 @@ fn imported_rows_round_trip() {
     // round-trip check on the engine's side.
     let mut again = NemoEngine::new();
     again
-        .import_rows("p", &back.into())
+        .add_rows("p", &back.into())
         .expect("results re-import");
     let program = NemoProgram::parse(String::from("@input p . q(?x) :- p(?x) ."), None);
     again.load(&program).expect("the program loads");
@@ -553,7 +553,7 @@ fn exports_serialize_to_bytes() {
 #[wasm_bindgen_test]
 fn the_engine_continues_across_stages() {
     // Post-fixpoint rows are deltas; an extension recompiles over the
-    // stored data; a reload replaces the program; and discarding the
+    // stored data; `replace` brings another program; and discarding the
     // derived facts makes the next run derive them again.
     let program = NemoProgram::parse(format!("@input parent .\n{ANCESTORS}"), None);
     let mut engine = NemoEngine::new();
@@ -564,7 +564,7 @@ fn the_engine_continues_across_stages() {
         &js_sys::JSON::parse(r#"{"kind": "iri", "value": "dave"}"#).expect("parses"),
     )));
     engine
-        .import_rows("parent", &row.into())
+        .add_rows("parent", &row.into())
         .expect("rows join a loaded engine");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.count("ancestor").expect("registered"), 6);
@@ -578,7 +578,7 @@ fn the_engine_continues_across_stages() {
         String::from("parent(alice, bob) . ancestor(?x, ?y) :- parent(?x, ?y) ."),
         None,
     );
-    engine.reload(&replacement).expect("the replacement loads");
+    engine.replace(&replacement).expect("the replacement loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.count("ancestor").expect("registered"), 1);
 
@@ -658,11 +658,16 @@ fn tracing_returns_trees_and_query_responses() {
 
     // An editor jumps to the rule by its id.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let found = engine.rule(id as usize).expect("the rule is found");
+    let found = engine.written_rule(id as usize).expect("the rule is found");
     let source = Reflect::get(&found, &"source".into()).expect("a source");
     let line = Reflect::get(&source, &"line".into()).expect("a line");
     assert_eq!(line.as_f64(), Some(4.0), "the recursive rule's line");
-    assert!(engine.rule(0).expect("the lookup succeeds").is_undefined());
+    assert!(
+        engine
+            .written_rule(0)
+            .expect("the lookup succeeds")
+            .is_undefined()
+    );
 
     // The node query returns the nodes of the shape it is given, flat.
     let query = js_sys::JSON::parse(

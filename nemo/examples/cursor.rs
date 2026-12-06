@@ -21,7 +21,7 @@ fn main() {
 
     // Rows computed in memory are given before the load, which checks them as it checks facts.
     engine
-        .import_rows(
+        .add_rows(
             "reading",
             (0..50_000).map(|index| {
                 vec![

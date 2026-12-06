@@ -421,7 +421,7 @@ fn added_rows_trace_to_their_leaves_and_dirty_engines_refuse() {
         reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
     ");
     engine
-        .import_rows("edge", [vec![DataValue::iri("b"), DataValue::iri("c")]])
+        .add_rows("edge", [vec![DataValue::iri("b"), DataValue::iri("c")]])
         .expect("post-fixpoint rows land");
 
     // Pending updates refuse tracing: traces describe the reasoned
@@ -439,7 +439,7 @@ fn added_rows_trace_to_their_leaves_and_dirty_engines_refuse() {
             .nodes
             .iter()
             .any(|node| node.fact == "edge(b, c)" && node.derivation.is_none()),
-        "the edge added through `import_rows` appears as a leaf"
+        "the edge added through `add_rows` appears as a leaf"
     );
 }
 
@@ -877,7 +877,7 @@ fn facts_are_checked_against_the_program_before_reasoning() {
     let fact = |text: &str| Fact::parse(text).expect("the fact parses");
     let mut engine = Engine::new();
     let refusal = engine
-        .check_facts(&[fact("reach(a, b) .")])
+        .check_traceable(&[fact("reach(a, b) .")])
         .expect_err("no program is loaded");
     assert_eq!(refusal.code(), codes::NO_PROGRAM, "{refusal:?}");
 
@@ -890,7 +890,7 @@ fn facts_are_checked_against_the_program_before_reasoning() {
 
     // A fact of a derived predicate passes, although no rule has derived it yet.
     engine
-        .check_facts(&[fact("reach(a, b) ."), fact("edge(_:x, b) .")])
+        .check_traceable(&[fact("reach(a, b) ."), fact("edge(_:x, b) .")])
         .expect("the facts fit the program");
 
     // The check refuses what a trace refuses.
@@ -900,7 +900,7 @@ fn facts_are_checked_against_the_program_before_reasoning() {
         ("reach(_:nope, b) .", codes::UNKNOWN_BLANK_NODE),
     ] {
         let refusal = engine
-            .check_facts(&[fact("reach(a, b) ."), fact(text)])
+            .check_traceable(&[fact("reach(a, b) ."), fact(text)])
             .expect_err("the fact does not fit the program");
         assert_eq!(refusal.code(), code, "{text}: {refusal:?}");
     }

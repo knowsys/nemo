@@ -29,7 +29,7 @@ print("ready at first:", names(engine, "ready"))
 # Rows from Python are new facts. `done` is read under a negation, so the next run drops the
 # conclusions that depended on it and derives them again.
 # The program's `build` is a name, so the row holds an `Iri`, not a `str`.
-engine.import_rows("done", [(nmo.Iri("build"),)])
+engine.add_rows("done", [(nmo.Iri("build"),)])
 engine.reason()
 print("ready once build is done:", names(engine, "ready"))
 
@@ -49,11 +49,11 @@ engine.extend(
 engine.reason()
 print("awaited:", names(engine, "awaited"))
 
-# A reload replaces the program, which is how statements are retracted.
+# Replacing the program is how statements are retracted.
 # It keeps what the change does not affect: `task` and `needs` lose facts, so they are
 # stored anew, while `done` keeps the rows given to it.
-engine.reload(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"))
+engine.replace(nmo.Program.parse(PROGRAM + "blocked(deploy) .", name="tasks.rls"))
 engine.reason()
-print("ready after the reload:", names(engine, "ready"))
+print("ready after the replacement:", names(engine, "ready"))
 print("predicates:", [name for name, _, _ in engine.predicates()])
-print(engine.loaded_facts, "loaded and", engine.derived_facts, "derived facts")
+print(engine.input_facts, "input and", engine.derived_facts, "derived facts")

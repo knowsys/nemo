@@ -299,7 +299,7 @@ impl Validator<'_> {
 
     /// Records an `@input` directive, which names a predicate that a `@use` of the program
     /// binds to a predicate of the using program,
-    /// or that gets rows through [import_rows](crate::engine::Engine::import_rows).
+    /// or that gets rows through [add_rows](crate::engine::Engine::add_rows).
     ///
     /// Returns the resolved predicate if the directive declares columns,
     /// which declare the predicate like a `@declare`.

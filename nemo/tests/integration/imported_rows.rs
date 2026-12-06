@@ -1,4 +1,4 @@
-//! Rows given through [import_rows](Engine::import_rows) before the first load to an `@input`
+//! Rows given through [add_rows](Engine::add_rows) before the first load to an `@input`
 //! of the program: kept apart from the program's statements,
 //! and checked against the program as its facts are.
 
@@ -29,7 +29,7 @@ fn integers(values: &[i64]) -> Vec<DataValue> {
 fn imported_rows_are_refused_as_facts_are() {
     let mut engine = Engine::new();
     engine
-        .import_rows(
+        .add_rows(
             "p",
             [
                 integers(&[1, 2]),
@@ -64,7 +64,7 @@ fn imported_structures_are_checked_against_their_types() {
     let mut engine = Engine::new();
     let point = TupleValue::labeled("point", [DataValue::integer(1), DataValue::string("a")]);
     engine
-        .import_rows("p", [vec![DataValue::tuple(point)]])
+        .add_rows("p", [vec![DataValue::tuple(point)]])
         .expect("the rows are checked when a program loads");
     let refusal = engine
         .load(parse("@input p . @type point(int, int) . q(?x) :- p(?x) ."))
@@ -87,7 +87,7 @@ fn imported_structures_are_checked_against_their_types() {
 fn imported_rows_may_hold_every_type() {
     let mut engine = Engine::new();
     engine
-        .import_rows(
+        .add_rows(
             "p",
             [
                 integers(&[1]),
@@ -120,7 +120,7 @@ fn imported_rows_may_hold_every_type() {
 fn imported_rows_keep_one_arity() {
     let mut engine = Engine::new();
     let refusal = engine
-        .import_rows("p", [integers(&[1]), integers(&[1, 2])])
+        .add_rows("p", [integers(&[1]), integers(&[1, 2])])
         .expect_err("the rows disagree");
     assert_eq!(refusal.code(), codes::ARITY_MISMATCH, "{refusal:?}");
     assert!(
@@ -131,10 +131,10 @@ fn imported_rows_keep_one_arity() {
         "{refusal:?}"
     );
     engine
-        .import_rows("p", [integers(&[2])])
+        .add_rows("p", [integers(&[2])])
         .expect("one value per row");
     let refusal = engine
-        .import_rows("p", [integers(&[3, 4])])
+        .add_rows("p", [integers(&[3, 4])])
         .expect_err("the earlier rows have one value");
     assert_eq!(refusal.code(), codes::ARITY_MISMATCH, "{refusal:?}");
 
@@ -165,10 +165,10 @@ fn the_row_without_the_predicates_arity_is_refused() {
     };
     let mut engine = Engine::new();
     engine
-        .import_rows("p", [integers(&[1])])
+        .add_rows("p", [integers(&[1])])
         .expect("the rows are kept for the load");
     let refusal = engine
-        .import_rows("p", [integers(&[2, 3]), integers(&[4])])
+        .add_rows("p", [integers(&[2, 3]), integers(&[4])])
         .expect_err("the earlier rows have one value");
     first_refused(&refusal, "p(2, 3)");
 
@@ -176,7 +176,7 @@ fn the_row_without_the_predicates_arity_is_refused() {
         .load(parse("@input p . @input r . q(?x) :- p(?x) . r(5, 6) ."))
         .expect("the program loads");
     let refusal = engine
-        .import_rows("r", [integers(&[7]), integers(&[8, 9])])
+        .add_rows("r", [integers(&[7]), integers(&[8, 9])])
         .expect_err("the program gives `r` two values");
     first_refused(&refusal, "r(7)");
 }
@@ -186,7 +186,7 @@ fn the_row_without_the_predicates_arity_is_refused() {
 fn imported_rows_without_values_hold_a_nullary_predicate() {
     let mut engine = Engine::new();
     engine
-        .import_rows("ready", [Vec::new()])
+        .add_rows("ready", [Vec::new()])
         .expect("the rows are kept for the load");
     engine
         .load(parse(
@@ -198,7 +198,7 @@ fn imported_rows_without_values_hold_a_nullary_predicate() {
     assert_eq!(engine.count("wait").expect("wait is derived"), 0);
 
     engine
-        .import_rows("later", [Vec::new(), Vec::new()])
+        .add_rows("later", [Vec::new(), Vec::new()])
         .expect("the predicate is the program's");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "wait"), [["2"]]);
@@ -215,11 +215,11 @@ fn an_unread_input_takes_rows_after_the_load() {
         .expect("the program loads");
     let point = TupleValue::labeled("point", [DataValue::integer(1), DataValue::string("a")]);
     let refusal = engine
-        .import_rows("p", [vec![DataValue::tuple(point)]])
+        .add_rows("p", [vec![DataValue::tuple(point)]])
         .expect_err("the type of `point` refuses the row");
     assert_eq!(refusal.code(), codes::VALUE_OUTSIDE_TYPE, "{refusal:?}");
     engine
-        .import_rows("p", [integers(&[1, 2])])
+        .add_rows("p", [integers(&[1, 2])])
         .expect("the refused row fixed nothing");
     assert_eq!(cells(&mut engine, "p"), [["1", "2"]]);
 }
@@ -230,7 +230,7 @@ fn a_null_inside_a_structure_does_not_import() {
     let mut engine = Engine::new();
     let pair = TupleValue::new([DataValue::integer(1), DataValue::null(3)]);
     let refusal = engine
-        .import_rows("p", [vec![DataValue::tuple(pair)]])
+        .add_rows("p", [vec![DataValue::tuple(pair)]])
         .expect_err("no term denotes a null");
     assert_eq!(refusal.code(), codes::NULL_IN_FACT, "{refusal:?}");
 }
@@ -240,7 +240,7 @@ fn a_null_inside_a_structure_does_not_import() {
 fn a_failed_load_keeps_the_imported_rows() {
     let mut engine = Engine::new();
     engine
-        .import_rows("p", [vec![DataValue::string("x")]])
+        .add_rows("p", [vec![DataValue::string("x")]])
         .expect("the rows are kept for the load");
     engine
         .load(parse("@input p . @declare p(int) ."))
@@ -260,28 +260,28 @@ fn discarded_rows_are_left_out_of_the_load() {
     let program = "@input p . @input r . @declare p(int) . q(?x) :- p(?x) . s(?x) :- r(?x) .";
     let mut engine = Engine::new();
     engine
-        .import_rows("p", [vec![DataValue::string("x")]])
+        .add_rows("p", [vec![DataValue::string("x")]])
         .expect("the rows are kept for the load");
     engine
-        .import_rows("r", [integers(&[1])])
+        .add_rows("r", [integers(&[1])])
         .expect("the rows are kept for the load");
     engine
         .load(parse(program))
         .expect_err("the declaration refuses the row");
 
     assert!(
-        engine.discard_rows("p").expect("not suspended"),
+        engine.discard_waiting_rows("p").expect("not suspended"),
         "p has rows"
     );
     assert!(
-        !engine.discard_rows("p").expect("not suspended"),
+        !engine.discard_waiting_rows("p").expect("not suspended"),
         "p has none left"
     );
     engine
-        .import_rows("r", [integers(&[3])])
+        .add_rows("r", [integers(&[3])])
         .expect("the rows are kept for the load");
     engine
-        .import_rows("p", [integers(&[2])])
+        .add_rows("p", [integers(&[2])])
         .expect("the rows are kept for the load");
     engine.load(parse(program)).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -289,7 +289,7 @@ fn discarded_rows_are_left_out_of_the_load() {
     assert_eq!(cells(&mut engine, "s"), [["1"], ["3"]]);
 
     assert!(
-        !engine.discard_rows("r").expect("not suspended"),
+        !engine.discard_waiting_rows("r").expect("not suspended"),
         "none wait for a load"
     );
     assert_eq!(cells(&mut engine, "r"), [["1"], ["3"]]);
@@ -302,7 +302,7 @@ fn discarded_rows_are_left_out_of_the_load() {
 fn imported_rows_need_an_input() {
     let mut engine = Engine::new();
     engine
-        .import_rows("given", [integers(&[1])])
+        .add_rows("given", [integers(&[1])])
         .expect("the rows are kept for the load");
     let refusal = engine
         .load(parse("q(?x) :- given(?x) ."))
@@ -318,11 +318,11 @@ fn imported_rows_need_an_input() {
         Some(PredicateRole::Extensional)
     );
     engine
-        .import_rows("given", [integers(&[2])])
+        .add_rows("given", [integers(&[2])])
         .expect("`given` is an input");
     for predicate in ["q", "unknown"] {
         let refusal = engine
-            .import_rows(predicate, [integers(&[3])])
+            .add_rows(predicate, [integers(&[3])])
             .expect_err("only an input takes rows");
         assert_eq!(refusal.code(), codes::FACTS_WITHOUT_INPUT, "{refusal:?}");
     }
@@ -330,14 +330,14 @@ fn imported_rows_need_an_input() {
     assert_eq!(cells(&mut engine, "q"), [["1"], ["2"]]);
 }
 
-/// A reload keeps the rows given before the load while their predicate is unchanged,
+/// A replacement keeps the rows given before the load while their predicate is unchanged,
 /// and reports dropping them when it rebuilds the predicate,
 /// as for rows given after the load.
 #[test]
-fn a_reload_keeps_the_rows_given_before_the_load() {
+fn a_replacement_keeps_the_rows_given_before_the_load() {
     let mut engine = Engine::new();
     engine
-        .import_rows("p", [integers(&[1])])
+        .add_rows("p", [integers(&[1])])
         .expect("the rows are kept for the load");
     engine
         .load(parse("@input p . q(?x) :- p(?x) ."))
@@ -345,13 +345,13 @@ fn a_reload_keeps_the_rows_given_before_the_load() {
     engine.reason().expect("reasoning reaches the fixpoint");
 
     engine
-        .reload(parse("@input p . q(?x) :- p(?x) . r(?x) :- p(?x) ."))
+        .replace(parse("@input p . q(?x) :- p(?x) . r(?x) :- p(?x) ."))
         .expect("the replacement loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "r"), [["1"]]);
 
     engine
-        .reload(parse("@input p . @declare p(int) . q(?x) :- p(?x) ."))
+        .replace(parse("@input p . @declare p(int) . q(?x) :- p(?x) ."))
         .expect("the replacement loads");
     assert!(
         engine
@@ -363,12 +363,12 @@ fn a_reload_keeps_the_rows_given_before_the_load() {
     );
 }
 
-/// A row given before the load traces as a loaded fact.
+/// A row given before the load traces as an input fact.
 #[test]
-fn imported_rows_trace_as_loaded_facts() {
+fn imported_rows_trace_as_input_facts() {
     let mut engine = Engine::new();
     engine
-        .import_rows("edge", [vec![DataValue::iri("b"), DataValue::iri("c")]])
+        .add_rows("edge", [vec![DataValue::iri("b"), DataValue::iri("c")]])
         .expect("the rows are kept for the load");
     engine
         .load(parse(
@@ -406,7 +406,7 @@ a(?x, !n), b(?x, !n) :- q(?x) .";
 
     // The new row of `r` rebuilds `a`, which the existential rule also writes.
     engine
-        .import_rows("r", [integers(&[2])])
+        .add_rows("r", [integers(&[2])])
         .expect("the rows are given");
     engine
         .reason()

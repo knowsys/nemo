@@ -212,7 +212,7 @@ impl<'a> Run<'a> {
         )?;
         // The loaded program knows its predicates,
         // so a fact that does not fit them fails the run before reasoning.
-        engine.check_facts(&traced.facts)?;
+        engine.check_traceable(&traced.facts)?;
         let specifications = self.exports(&engine, level)?;
         self.reason(&mut engine, &mut times)?;
         self.write(&mut engine, &specifications, &mut times)?;

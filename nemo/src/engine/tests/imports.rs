@@ -51,9 +51,9 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     );
 }
 
-/// Whether imports store every column is settled when a program is loaded or reloaded.
+/// Whether imports store every column is settled when a program is loaded or replaced.
 /// After `retain_import_columns`, an extension still leaves out the columns that no rule
-/// reads, and a reload stores them.
+/// reads, and a replacement stores them.
 #[test]
 fn retaining_import_columns_takes_effect_with_the_next_load() {
     let temporary = TempDirectory::new();
@@ -83,7 +83,9 @@ q(?a) :- p(?a, _, ?b) .
         .expect("the program extends");
     assert_eq!(stored(&engine, "p"), (2, 2));
 
-    engine.reload(parse(source)).expect("the program reloads");
+    engine
+        .replace(parse(source))
+        .expect("the program is replaced");
     assert_eq!(stored(&engine, "p"), (3, 3));
 }
 

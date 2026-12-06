@@ -223,7 +223,7 @@ class Engine:
     def __init__(self) -> None:
         """Creates an empty engine."""
         ...
-    def import_rows(self, predicate: str, rows: Iterable[Iterable[Value]]) -> None:
+    def add_rows(self, predicate: str, rows: Iterable[Iterable[Value]]) -> None:
         """Adds rows from memory to a predicate that the program declares with `@input`.
 
         `rows` is an iterable of rows, each an iterable of Python values,
@@ -236,8 +236,8 @@ class Engine:
         or with code N6202 for a predicate without `@input`.
         """
         ...
-    def discard_rows(self, predicate: str) -> bool:
-        """Drops the rows given through `import_rows` to a predicate that wait for `load`,
+    def discard_waiting_rows(self, predicate: str) -> bool:
+        """Drops the rows given through `add_rows` to a predicate that wait for `load`,
         and returns whether there were any.
 
         A failed `load` keeps the rows, and this drops the ones that need correcting.
@@ -269,10 +269,10 @@ class Engine:
     def set_parameter(self, name: str, value: Value) -> None:
         """Sets the value of a parameter, which a program declares with `@parameter`.
 
-        `load`, `extend`, `reload` and `check` give the parameter this value in every program
+        `load`, `extend`, `replace` and `check` give the parameter this value in every program
         that they are given afterwards, whatever value its declaration states.
         The loaded program keeps the values it was loaded with,
-        so a value set after `load` takes effect with the next `reload`.
+        so a value set after `load` takes effect with the next `replace`.
         `name` is the name of the parameter, with or without its `$`,
         and `value` is a Python value, which is converted to a Nemo value.
         Raises `ValueError` or `TypeError` for a value that does not convert,
@@ -314,7 +314,7 @@ class Engine:
         `rows`, `cursor`, `count`, tracing and exports need a predicate that is kept in full.
         `predicates` is an iterable of predicate names, or a role: `"intensional"` selects every
         predicate that rules or facts define, `"extensional"` every one that gets its facts
-        from imports or `import_rows`, and `"all"` both. A predicate with the role `"both"` is
+        from imports or `add_rows`, and `"all"` both. A predicate with the role `"both"` is
         selected by either.
         A selected import keeps every column and row.
 
@@ -347,18 +347,18 @@ class Engine:
         and the next `reason()` continues to the new fixpoint.
         An extension cannot change what the loaded statements mean,
         so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-        raises `DiagnosticsError`, since these need a `reload`.
+        raises `DiagnosticsError`, since these need `replace`.
         Ctrl-C cancels it as it cancels `load`.
         """
         ...
-    def reload(self, program: Program) -> None:
+    def replace(self, program: Program) -> None:
         """Replaces the loaded program with `program`.
 
         The engine keeps what the change does not affect.
         A fact or an import that both programs have is not read again,
         and a rule that both have keeps the facts that it derived.
         A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-        changes, is read anew, and the rows added to it through `import_rows` are dropped,
+        changes, is read anew, and the rows added to it through `add_rows` are dropped,
         with a warning.
         The next `reason()` drops the derived facts that no longer hold,
         and continues to the fixpoint of the new program.
@@ -405,13 +405,13 @@ class Engine:
         A cancellation before a method starts has no effect.
         """
         ...
-    def discard_pending(self) -> bool:
+    def discard_suspended(self) -> bool:
         """Discards reasoning that is suspended for data from the network,
         and returns whether there was any.
 
         Reasoning that is cancelled while it waits for data from the network is *suspended*:
         `reason()` continues it, and until then the methods that change the program or its
-        facts, such as `load` and `import_rows`, raise `DiagnosticsError` with code N6304.
+        facts, such as `load` and `add_rows`, raise `DiagnosticsError` with code N6304.
         Discarding it stops it as a cancellation between rule applications does,
         and the next `reason()` continues toward the fixpoint.
         """
@@ -454,7 +454,7 @@ class Engine:
         Raises as `tree_for_table` does.
         """
         ...
-    def rule(self, id: int) -> dict[str, Any] | None:
+    def written_rule(self, id: int) -> dict[str, Any] | None:
         """Returns the rule with the number `id`, by which traces and queries refer to it,
         or `None` if no rule has that number.
 
@@ -539,9 +539,9 @@ class Engine:
         """
         ...
     @property
-    def loaded_facts(self) -> int:
+    def input_facts(self) -> int:
         """Returns the number of input facts: the program's facts, the rows of its imports,
-        and the rows given through `import_rows`.
+        and the rows given through `add_rows`.
         """
         ...
     @property

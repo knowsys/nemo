@@ -1,4 +1,4 @@
-//! Rows given through [import_rows](crate::engine::Engine::import_rows):
+//! Rows given through [add_rows](crate::engine::Engine::add_rows):
 //! blocks of values, one per predicate, with the types of their columns.
 //!
 //! A predicate that receives them is an `@input` of the program,
@@ -171,7 +171,7 @@ impl ColumnType {
     }
 }
 
-/// The rows given through [import_rows](crate::engine::Engine::import_rows) before a program
+/// The rows given through [add_rows](crate::engine::Engine::add_rows) before a program
 /// is loaded, one block per predicate, in the order of the first call for each.
 #[derive(Debug, Default)]
 pub(in crate::engine) struct UnloadedRows {
@@ -242,7 +242,7 @@ impl UnloadedRows {
     }
 }
 
-/// Returns the note that names a fact given to [import_rows](crate::engine::Engine::import_rows),
+/// Returns the note that names a fact given to [add_rows](crate::engine::Engine::add_rows),
 /// which has no source position to point at.
 pub(in crate::engine) fn row_note(predicate: &str, row: &[DataValue]) -> String {
     let terms: Vec<String> = row

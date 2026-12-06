@@ -7,7 +7,7 @@ use crate::model::{ColumnDeclaration, Identifier, Span, fmt_list, span_ignoring_
 /// An input declaration, such as `@input edge(source: any, target: any) .`.
 ///
 /// It declares a predicate whose rows come from the program that `@use`s the file,
-/// or through the API, such as [import_rows](crate::engine::Engine::import_rows).
+/// or through the API, such as [add_rows](crate::engine::Engine::add_rows).
 /// A `@use` of the file binds the predicate to a predicate of the using program.
 /// The columns, if given, declare the predicate as a `@declare` does,
 /// with its column types, its arity, and the column names that atoms may use.

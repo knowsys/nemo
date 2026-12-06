@@ -838,7 +838,7 @@ fn a_declared_label_is_named_rather_than_written_out() {
 
 /// The columns of an `@input` are analyzed as holding any value that its declaration allows,
 /// so a declaration over what the rules derive from it needs the input's column types,
-/// and the rows added through [import_rows](Engine::import_rows) after a load are checked
+/// and the rows added through [add_rows](Engine::add_rows) after a load are checked
 /// against these.
 #[test]
 fn rows_added_after_a_load_keep_the_declarations() {
@@ -849,10 +849,10 @@ fn rows_added_after_a_load_keep_the_declarations() {
 
     let mut engine = run("@input p(x: int) . @declare q(int) . p(1) . q(?x) :- p(?x) .");
     engine
-        .import_rows("p", [vec![DataValue::integer(2)]])
+        .add_rows("p", [vec![DataValue::integer(2)]])
         .expect("an integer fits");
     let problem = engine
-        .import_rows("p", [vec![DataValue::string("x")]])
+        .add_rows("p", [vec![DataValue::string("x")]])
         .expect_err("`p` holds integers");
     assert_eq!(
         problem.code(),

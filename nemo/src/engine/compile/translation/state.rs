@@ -19,7 +19,7 @@ use crate::{
 ///
 /// Later translations start from it, such as those of
 /// [extend](crate::engine::Engine::extend) and of rows added through
-/// [import_rows](crate::engine::Engine::import_rows).
+/// [add_rows](crate::engine::Engine::add_rows).
 /// - The parts that statements determine (prefixes, base, declarations, `@type` definitions
 ///   and their types, and inputs) are rebuilt from the full list of statements in every
 ///   translation, and [clear_statement_state](Self::clear_statement_state) empties them

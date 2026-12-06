@@ -1,5 +1,5 @@
 //! Reading the input of a validated program: the rows of its imports,
-//! and the rows given through [import_rows](crate::engine::Engine::import_rows) before the
+//! and the rows given through [add_rows](crate::engine::Engine::add_rows) before the
 //! first load.
 //!
 //! The [InputReader] takes over from the [Validator] of the program.
@@ -39,7 +39,7 @@ pub(crate) struct ReadingSetup<'a> {
 pub(crate) struct ProgramInput {
     /// The rows of the program's facts and imports, by table.
     pub(crate) facts: HashMap<TableId, RowBuffer>,
-    /// The rows given through [import_rows](crate::engine::Engine::import_rows) before the
+    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
     /// first load, by table, which are stored apart since they are not part of the program.
     pub(crate) imported: Vec<(TableId, RowBuffer)>,
 }
@@ -60,7 +60,7 @@ pub(crate) struct InputReader<'a> {
     /// The scopes close when the reader [finishes](Self::finish).
     pub(super) documents: HashMap<String, LabelScope>,
     /// The encoded rows of the blocks given through
-    /// [import_rows](crate::engine::Engine::import_rows) before the first load, per table.
+    /// [add_rows](crate::engine::Engine::add_rows) before the first load, per table.
     imported: Vec<(TableId, RowBuffer)>,
 }
 
@@ -85,7 +85,7 @@ impl<'a> InputReader<'a> {
 
     /// Reads the input of a validated program, and returns the compiled program.
     ///
-    /// The rows given through [import_rows](crate::engine::Engine::import_rows) before the
+    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
     /// first load are checked and encoded, and the imports are read.
     /// A refused row ends the reading, as a problem in an import's data does.
     pub(crate) fn read(

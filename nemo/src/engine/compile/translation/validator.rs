@@ -98,7 +98,7 @@ pub(crate) struct ValidationSetup<'a> {
     /// The evaluation context of ground expressions, such as the instant that their `NOW()`
     /// returns.
     pub(crate) context: EvaluationContext,
-    /// The rows given through [import_rows](crate::engine::Engine::import_rows) before the
+    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
     /// first load, whose predicates the validation registers after the statements.
     ///
     /// A check, which looks at the program on its own, leaves them out.
@@ -396,7 +396,7 @@ impl<'a> Validator<'a> {
         self.declaration_directives(statements)?;
         let compiled = self.translate_statements(pipeline, statements, ids)?;
 
-        // The rows given through `import_rows` are data, which a check leaves out.
+        // The rows given through `add_rows` are data, which a check leaves out.
         // Their predicates are registered as those of the program's facts are.
         if !self.is_check() {
             for block in self.setup.imported {

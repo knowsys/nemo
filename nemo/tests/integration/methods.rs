@@ -27,7 +27,7 @@ use crate::common::{TempDirectory, arities, cells, count, parse, roles, run};
 fn a_predicates_role_follows_where_its_rows_come_from() {
     let mut engine = Engine::new();
     engine
-        .import_rows("imported", [vec![DataValue::integer(1)]])
+        .add_rows("imported", [vec![DataValue::integer(1)]])
         .expect("rows register before the load");
     let program = parse(
         "edge(1, 2) .
@@ -65,7 +65,7 @@ fn a_predicates_role_follows_where_its_rows_come_from() {
     assert_eq!(
         role("imported"),
         PredicateRole::Extensional,
-        "rows added through `import_rows` are given"
+        "rows added through `add_rows` are given"
     );
     assert_eq!(role("lonely"), PredicateRole::Intensional);
     assert_eq!(role("unseen"), PredicateRole::Extensional, "only ever read");
@@ -205,7 +205,7 @@ fn telemetry_counts_the_facts_that_the_engine_counts() {
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
-    let facts = engine.loaded_facts() + engine.derived_facts();
+    let facts = engine.input_facts() + engine.derived_facts();
     assert_eq!(facts, 9);
     let snapshot = recorder.snapshot_json();
     assert!(
@@ -383,7 +383,7 @@ fn cursors_notice_later_work_on_their_table() {
         .expect("the first row reads");
     assert_eq!(first.len(), 1);
     engine
-        .import_rows("edge", [vec![DataValue::integer(3), DataValue::integer(4)]])
+        .add_rows("edge", [vec![DataValue::integer(3), DataValue::integer(4)]])
         .expect("the rows land");
     engine.reason().expect("reasoning continues");
     let refusal = engine
@@ -392,16 +392,16 @@ fn cursors_notice_later_work_on_their_table() {
     assert_eq!(refusal.code(), codes::CURSOR_INVALIDATED, "{refusal:?}");
 }
 
-/// A cursor on a predicate that a reload rebuilt is not valid,
+/// A cursor on a predicate that a replacement rebuilt is not valid,
 /// and a read through it returns an error.
 #[test]
-fn cursors_notice_a_reload_that_rebuilds_their_predicate() {
+fn cursors_notice_a_replacement_that_rebuilds_their_predicate() {
     let mut engine = run("p(1) . p(2) . q(?x) :- p(?x) .");
     let mut cursor = engine.cursor("p").expect("the predicate exists");
 
-    // A changed fact of `p` makes the reload drop the table of `p` and build another.
+    // A changed fact of `p` makes the replacement drop the table of `p` and build another.
     engine
-        .reload(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
+        .replace(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
         .expect("the program loads");
     assert!(!engine.is_valid(&cursor));
     let refusal = engine
@@ -612,7 +612,7 @@ fn a_discarded_load_withdraws_its_reports() {
         "the import is suspended"
     );
     assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
-    assert!(engine.discard_pending());
+    assert!(engine.discard_suspended());
     assert_eq!(never_fires(&engine), 0, "{:?}", engine.reports());
 
     let progress = engine
@@ -625,10 +625,10 @@ fn a_discarded_load_withdraws_its_reports() {
     assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
 }
 
-/// A reload that fails when it reads its data leaves the sources of the loaded program,
+/// A replacement that fails when it reads its data leaves the sources of the loaded program,
 /// so the engine still says where the program's rules are written.
 #[test]
-fn a_failed_reload_keeps_the_sources_of_the_loaded_program() {
+fn a_failed_replacement_keeps_the_sources_of_the_loaded_program() {
     let mut engine = Engine::new();
     engine
         .load_source(
@@ -639,27 +639,29 @@ q(?x) :- r(?x) .
         )
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     let written = engine
-        .rule(1)
+        .written_rule(1)
         .expect("the second statement is a rule")
         .source;
     assert!(written.is_some());
 
     engine
-        .reload_source(
+        .replace_source(
             "next.rls",
             "@import p from csv { resource: \"no-such-file.csv\" } . @output p .
 ",
         )
         .expect_err("the resource is missing");
-    let rule = engine.rule(1).expect("the loaded program is as it was");
+    let rule = engine
+        .written_rule(1)
+        .expect("the loaded program is as it was");
     assert_eq!(rule.source, written);
 }
 
-/// A reload drops the reports about the program that it replaces.
+/// A replacement drops the reports about the program that it replaces.
 /// It keeps the reports about the new program, also those of linking it,
-/// and a reload that fails drops nothing.
+/// and a replacement that fails drops nothing.
 #[test]
-fn a_reload_drops_the_reports_about_the_replaced_program() {
+fn a_replacement_drops_the_reports_about_the_replaced_program() {
     let codes_of =
         |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
 
@@ -676,12 +678,12 @@ fn a_reload_drops_the_reports_about_the_replaced_program() {
     assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .reload_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
+        .replace_source("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
         .expect_err("`r` is used with two numbers of columns");
     assert_eq!(codes_of(&engine), [codes::NEVER_FIRES]);
 
     engine
-        .reload_source(
+        .replace_source(
             "main.rls",
             "@use promises {} as g .\nanswer(?x) :- g::real(?x) .\n",
         )
@@ -689,7 +691,7 @@ fn a_reload_drops_the_reports_about_the_replaced_program() {
     assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
 
     engine
-        .reload_source("main.rls", "r(1) . q(?x) :- r(?x) .\n")
+        .replace_source("main.rls", "r(1) . q(?x) :- r(?x) .\n")
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     assert_eq!(codes_of(&engine), []);
 }

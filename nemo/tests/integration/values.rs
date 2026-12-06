@@ -99,7 +99,7 @@ fn imported_rows_read_back_identically() {
 
     let mut engine = Engine::new();
     let rows: Vec<Vec<DataValue>> = values.iter().cloned().map(|value| vec![value]).collect();
-    engine.import_rows("p", rows.clone()).expect("rows import");
+    engine.add_rows("p", rows.clone()).expect("rows import");
     let (program, diagnostics) = Program::parse("@input p . q(?x) :- p(?x) .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     engine.load(program).expect("the program loads");
@@ -116,7 +116,7 @@ fn imported_rows_read_back_identically() {
 fn nulls_do_not_import() {
     let mut engine = Engine::new();
     let refusal = engine
-        .import_rows("p", vec![vec![DataValue::null(3)]])
+        .add_rows("p", vec![vec![DataValue::null(3)]])
         .expect_err("a null has no term");
     assert_eq!(refusal.code(), codes::NULL_IN_FACT, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("p"));
@@ -132,13 +132,13 @@ fn rows_import_into_a_loaded_engine() {
     engine.load(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     engine
-        .import_rows("p", vec![vec![DataValue::integer(2)]])
+        .add_rows("p", vec![vec![DataValue::integer(2)]])
         .expect("rows join a loaded engine");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("q").expect("q exists").len(), 2);
 
     let refusal = engine
-        .import_rows("r", vec![vec![DataValue::integer(1)]])
+        .add_rows("r", vec![vec![DataValue::integer(1)]])
         .expect_err("an unknown predicate is refused");
     assert_eq!(refusal.code(), codes::FACTS_WITHOUT_INPUT, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("r"));

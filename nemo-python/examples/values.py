@@ -8,7 +8,7 @@ import decimal
 
 import nmo
 
-# Python values go in through `import_rows`, to a predicate that the program declares with
+# Python values go in through `add_rows`, to a predicate that the program declares with
 # `@input`. A builtin type that holds a value without loss stands for itself,
 # and the wrapper classes of `nmo` stand for the other kinds of terms.
 SENT = [
@@ -31,7 +31,7 @@ SENT = [
 ]
 
 engine = nmo.Engine()
-engine.import_rows("sent", [(index, value) for index, value in enumerate(SENT)])
+engine.add_rows("sent", [(index, value) for index, value in enumerate(SENT)])
 
 # The program's own values come out the same way. The last rule invents a value:
 # `!owner` is an existential variable, and the engine fills it with a null.
@@ -66,7 +66,7 @@ assert nmo.Float(2.5) != 2.5
 (thing, owner), *_ = engine.rows("owned")
 print(f"\n{thing} is owned by {owner!r}")
 try:
-    nmo.Engine().import_rows("p", [(owner,)])
+    nmo.Engine().add_rows("p", [(owner,)])
 except ValueError as refused:
     print("refused:", refused)
 

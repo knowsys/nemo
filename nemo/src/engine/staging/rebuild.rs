@@ -124,7 +124,7 @@ impl Pairing {
 
 /// Returns the predicate that a statement gives input rows, which is that of a fact, of an
 /// import, or of an `@input`, whose rows come through
-/// [import_rows](crate::engine::Engine::import_rows), or `None` for any other statement.
+/// [add_rows](crate::engine::Engine::add_rows), or `None` for any other statement.
 pub(super) fn input_predicate(statement: &Statement) -> Option<&Identifier> {
     match statement {
         Statement::Fact(fact) => Some(&fact.predicate),
@@ -138,7 +138,7 @@ impl Engine {
     /// Drops the replaced tables with their extensional blocks,
     /// and forgets what the run state notes about them.
     ///
-    /// The rows that were added through [import_rows](crate::engine::Engine::import_rows) to a
+    /// The rows that were added through [add_rows](crate::engine::Engine::add_rows) to a
     /// replaced table cannot be reproduced from statements,
     /// so dropping them is reported with a warning.
     pub(super) fn drop_replaced(&mut self, replaced: Vec<ReplacedTable>) {
@@ -146,7 +146,7 @@ impl Engine {
             let blocks = self.stores.extensional.remove(&table).unwrap_or_default();
             if blocks
                 .iter()
-                .any(|block| block.origin == ExtensionalOrigin::ImportRows)
+                .any(|block| block.origin == ExtensionalOrigin::AddRows)
             {
                 self.reports.add(
                     EngineError::GivenFactsRemoved { predicate }.diagnostic(),

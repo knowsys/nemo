@@ -84,7 +84,7 @@ pub(super) struct TranslatedProgram {
     pub(super) compiled: CompiledProgram,
     /// The rows of the program's facts and imports, by table.
     pub(super) facts: HashMap<TableId, RowBuffer>,
-    /// The rows given through [import_rows](crate::engine::Engine::import_rows) before the
+    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
     /// first load, by table.
     pub(super) imported: Vec<(TableId, RowBuffer)>,
 }

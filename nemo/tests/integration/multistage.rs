@@ -1,10 +1,10 @@
-//! Multi-stage reasoning: post-fixpoint rows, program extension, and reload,
+//! Multi-stage reasoning: post-fixpoint rows, program extension, and replacement,
 //! the verbs that continue a loaded engine.
 //!
 //! Positive programs take new rows as free deltas.
 //! Conclusions that depended on a grown predicate through negation or aggregation drop and are
 //! computed again.
-//! A reload replaces the program while unchanged imports stay unread.
+//! A replacement keeps what the change does not affect, so unchanged imports stay unread.
 
 use nemo::{codes, engine::Engine, model::Fact};
 use nemo_physical::{
@@ -34,7 +34,7 @@ fn positive_programs_take_rows_as_deltas() {
     let derived_before = engine.derived_facts();
 
     engine
-        .import_rows("edge", vec![row(&[3, 4])])
+        .add_rows("edge", vec![row(&[3, 4])])
         .expect("rows import");
     engine.reason().expect("reasoning continues");
 
@@ -64,14 +64,14 @@ fn negation_recovers_from_growth() {
 
     // Growing the negated predicate invalidates an old conclusion.
     engine
-        .import_rows("blocked", vec![row(&[1])])
+        .add_rows("blocked", vec![row(&[1])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     assert!(rows(&mut engine, "free").is_empty());
 
     // Growing the positive side stays incremental.
     engine
-        .import_rows("node", vec![row(&[3])])
+        .add_rows("node", vec![row(&[3])])
         .expect("rows import");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "free"), vec!["3"]);
@@ -85,7 +85,7 @@ fn guards_recover_from_growth() {
         run("@input stop . node(1) . go(?x) :- node(?x), ~stop(?y) . stop(9) :- never(9) .");
     assert_eq!(rows(&mut engine, "go"), vec!["1"]);
     engine
-        .import_rows("stop", vec![row(&[7])])
+        .add_rows("stop", vec![row(&[7])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     assert!(rows(&mut engine, "go").is_empty());
@@ -101,7 +101,7 @@ fn aggregates_recover_from_growth() {
     assert_eq!(rows(&mut engine, "total"), vec!["alice,15"]);
 
     engine
-        .import_rows(
+        .add_rows(
             "pay",
             vec![vec![DataValue::iri("alice"), DataValue::integer(7)]],
         )
@@ -123,7 +123,7 @@ fn recovery_cascades_through_dependents() {
     ");
     assert_eq!(rows(&mut engine, "report"), vec!["1"]);
     engine
-        .import_rows("blocked", vec![row(&[1])])
+        .add_rows("blocked", vec![row(&[1])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     assert!(rows(&mut engine, "report").is_empty());
@@ -146,10 +146,10 @@ fn recovery_follows_growth_through_derived_predicates() {
     assert_eq!(rows(&mut engine, "total"), vec!["10"]);
 
     engine
-        .import_rows("wall", vec![row(&[2])])
+        .add_rows("wall", vec![row(&[2])])
         .expect("rows import");
     engine
-        .import_rows("pay", vec![row(&[5])])
+        .add_rows("pay", vec![row(&[5])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     assert!(rows(&mut engine, "free").is_empty());
@@ -160,7 +160,7 @@ fn recovery_follows_growth_through_derived_predicates() {
 fn imported_rows_pass_the_fact_gate() {
     let mut engine = run("@input p . @declare p(v: int) . p(1) . q(?x) :- p(?x) .");
     let refusal = engine
-        .import_rows("p", vec![vec![DataValue::string("no")]])
+        .add_rows("p", vec![vec![DataValue::string("no")]])
         .expect_err("a declared type refuses the row");
     assert_eq!(
         refusal.code(),
@@ -180,7 +180,7 @@ fn imported_rows_pass_the_fact_gate() {
     );
 
     let refusal = engine
-        .import_rows("p", vec![row(&[1, 2])])
+        .add_rows("p", vec![row(&[1, 2])])
         .expect_err("the arity is one predicate's");
     assert_eq!(refusal.code(), codes::ARITY_MISMATCH, "{refusal:?}");
     assert_eq!(refusal.field("arity"), Some("2"));
@@ -193,7 +193,7 @@ fn imported_rows_keep_the_inferred_types() {
     let mut engine = run("@input p . p(1) . q(?x) :- p(?x) .");
     let before = format!("{:?}", engine.column_types("p").expect("inferred"));
     engine
-        .import_rows("p", vec![vec![DataValue::string("wide")]])
+        .add_rows("p", vec![vec![DataValue::string("wide")]])
         .expect("an undeclared column takes any value");
     let after = format!("{:?}", engine.column_types("p").expect("inferred"));
     assert_eq!(before, after, "the inferred types hold");
@@ -385,10 +385,10 @@ never(?x) :- q(?x), STRLEN(?x) > 2 .
     assert_eq!(reported(&engine), [codes::NEVER_FIRES, codes::NEVER_FIRES]);
 }
 
-/// A reload drops the reports about the program it replaces,
+/// A replacement drops the reports about the program it replaces,
 /// so it reports the warnings about its own program, also those that the replaced one had.
 #[test]
-fn a_reload_reports_the_warnings_of_its_program_again() {
+fn a_replacement_reports_the_warnings_of_its_program_again() {
     let program = parse(
         "q(1) .
          never(?x) :- q(?x), STRLEN(?x) > 2 .
@@ -398,7 +398,7 @@ fn a_reload_reports_the_warnings_of_its_program_again() {
     engine.load(program.clone()).expect("the program loads");
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
 
-    engine.reload(program).expect("the program loads again");
+    engine.replace(program).expect("the program loads again");
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
 }
 
@@ -484,7 +484,7 @@ fn extensions_cannot_redefine_parameters() {
 }
 
 /// A declaration that an extension adds is checked against the facts that the statements give,
-/// and against the rows that only the store holds, those given through `import_rows`.
+/// and against the rows that only the store holds, those given through `add_rows`.
 #[test]
 fn late_declarations_check_the_store() {
     let mut engine = run("p(\"text\") .");
@@ -499,7 +499,7 @@ fn late_declarations_check_the_store() {
 
     let mut engine = run("@input p .");
     engine
-        .import_rows("p", [vec![DataValue::string("text")]])
+        .add_rows("p", [vec![DataValue::string("text")]])
         .expect("the row is taken");
     let refusal = engine
         .extend(parse("@declare p(v: int) ."))
@@ -516,7 +516,7 @@ fn late_declarations_check_the_store() {
 }
 
 #[test]
-fn reload_retracts_rules() {
+fn replacement_retracts_rules() {
     let mut engine = run("
         node(1) . blocked(1) .
         free(?x) :- node(?x), ~blocked(?x) .
@@ -527,7 +527,7 @@ fn reload_retracts_rules() {
 
     // Without the blocking fact, the conclusion returns.
     engine
-        .reload(parse(
+        .replace(parse(
             "
             node(1) .
             free(?x) :- node(?x), ~blocked(?x) .
@@ -541,15 +541,15 @@ fn reload_retracts_rules() {
 }
 
 #[test]
-fn reload_keeps_unchanged_imports_unread() {
-    // The imported file is deleted after loading: a reload that keeps
+fn replacement_keeps_unchanged_imports_unread() {
+    // The imported file is deleted after loading: a replacement that keeps
     // the predicate's data must succeed without it, and one that
     // rebuilds the predicate must fail trying to read it again.
     let temporary = TempDirectory::new();
     let directory = temporary.path();
-    let path = directory.join("nemo_multistage_reload.csv");
+    let path = directory.join("nemo_multistage_replace.csv");
     std::fs::write(&path, "1\n2\n").expect("the temp file writes");
-    let source = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
+    let source = "@import p from csv{resource: \"nemo_multistage_replace.csv\", format: (int)} .
                   q(?x) :- p(?x) .";
     let mut engine = Engine::new();
     engine.set_import_directory(directory);
@@ -559,48 +559,46 @@ fn reload_keeps_unchanged_imports_unread() {
     std::fs::remove_file(&path).expect("the temp file deletes");
 
     // Only a rule changes: the import stays unread, the data stands.
-    let changed = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
+    let changed = "@import p from csv{resource: \"nemo_multistage_replace.csv\", format: (int)} .
                    q(?x) :- p(?x) . r(?x) :- p(?x) .";
     engine
-        .reload(parse(changed))
+        .replace(parse(changed))
         .expect("unchanged imports stay unread");
     engine.reason().expect("recomputation reasons");
     assert_eq!(engine.rows("r").expect("r").len(), 2);
 
     // A new fact of `p` joins the rows of the import, which stays unread.
-    let grown = "@import p from csv{resource: \"nemo_multistage_reload.csv\", format: (int)} .
+    let grown = "@import p from csv{resource: \"nemo_multistage_replace.csv\", format: (int)} .
                  p(3) . q(?x) :- p(?x) . r(?x) :- p(?x) .";
     engine
-        .reload(parse(grown))
+        .replace(parse(grown))
         .expect("a new fact leaves the import unread");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), vec!["1", "2", "3"]);
 
     // Without the fact, `p` is rebuilt, which must read the import again.
     engine
-        .reload(parse(changed))
+        .replace(parse(changed))
         .expect_err("the rebuilt predicate reads its import again");
 }
 
 #[test]
-fn reload_keeps_imported_rows_of_unchanged_predicates() {
+fn replacement_keeps_imported_rows_of_unchanged_predicates() {
     let mut engine = run("@input p . p(1) . q(?x) :- p(?x) .");
-    engine
-        .import_rows("p", vec![row(&[2])])
-        .expect("rows import");
+    engine.add_rows("p", vec![row(&[2])]).expect("rows import");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("q").expect("q").len(), 2);
 
-    // `p` is unchanged: the rows added to it through `import_rows` survive the reload.
+    // `p` is unchanged: the rows added to it through `add_rows` survive the replacement.
     engine
-        .reload(parse("@input p . p(1) . q(?x) :- p(?x) . r(?x) :- p(?x) ."))
+        .replace(parse("@input p . p(1) . q(?x) :- p(?x) . r(?x) :- p(?x) ."))
         .expect("the replacement loads");
     engine.reason().expect("recomputation reasons");
     assert_eq!(engine.rows("r").expect("r").len(), 2);
 
-    // `p` gains a fact: the rows added to it through `import_rows` stay beside it.
+    // `p` gains a fact: the rows added to it through `add_rows` stay beside it.
     engine
-        .reload(parse(
+        .replace(parse(
             "@input p . p(1) . p(5) . q(?x) :- p(?x) . r(?x) :- p(?x) .",
         ))
         .expect("the replacement loads");
@@ -608,9 +606,9 @@ fn reload_keeps_imported_rows_of_unchanged_predicates() {
     assert_eq!(rows(&mut engine, "r"), vec!["1", "2", "5"]);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 
-    // `p` loses a fact: the rows added to it through `import_rows` drop, with a report.
+    // `p` loses a fact: the rows added to it through `add_rows` drop, with a report.
     engine
-        .reload(parse("@input p . p(7) . q(?x) :- p(?x) ."))
+        .replace(parse("@input p . p(7) . q(?x) :- p(?x) ."))
         .expect("the replacement loads");
     engine.reason().expect("recomputation reasons");
     assert_eq!(rows(&mut engine, "q"), vec!["7"]);
@@ -624,15 +622,17 @@ fn reload_keeps_imported_rows_of_unchanged_predicates() {
     );
 }
 
-/// A reload of the loaded program keeps what the rules derived, and applies no rule again:
+/// A replacement of the loaded program keeps what the rules derived, and applies no rule again:
 /// a rule that is applied again would draw another random number.
 #[test]
-fn reload_of_the_same_program_keeps_what_was_derived() {
+fn replacement_of_the_same_program_keeps_what_was_derived() {
     let source = "p(1) . q(?x, RAND()) :- p(?x) .";
     let mut engine = run(source);
     let derived = rows(&mut engine, "q");
 
-    engine.reload(parse(source)).expect("the reload loads");
+    engine
+        .replace(parse(source))
+        .expect("the replacement loads");
     assert_eq!(engine.derived_facts(), 1, "derived rows kept");
     assert!(!engine.is_at_fixpoint());
     engine.reason().expect("reasoning continues");
@@ -649,17 +649,15 @@ fn discarding_the_derived_facts_derives_them_again() {
     assert_eq!(refusal.code(), codes::NO_PROGRAM);
 
     let mut engine = run("@input p . p(1) . q(?x, RAND()) :- p(?x) . r(?x) :- q(?x, ?y) .");
-    engine
-        .import_rows("p", vec![row(&[2])])
-        .expect("rows import");
+    engine.add_rows("p", vec![row(&[2])]).expect("rows import");
     engine.reason().expect("reasoning continues");
-    let (loaded, derived) = (engine.loaded_facts(), engine.derived_facts());
+    let (loaded, derived) = (engine.input_facts(), engine.derived_facts());
     let drawn = rows(&mut engine, "q");
 
     engine.discard_derived().expect("a program is loaded");
     assert!(!engine.is_at_fixpoint());
     assert_eq!(
-        (engine.loaded_facts(), engine.derived_facts()),
+        (engine.input_facts(), engine.derived_facts()),
         (loaded, 0),
         "only the derived rows dropped"
     );
@@ -670,10 +668,10 @@ fn discarding_the_derived_facts_derives_them_again() {
     assert_ne!(rows(&mut engine, "q"), drawn, "the rule drew new numbers");
 }
 
-/// A reload without a fact drops what followed from the fact,
+/// A replacement without a fact drops what followed from the fact,
 /// and keeps what the rules derived from the other predicates.
 #[test]
-fn reload_retracts_facts() {
+fn replacement_retracts_facts() {
     let mut engine = run("
         p(1) . p(2) . s(5) .
         q(?x) :- p(?x) . r(?x) :- q(?x) .
@@ -683,7 +681,7 @@ fn reload_retracts_facts() {
     let kept = rows(&mut engine, "t");
 
     engine
-        .reload(parse(
+        .replace(parse(
             "
             p(1) . s(5) .
             q(?x) :- p(?x) . r(?x) :- q(?x) .
@@ -697,10 +695,10 @@ fn reload_retracts_facts() {
     assert_eq!(rows(&mut engine, "t"), kept);
 }
 
-/// A reload without a rule drops the facts that only this rule derived, with what followed
+/// A replacement without a rule drops the facts that only this rule derived, with what followed
 /// from them, and keeps what the other rules derived from other predicates.
 #[test]
-fn reload_retracts_what_a_removed_rule_derived() {
+fn replacement_retracts_what_a_removed_rule_derived() {
     let mut engine = run("
         a(1) . b(2) .
         q(?x) :- a(?x) . q(?x) :- b(?x) . r(?x) :- q(?x) .
@@ -710,7 +708,7 @@ fn reload_retracts_what_a_removed_rule_derived() {
     let kept = rows(&mut engine, "t");
 
     engine
-        .reload(parse(
+        .replace(parse(
             "
             a(1) . b(2) .
             q(?x) :- a(?x) . r(?x) :- q(?x) .
@@ -724,15 +722,15 @@ fn reload_retracts_what_a_removed_rule_derived() {
     assert_eq!(rows(&mut engine, "t"), kept);
 }
 
-/// A reload that binds a prefix to another IRI gives the same statements other names,
+/// A replacement that binds a prefix to another IRI gives the same statements other names,
 /// so it keeps nothing that the loaded program stored.
 #[test]
-fn reload_with_a_changed_prefix_rebuilds_every_predicate() {
+fn replacement_with_a_changed_prefix_rebuilds_every_predicate() {
     let mut engine = run("@prefix ex: <http://a.example/> . ex:p(1) . q(?x) :- ex:p(?x) .");
     assert_eq!(engine.count("http://a.example/p").expect("`ex:p`"), 1);
 
     engine
-        .reload(parse(
+        .replace(parse(
             "@prefix ex: <http://b.example/> . ex:p(1) . q(?x) :- ex:p(?x) .",
         ))
         .expect("the replacement loads");
@@ -742,43 +740,45 @@ fn reload_with_a_changed_prefix_rebuilds_every_predicate() {
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
 }
 
-/// A reload that changes the declaration of a predicate stores its facts anew:
+/// A replacement that changes the declaration of a predicate stores its facts anew:
 /// the same fact means another row once the declared columns change places.
 #[test]
-fn reload_with_a_changed_declaration_rebuilds_the_predicate() {
+fn replacement_with_a_changed_declaration_rebuilds_the_predicate() {
     let statements = "p(a: 1, b: 2) . q(?x) :- p(b: ?x) .";
     let mut engine = run(&format!("@declare p(a: int, b: int) . {statements}"));
     assert_eq!(rows(&mut engine, "p"), vec!["1,2"]);
 
     engine
-        .reload(parse(&format!("@declare p(b: int, a: int) . {statements}")))
+        .replace(parse(&format!("@declare p(b: int, a: int) . {statements}")))
         .expect("the replacement loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "p"), vec!["2,1"]);
     assert_eq!(rows(&mut engine, "q"), vec!["2"]);
 }
 
-/// A reload registers the predicates of the new program alone,
+/// A replacement registers the predicates of the new program alone,
 /// so a derived predicate may come back with another number of columns.
 #[test]
-fn reload_changes_the_arity_of_a_derived_predicate() {
+fn replacement_changes_the_arity_of_a_derived_predicate() {
     let mut engine = run("p(1) . q(?x) :- p(?x) .");
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
 
     engine
-        .reload(parse("p(1) . q(?x, ?x) :- p(?x) ."))
+        .replace(parse("p(1) . q(?x, ?x) :- p(?x) ."))
         .expect("the new program uses `q` with one number of columns");
     engine.reason().expect("recomputation reasons");
     assert_eq!(rows(&mut engine, "q"), vec!["1,1"]);
 }
 
-/// A reload forgets a predicate that the new program leaves out,
+/// A replacement forgets a predicate that the new program leaves out,
 /// so a later extension may name it again, at any arity.
 #[test]
-fn reload_forgets_the_predicates_that_the_new_program_leaves_out() {
+fn replacement_forgets_the_predicates_that_the_new_program_leaves_out() {
     let mut engine = run("p(1) . q(?x) :- p(?x) . r(?x) :- q(?x) .");
 
-    engine.reload(parse("p(1) .")).expect("the reload loads");
+    engine
+        .replace(parse("p(1) ."))
+        .expect("the replacement loads");
     engine
         .extend(parse("q(?x, ?x) :- p(?x) . r(7, 8, 9) ."))
         .expect("`q` and `r` are free to have other numbers of columns");
@@ -792,7 +792,7 @@ fn open_cursors_notice_recovery() {
     let mut engine = run("@input blocked . node(1) . free(?x) :- node(?x), ~blocked(?x) .");
     let mut cursor = engine.cursor("free").expect("the cursor opens");
     engine
-        .import_rows("blocked", vec![row(&[1])])
+        .add_rows("blocked", vec![row(&[1])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     assert!(!engine.is_valid(&cursor));
@@ -821,9 +821,7 @@ fn the_checks_tell_which_methods_fail() {
     assert!(!engine.is_at_fixpoint());
     engine.reason().expect("reasoning reaches the fixpoint");
     assert!(engine.is_at_fixpoint());
-    engine
-        .import_rows("p", vec![row(&[2])])
-        .expect("rows import");
+    engine.add_rows("p", vec![row(&[2])]).expect("rows import");
     assert!(!engine.is_at_fixpoint());
 
     let cursor = engine.cursor("q").expect("the cursor opens");
@@ -838,20 +836,20 @@ fn counters_track_the_store_through_recovery() {
         free(?x) :- node(?x), ~blocked(?x) .
     ");
     engine
-        .import_rows("blocked", vec![row(&[1]), row(&[2])])
+        .add_rows("blocked", vec![row(&[1]), row(&[2])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
     let stored: usize = ["node", "blocked", "free"]
         .iter()
         .map(|predicate| engine.count(predicate).expect("the predicate exists"))
         .sum();
-    assert_eq!(engine.loaded_facts() + engine.derived_facts(), stored);
+    assert_eq!(engine.input_facts() + engine.derived_facts(), stored);
 }
 
-/// A reload whose rules read past what a pruning plan stored reads the import whole again,
+/// A replacement whose rules read past what a pruning plan stored reads the import whole again,
 /// and nothing is refused, with the passes on and with imports retained.
 #[test]
-fn reloads_reread_imports_the_new_rules_read_past() {
+fn replacements_reread_imports_the_new_rules_read_past() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     let path = directory.join("nemo_multistage_reread.csv");
@@ -874,17 +872,17 @@ s(?a, ?v) :- p(?a, ?v) .
         engine.reason().expect("reasoning reaches the fixpoint");
         assert_eq!(rows(&mut engine, "q"), vec!["1"]);
         engine
-            .reload(parse(second))
+            .replace(parse(second))
             .expect("the import is read again");
         engine.reason().expect("reasoning reaches the fixpoint");
         assert_eq!(rows(&mut engine, "s"), vec!["1,5", "2,7"]);
     }
 }
 
-/// A reload whose rules read past what was stored of several imports reads each of them
+/// A replacement whose rules read past what was stored of several imports reads each of them
 /// again: one by another condition, the other by a column that was left out.
 #[test]
-fn reloads_reread_every_import_the_new_rules_read_past() {
+fn replacements_reread_every_import_the_new_rules_read_past() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     std::fs::write(directory.join("nemo_multistage_first.csv"), "1,5\n2,7\n")
@@ -903,7 +901,7 @@ fn reloads_reread_every_import_the_new_rules_read_past() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), vec!["1"]);
     engine
-        .reload(parse(&second))
+        .replace(parse(&second))
         .expect("both imports are read again");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "s"), vec!["1,5,8", "2,7,9"]);

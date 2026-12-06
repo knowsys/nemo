@@ -1,5 +1,5 @@
-//! Loading, extending and reloading a program,
-//! and adding rows through [import_rows](crate::engine::Engine::import_rows).
+//! Loading, extending and replacing a program,
+//! and adding rows through [add_rows](crate::engine::Engine::add_rows).
 //!
 //! A loading method first *stages* its program: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the pipeline stages over it.
@@ -7,7 +7,7 @@
 //! of it and reads its input, and stores the input rows.
 //! The loading methods share these steps, and differ in what they keep:
 //! a first load starts from nothing,
-//! and an extension, a reload and a `keep` [change] the loaded program,
+//! and an extension, a replacement and a `keep` [change] the loaded program,
 //! keeping what the statements that it shares with the new program stored.
 //!
 //! A loading method that fails leaves the engine as it was, and its pipeline is dropped.
@@ -127,7 +127,7 @@ impl Engine {
         if self.loaded.is_some() {
             return Err(EngineError::AlreadyLoaded
                 .diagnostic()
-                .with_hint("extend the loaded program to add to it, or reload to replace it"));
+                .with_hint("extend the loaded program to add to it, or replace it"));
         }
 
         tracing::info!(statements = program.statements.len(), "loading a program");
@@ -275,7 +275,7 @@ impl Engine {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&mut load, &program),
-            LoadKind::Extend | LoadKind::Keep | LoadKind::Reload => {
+            LoadKind::Extend | LoadKind::Keep | LoadKind::Replace => {
                 self.change_staged(&mut load, &program)
             }
         };
@@ -300,7 +300,7 @@ impl Engine {
 
                 // The reports about a replaced program go with it.
                 // An extension appends to the loaded program, and keeps them.
-                if load.kind == LoadKind::Reload {
+                if load.kind == LoadKind::Replace {
                     self.reports.forget_before(load.marks.program_reports);
                 }
 
@@ -309,7 +309,7 @@ impl Engine {
                     rules,
                     strata,
                     predicates = self.stores.predicates.len(),
-                    loaded = self.loaded_facts(),
+                    input = self.input_facts(),
                     "program loaded"
                 );
 
@@ -331,7 +331,7 @@ impl Engine {
     /// A failed extension or `keep` takes back the warnings that it reported,
     /// which are about a program that the engine does not hold, as a discarded one does,
     /// and a failed `keep` withdraws its selection.
-    /// A failed load or reload keeps them, so that a front end can show them beside the error.
+    /// A failed load or replacement keeps them, so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
         if kind.keeps_loaded() {
             self.reports.take_since(marks.reports);
@@ -356,7 +356,7 @@ impl Engine {
     /// Translates a staged first program and stores its data.
     ///
     /// The program's facts and imports go into revision 0.
-    /// The rows added through [import_rows](Engine::import_rows) before the load get a revision
+    /// The rows added through [add_rows](Engine::add_rows) before the load get a revision
     /// of their own, as such rows do after a load.
     fn load_staged(
         &mut self,
@@ -379,11 +379,7 @@ impl Engine {
                 .iter()
                 .map(|(table, rows)| (table, rows));
             self.assert_stored_types_of(&translated.compiled, imported);
-            self.store_input(
-                translated.imported,
-                Revision(1),
-                ExtensionalOrigin::ImportRows,
-            );
+            self.store_input(translated.imported, Revision(1), ExtensionalOrigin::AddRows);
             self.run.step = 2;
         }
 
@@ -612,8 +608,8 @@ impl Engine {
     /// `call` is a loading method, such as [load](Self::load), or another function that
     /// accepts a linked program;
     /// [load_source](Self::load_source), [extend_source](Self::extend_source) and
-    /// [reload_source](Self::reload_source) are this method with [load](Self::load),
-    /// [extend](Self::extend) and [reload](Self::reload).
+    /// [replace_source](Self::replace_source) are this method with [load](Self::load),
+    /// [extend](Self::extend) and [replace](Self::replace).
     /// If parsing reports an error, the text is rejected with everything parsing reported.
     /// Warnings alone do not stop it.
     ///

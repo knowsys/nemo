@@ -20,14 +20,14 @@ use crate::{
 };
 
 /// The origin of a block of extensional rows,
-/// which determines whether a [reload](Engine::reload) can reproduce the rows.
+/// which determines whether a [replacement](Engine::replace) can reproduce the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtensionalOrigin {
-    /// The program's own facts and imports, which a reload reproduces from the statements.
+    /// The program's own facts and imports, which a replacement reproduces from the statements.
     Load,
-    /// The rows added through [import_rows](Engine::import_rows),
+    /// The rows added through [add_rows](Engine::add_rows),
     /// which no statement reproduces.
-    ImportRows,
+    AddRows,
 }
 
 /// One block of extensional rows among a table's revisions.
