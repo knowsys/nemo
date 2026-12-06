@@ -15,8 +15,7 @@ use nemo_io::{
     remote::Request,
     selection::RowSelection,
     sparql::{
-        DEFAULT_QUERY, QueryError, QueryShape, SparqlQuery, SparqlReader,
-        spargebra::algebra::Expression,
+        DEFAULT_QUERY, QueryShape, SparqlQuery, SparqlReader, spargebra::algebra::Expression,
     },
 };
 use nemo_physical::{diagnostics::Diagnostic, value::Type};
@@ -148,17 +147,12 @@ impl Validator<'_> {
                 .iter()
                 .map(|(name, iri)| (name.as_str(), iri.as_str())),
         )
-        .map_err(|error| match error {
-            // An error in a base that the directive gives is the fault of the `base` option.
-            QueryError::Base { reason, .. } if options.base.is_some() => {
-                TranslationError::option_type("base", "an absolute IRI")
-                    .at(value_span(&options.base).or(import.span))
-                    .with_note(reason)
-            }
-            error => TranslationError::NotASparqlQuery {
-                reason: error.to_string(),
-            }
-            .at(query_span),
+        .map_err(|error| {
+            let base = options
+                .base
+                .is_some()
+                .then(|| value_span(&options.base).or(import.span));
+            TranslationError::invalid_query(error, query_span, base)
         })?;
 
         // This is checked before anything is fetched,

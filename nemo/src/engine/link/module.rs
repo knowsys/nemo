@@ -5,17 +5,18 @@ use std::{
     path::PathBuf,
 };
 
+use nemo_io::{file_format::FileFormat, sparql::SparqlQuery};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     analysis::NameScope,
-    diagnostics::{AboutResource, ModuleError},
+    diagnostics::{AboutResource, ModuleError, TranslationError},
     engine::link::{
         INSTANCE_SEPARATOR, InstanceRenaming, anchor_import_resources,
         find::{Blocks, Context},
         location::Location,
     },
-    model::{Directive, Identifier, Statement, UseDirective},
+    model::{Directive, Identifier, OptionValue, Statement, Term, TermKind, UseDirective},
 };
 
 /// The file that a module is defined in, as one instantiation reads it.
@@ -147,7 +148,9 @@ impl InstantiatedModule {
     /// are consumed by the instantiation and not copied into the using program,
     /// and its `@module` blocks are modules of their own.
     /// The relative resources of the imports of a module file are made absolute
-    /// (see [anchor_import_resources]).
+    /// (see [anchor_import_resources]),
+    /// and the queries of SPARQL imports are resolved in the module's scope
+    /// (see [resolve_sparql_query]).
     pub(super) fn own_statements(
         &self,
         renaming: &mut InstanceRenaming<'_>,
@@ -172,6 +175,7 @@ impl InstantiatedModule {
             if let Some(directory) = &self.file.imports {
                 anchor_import_resources(&mut statement, directory);
             }
+            resolve_sparql_query(&mut statement, &self.scope)?;
             renamed.push(statement);
         }
 
@@ -351,6 +355,63 @@ fn inputs(
     }
 
     Ok(inputs)
+}
+
+/// Resolves the query of a SPARQL import of a module in the module's scope:
+/// its prefixed names and relative IRIs become the IRIs they stand for,
+/// as the module's `@prefix` and `@base` declarations, or the import's `base` option, say.
+///
+/// The linked program is read in the scope of the using program,
+/// whose declarations would otherwise apply to the query instead.
+/// A query or a base that is not written as a string or an IRI,
+/// but computed from parameters or guards, is left as it is.
+/// Fails for a query that does not parse in the module's scope.
+fn resolve_sparql_query(statement: &mut Statement, scope: &NameScope) -> Result<(), Diagnostic> {
+    let Statement::Directive(Directive::Import(import)) = statement else {
+        return Ok(());
+    };
+    let is_sparql = matches!(
+        &import.format,
+        Identifier::Bare(name) if FileFormat::from_name(name) == Some(FileFormat::Sparql)
+    );
+    if !is_sparql {
+        return Ok(());
+    }
+
+    // The renaming has resolved a base given as a name.
+    let base_option = import.options.iter().find(|option| option.name == "base");
+    let base = match base_option.map(|option| &option.value) {
+        None => scope.base().map(str::to_owned),
+        Some(OptionValue::Term(Term {
+            kind: TermKind::String(iri) | TermKind::Constant(Identifier::Iri(iri)),
+            ..
+        })) => Some(iri.clone()),
+        Some(_) => return Ok(()),
+    };
+    let base_span = base_option.map(|option| option.value.span().or(import.span));
+
+    let Some(OptionValue::Term(value)) = import
+        .options
+        .iter_mut()
+        .find(|option| option.name == "query")
+        .map(|option| &mut option.value)
+    else {
+        return Ok(());
+    };
+    let TermKind::String(text) = &value.kind else {
+        return Ok(());
+    };
+
+    let prefixes = scope
+        .prefixes()
+        .iter()
+        .map(|(name, iri)| (name.as_str(), iri.as_str()));
+    let query = SparqlQuery::parse(text, base.as_deref(), prefixes).map_err(|error| {
+        TranslationError::invalid_query(error, value.span.or(import.span), base_span)
+    })?;
+    value.kind = TermKind::String(query.text().to_owned());
+
+    Ok(())
 }
 
 /// Returns a note for a module that lacks what a `@use` asks of it but holds `@module`

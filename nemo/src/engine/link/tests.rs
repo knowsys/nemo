@@ -1100,6 +1100,66 @@ anc(?p) :- parent(?c, ?p) .
     assert!(linked.contains("where <f::anc>("), "{linked}");
 }
 
+/// The query of a module's SPARQL import is read with the prefixes and the base of the
+/// module, which a block inherits from its file, or with the import's `base` option,
+/// and not with those of the using program.
+#[test]
+fn a_modules_query_is_read_in_the_modules_scope() {
+    let module = r#"@prefix ex: <http://lib.example/> .
+@base <http://lib.example/base/> .
+@module m {
+    @output q, r .
+    @import q from sparql {
+        endpoint: <http://example.org/sparql>,
+        query: "SELECT ?x WHERE { ?x a ex:Thing ; <rel> ?y }"
+    } .
+    @import r from sparql {
+        endpoint: <http://example.org/sparql>,
+        base: ex:,
+        query: "SELECT ?x WHERE { ?x <rel> ?y }"
+    } .
+}
+"#;
+    let mut engine = Engine::new();
+    engine
+        .add_module("lib", module)
+        .expect("the name is a module name");
+    let (parsed, diagnostics) = Program::parse(
+        "@prefix ex: <http://program.example/> .\n@base <http://program.example/> .\n\
+         @use lib::m .",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let linked = engine.link(parsed).expect("the module links").to_string();
+    assert!(linked.contains("<http://lib.example/Thing>"), "{linked}");
+    assert!(linked.contains("<http://lib.example/base/rel>"), "{linked}");
+    assert!(linked.contains("<http://lib.example/rel>"), "{linked}");
+    assert!(!linked.contains("program.example/Thing"), "{linked}");
+}
+
+/// A module's query cannot use a prefix that only the using program declares.
+#[test]
+fn a_modules_query_does_not_take_the_using_programs_prefixes() {
+    let module = r#"@output q .
+@import q from sparql {
+    endpoint: <http://example.org/sparql>,
+    query: "SELECT ?x WHERE { ?x a ex:Thing }"
+} .
+"#;
+    let mut engine = Engine::new();
+    engine
+        .add_module("lib", module)
+        .expect("the name is a module name");
+    let (parsed, diagnostics) =
+        Program::parse("@prefix ex: <http://program.example/> .\n@use lib .");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let problem = engine
+        .link(parsed)
+        .expect_err("the module does not declare `ex:`");
+    assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
+}
+
 /// The keywords in a module's import options are matched by their spelling, as in the
 /// program itself: the column formats, the `on_error` mode, and the names of headers.
 #[test]

@@ -1,7 +1,13 @@
 //! The kinds of problems in a program that parses but cannot be loaded, imported or exported
 //! as written.
 
-use nemo_physical::{diagnostic_kinds, diagnostics::Count};
+use nemo_io::sparql::QueryError;
+use nemo_physical::{
+    diagnostic_kinds,
+    diagnostics::{Count, Diagnostic},
+};
+
+use crate::model::Span;
 
 diagnostic_kinds! {
     /// A problem in a program that parses but cannot be loaded as written.
@@ -510,6 +516,29 @@ diagnostic_kinds! {
 }
 
 impl TranslationError {
+    /// Returns the diagnostic for the query of a SPARQL import that does not parse,
+    /// at the query's position `query`.
+    ///
+    /// `base` is the position of the import's `base` option, if the import gives one:
+    /// an error in that base is the option's fault.
+    pub(crate) fn invalid_query(
+        error: QueryError,
+        query: Option<Span>,
+        base: Option<Option<Span>>,
+    ) -> Diagnostic {
+        match (error, base) {
+            (QueryError::Base { reason, .. }, Some(base)) => {
+                Self::option_type("base", "an absolute IRI")
+                    .at(base)
+                    .with_note(reason)
+            }
+            (error, _) => Self::NotASparqlQuery {
+                reason: error.to_string(),
+            }
+            .at(query),
+        }
+    }
+
     /// Creates the kind for a directive option whose value has the wrong type.
     ///
     /// `option` is the option's name, and `expected` describes the values it accepts,
