@@ -37,7 +37,7 @@ enum Sent {
         /// The `Retry-After` header, if the response has one.
         retry_after: Option<String>,
     },
-    /// A successful response that contains only part of the result,
+    /// A successful response that holds only part of the resource,
     /// as [Failure::of_partial_response] finds from its status or headers.
     Partial(Failure),
     /// No response came, for the reason that `fetch` gives.

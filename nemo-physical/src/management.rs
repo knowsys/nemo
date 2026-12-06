@@ -265,7 +265,7 @@ impl TableManager {
     /// starting at a position, until `visit` breaks or the rows end.
     ///
     /// `start` counts the rows of the tries one after the other,
-    /// so a read in pages can resume where it stopped.
+    /// so a read in chunks can resume where it stopped.
     ///
     /// # Panics
     ///
@@ -622,7 +622,7 @@ mod tests {
 
     /// A read that starts at a position inside one subtable continues into the next one.
     #[test]
-    fn paged_reads_resume_across_subtables() {
+    fn chunked_reads_resume_across_subtables() {
         let mut manager = TableManager::new();
         let table = manager.register("edge", 1);
         let order = ColumnOrder::identity(1);

@@ -3,7 +3,7 @@
 //! A column whose values are all integers that fit in 64 bits, all floats, all doubles,
 //! or all booleans becomes an Arrow array of that type.
 //! Any other column becomes an array of text: strings as they are,
-//! IRIs without angle brackets, and other values in canonical term syntax.
+//! IRIs without angle brackets, and other values in term syntax.
 //!
 //! The mapping loses information: for example, a string and an IRI with the same text
 //! both become that text.

@@ -265,7 +265,7 @@ impl Trie {
     /// reusing one row buffer, until `visit` breaks or the rows end.
     ///
     /// The visit starts with a direct seek to the row, so earlier rows are never visited,
-    /// and a read in pages resumes where it stopped at the cost of one seek.
+    /// and a read in chunks resumes where it stopped at the cost of one seek.
     /// A nullary trie visits the empty row once, if it contains it and `start` is 0.
     pub fn for_each_row_from(
         &self,
@@ -471,9 +471,9 @@ mod tests {
         assert_panics("share one arity", || Trie::merge(&[&unary, &binary]));
     }
 
-    /// Reads in pages of three rows visit every row once, in storage order.
+    /// Reads in chunks of three rows visit every row once, in storage order.
     #[test]
-    fn paged_reads_resume_where_they_stopped() {
+    fn chunked_reads_resume_where_they_stopped() {
         let trie = Trie::from_buffer(term_buffer(2, &[1, 2, 1, 3, 2, 4, 3, 5]));
         let all = rows(&trie);
 

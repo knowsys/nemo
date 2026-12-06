@@ -628,20 +628,23 @@ impl Engine {
         stages
     }
 
-    /// Registers a program text, parses and [links](Self::link) it,
-    /// and passes the result to `call`.
+    /// Registers `text` under `name` for this call, parses and [links](Self::link) it,
+    /// and passes the linked program to `call`.
     ///
-    /// `call` is a loading method, such as [start_load](Self::start_load), or another function
-    /// that accepts a linked program.
+    /// The source is dropped once nothing points into it (see [sources](Self::sources)).
+    /// `call` is a loading method, such as [load](Self::load), or another function that
+    /// accepts a linked program;
     /// [load_source](Self::load_source), [extend_source](Self::extend_source) and
-    /// [reload_source](Self::reload_source) pass the program to the plain loading methods.
+    /// [reload_source](Self::reload_source) are this method with [load](Self::load),
+    /// [extend](Self::extend) and [reload](Self::reload).
     /// If parsing reports an error, the text is rejected with everything parsing reported.
     /// Warnings alone do not stop it.
     ///
     /// # Errors
     ///
-    /// Returns the diagnostics of the step that failed:
-    /// registration, parsing, linking, or `call`.
+    /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more,
+    /// every diagnostic of a parse that reported an error,
+    /// or the error of linking or of `call`.
     pub fn with_source(
         &mut self,
         name: impl Into<String>,

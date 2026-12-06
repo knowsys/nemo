@@ -12,11 +12,12 @@ use crate::value::temporal::{
 /// An [`xsd:time`](https://www.w3.org/TR/xmlschema11-2/#time) value,
 /// a time of day and the timezone offset that it was written with.
 ///
-/// A local time has no offset.
+/// A *zoned* value has an offset.
+/// An *unzoned* value has none: it is a local time.
 /// Equality, order and hashing follow term identity,
 /// so the same time in different offsets gives distinct values.
 /// The values are ordered by the instant of the time in its offset
-/// on the reference day `1972-12-31`, with a local time read as UTC,
+/// on the reference day `1972-12-31`, with an unzoned time read as UTC,
 /// and then by offset, with no offset last.
 /// The reference day is the date that
 /// [XSD fills in](https://www.w3.org/TR/xmlschema11-2/#theSevenPropertyModel)
@@ -107,13 +108,13 @@ impl Time {
         self.0.value_cmp(other.0)
     }
 
-    /// Returns the value adjusted to another offset, `fn:adjust-time-to-timezone`,
-    /// or `None` beyond the value space.
+    /// Returns the value adjusted to another offset, `fn:adjust-time-to-timezone`.
     ///
     /// With an offset, a zoned value keeps its instant and gets the clock fields of the new
     /// offset, wrapping around the day as needed,
     /// and an unzoned value keeps its clock fields and gets the offset.
     /// With `None`, the value keeps its clock fields and loses its offset.
+    /// The result is never `None`.
     pub fn adjust(self, offset: Option<TimezoneOffset>) -> Option<Self> {
         self.0.adjust::<LibraryTime>(offset).map(Self)
     }

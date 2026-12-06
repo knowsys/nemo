@@ -16,14 +16,14 @@ pub struct EngineTimings {
     pub apply: u64,
     /// The time spent storing derived rows into their tables.
     pub store: u64,
-    /// The time spent merging the parts of stored tables that separate steps wrote,
-    /// between iterations.
+    /// The time spent merging the facts that separate steps stored, between iterations.
     pub consolidate: u64,
     /// The number of rows that those merges rewrote.
     ///
     /// This is the write amplification behind the [consolidate](Self::consolidate) time.
     pub consolidated_rows: u64,
-    /// The number of distinct column orders stored, summed over the predicates.
+    /// The number of column orders in which the predicates' facts are stored,
+    /// summed over the predicates.
     pub stored_orders: u64,
     /// The work counters, summed over all plan executions.
     pub counts: WorkCounts,

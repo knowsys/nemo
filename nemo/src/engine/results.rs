@@ -87,11 +87,9 @@ impl PredicateCursor {
     }
 }
 
-/// One bounded portion of a predicate's rows, decoded into owned values and stored
-/// column-major.
+/// One bounded portion of a predicate's rows, as owned values stored column-major.
 ///
-/// This matches how the engine stores rows,
-/// and how columnar formats such as Arrow and dataframes expect them.
+/// Columnar formats such as Arrow and dataframes expect rows this way.
 ///
 /// # Example
 ///

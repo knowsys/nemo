@@ -1,7 +1,7 @@
 //! Tracing: the derivations of facts, and the format in which they are exchanged.
 //!
-//! A *derivation* explains a fact over the *written program*,
-//! which is the program as the user wrote it, with the copy of a module that each `@use` makes.
+//! A *derivation* explains a fact over the [written program](crate::engine):
+//! the program as the engine received it, with the copy of a module that each `@use` makes.
 //! A derived fact comes with the rule instance that derives it,
 //! which consists of its rule, its variable assignment, and one premise per positive body
 //! literal.
@@ -19,7 +19,7 @@
 //!
 //! The types here are serde types whose JSON field names are camelCase.
 //! Every [TraceResponse] has a [version](VERSION) field, while its parts have none.
-//! Facts and terms are written in canonical term syntax, which parses back,
+//! Facts and terms are written in term syntax and parse back,
 //! except for nulls, which are written `_:id`.
 //! Where reasoning never computed a value, a fact shows the written term instead,
 //! which is a variable or `_`.

@@ -13,11 +13,10 @@ use std::{
 
 use crate::remote::{Client, Failure, Request, Response, Retry};
 
-/// A [Client] that sends requests over HTTP with `reqwest`'s blocking client.
+/// A [Client] that sends requests over HTTP.
 ///
-/// `reqwest` runs an async runtime internally, so this crate needs none of its own.
-/// The requests of one call run in parallel on a bounded pool of threads.
-/// All calls of a client, and of its clones, share one `reqwest` client,
+/// At most five requests are in flight at once.
+/// A client and its clones share their connections,
 /// so a call reuses the connections that an earlier call opened.
 /// A failed request is retried on the client's [Retry] schedule.
 ///
@@ -86,9 +85,9 @@ impl BlockingClient {
 }
 
 impl Client for BlockingClient {
-    /// Sends the requests on a bounded number of threads.
+    /// Sends the requests, at most five at once.
     ///
-    /// If `cancelled` returns true, the requests in flight finish on their own threads,
+    /// If `cancelled` returns true, the requests in flight are left to finish,
     /// and their responses are dropped.
     fn fetch_all(
         &self,

@@ -73,7 +73,7 @@ pub enum ExportFormat {
         /// The file extension that goes with the format's name, such as `csv`.
         extension: String,
         /// The column formats, or `None` to write every column in the
-        /// [Term](nemo_io::value_format::ValueFormat::Term) format.
+        /// [Term](crate::values::ValueFormat::Term) format.
         ///
         /// A column whose format admits a missing value writes a null as an empty cell.
         formats: Option<Vec<ColumnFormat>>,
@@ -99,14 +99,14 @@ pub enum ExportFormat {
         /// rather than as the elements of one array.
         lines: bool,
         /// The column formats, or `None` to write every column in the
-        /// [Term](nemo_io::value_format::ValueFormat::Term) format,
+        /// [Term](crate::values::ValueFormat::Term) format,
         /// in which each value says what it is.
         formats: Option<Vec<ColumnFormat>>,
         /// The keys of the columns, with which a record is an object,
         /// or `None` to write each record as an array.
         columns: Option<Vec<String>>,
     },
-    /// A Parquet file, with the values mapped to Arrow types.
+    /// A Parquet file.
     Parquet,
 }
 
@@ -179,7 +179,7 @@ impl ExportSpec {
     }
 
     /// Creates a specification that writes a predicate as comma-separated values,
-    /// with every column in the [Term](nemo_io::value_format::ValueFormat::Term) format.
+    /// with every column in the [Term](crate::values::ValueFormat::Term) format.
     pub fn csv(predicate: impl Into<String>) -> Self {
         Self {
             predicate: predicate.into(),
@@ -314,8 +314,7 @@ impl Engine {
     /// The specifications can also be built directly,
     /// for example to write a predicate that the program does not export,
     /// or to write in another serialization.
-    /// The rows are decoded from their table as they are written,
-    /// so an export to a file holds no second copy of the table.
+    /// An export to a file is written row by row and holds no copy of the predicate's facts.
     /// An export to standard output is serialized whole before it is written.
     /// If the standard output is closed, an export to it ends without an error.
     ///
@@ -325,8 +324,14 @@ impl Engine {
     ///   also for an empty list of specifications.
     /// - Returns [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate that the
     ///   program neither uses nor declares as an output, and
-    ///   [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that the engine does not store
-    ///   whole.
+    ///   [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
+    ///   [kept in full](Self::keep).
+    /// - Returns [EXPORT_FORMAT_ARITY](crate::codes::EXPORT_FORMAT_ARITY),
+    ///   [COLUMN_NAME_COUNT](crate::codes::COLUMN_NAME_COUNT) or
+    ///   [RDF_EXPORT_ARITY](crate::codes::RDF_EXPORT_ARITY) for a specification whose column
+    ///   formats, column names or RDF layout do not fit the predicate's number of columns,
+    ///   and [FEATURE_UNAVAILABLE](crate::codes::FEATURE_UNAVAILABLE) for Parquet in a build
+    ///   without the `parquet` feature.
     /// - Otherwise, returns the failure to write a file.
     pub fn export_specs(
         &mut self,
@@ -368,15 +373,12 @@ impl Engine {
     /// Returns the bytes that [export_specs](Self::export_specs) would write to the file of one
     /// export specification, compression included.
     ///
-    /// This serves environments without a filesystem, such as browsers,
-    /// and exports that are sent somewhere other than a file.
+    /// It suits environments without a filesystem, such as browsers.
     ///
     /// # Errors
     ///
-    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM),
-    /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) or
-    /// [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) as [export_specs](Self::export_specs)
-    /// does, and the failure to serialize the rows.
+    /// Returns what [export_specs](Self::export_specs) returns for one specification,
+    /// and the failure to serialize the rows.
     pub fn export_bytes(&mut self, spec: &ExportSpec) -> Result<Vec<u8>, Diagnostic> {
         let name = spec.file_name();
 
@@ -403,7 +405,7 @@ impl Engine {
     ///
     /// Fails if no program is loaded,
     /// for a predicate that the program neither uses nor declares as an output,
-    /// for a predicate that is not stored whole,
+    /// for a predicate that is not kept in full,
     /// and if the sink cannot be written.
     fn feed_export(&mut self, spec: &ExportSpec, sink: &mut dyn RowSink) -> Result<(), Diagnostic> {
         if self.loaded.is_none() {

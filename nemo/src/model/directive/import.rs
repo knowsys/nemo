@@ -223,14 +223,15 @@ pub struct ImportDirective {
     /// The predicate that receives the rows.
     pub predicate: Identifier,
     /// The variables that name the predicate's columns in order, as in `q(?x, ?y)`,
-    /// or empty if the directive names none.
+    /// each by its name without the `?`, or empty if the directive names none.
     pub variables: Vec<String>,
     /// The format's name, like `csv`.
     pub format: Identifier,
     /// The format options.
     pub options: Vec<DirectiveOption>,
     /// The guards, which bind variables that the option values may use,
-    /// each to one ground value.
+    /// each to one ground value, as in `, ?x = 5`.
+    /// Each guard pairs a variable's name, without the `?`, with the value.
     pub guards: Vec<(String, Term)>,
     /// The binding atoms of the `where` clause.
     ///
@@ -381,7 +382,8 @@ pub struct ExportDirective {
     /// The format options.
     pub options: Vec<DirectiveOption>,
     /// The guards, which bind variables that the option values may use,
-    /// each to one ground value.
+    /// each to one ground value, as in `, ?x = 5`.
+    /// Each guard pairs a variable's name, without the `?`, with the value.
     pub guards: Vec<(String, Term)>,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,

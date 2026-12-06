@@ -7,8 +7,8 @@ use crate::model::{Span, Term, Variable, fmt_list, span_ignoring_eq, term::fmt_p
 /// The aggregate functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AggregateKind {
-    /// The number of the group's distinct combinations, as [Aggregate] describes them,
-    /// or the number of body matches for `#count()`.
+    /// The number of the group's distinct combinations,
+    /// or the number of body matches for `#count()`, both as [Aggregate] describes them.
     Count,
     /// The minimum of the values.
     Min,
@@ -18,7 +18,7 @@ pub enum AggregateKind {
     Sum,
     /// The mean of the values, which is their sum divided by their count, as `/` divides.
     Average,
-    /// The values of the group as a tuple, in ascending term order.
+    /// The values of the group as a tuple, in ascending order of `<`.
     Tuple,
     /// The key-value pairs of the group as a map, as in `#map(?k: ?v)`.
     Map,
@@ -27,7 +27,7 @@ pub enum AggregateKind {
 impl AggregateKind {
     /// Every aggregate kind, in declaration order.
     ///
-    /// [from_name](Self::from_name) and [names](Self::names) are derived from this list.
+    /// [names](Self::names) lists them in this order.
     pub const ALL: [Self; 7] = [
         AggregateKind::Count,
         AggregateKind::Min,
@@ -77,9 +77,11 @@ impl Display for AggregateKind {
 
 /// An aggregate term like `#sum(?v)`, which may appear in a rule head.
 ///
-/// The body matches of the rule are grouped by the values of the head's other variables.
-/// Under set semantics, an aggregate ranges over the distinct combinations
-/// of its aggregated terms and its scope variables within each group.
+/// A *body match* is an assignment of the rule's variables under which its body holds.
+/// The body matches are grouped by the values of the head's other variables.
+/// Within each group, an aggregate ranges over the distinct combinations
+/// of its aggregated terms and its scope variables.
+/// A combination that several body matches produce counts once.
 /// So `#sum(?v)` sums the distinct values of `?v`,
 /// and `#sum(?v per ?w)` sums `?v` over the distinct pairs of `?v` and `?w`.
 /// The exception is `#count()`, which has neither and counts the body matches.

@@ -42,7 +42,7 @@ impl Run<'_> {
             })
             .collect();
         // A predicate whose rows cannot be counted is left out,
-        // for example one that the engine does not store whole.
+        // for example one that is not kept in full.
         let predicates = engine
             .predicates()
             .into_iter()

@@ -40,7 +40,7 @@ impl SubstituteParameters {
     ///
     /// `written` contains the `@parameter` directives of the program.
     /// A value is put in place of its parameter as a term that evaluates to it.
-    /// A value with a labeled null has no such term,
+    /// A value that contains a null has no such term,
     /// and the term that its directive writes takes its place.
     pub(crate) fn new<'s>(
         values: &HashMap<String, DataValue>,

@@ -54,7 +54,7 @@ pub trait Transformation: Send + Sync {
     /// Returns whether the program that an application wrote derives every fact that the
     /// program it read derives for a predicate, given by its resolved name.
     ///
-    /// A node query reads such a predicate from the store,
+    /// A [trace query](crate::trace::query) reads the stored facts of such a predicate,
     /// and derives any other predicate again from the written program.
     /// The answer may be `false` for any predicate, which is always correct.
     /// A protected predicate is kept whole by every stage, and is not asked about.

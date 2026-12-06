@@ -15,7 +15,7 @@
 //! and their arithmetic is exact up to the [length limit](Decimal) of numbers.
 //! Floats and doubles are *approximate*.
 //! Each is an IEEE 754 value space with a single NaN.
-//! An operation on two numbers first promotes both to the first type that can hold them,
+//! An operation on two numbers first promotes both to the first domain that can hold them,
 //! in the order integer, decimal, float, double, as XPath's `op:numeric-*` functions do.
 //!
 //! The numeric domains are distinct, so `1`, `1.0f` and `1.0d` are three values.

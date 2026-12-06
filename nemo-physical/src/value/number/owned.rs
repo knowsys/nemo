@@ -15,12 +15,17 @@ use crate::value::{
 ///
 /// Its borrowed view is [NumberRef].
 ///
+/// Integers and decimals are *exact*: they share one value space,
+/// in which the integers are the integral values,
+/// and their arithmetic is exact up to the [length limit](Decimal) of numbers.
+/// Floats and doubles are *approximate*: each is an IEEE 754 value space with a single NaN.
+///
 /// The domains are distinct, so `1`, `1.0f` and `1.0d` are three values,
 /// while `1.0` is the integer `1`.
 /// XSD's comparison by value, under which the three are equal,
 /// is [value_eq](NumberRef::value_eq) and [value_cmp](NumberRef::value_cmp).
 ///
-/// Arithmetic first promotes both operands to the first type that can hold them,
+/// Arithmetic first promotes both operands to the first domain that can hold them,
 /// in the order integer, decimal, float, double.
 #[derive(Clone)]
 pub enum Number {
@@ -41,9 +46,11 @@ impl Number {
     ///
     /// A number literal is an optional sign followed by one of:
     /// - a radix form: `0b`, `0o` or `0x`, and digits of that base within the 128-bit range;
-    /// - digits with an optional fraction and an optional exponent,
-    ///   and an optional suffix `f` or `F` for a float, or `d` or `D` for a double.
+    /// - digits, optionally a point and further digits,
+    ///   optionally an exponent `e` or `E` with an optional sign and digits,
+    ///   and optionally a suffix `f` or `F` for a float, or `d` or `D` for a double.
     ///
+    /// A point needs digits on both sides, so `5.` and `.5` are not number literals.
     /// Without a suffix, a literal with an exponent is a double,
     /// and a literal without one is exact and parsed as [Decimal::from_lexical] parses it.
     pub fn from_term_syntax(lexical: &str) -> Option<Self> {

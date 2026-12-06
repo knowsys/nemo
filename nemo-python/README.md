@@ -40,20 +40,22 @@ run against the built module, for example `python examples/quickstart.py`.
   `add_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `add_module` and `add_module_root` provide the modules of `@use`.
 - Running: `load`, `extend`, `reload`, `check` and `reason`. `reason` releases the GIL. Ctrl-C, or
-  `cancel()` from another thread, stops a run, and calling `reason()` again continues it.
+  `cancel()` from another thread, stops reasoning, and `reason()` continues where it stopped.
 - Results: `rows`, `cursor` (in bounded memory), `count`, `predicates`, and `export(directory)` for
-  the program's exports. `arrow_stream`, `to_arrow` and `to_pandas` return a predicate as a
-  dataframe, in which columns of only integers, doubles or booleans are native arrays and all
-  other columns are text.
+  the program's exports. `arrow_stream` returns a predicate as an Arrow stream, `to_arrow` as a
+  `pyarrow.Table` and `to_pandas` as a `pandas.DataFrame`; columns of only integers, doubles or
+  booleans are native arrays, and all other columns are text.
 - Tracing: `trace`, `trace_ascii`, `tree_for_table` and `table_entries_for_tree_nodes`.
 
 A relative `@import` resource is resolved against the directory of the program file
 (`Program.parse_file`), or the working directory for a parsed text. `set_import_directory`
 changes this.
 
-Remote imports (HTTP and SPARQL) are fetched by `load` and `reason`, which retry on 429, 502, 503
-and 504. A cancelled load changes nothing. A run cancelled while it waits for the network stays
-suspended: `reason()` continues it, and `discard_pending()` drops it.
+Remote imports (HTTP and SPARQL) are fetched by `load`, `extend`, `reload`, `keep` and `reason`.
+They send up to five requests at once, and retry a request up to five times if the server asks to
+wait (status 429 or 503) or is overloaded (status 502 or 504). A cancelled load changes nothing.
+Reasoning cancelled while it waits for the network is suspended: `reason()` continues it, and
+`discard_pending()` stops it, after which the next `reason()` continues.
 
 Loading skips the rules, facts and imports that no output needs. The outputs are the `@output` and
 exported predicates, or, if the program declares none, every predicate that rules or facts
@@ -63,8 +65,8 @@ is not kept in full raises an error. To keep more:
 
 - `retain_import_columns()`, before `load`, to keep every column of the imports;
 - `keep(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
-  `"intensional"`, `"extensional"` or `"all"`. After `load`, it stores what `p` lacks, and the next
-  `reason()` derives the rest.
+  `"intensional"`, `"extensional"` or `"all"`. After `load`, `p` gains the facts and imports that
+  loading left out, and the next `reason()` derives the rest.
 
 ## Values
 

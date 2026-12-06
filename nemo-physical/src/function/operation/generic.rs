@@ -53,7 +53,7 @@ pub(crate) fn lexical(value: ValueRef<'_>) -> StackValue<'static> {
     }
 }
 
-/// Returns a value in canonical term syntax as a plain string,
+/// Returns a value in term syntax as a plain string,
 /// which is the text that the value's [Display](std::fmt::Display) writes.
 ///
 /// - A string is in quotes, and a language string also has its tag.

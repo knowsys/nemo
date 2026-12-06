@@ -6,9 +6,9 @@ use crate::value::datatype::{rdf, xsd};
 ///
 /// The domains partition the values:
 /// two values of different domains are always distinct terms.
-/// The domain of a value depends on the value, not on how it is represented.
-/// For example, an integral number that is stored as a decimal
-/// belongs to the [Integer](Self::Integer) domain, not to [Decimal](Self::Decimal).
+/// The domain of a value depends on the value, not on how it is written.
+/// For example, `1.0` is the integer `1`,
+/// which belongs to the [Integer](Self::Integer) domain, not to [Decimal](Self::Decimal).
 ///
 /// The domains are ordered as declared, and this is their order in the term order:
 /// every value of an earlier domain is below every value of a later one.
@@ -16,7 +16,7 @@ use crate::value::datatype::{rdf, xsd};
 /// as in SPARQL's [ORDER BY](https://www.w3.org/TR/sparql11-query/#modOrderBy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueDomain {
-    /// Labeled nulls.
+    /// Nulls.
     Null,
     /// [IRIs](https://www.w3.org/TR/rdf11-concepts/#section-IRIs), which name RDF resources.
     Iri,
@@ -73,7 +73,7 @@ pub enum ValueDomain {
     /// Maps, optionally labeled.
     Map,
     /// [Literals](https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal)
-    /// of a datatype this crate has no native representation for.
+    /// of a datatype [without native support](crate::value::OtherLiteral).
     Other,
 }
 

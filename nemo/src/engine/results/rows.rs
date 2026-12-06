@@ -22,10 +22,10 @@ impl Engine {
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate the program does not
-    /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one the engine does not
-    /// store whole, naming what is left out.
+    /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
+    /// [kept in full](Self::keep), naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
-        // A predicate stored whole has a table column for each argument.
+        // A predicate kept in full has a table column for each argument.
         let Registered { table, width } = self.whole_predicate(predicate)?;
         let range = Revision(0)..Revision(self.run.step.max(1));
         let rows = self.stores.manager.row_count(table, range.clone());
@@ -41,17 +41,17 @@ impl Engine {
         })
     }
 
-    /// Returns the next rows of a cursor, at most `budget` of them, decoded into a [RowChunk].
+    /// Returns the next rows of a cursor, at most `budget` of them, as a [RowChunk].
     ///
-    /// The chunk is empty once the cursor has delivered every row.
+    /// The chunk is empty once the cursor has delivered every row, and for a `budget` of 0.
     /// The cursor holds no borrow of the engine, and each read borrows the engine only while it
     /// runs.
     ///
     /// # Errors
     ///
-    /// Returns [CURSOR_INVALIDATED](crate::codes::CURSOR_INVALIDATED) for a cursor whose table
-    /// changed after the cursor was opened, since its remaining rows would no longer match the
-    /// table.
+    /// Returns [CURSOR_INVALIDATED](crate::codes::CURSOR_INVALIDATED) for a cursor whose
+    /// predicate's stored rows changed after the cursor was opened,
+    /// since its remaining rows would no longer match them.
     /// [is_valid](Self::is_valid) checks for this beforehand.
     pub fn read_chunk(
         &mut self,

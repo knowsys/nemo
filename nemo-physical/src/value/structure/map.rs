@@ -13,7 +13,8 @@ use crate::{
     value::{DataValue, ValueRef},
 };
 
-/// An owned map from data values to data values with an optional label.
+/// An owned map from data values to data values with an optional label,
+/// the name written before the brace, as `server` in `server{host: "localhost"}`.
 ///
 /// Term syntax writes it as `{host: "localhost"}` or `server{host: "localhost"}`.
 /// Its borrowed view is [MapRef].
@@ -124,7 +125,7 @@ impl Hash for MapValue {
 }
 
 impl fmt::Display for MapValue {
-    /// Writes the map in canonical term syntax.
+    /// Writes the map in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.as_ref())
     }
@@ -307,7 +308,7 @@ impl fmt::Debug for MapRef<'_> {
 }
 
 impl fmt::Display for MapRef<'_> {
-    /// Writes the map in canonical term syntax.
+    /// Writes the map in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.write_term(f, true)
     }

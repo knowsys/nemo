@@ -242,7 +242,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
         "`p` is not kept in full: only the facts that the rules can use are kept"
     );
 
-    // Declared `@output`, the import is stored whole.
+    // Declared `@output`, the import is kept in full.
     let mut engine = load_resources(
         "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .\n@output p .",
         &data,

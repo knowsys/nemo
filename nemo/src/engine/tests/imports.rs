@@ -51,7 +51,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     );
 }
 
-/// An import that the engine is told to keep is stored whole, though its rules read only
+/// An import that the engine is told to keep is kept in full, though its rules read only
 /// part of it, and stays whole when an extension adds a rule that reads less.
 #[test]
 fn kept_imports_are_stored_whole() {

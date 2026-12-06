@@ -12,6 +12,24 @@
 //! The [PhaseTable] and the [WorkTable] list the engine's accounting under the names that the
 //! recorder's snapshots use, for other reports of a run to use the same.
 //!
+//! The events and tables use the engine's own words:
+//! - A *run* is one call of [reason](crate::engine::Engine::reason) to its end.
+//!   It evaluates the rules in *strata*, groups of rules that are evaluated one after
+//!   another.
+//!   An *iteration* applies every rule of a stratum once; the stratum is done after an
+//!   iteration that derives nothing.
+//! - A *step* numbers the rule applications of an engine in order; step 0 is the input facts.
+//! - A rule application runs a *plan*, the joins and computations of one rule.
+//!   *Plan execution* is the time inside the plan, by phase; the *glue* is the time between
+//!   the phases.
+//!   After the plan, the derived facts are *stored*, and between iterations the facts that
+//!   separate steps stored are *consolidated* into one block.
+//! - A predicate's facts are stored sorted; a *column order* is one such sorting,
+//!   and a predicate can be stored in several, one for each order that a join reads.
+//! - A rule body is joined in a *variable order*.
+//!   A *semi-naive variant* of an application reads, for one body atom, its *delta atom*,
+//!   only the facts stored since the rule's last application.
+//!
 //! A sink can be installed on the engine directly, without a `tracing` subscriber:
 //!
 //! ```
@@ -35,7 +53,7 @@
 //! let snapshot = recorder.snapshot_json();
 //! assert!(snapshot.contains("\"fixpoint\":true"));
 //! assert!(snapshot.contains("reach(?x, ?y)"));
-//! # Ok::<(), nemo_physical::diagnostics::Diagnostic>(())
+//! # Ok::<(), nemo::diagnostics::Diagnostic>(())
 //! ```
 
 mod event;

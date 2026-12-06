@@ -51,8 +51,8 @@ diagnostic_kinds! {
         UsedBelow { module: String }
             => USED_BELOW = 4103, error,
                "`{module}` is used here, but its `@use` comes further down this file",
-               explain "A `@use` passes on a name of a module whose `@use` comes later in \
-                        the same file.",
+               explain "A `@use` binds an input or a parameter to a name (`alias::name`) of \
+                        a module whose own `@use` comes later in the same file.",
                hint "move that `@use` above this one";
         UsedInCycle { module: String }
             => USED_IN_CYCLE = 4104, error, "module `{module}` uses itself",
@@ -60,8 +60,8 @@ diagnostic_kinds! {
         PassedInCycle { module: String, name: String }
             => PASSED_IN_CYCLE = 4105, error,
                "`{module}::{name}` is passed between modules in a cycle",
-               explain "A name of a module is passed on to other modules in a way that \
-                        leads back to the module itself.";
+               explain "A name of a module is bound as an input of another module, and so \
+                        on, until a binding leads back to the first module.";
         TooDeep { limit: usize }
             => MODULES_TOO_DEEP = 4106, error,
                "modules are nested more than {limit} levels deep",

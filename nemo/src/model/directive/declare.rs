@@ -1,5 +1,5 @@
-//! Type declarations, for the columns of predicates and the elements of labeled structures,
-//! and the type expressions that they contain.
+//! Type declarations, for the columns of predicates and the elements of labeled tuples
+//! and maps, and the type expressions that they contain.
 
 use std::fmt::{self, Display, Formatter};
 
@@ -40,7 +40,7 @@ pub enum BaseType {
     YearMonthDuration,
     /// A boolean.
     Bool,
-    /// An existential null, or a blank node read from RDF.
+    /// A null: a value that an existential rule invented, or a blank node read from RDF.
     Null,
     /// Any tuple, of any shape.
     Tuple,
@@ -141,7 +141,7 @@ pub enum TypeExpression {
         label: TypeLabel,
         /// The fields, each the name of a key with the type of its value.
         ///
-        /// A key's name is a value, as a key in a map value is.
+        /// A key is a constant, which `@base` and `@prefix` resolve like a key in a map value.
         fields: Vec<(Identifier, TypeExpression)>,
     },
     /// A union type like `iri | null`, which has the values of all its members.

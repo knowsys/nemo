@@ -1,4 +1,4 @@
-//! The kinds of problems the IO layer reports,
+//! The kinds of problems that imports and exports report,
 //! and the resource a diagnostic is about.
 
 use std::{fmt::Display, path::Path};
@@ -12,8 +12,7 @@ const RESOURCE: &str = "resource";
 ///
 /// The resource is the diagnostic's field `resource`.
 /// Either the diagnostic's kind declares that field,
-/// or [with_resource](Self::with_resource) adds it, for example to a diagnostic of the physical
-/// layer.
+/// or [with_resource](Self::with_resource) adds it to a diagnostic whose kind does not declare it.
 pub trait AboutResource: Sized {
     /// Names the resource the problem is about.
     fn with_resource(self, resource: impl Into<String>) -> Self;
@@ -53,7 +52,8 @@ diagnostic_kinds! {
         SparqlResponseUnreadable { reason: String }
             => SPARQL_RESPONSE_UNREADABLE = 5305, error,
                "could not read the SPARQL response: {reason}",
-               explain "Reading the TSV response of a SPARQL endpoint failed partway.";
+               explain "The response of a SPARQL endpoint could not be read to its end, for \
+                        example because it is not valid UTF-8.";
         SparqlResponseCut { endpoint: String, reason: String }
             => SPARQL_RESPONSE_CUT = 5306, error,
                "`{endpoint}` cut off its response: {reason}",
@@ -61,25 +61,25 @@ diagnostic_kinds! {
                         appended an error message, typically a timeout, or the response \
                         ends partway through a row.\n\n\
                         The rows before are not the complete result, so none of them are \
-                        kept. For an import with a `where` clause, even the response about a \
-                        single binding was cut off.",
+                        kept. For an import with a `where` clause, even the response to the \
+                        request for a single binding of the clause was cut off.",
                hint "narrow the query";
         Unfetchable { url: String, reason: String }
             => UNFETCHABLE = 5401, error, "could not fetch `{url}`: {reason}",
-               explain "A remote resource could not be fetched, either because no \
-                        connection could be made or because the server responded with \
-                        an error status.";
+               explain "A remote resource could not be fetched, either because no complete \
+                        response arrived or because the server responded with an error \
+                        status.";
         PartialResult { url: String, reason: String }
             => PARTIAL_RESULT = 5402, error,
-               "`{url}` returned only part of the result: {reason}",
-               explain "The endpoint responded, but said in its status or headers that the \
-                        response holds only part of the result: it stopped at its time limit, \
-                        or at the most rows it returns.\n\n\
-                        None of the rows are kept, since they are not the result. For an \
-                        import with a `where` clause, even a single binding asks for too \
-                        much.",
-               hint "narrow the query, or give the import a `where` clause so that each \
-                     request asks for less";
+               "`{url}` responded only in part: {reason}",
+               explain "The server said in its status or headers that the response holds only \
+                        part of the resource, for example because it stopped at its time \
+                        limit or at the most rows it returns.\n\n\
+                        Nothing of the response is kept. For an import with a `where` \
+                        clause, even the request for a single binding of the clause was \
+                        answered only in part.",
+               hint "try again, or ask the server for less at once; for a SPARQL import, \
+                     narrow the query or give it a `where` clause";
         Unreadable { resource: String, reason: String }
             => UNREADABLE = 5501, error, "could not read `{resource}`: {reason}",
                explain "A resource could not be opened or read.";
@@ -87,13 +87,13 @@ diagnostic_kinds! {
             => UNWRITABLE = 5502, error, "could not write `{resource}`: {reason}",
                explain "A resource could not be created or written.";
         InputUnreadable { reason: String }
-            => INPUT_UNREADABLE = 5503, error, "could not read the input: {reason}",
-               explain "Reading an input failed partway, for example because of \
-                        malformed quoting, invalid UTF-8, a truncated row, or a \
-                        compressed stream that ends early.";
+            => INPUT_UNREADABLE = 5503, error, "could not read the resource: {reason}",
+               explain "Reading a resource failed partway, for example because of \
+                        malformed quoting, invalid UTF-8, a truncated row, or \
+                        compressed bytes that end early.";
         OutputUnwritable { reason: String }
-            => OUTPUT_UNWRITABLE = 5504, error, "could not write the output: {reason}",
-               explain "Writing an output failed partway.";
+            => OUTPUT_UNWRITABLE = 5504, error, "could not write the resource: {reason}",
+               explain "Writing a resource failed partway.";
         NotJson { reason: String }
             => NOT_JSON = 5505, error, "invalid JSON: {reason}",
                explain "The document of a JSON import is not valid JSON.";

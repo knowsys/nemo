@@ -57,22 +57,22 @@ impl TraceNode {
 pub struct Derivation {
     /// The rule, by its position in the response's rules.
     pub rule: usize,
-    /// The engine step of the application that derived the fact.
+    /// The step of the rule application that derived the fact.
     ///
-    /// Steps order the engine's writes to the stored tables, and step 0 is the loaded facts.
-    /// If the engine kept no record of the application,
-    /// this is the step at which the fact was stored.
+    /// Steps number the engine's rule applications in order, and step 0 is the input facts.
+    /// A fact without a recorded application has the step at which it was stored.
     pub step: u64,
     /// The variable assignment of the rule instance, for the variables written in the rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assignment: Vec<VariableBinding>,
     /// The positive premises, by node id, one per positive body literal of the rule,
-    /// or none for an aggregate summarized without a witness.
+    /// or none for an aggregate whose body matches are counted rather than listed
+    /// (see [aggregate](Self::aggregate)).
     pub premises: Vec<usize>,
     /// The negated premises, in term syntax.
     ///
-    /// Each is a pattern that holds because no fact matches it once the lower strata are
-    /// saturated.
+    /// Each is a pattern that no fact matches.
+    /// The negated predicate is complete before the rule applies, so no fact can match later.
     /// A variable that only the negated literal mentions stays as written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absences: Vec<String>,
@@ -93,7 +93,7 @@ pub struct Derivation {
 pub struct VariableBinding {
     /// The variable, with its `?`.
     pub variable: String,
-    /// The bound value, in canonical term syntax.
+    /// The bound value, in term syntax.
     pub value: String,
 }
 
@@ -103,7 +103,7 @@ pub struct VariableBinding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AggregateSummary {
-    /// The number of distinct contributions that the group's first aggregate ranged over.
+    /// The number of distinct body matches that the group's aggregate ranged over.
     pub matches: usize,
 }
 

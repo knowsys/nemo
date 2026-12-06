@@ -11,13 +11,13 @@
 //! which is the numbering of the engine's [cursors](crate::engine::Engine::cursor).
 //!
 //! Two queries share these types:
-//! - A [TreeForTableQuery] selects facts of one predicate, and the server expands the tree.
+//! - A [TreeForTableQuery] selects facts of one predicate, and the engine expands the tree.
 //! - A [TableEntriesForTreeNodesQuery] gives the shape of the tree,
 //!   and the response lists the facts of each node that fit every constraint of the tree.
 //!
 //! The format is nev's own, defined by its maintainers in their cue/OpenAPI specification,
 //! v0.1.0, and these types follow it field for field.
-//! The JSON field names are camelCase, and terms are in canonical term syntax.
+//! The JSON field names are camelCase, and terms are in term syntax.
 //! Each type names the model of the specification that it corresponds to.
 
 mod node;

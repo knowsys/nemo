@@ -12,17 +12,15 @@ use crate::model::Operator;
 
 /// A name as written in a program, in any of its forms.
 ///
-/// An identifier names a predicate, a constant, a function, a datatype, a structure label,
-/// an attribute or a format.
+/// An identifier names a predicate, a constant, a function, a datatype, the label of a tuple
+/// or map, an attribute or a format.
 /// Names are stored as written.
 /// [Engine::link](crate::engine::Engine::link) resolves module-qualified names by the `@use`
-/// directives, and loading a program resolves the other names by `@base` and `@prefix`.
+/// directives, and [loading](crate::engine::Engine::load) a program resolves the other names
+/// by `@base` and `@prefix`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Identifier {
     /// A bare name like `parent`, which is an IRI relative to the `@base`, if there is one.
-    ///
-    /// The name of a column format may end in the marker `?` of a column that admits a missing
-    /// value, as in `int?`.
     Bare(String),
     /// A name abbreviated by a declared prefix, like `foaf:Person`.
     Prefixed {
@@ -37,7 +35,7 @@ pub enum Identifier {
     Qualified {
         /// The module's alias, before the `::`.
         module: String,
-        /// The public name within the module.
+        /// A name that the module's `@output` lists.
         name: String,
     },
 }

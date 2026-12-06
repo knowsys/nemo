@@ -91,6 +91,7 @@ pub static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
 ///     .with_registry(&REGISTRY)
 ///     .with_kinds::<GreetingError>();
 ///
+/// // `diagnostic_kinds!` declares the module `codes`, with one constant per kind.
 /// let entry = registry.explain(codes::NOBODY).unwrap();
 /// assert_eq!(entry.name, "Nobody");
 /// assert_eq!(entry.explanation, "The greeting named nobody.");

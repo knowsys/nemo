@@ -3,7 +3,7 @@
 //! A walk visits every name of a statement together with its *role*,
 //! which says what the name means:
 //! - a predicate name belongs to the program's namespace;
-//! - a constant, a structure label or a datatype means the same in every module;
+//! - a constant, the label of a tuple or map, or a datatype means the same in every module;
 //! - a format name is matched by its spelling.
 //!
 //! An [IdentifierRenaming] decides what each name becomes,
@@ -33,7 +33,7 @@ use crate::model::{
 pub(crate) enum IdentifierRole {
     /// A name in the program's namespace, such as a predicate or a `@define`d function.
     Predicate,
-    /// A value, such as a constant, a structure's label or a datatype,
+    /// A value, such as a constant, the label of a tuple or map, or a datatype,
     /// which means the same in every module.
     Value,
     /// A name that is matched by its spelling, like the `csv` of an import,

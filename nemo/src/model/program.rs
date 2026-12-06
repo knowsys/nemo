@@ -61,7 +61,8 @@ impl Program {
     /// Returns the predicates of the program's facts and of the atoms of its rules,
     /// each with its arity, sorted and without repeats.
     ///
-    /// Each predicate is named as it is written, without resolving prefixes.
+    /// Each predicate is named as its [Identifier] is displayed,
+    /// without resolving prefixes.
     /// The predicates of directives are left out.
     /// A predicate written with two different arities appears once for each.
     pub fn predicates(&self) -> Vec<(String, usize)> {
@@ -89,8 +90,9 @@ impl Program {
         predicates
     }
 
-    /// Returns the resolved name of a predicate that the program writes as `identifier`:
-    /// the name under which the engine lists it once the program is loaded.
+    /// Returns the resolved name of the predicate that the program writes as `identifier`,
+    /// as [predicates](crate::engine::Engine::predicates) lists it:
+    /// its name with the program's `@base` and `@prefix` declarations applied.
     ///
     /// A bare name is appended to the program's `@base`, if it declares one,
     /// and a prefixed name expands the prefix that the program's `@prefix` declares.

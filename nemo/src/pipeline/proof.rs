@@ -99,7 +99,9 @@ pub enum Justification {
 pub struct RuleInstance {
     /// The statement: a rule, or an import that its binding atoms restrict.
     pub statement: StatementId,
-    /// The engine step of the application that derived the fact.
+    /// The step of the rule application that derived the fact.
+    ///
+    /// Steps number the engine's rule applications in order, and step 0 is the input facts.
     pub step: u64,
     /// The values that the evaluation computed for the statement's variables,
     /// in the order in which the statement mentions them.
@@ -109,8 +111,7 @@ pub struct RuleInstance {
     pub premises: Vec<ProofNodeId>,
     /// One absent fact per negated literal, in order.
     pub absences: Vec<AbsentFact>,
-    /// For an aggregate, the number of distinct contributions
-    /// the group's first aggregate ranged over.
+    /// For an aggregate, the number of distinct body matches that it ranged over.
     pub matches: Option<usize>,
     /// Whether a head column calls a nondeterministic function, such as `RAND()`,
     /// whose value cannot be reproduced.

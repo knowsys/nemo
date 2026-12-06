@@ -12,10 +12,12 @@ use crate::value::temporal::{
 /// An [`xsd:dateTime`](https://www.w3.org/TR/xmlschema11-2/#dateTime) value,
 /// an instant on the timeline and the timezone offset that it was written with.
 ///
-/// A local time has no offset, and its instant is known only to within fourteen hours.
+/// A *zoned* value has an offset and denotes one instant.
+/// An *unzoned* value has none: it is a local time,
+/// whose instant is known only to within fourteen hours.
 /// Equality, order and hashing follow term identity,
 /// so the same instant written with different offsets gives distinct values.
-/// The values are ordered by instant, with a local time read as UTC,
+/// The values are ordered by instant, with an unzoned time read as UTC,
 /// and then by offset, with no offset last.
 /// XSD's comparison by value is [value_eq](Self::value_eq) and [value_cmp](Self::value_cmp).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

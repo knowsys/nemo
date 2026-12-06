@@ -15,12 +15,17 @@ use crate::value::{
 ///
 /// Its owned form is [Number].
 ///
+/// Integers and decimals are *exact*: they share one value space,
+/// in which the integers are the integral values,
+/// and their arithmetic is exact up to the [length limit](crate::value::Decimal) of numbers.
+/// Floats and doubles are *approximate*: each is an IEEE 754 value space with a single NaN.
+///
 /// The domains are distinct, so `1`, `1.0f` and `1.0d` are three values,
 /// while `1.0` is the integer `1`.
 /// XSD's comparison by value, under which the three are equal,
 /// is [value_eq](Self::value_eq) and [value_cmp](Self::value_cmp).
 ///
-/// Arithmetic first promotes both operands to the first type that can hold them,
+/// Arithmetic first promotes both operands to the first domain that can hold them,
 /// in the order integer, decimal, float, double.
 #[derive(Clone, Copy)]
 pub enum NumberRef<'a> {
@@ -107,8 +112,6 @@ impl<'a> NumberRef<'a> {
     /// Returns the nearest float, or an infinity beyond the float range.
     ///
     /// The value is rounded once, directly to a float.
-    /// Rounding it to the nearest double first would round twice,
-    /// and could give the wrong float if that double lies midway between two floats.
     pub fn to_f32(self) -> f32 {
         match self {
             NumberRef::Decimal(value) => value.to_f32(),
@@ -132,11 +135,9 @@ impl<'a> NumberRef<'a> {
     /// or `None` if either is NaN.
     ///
     /// Values are compared by their mathematical values, without rounding,
-    /// as XPath 4.0 compares numbers of different types.
+    /// as XPath 4.0 does.
     /// A float or a double stands for the binary fraction it denotes,
     /// so `0.3` lies above `0.3d`, whose exact value is `0.2999999999999999888…`.
-    /// Rounding to a common type would make the comparison intransitive:
-    /// `2^53 + 1` would equal `2^53` as a double, which equals the integer `2^53`.
     /// The infinities lie beyond every exact value.
     pub fn value_cmp(self, other: Self) -> Option<Ordering> {
         match (self, other) {

@@ -75,8 +75,7 @@ impl Term {
     /// Returns the term of the exact number `mantissa * 10^exponent`.
     ///
     /// An integral value gives an integer term.
-    /// Returns `None` if the canonical form of the value exceeds the
-    /// [length limit of numbers](Decimal).
+    /// Returns `None` for a value beyond the [length limit of numbers](crate::values::Decimal).
     pub fn decimal(mantissa: i128, exponent: i64) -> Option<Self> {
         Decimal::new(mantissa, exponent)
             .map(|value| Self::new(TermKind::Number(Number::Decimal(value))))
@@ -110,8 +109,9 @@ impl Term {
     /// Returns the term that denotes a data value.
     ///
     /// This puts values computed in Rust, or read from engine results, into a program.
-    /// IRIs and structure labels become full IRIs, which are not resolved by prefixes or a base.
-    /// Returns `None` for a null and for a structure that contains one,
+    /// IRIs and the labels of tuples and maps become full IRIs, which are not resolved by
+    /// prefixes or a base.
+    /// Returns `None` for a null and for a tuple or map that contains one,
     /// since no term denotes a null.
     pub fn value(value: &DataValue) -> Option<Self> {
         Self::of_value(value.as_ref())
@@ -289,7 +289,8 @@ impl Aggregate {
         }
     }
 
-    /// Creates the aggregate `#count()`, which counts the body matches.
+    /// Creates the aggregate `#count()`, which counts the body matches,
+    /// as [Aggregate] describes them.
     pub fn count_matches() -> Self {
         Self {
             kind: AggregateKind::Count,
@@ -304,7 +305,8 @@ impl Aggregate {
     /// Returns the aggregate with the given scope variables, as in `#sum(?v per ?w, …)`.
     ///
     /// The variables replace any earlier scope.
-    /// On [Aggregate::count_matches], this gives `#count(per ?w, …)`, which has no value.
+    /// On [Aggregate::count_matches], this gives `#count(per ?w, …)`,
+    /// which counts the distinct combinations of its scope variables.
     pub fn per(mut self, variables: impl IntoIterator<Item = Variable>) -> Self {
         self.scope = variables.into_iter().collect();
         self.legacy_list = false;

@@ -13,7 +13,8 @@ use crate::{
     value::{DataValue, ValueRef},
 };
 
-/// An owned tuple of data values with an optional label.
+/// An owned tuple of data values with an optional label,
+/// the name written before the parenthesis, as `rect` in `rect(2, 3)`.
 ///
 /// Term syntax writes it as `(2, 3)` or `rect(2, 3)`.
 /// Its borrowed view is [TupleRef].
@@ -100,7 +101,7 @@ impl Hash for TupleValue {
 }
 
 impl fmt::Display for TupleValue {
-    /// Writes the tuple in canonical term syntax.
+    /// Writes the tuple in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.as_ref())
     }
@@ -264,7 +265,7 @@ impl fmt::Debug for TupleRef<'_> {
 }
 
 impl fmt::Display for TupleRef<'_> {
-    /// Writes the tuple in canonical term syntax.
+    /// Writes the tuple in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.write_term(f, true)
     }

@@ -49,9 +49,10 @@ impl Inner {
     }
 }
 
-/// The reasoning engine for one program,
-/// which loads the program, reasons to the fixpoint, and reads the results.
+/// The reasoning engine for one program, which loads the program, reasons, and reads the
+/// results.
 ///
+/// `reason()` applies the rules until they derive no new facts, the *fixpoint*.
 /// One method runs at a time, except `cancel`.
 /// A method called from another Python thread while one runs raises `NemoError` instead of
 /// waiting.
@@ -179,9 +180,9 @@ impl Engine {
     ///
     /// `rows` is an iterable of rows, each an iterable of Python values,
     /// which are converted to Nemo values.
-    /// Before `load`, the rows are kept, and `load` checks them as it checks the program's facts
-    /// and stores them with these.
-    /// After it, they are new facts, and the next `reason()` continues to the new fixpoint.
+    /// Rows given before `load` become input facts with the program's facts, and `load` checks
+    /// them as it checks those.
+    /// Rows given after it are new facts, and the next `reason()` continues to the new fixpoint.
     /// Raises `ValueError` or `TypeError` for a value that does not convert,
     /// and `DiagnosticsError` for a row that the predicate does not accept,
     /// or with code N6202 for a predicate without `@input`.
@@ -211,7 +212,7 @@ impl Engine {
     /// and returns whether there were any.
     ///
     /// A failed `load` keeps the rows, and this drops the ones that need correcting.
-    /// The rows that `load` stored stay.
+    /// The rows that `load` accepted are input facts and stay.
     fn discard_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
         inner
@@ -220,7 +221,7 @@ impl Engine {
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Registers a resource in memory under `name`.
+    /// Provides a resource in memory under `name`.
     ///
     /// An `@import` of a resource with that name reads `content`, a `str` or `bytes`,
     /// instead of the file system.
@@ -234,7 +235,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Registers the text of a module under `name`, the name with which a `@use` refers to it,
+    /// Provides the text of a module under `name`, the name with which a `@use` refers to it,
     /// such as `lib::tc`.
     ///
     /// A `@use` of the module then reads this text instead of its file.
@@ -285,8 +286,10 @@ impl Engine {
         Ok(self.lock()?.engine.unset_parameter(name))
     }
 
-    /// Sets the directory against which relative import resources are resolved,
-    /// instead of the directory of the program file that contains the import.
+    /// Sets the directory against which relative import resources are resolved.
+    ///
+    /// Without it, they are resolved against the directory of the program file that contains
+    /// the import, or the working directory for a program parsed from text.
     fn set_import_directory(&self, directory: &str) -> PyResult<()> {
         self.lock()?.engine.set_import_directory(directory);
         Ok(())
@@ -295,31 +298,32 @@ impl Engine {
     /// Makes imports keep every column, including those that no rule reads,
     /// so that a trace names imported facts by all their columns.
     ///
-    /// Without it, loading keeps only the columns of an import that the rules read,
-    /// and reading the import raises `DiagnosticsError`.
-    /// The rows that no rule can use are left out either way.
-    /// `keep` keeps every fact of an import.
+    /// The rows that no rule can use are left out either way,
+    /// so an import may still not be kept in full (see `keep`).
+    /// `keep` keeps every column and row of an import.
     /// Call it before `load`.
     fn retain_import_columns(&self) -> PyResult<()> {
         self.lock()?.engine.retain_import_columns();
         Ok(())
     }
 
-    /// Makes the engine keep every fact of the given predicates,
-    /// as it does for those that the program declares `@output` or exports.
+    /// Keeps every fact of the given predicates.
     ///
+    /// A predicate is *kept in full* if every one of its facts is stored.
+    /// Outputs are kept in full, and so is every predicate that this selects.
+    /// The outputs are the predicates that the program declares `@output` or exports,
+    /// or, if it declares neither, those that its rules and facts define.
+    /// `rows`, `cursor`, `count`, tracing and exports need a predicate that is kept in full.
     /// `predicates` is an iterable of predicate names, or a role: `"intensional"` selects every
     /// predicate that rules or facts define, `"extensional"` every one that gets its facts
     /// from imports or `import_rows`, and `"all"` both. A predicate with the role `"both"` is
     /// selected by either.
     /// A selected import keeps every column and row.
-    /// Then reading, tracing and exporting cover every fact.
     ///
     /// Each call adds to the predicates, for every program loaded afterwards.
     /// If a program is loaded, the call takes effect for it too:
-    /// the facts and imports that the load left out are stored now,
-    /// an import that was stored in part is read again,
-    /// and the next `reason()` derives what is missing.
+    /// the selected predicates gain the facts and imports that loading left out,
+    /// and the next `reason()` derives the rest.
     /// Ctrl-C cancels that as it cancels `load`.
     /// Raises `ValueError` for a string that is not a role,
     /// and `DiagnosticsError` if the data that it reads has a problem.
@@ -350,10 +354,13 @@ impl Engine {
         outcome.map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Loads a program: it stores the facts, reads the imports and compiles the rules.
+    /// Loads a program: its facts and imports become the input facts, and its rules are ready
+    /// for `reason()`.
     ///
     /// Relative resources are resolved against the directory of the program's file
-    /// (see `set_import_directory`), and remote ones are fetched, with retries.
+    /// (see `set_import_directory`), and remote ones are fetched.
+    /// A request is retried up to five times if the server asks to wait (status 429 or 503)
+    /// or is overloaded (status 502 or 504).
     /// Ctrl-C cancels the load, which then changes nothing, and raises `KeyboardInterrupt`.
     /// Raises `DiagnosticsError` if the program does not parse or load.
     fn load(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
@@ -374,7 +381,7 @@ impl Engine {
 
     /// Replaces the loaded program with `program`.
     ///
-    /// Every derived row is dropped,
+    /// Every derived fact is dropped,
     /// and the next `reason()` derives everything again from the input facts.
     /// A predicate whose facts, imports and declarations are unchanged keeps its input facts,
     /// and an unchanged import is not read again.
@@ -406,10 +413,9 @@ impl Engine {
 
     /// Reasons to the fixpoint: it applies the rules until they derive no new facts.
     ///
-    /// The GIL is released for the whole run.
-    /// Ctrl-C cancels the run between rule applications, or while it waits for data from the
-    /// network, and raises `KeyboardInterrupt`.
-    /// Calling `reason()` again continues the run.
+    /// The GIL is released while it reasons.
+    /// Ctrl-C cancels reasoning between rule applications, or while it waits for data from the
+    /// network, and raises `KeyboardInterrupt`; `reason()` continues where it stopped.
     /// Raises `DiagnosticsError` if no program is loaded, or if a rule application fails.
     fn reason(&self, py: Python<'_>) -> PyResult<()> {
         let mut inner = self.lock()?;
@@ -420,7 +426,7 @@ impl Engine {
 
     /// Cancels the method that is running in another thread.
     ///
-    /// A run stops between rule applications,
+    /// Reasoning stops between rule applications,
     /// and a method that waits for data from the network stops waiting.
     /// The cancelled method then raises `DiagnosticsError`.
     /// In the thread that runs the method, Ctrl-C cancels it instead.
@@ -429,14 +435,13 @@ impl Engine {
         self.token.cancel();
     }
 
-    /// Discards a run that is suspended for data from the network,
-    /// and returns whether there was one.
+    /// Discards reasoning that is suspended for data from the network,
+    /// and returns whether there was any.
     ///
-    /// A run that is cancelled while it waits for data from the network stays suspended,
-    /// and `reason()` continues it.
-    /// While it is suspended, the methods that change the program or its facts,
-    /// such as `load` and `import_rows`, raise `DiagnosticsError` with code N6304.
-    /// Discarding the run stops it as a cancellation between rule applications does,
+    /// Reasoning that is cancelled while it waits for data from the network is *suspended*:
+    /// `reason()` continues it, and until then the methods that change the program or its
+    /// facts, such as `load` and `import_rows`, raise `DiagnosticsError` with code N6304.
+    /// Discarding it stops it as a cancellation between rule applications does,
     /// and the next `reason()` continues toward the fixpoint.
     fn discard_pending(&self) -> PyResult<bool> {
         Ok(self.lock()?.engine.discard_pending())
@@ -481,8 +486,8 @@ impl Engine {
     ///
     /// The response, also a dict, contains the facts that the query selects,
     /// with their derivations expanded.
-    /// The query and the response use the protocol's camelCase keys.
-    /// Raises `NemoError` for a query that does not have the protocol's shape,
+    /// The query and the response use the web application's camelCase keys.
+    /// Raises `NemoError` for a query that does not have the shape the web application sends,
     /// and `DiagnosticsError` if the engine cannot answer it.
     fn tree_for_table(&self, py: Python<'_>, query: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let query = from_python(py, query)?;
@@ -499,7 +504,7 @@ impl Engine {
     ///
     /// The response is a list of dicts, one for each node of the tree that the query
     /// describes, with the node's facts, parents before children.
-    /// The query and the response use the protocol's camelCase keys.
+    /// The query and the response use the web application's camelCase keys.
     /// Raises as `tree_for_table` does.
     fn table_entries_for_tree_nodes(
         &self,
@@ -515,10 +520,18 @@ impl Engine {
         into_python(py, &response)
     }
 
-    /// Returns the rule with the statement index `id`, by which traces and queries refer to it.
+    /// Returns the rule with the number `id`, by which traces and queries refer to it,
+    /// or `None` if no rule has that number.
     ///
-    /// The rule is a dict with its text, its `#[name]` and its source position,
-    /// or `None` if no rule has that id.
+    /// The number is the position of the rule's statement in the written program, counted
+    /// from 0.
+    /// A rule is a rule statement or an import with a `where` clause.
+    /// The rule is a dict with `rule`, its number, `text`, its text as written,
+    /// `name`, its `#[name]`, if it has one, `source`, where it is written, if that is known,
+    /// and `instances`, the `@use` directives through which its module is used, outermost
+    /// first, for a rule of a module.
+    /// A `source` is a dict with `file`, `start`, `end`, `line` and `column`,
+    /// and an instance a dict with `text` and `source`.
     fn rule(&self, py: Python<'_>, id: usize) -> PyResult<Py<PyAny>> {
         let inner = self.lock()?;
         match inner.engine.rule(id) {
@@ -527,11 +540,11 @@ impl Engine {
         }
     }
 
-    /// Returns the stored rows of a predicate, as a list of tuples of converted values.
+    /// Returns the rows of a predicate, as a list of tuples of converted values.
     ///
     /// For large results, iterate over `cursor` instead.
     /// Raises `DiagnosticsError` for a predicate that the program does not have,
-    /// or that the engine does not keep in full,
+    /// or that is not kept in full (see `keep`),
     /// and `ValueError` for a map whose keys convert to the same dict key.
     fn rows(&self, py: Python<'_>, predicate: &str) -> PyResult<Vec<Py<PyAny>>> {
         let mut inner = self.lock()?;
@@ -550,8 +563,8 @@ impl Engine {
             .collect()
     }
 
-    /// Returns an iterator over a predicate's rows, read in bounded chunks,
-    /// so that memory stays bounded however large the predicate is.
+    /// Returns an iterator over a predicate's rows, which holds only a bounded number of rows
+    /// at a time, however large the predicate is.
     ///
     /// Raises `DiagnosticsError` as `rows` does.
     fn cursor(slf: Py<Self>, py: Python<'_>, predicate: &str) -> PyResult<Cursor> {
@@ -569,7 +582,7 @@ impl Engine {
         })
     }
 
-    /// Returns the number of stored rows of a predicate.
+    /// Returns the number of rows of a predicate.
     ///
     /// Raises `DiagnosticsError` as `rows` does.
     fn count(&self, py: Python<'_>, predicate: &str) -> PyResult<usize> {
@@ -596,10 +609,11 @@ impl Engine {
             .collect())
     }
 
-    /// Returns the inferred types of a predicate's arguments, in declaration syntax.
+    /// Returns the inferred types of a predicate's arguments, each written as in a type
+    /// declaration, such as `int`.
     ///
     /// Returns `None` for a predicate that the program never used,
-    /// or that the engine does not keep in full.
+    /// or that is not kept in full (see `keep`).
     fn column_types(&self, predicate: &str) -> PyResult<Option<Vec<String>>> {
         Ok(self.lock()?.engine.column_types(predicate).map(|types| {
             types
@@ -663,15 +677,15 @@ impl Engine {
             .collect())
     }
 
-    /// Returns the number of input facts: the program's facts, the facts of its imports,
-    /// and those added through `import_rows`.
+    /// Returns the number of input facts: the program's facts, the rows of its imports,
+    /// and the rows given through `import_rows`.
     #[getter]
     fn loaded_facts(&self) -> PyResult<usize> {
         Ok(self.lock()?.engine.loaded_facts())
     }
 
-    /// Returns the number of facts that reasoning stored,
-    /// including the facts that imports fetched during reasoning.
+    /// Returns the number of facts that reasoning added: the derived facts,
+    /// and the facts that imports fetched during reasoning.
     #[getter]
     fn derived_facts(&self) -> PyResult<usize> {
         Ok(self.lock()?.engine.derived_facts())
@@ -691,8 +705,9 @@ impl Engine {
 
     /// Returns the wall-clock time that reasoning spent in each of its phases, in nanoseconds.
     ///
-    /// The keys are `apply` for applying the rules, `store` for storing the derived facts,
-    /// and `consolidate` for merging the stored facts between iterations.
+    /// The keys are `apply`, the time of applying the rules, `store`, the time of adding the
+    /// derived facts to their predicates, and `consolidate`, the time of merging a predicate's
+    /// facts between rounds of rule applications.
     fn timings(&self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
         let timings = self.lock()?.engine.timings();
         Ok(std::collections::HashMap::from([
@@ -716,8 +731,7 @@ impl Engine {
     }
 }
 
-/// An iterator over a predicate's rows, which reads bounded chunks from its engine as it
-/// advances.
+/// An iterator over a predicate's rows, which holds only a bounded number of rows at a time.
 #[pyclass(frozen, module = "nmo")]
 #[derive(Debug)]
 pub struct Cursor {
@@ -746,11 +760,10 @@ impl Cursor {
         slf
     }
 
-    /// Returns the next row as a tuple of converted values,
-    /// reading the next chunk from the engine when the rows read so far are used up.
+    /// Returns the next row as a tuple of converted values.
     ///
     /// Raises `NemoError` while another thread uses the cursor or the engine,
-    /// and `DiagnosticsError` if the engine cannot read the chunk.
+    /// and `DiagnosticsError` if the rows cannot be read.
     fn __next__(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         let mut state = self
             .cursor
@@ -844,8 +857,8 @@ fn linked(py: Python<'_>, response: &TraceResponse, value: &Bound<'_, PyAny>) ->
     Ok(())
 }
 
-/// Returns a protocol value as Python objects, through its JSON form,
-/// with the protocol's keys unchanged.
+/// Returns a value of the trace format as Python objects, through its JSON form,
+/// with the web application's camelCase keys unchanged.
 fn into_python<T: serde::Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
     let json =
         serde_json::to_string(value).map_err(|error| NemoError::new_err(error.to_string()))?;

@@ -21,14 +21,15 @@ use crate::{
 pub(crate) struct Responder<'a> {
     /// The traced engine.
     engine: &'a Engine,
-    /// The canonical term syntax of each written ground term in the proofs that evaluates.
+    /// The text of each written ground term in the proofs that evaluates,
+    /// as the engine writes its value.
     canonical_constants: HashMap<Term, String>,
 }
 
 impl<'a> Responder<'a> {
     /// Creates a responder.
     ///
-    /// `canonical_constants` contains written ground terms in canonical term syntax,
+    /// `canonical_constants` maps written ground terms to the text of their values,
     /// as [render_constants](crate::engine::Engine::render_constants) returns them.
     pub(crate) fn new(engine: &'a Engine, canonical_constants: HashMap<Term, String>) -> Self {
         Self {
@@ -46,7 +47,7 @@ impl<'a> Responder<'a> {
         fact_text(self.engine.stores.manager.name(table), &terms)
     }
 
-    /// Returns a stored value in canonical term syntax.
+    /// Returns the text of a stored value.
     pub(crate) fn rendered(&self, value: StorageValue) -> String {
         let value = decode_stored(&self.engine.stores.dictionary, value);
         self.engine.term_text(value)
@@ -54,7 +55,7 @@ impl<'a> Responder<'a> {
 
     /// Returns the text of a cell.
     ///
-    /// A value and an evaluated ground term are in canonical term syntax,
+    /// A value and an evaluated ground term are written as the engine writes values,
     /// and any other term is as written.
     fn cell(&self, cell: &ProofCell) -> String {
         match cell.content() {
@@ -65,7 +66,8 @@ impl<'a> Responder<'a> {
 
     /// Returns the text of a written term.
     ///
-    /// An evaluated ground term is in canonical term syntax, and any other term is as written.
+    /// An evaluated ground term is written as the engine writes its value,
+    /// and any other term is as written.
     pub(crate) fn term(&self, term: &Term) -> String {
         self.canonical_constants
             .get(term)

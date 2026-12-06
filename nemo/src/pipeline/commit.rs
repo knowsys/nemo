@@ -36,8 +36,6 @@ fn stable_hash(text: &str) -> u32 {
 /// Keeping a statement is the default.
 /// The working list starts as the list of the base revision,
 /// and a statement leaves it only through a method that replaces or [removes](Self::remove) it.
-/// Dropping a commit without calling [finish](Self::finish) creates no revision.
-/// The statement versions that its methods created then stay in the arena, unreachable.
 ///
 /// # Example
 ///
@@ -59,7 +57,7 @@ fn stable_hash(text: &str) -> u32 {
 ///         Transformation,
 ///     },
 /// };
-/// use nemo_physical::diagnostics::Diagnostic;
+/// use nemo::diagnostics::Diagnostic;
 ///
 /// /// Splits long rule bodies: the first two literals, if positive, become a rule of their own.
 /// struct SplitBodies;
@@ -350,7 +348,7 @@ impl<'a> Commit<'a> {
     }
 
     /// Finishes the commit, creating the revision.
-    pub fn finish(self) -> RevisionId {
+    pub(crate) fn finish(self) -> RevisionId {
         self.pipeline.push_revision(ProgramRevision {
             parent: Some(self.base),
             stage: Some(self.stage),

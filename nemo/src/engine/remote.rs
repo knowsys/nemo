@@ -4,7 +4,7 @@
 //! A method needs data from the network at one point:
 //! - A loading method ([load](Engine::load), [extend](Engine::extend),
 //!   [reload](Engine::reload)) needs it for its remote imports,
-//!   before it registers or stores anything.
+//!   before it changes anything.
 //! - [reason](Engine::reason) needs it for the fetches of an import with a `where` clause,
 //!   at the rule application that fetches.
 //!

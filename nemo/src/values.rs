@@ -6,14 +6,11 @@
 //! [TypeSyntax] writes a [Type] in the syntax of type declarations.
 //!
 //! ```
-//! use nemo::values::{
-//!     Compression, DataValue, FileFormat, NumberRef, RdfVariant, Type, ValueFormat, ValueRef,
-//! };
+//! use nemo::values::{DataValue, FileFormat, NumberRef, RdfVariant, ValueRef};
 //!
 //! let value = DataValue::integer(42);
 //! assert_eq!(value.to_string(), "42");
 //! assert_eq!(value.as_ref(), ValueRef::Number(NumberRef::Decimal(42.into())));
-//! let _ = (Compression::Auto, ValueFormat::Term, Type::EMPTY, RdfVariant::Turtle);
 //! assert_eq!(FileFormat::from_name("turtle"), Some(FileFormat::Rdf(Some(RdfVariant::Turtle))));
 //! ```
 
@@ -23,11 +20,12 @@ pub use type_syntax::TypeSyntax;
 
 pub use nemo_io::{
     compression::Compression,
-    file_format::{FileFormat, RdfVariant},
+    file_format::{AcceptedOptions, FileFormat, RdfVariant},
     value_format::{ColumnFormat, ValueFormat},
 };
 pub use nemo_physical::value::{
-    DataValue, Date, DateTime, Decimal, DecimalRef, DomainSet, Double, Duration, Float, Iri,
+    DataValue, Date, DateTime, Decimal, DecimalRef, DomainSet, Double, Duration, ErrorCounts,
+    EvaluationError, Float, Iri,
     IriRef, LabelBound, LabelTypes, LanguageString, LanguageStringRef, MapRef, MapShape, MapValue,
     Number, NumberRef, OtherLiteral, OtherLiteralRef, Shape, Time, TimezoneOffset, TupleRef,
     TupleShape, TupleValue, Type, ValueDomain, ValueRef,

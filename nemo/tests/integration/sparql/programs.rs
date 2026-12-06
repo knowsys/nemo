@@ -383,7 +383,7 @@ fn a_kept_import_is_fetched_whole() {
         .serve(&mut engine, Engine::reason)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
-    assert_eq!(engine.count("triple").expect("stored whole"), 3);
+    assert_eq!(engine.count("triple").expect("kept in full"), 3);
     assert_eq!(engine.count("anc").expect("derived"), 3);
 }
 
@@ -416,7 +416,7 @@ kind(?t) :- event(_, ?t) .
 
     // `kind` reads one column of `event`, and the import standing for
     // its rule still stores both.
-    let mut events = engine.rows("event").expect("stored whole");
+    let mut events = engine.rows("event").expect("kept in full");
     events.sort();
     assert_eq!(
         events,

@@ -1,7 +1,7 @@
 # nemo
 
 The Nemo rule engine as a Rust library. It parses and checks programs, reasons over them, gives
-access to the results, and traces why facts hold. Tables are stored by
+access to the results, and traces why facts hold. Facts are stored by
 [nemo-physical](../nemo-physical/README.md), and imports and exports are handled by
 [nemo-io](../nemo-io/README.md).
 

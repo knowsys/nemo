@@ -1,4 +1,4 @@
-//! The diagnostic codes of the logical layer,
+//! The diagnostic codes of this crate,
 //! and the registry that documents every code an engine can report.
 //!
 //! Codes are stable, public identifiers, so that tools and tests can match on them.
@@ -23,8 +23,8 @@
 //!   read, `N63` running and remote requests);
 //! - `N7…`: tracing (`N70` tracing a fact, `N71` trace queries).
 //!
-//! The IO layer's codes are among those of imports and exports.
-//! `N0001` and `N0002` belong to the physical layer, and `N9…` is left to the front ends.
+//! The codes of `nemo-io` are among those of imports and exports.
+//! `N0001` and `N0002` come from `nemo-physical`, and `N9…` is left to the front ends.
 //! Severity is not part of a number, since one condition can be an error or a warning.
 
 use std::sync::LazyLock;
@@ -44,7 +44,7 @@ pub use nemo_io::codes::*;
 
 /// The registry of every code an engine can report.
 ///
-/// It contains the codes of the IO and physical layers, and those of this crate.
+/// It contains the codes of `nemo-io` and `nemo-physical`, and those of this crate.
 pub static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     Registry::new()
         .with_registry(&codes::REGISTRY)

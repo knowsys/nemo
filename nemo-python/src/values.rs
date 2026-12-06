@@ -197,7 +197,7 @@ impl std::fmt::Display for Float32 {
     }
 }
 
-/// A labeled null, an anonymous value that the engine created.
+/// A null: a value that an existential rule invented, or a blank node read from RDF.
 ///
 /// It can be read from the engine but not passed to it, since no term denotes it.
 /// Passing one to the engine raises `ValueError`.

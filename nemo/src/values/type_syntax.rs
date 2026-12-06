@@ -12,6 +12,10 @@ use crate::model::BaseType;
 
 /// A [Type], displayed in the type syntax of Nemo declarations.
 ///
+/// The display is for reading.
+/// It does not always parse back as a declaration: `other literal`, `no value`, and the keys of
+/// a map shape have no declaration syntax.
+///
 /// - A type is written as its domains, separated by `|`.
 /// - A tuple or map domain with known shapes is written as those shapes,
 ///   in place of the word `tuple` or `map`.

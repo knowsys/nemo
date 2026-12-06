@@ -15,7 +15,7 @@ const program = NemoProgram.parse(`
 console.log(program.ok, program.predicates);
 
 const engine = new NemoEngine();
-engine.addResource("data.csv", csvText);
+engine.addResource("data.csv", "a,1\nb,2\n");
 engine.importRows("extra", [["a", 1]]);
 await engine.loadAsync(program);
 await engine.reasonAsync();
@@ -56,28 +56,32 @@ is not kept in full throws. To keep more:
 
 - `retainImportColumns()`, before `load`, to keep every column of the imports;
 - `keep(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
-  `"intensional"`, `"extensional"` or `"all"`. After `load`, it stores what `p` lacks, and the next
-  `reason()` derives the rest. `keepAsync` and `startKeep` are its forms for remote imports.
+  `"intensional"`, `"extensional"` or `"all"`. After `load`, `p` gains the facts and imports that
+  loading left out, and the next `reason()` derives the rest. `keepAsync` and `startKeep` are its
+  async and `start` forms (see Remote imports below).
 
 ## Remote imports
 
-The synchronous methods do not fetch. If `load`, `extend`, `reload` or `reason` needs data from the
-network, it throws with code N6302 and changes nothing.
+The synchronous methods do not fetch. If `load`, `extend`, `reload`, `keep` or `reason` needs data
+from the network, it throws with code N6302 and changes nothing.
 
-`loadAsync`, `extendAsync`, `reloadAsync` and `reasonAsync` fetch the data with the global `fetch`,
-up to five requests at a time, and retry on 429, 502, 503 and 504. While they wait, the engine
-can be read, and the methods that change it throw.
+`loadAsync`, `extendAsync`, `reloadAsync`, `keepAsync` and `reasonAsync` fetch the data with the
+global `fetch`. They send up to five requests at once, and retry a request up to five times if the
+server asks to wait (status 429 or 503) or is overloaded (status 502 or 504). While they wait, the
+engine can be read, and the methods that change it throw.
 
 To fetch the data yourself, for example through a proxy or with credentials, use `startLoad`,
-`startExtend`, `startReload` or `startReason`. Each returns the requests the engine needs (`id`,
+`startExtend`, `startReload`, `startKeep` or `startReason`. Each returns the requests the engine
+needs (`id`,
 `url`, `method`, `headers`, `accept`, `parameters`, `form`), or `null` when it is done. Pass the
 responses to `resume([{id, body}, …])`, and a failed one as `{id, status, message}`. `resume`
 returns the next requests, or `null`. A failure is final, so retry before passing it in.
 `pendingRequests()` lists the open requests, and `discardPending()` abandons the method.
 
 A response that holds only part of the result must be passed as
-`{id, status, message, partial: true}`, without its body. The engine then splits the request if it
-can, as it does after a 413 or a truncated response. The built-in fetch handles this itself.
+`{id, status, message, partial: true}`, without its body. The request then comes back as several
+smaller requests when the query allows it, as does a request that was too large for the server
+(status 413 or 414). The built-in fetch handles this itself.
 
 Until a started method completes or is discarded, the methods that change the program or the data
 throw with code N6304.
@@ -129,5 +133,5 @@ for (;;) {
 }
 ```
 
-A `@use` of another file resolves only if the editor has opened that file. The VS Code extension
+A `@use` of another file is found only if the editor has opened that file. The VS Code extension
 in [nemo-vscode](../nemo-vscode/README.md) uses this server in the browser.

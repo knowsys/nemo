@@ -338,7 +338,7 @@ pub(super) fn negated_literals(rule: &Rule) -> Vec<&Atom> {
 ///
 /// A selection by terms gets the checks that a fact of the program gets.
 /// A selection by entry id picks the fact at that position of the predicate's stored order,
-/// which needs the predicate to be stored whole.
+/// which needs the predicate to be kept in full.
 fn select(
     engine: &mut Engine,
     predicate: &str,

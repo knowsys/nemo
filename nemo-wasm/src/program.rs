@@ -11,7 +11,7 @@ use crate::diagnostics::{self, Diagnostic};
 ///
 /// Parsing never fails: a statement that does not parse becomes a diagnostic,
 /// and the other statements form the program.
-/// Inspecting a program needs no engine and fetches nothing.
+/// Inspecting a program needs no engine and reads no data.
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct NemoProgram {

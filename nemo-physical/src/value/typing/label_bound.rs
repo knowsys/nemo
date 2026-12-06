@@ -2,9 +2,7 @@
 
 /// What is known about the label of a tuple or a map.
 ///
-/// [Unknown](LabelBound::Unknown) comes first in the order.
-/// So among sorted shapes with the same length or keys, a shape with an unknown label
-/// comes first, and can absorb the others.
+/// [Unknown](LabelBound::Unknown) orders before [Exactly](LabelBound::Exactly).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LabelBound {
     /// Nothing is known: the structure may have any label, or none.

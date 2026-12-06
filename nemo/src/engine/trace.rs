@@ -56,7 +56,7 @@ impl Engine {
     /// Resolves one fact into its predicate's table and its values,
     /// with the checks that a fact of the program gets.
     ///
-    /// The fact's predicate is one that the engine stores whole.
+    /// The fact's predicate is one that is kept in full.
     fn ground_fact(
         &self,
         evaluator: &TermEvaluator<'_>,
@@ -69,7 +69,7 @@ impl Engine {
             return Err(EngineError::UnknownPredicate { predicate: name }.diagnostic());
         };
 
-        // A predicate stored whole has a table column for each argument.
+        // A predicate kept in full has a table column for each argument.
         if fact.terms.len() != width {
             let written = fact.to_string();
             return Err(TraceError::FactArity {
@@ -132,7 +132,7 @@ impl Engine {
         terms.iter().map(|term| evaluator.evaluate(term)).collect()
     }
 
-    /// Returns written ground terms in canonical term syntax,
+    /// Returns the text of written ground terms, as the engine writes their values,
     /// evaluated as the validator evaluates the constants of the program.
     ///
     /// A constant that fails to evaluate is left out.

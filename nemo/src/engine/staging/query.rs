@@ -298,7 +298,7 @@ impl Engine {
             arity,
             rows,
         } = input;
-        // An input predicate is stored whole, with a table column for each argument.
+        // An input predicate is kept in full, with a table column for each argument.
         let table = self.stores.manager.register(predicate.clone(), arity);
         self.stores.predicates.insert(
             predicate,

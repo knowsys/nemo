@@ -6,8 +6,11 @@ use crate::value::typing::{MapShape, Shape, TupleShape, Type, shape::StructuralS
 
 /// The types declared for labels, which [declared shapes](Shape::Declared) refer to.
 ///
-/// The declared type of a label must have one written-out shape with that label.
-/// The components of that shape may refer to declared labels in turn.
+/// The declared type of a label is expected to have one written-out shape with that label,
+/// whose components may refer to declared labels in turn.
+/// [declare](Self::declare) does not check this,
+/// and [tuple_shape](Self::tuple_shape) and [map_shape](Self::map_shape) return `None`
+/// for a declared type without a written-out shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LabelTypes(BTreeMap<Box<str>, Type>);
 

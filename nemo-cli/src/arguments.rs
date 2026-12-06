@@ -29,11 +29,12 @@ pub struct Arguments {
     pub export: Mode,
 
     /// Print the results to standard output as facts, instead of
-    /// writing export files. Without a mode, or with `keep`, it prints
-    /// what `--export` selects. If that is `keep`, it also prints the
-    /// `@output` predicates, or, if the program declares no outputs and
-    /// no exports, every predicate that its rules or facts define.
-    /// Another mode, written as `-P=idb`, selects the predicates by role.
+    /// writing export files. `-P=idb`, `-P=edb` or `-P=all` selects the
+    /// predicates by role. Without a mode, or with `keep`, it prints what
+    /// `--export` selects, and with the default `--export keep` the
+    /// outputs: the `@output` predicates and the exports, or, if the
+    /// program declares neither, every predicate that its rules or facts
+    /// define.
     #[arg(
         short = 'P',
         long,
@@ -91,19 +92,20 @@ pub struct Arguments {
     pub no_warnings: bool,
 
     /// Log more to standard error: `-v` for what the run does, `-vv`
-    /// for the engine's decisions, and `-vvv` for everything, including
-    /// an event for every rule application.
+    /// for how imports, rules and facts are handled, and `-vvv` for
+    /// everything, including an event for every rule application.
     #[arg(short, long, action = clap::ArgAction::Count, conflicts_with = "log")]
     pub verbose: u8,
 
-    /// Set the log filter: a level, as `debug`, or levels per module,
-    /// as `nemo::engine=debug,warn`. The `NMO_LOG` environment variable
-    /// sets the default.
+    /// Set the log filter: a level, as `debug`, or levels per Rust
+    /// module path, as `nemo::engine=debug,warn`. The `NMO_LOG`
+    /// environment variable sets the default.
     #[arg(long, value_name = "FILTER")]
     pub log: Option<String>,
 
     /// Write the events of the run, such as each import, rule
-    /// application and iteration, to this file as JSON lines.
+    /// application and round of rule applications, to this file as JSON
+    /// lines.
     #[arg(long, value_name = "FILE")]
     pub events: Option<PathBuf>,
 
@@ -122,7 +124,7 @@ pub struct Arguments {
     /// predicates, or, if the program declares none, of every predicate
     /// that its rules or facts define. Each fact is printed once, after
     /// its premises: a derived fact as the rule instance that derives
-    /// it, a loaded one as a fact statement.
+    /// it, an input fact as a fact statement.
     #[arg(long)]
     pub trace_all: bool,
 
@@ -216,11 +218,12 @@ impl Arguments {
 pub enum Mode {
     /// What the program declares, or, when printing, what `--export` selects.
     Keep,
-    /// Every intensional predicate: those that rules or facts define.
+    /// Every intensional predicate (those that rules and facts give
+    /// facts).
     #[value(name = "idb")]
     Intensional,
-    /// Every extensional predicate: those that get their facts from
-    /// imports or `@input`.
+    /// Every extensional predicate (those that imports and `@input` give
+    /// facts).
     #[value(name = "edb")]
     Extensional,
     /// Every predicate.
@@ -244,13 +247,11 @@ pub enum Report {
     #[value(alias = "short")]
     Summary,
     /// The times of parsing, loading, reasoning and exporting, a
-    /// breakdown of the reasoning time into the engine's internal
-    /// phases, and the size of every predicate. Measuring these adds no
-    /// overhead to the run.
+    /// breakdown of the reasoning time, and the size of every predicate.
     #[value(alias = "time", alias = "mem")]
     Timing,
-    /// The timing report plus the rules that took the most time. It
-    /// records every rule application, which adds some overhead.
+    /// The timing report plus the rules that took the most time, which
+    /// slows the run slightly.
     #[value(alias = "all")]
     Full,
     /// The whole run as one JSON document on standard output.

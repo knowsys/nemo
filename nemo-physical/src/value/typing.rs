@@ -79,8 +79,7 @@ impl Type {
     /// The number of levels to which written-out shapes nest.
     ///
     /// A structure this many levels deep is described by its domain alone.
-    /// This bounds the height of the lattice of types,
-    /// so that a fixpoint computation over types ends even if it builds ever deeper structures.
+    /// This keeps the set of types finite.
     pub const DEPTH: usize = 3;
 
     /// The empty type, which contains no value.
@@ -239,10 +238,8 @@ impl Type {
 
     /// Returns this type with its written-out shapes cut off at the given depth.
     ///
-    /// A shape built from element types that are refined already may nest deeper than
-    /// [DEPTH](Self::DEPTH), and this cuts it back.
-    /// A declared label refers to its declaration instead of nesting it,
-    /// so it stays at any depth.
+    /// A structure nested `depth` levels deep is described by its domain alone.
+    /// A declared label stays at any depth.
     pub fn capped(&self, depth: usize) -> Self {
         Self {
             domains: self.domains,

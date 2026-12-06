@@ -1,11 +1,10 @@
-//! The kinds of problems that translation reports.
-//!
-//! They concern programs that parse but cannot be compiled, imported or exported as written.
+//! The kinds of problems in a program that parses but cannot be loaded, imported or exported
+//! as written.
 
 use nemo_physical::{diagnostic_kinds, diagnostics::Count};
 
 diagnostic_kinds! {
-    /// A problem that translation found in a parsed program.
+    /// A problem in a program that parses but cannot be loaded as written.
     ///
     /// It concerns names, rules, values, declarations or directives that do not fit together.
     pub enum TranslationError {
@@ -445,8 +444,8 @@ diagnostic_kinds! {
             => IMPORT_FAILED = 5403, warning,
                "could not fetch all of `{resource}`, so its import is empty: {reason}",
                explain "An import marked `on_error: warn` could not fetch its remote \
-                        resource, or the endpoint returned only part of the result. The run \
-                        continues without the import's data.";
+                        resource, or the server responded only in part. The run continues \
+                        without the import's data.";
         RequestsFailed { failed: Count, sent: Count, resource: String, unasked: Count }
             => REQUESTS_FAILED = 5404, warning,
                "{failed} of {sent} request{sent:#} to `{resource}` failed, so {unasked} \

@@ -23,7 +23,8 @@ diagnostic_kinds! {
                         a level too.";
         TextTooLarge
             => TEXT_TOO_LARGE = 1004, error, "source is too large: the limit is 4 GiB",
-               explain "A program text can be at most 4 GiB long.";
+               explain "A program text can be at most 4 GiB long. The parser was given a \
+                        longer text.";
         UnterminatedComment
             => UNTERMINATED_COMMENT = 1005, error, "unterminated block comment",
                explain "A block comment begins with `/*` and is not closed by `*/` before \

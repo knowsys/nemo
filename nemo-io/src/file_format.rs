@@ -17,9 +17,9 @@ pub enum FileFormat {
     Tsv,
     /// Values separated by a declared delimiter.
     Dsv,
-    /// An RDF serialization, either a named variant or `None` for the generic format `rdf`.
+    /// An RDF serialization: one [RdfVariant], or `None` for the generic format `rdf`.
     ///
-    /// The variant of the generic format is the one that the resource's extension names
+    /// The serialization of the generic format is the one that the resource's extension names
     /// ([rdf_variant](Self::rdf_variant)).
     Rdf(Option<RdfVariant>),
     /// A JSON document that holds an array of records.
@@ -199,7 +199,7 @@ impl FileFormat {
     /// Returns the media type to ask for when fetching a resource of the format,
     /// or `None` if the format has none.
     ///
-    /// For SPARQL, it is the media type of the responses that the reader parses.
+    /// For SPARQL, it is the media type that the endpoint is asked to respond in.
     pub fn media_type(self) -> Option<&'static str> {
         self.entry().media_type
     }

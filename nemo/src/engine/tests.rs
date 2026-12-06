@@ -42,7 +42,7 @@ fn count(engine: &mut Engine, predicate: &str) -> usize {
 }
 
 /// Returns the numbers of rows and of columns of the table that holds a predicate's facts,
-/// whether or not it is stored whole, which shows what the engine left of an import.
+/// whether or not it is kept in full, which shows what the engine left of an import.
 ///
 /// It is the predicate's own table, or, if its imports leave out columns,
 /// that of the predicate that they load into.

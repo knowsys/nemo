@@ -142,7 +142,7 @@ pub enum OpCode {
     ///
     /// Only a literal has one.
     Datatype,
-    /// Pops a value and pushes it in canonical term syntax, as a plain string.
+    /// Pops a value and pushes it in term syntax, as a plain string.
     ///
     /// The string holds what the value's [Display](std::fmt::Display) writes.
     TermSyntax,

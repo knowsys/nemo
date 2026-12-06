@@ -4,7 +4,7 @@ use std::fmt;
 
 /// A code that identifies one kind of problem.
 ///
-/// It is written as `N` followed by four digits, such as `N2101`.
+/// It is written as `N` followed by the number in at least four digits, such as `N2101`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Code(u16);
 

@@ -28,7 +28,7 @@ pub enum Compression {
     /// - Bytes already in memory are gzip if they start with the gzip magic bytes.
     ///
     /// Bytes are judged by their content, since a fetched body arrives decompressed
-    /// if the transport compressed it, whatever its URL ends in.
+    /// if the server compressed it for the transfer, whatever its URL ends in.
     #[default]
     Auto,
     /// A gzip stream, possibly of several members.
@@ -51,7 +51,8 @@ impl Compression {
         }
     }
 
-    /// Returns whether a stream with the given resource name is read or written through gzip.
+    /// Returns whether a stream with the given resource name, a file path or a URL,
+    /// is read or written through gzip.
     pub fn gzip_for_name(self, name: &Path) -> bool {
         match self {
             Compression::Gzip => true,
@@ -76,7 +77,7 @@ impl Compression {
     /// Returns a resource name without its compression suffix,
     /// and a URL also without its query and fragment.
     ///
-    /// The result ends with the extension that names the resource's format.
+    /// The result ends with the extension that names the resource's format, if there is one.
     pub fn strip_suffix(name: &str) -> &str {
         let path = resource_path(name);
         path.strip_suffix(".gz").unwrap_or(path)
@@ -102,10 +103,8 @@ impl Compression {
     /// decompressing them if gzip is declared,
     /// or under [Auto](Self::Auto) if the bytes start with the gzip magic.
     ///
-    /// This is the counterpart of opening a file, for bytes held in memory or delivered by a
-    /// fetch.
-    /// `name` is the resource's name, used only for a debug message
-    /// if the name and the content disagree on gzip.
+    /// `name` is the resource's name, such as the URL that the bytes were fetched from.
+    /// Under [Auto](Self::Auto), the content decides, whatever the name ends in.
     pub fn open_bytes(self, bytes: Arc<[u8]>, name: &str) -> Box<dyn Read> {
         let gzip = self.gzip_for_bytes(&bytes);
         if self == Compression::Auto && gzip != self.gzip_for_name(Path::new(name)) {

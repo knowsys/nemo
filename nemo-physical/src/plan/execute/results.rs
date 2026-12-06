@@ -27,21 +27,21 @@ pub struct PlanResults {
 /// The timings of several executions add up with [absorb](Self::absorb).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PhaseTimings {
-    /// Building the column orders of stored tables the loads read.
+    /// Reordering the columns of stored tables into the orders in which the joins read them.
     pub order: u64,
-    /// Running the joins, sequentially or in cells.
+    /// Running the joins, one at a time or in parallel, and the aggregations.
     pub join: u64,
-    /// Building the joins that run sequentially, their cursors and hooks.
+    /// Preparing the joins that run one at a time, before they look for their first row.
     ///
-    /// It is part of [join](Self::join), and the rest of that phase is the descent.
-    /// The joins of cells and of aggregations are built within [join](Self::join),
-    /// without a timing of their own.
+    /// It is part of [join](Self::join).
+    /// The joins that run in parallel and the aggregations are prepared within
+    /// [join](Self::join), without a timing of their own.
     pub setup: u64,
     /// Sorting, deduplicating and concatenating result rows.
     pub merge: u64,
-    /// Building tries from materialized rows.
+    /// Building the tables that hold the collected result rows.
     pub build: u64,
-    /// Adding computed values to the dictionary.
+    /// Storing the newly computed values, such as the results of arithmetic and of aggregation.
     pub encode: u64,
     /// The whole executions.
     ///
@@ -65,23 +65,22 @@ impl PhaseTimings {
 /// The work counts of plan executions: the volumes behind the phase timings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WorkCounts {
-    /// The joins executed, one per member of a unit,
-    /// including those over an input without rows.
+    /// The joins executed, including those over an input without rows.
     pub joins: u64,
-    /// The blocks collected across all joins, both joined and subtracted ones.
+    /// The parts of stored tables that the joins read,
+    /// from joined and from subtracted inputs alike.
     pub blocks: u64,
-    /// The rows collected for materializing nodes, before the builds drop the repeats.
+    /// The result rows collected, before duplicates are dropped.
     pub rows: u64,
-    /// The arrangements of stored subtables built for the loads,
-    /// one per subtable that lacked the order a load reads.
+    /// The reorderings of stored tables made for the joins,
+    /// one per part of a table whose columns were not in an order that a join reads.
     pub arrangements: u64,
-    /// The rows written to build those arrangements.
+    /// The rows written by those reorderings.
     pub arranged_rows: u64,
-    /// The allocated bytes of the largest row buffer seen,
-    /// whether it collected a node's rows or a cell's.
+    /// The allocated bytes of the largest buffer of result rows seen.
     ///
     /// The memory accounting of the stored tables does not include this peak.
-    /// Cells that run at the same time can together use more memory than any single buffer.
+    /// Joins that run in parallel can together use more memory than any single buffer.
     pub buffer_bytes: u64,
 }
 

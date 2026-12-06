@@ -28,9 +28,9 @@ pub struct RevisionText {
     /// The name of the stage that made the revision, or `"loaded"` for a program as loaded.
     pub stage: &'static str,
     /// The program's text, which parses back to the same program,
-    /// except for the option `skip_checked` of an import that reads columns without storing
-    /// them, which no program can give.
-    /// It lists those columns as argument positions, counted from 1.
+    /// except for an internal import option, `skip_checked`, that no program can write.
+    /// It lists the columns that the import reads without storing them, as positions counted
+    /// from 1.
     pub text: String,
 }
 

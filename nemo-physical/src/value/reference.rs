@@ -47,7 +47,7 @@ pub enum ValueRef<'a> {
     /// the value of an [`xsd:duration`](https://www.w3.org/TR/xmlschema11-2/#duration) literal
     /// or of a literal of a datatype derived from it.
     Duration(Duration),
-    /// A labeled null, identified by its id.
+    /// A null, identified by its id.
     Null(u64),
     /// A tuple, a structured value with no RDF counterpart.
     Tuple(TupleRef<'a>),
@@ -90,8 +90,8 @@ impl<'a> ValueRef<'a> {
     /// Returns the number that is written after `_:` for a null,
     /// or `None` for any other value.
     ///
-    /// The nulls that a [Dictionary](crate::dictionary::Dictionary) creates are numbered from 0.
-    /// A null whose id no dictionary created is numbered by its id.
+    /// The nulls that the engine creates are numbered from 0 in order of creation.
+    /// Any other null is numbered by its id.
     pub fn null_number(self) -> Option<u64> {
         let ValueRef::Null(id) = self else {
             return None;
@@ -130,8 +130,7 @@ impl<'a> ValueRef<'a> {
 
     /// Returns an owned copy of the value.
     ///
-    /// This allocates for the borrowed content,
-    /// so cloning an existing [DataValue] is cheaper.
+    /// This allocates for the borrowed content.
     pub fn to_owned(self) -> DataValue {
         DataValue::from_ref(self)
     }
@@ -142,7 +141,7 @@ impl<'a> ValueRef<'a> {
     /// - DateTimes, dates and times are compared by value, across timezone offsets.
     /// - Durations are equal if they are the same value, whatever their domains.
     /// - Any other two values of the same domain are equal if they are the same term.
-    ///   Two distinct ones are unequal, except two literals of a datatype without dedicated
+    ///   Two distinct ones are unequal, except two literals of a datatype without native
     ///   support, which cannot be compared.
     /// - Two values of different domains are unequal if one of them is an IRI or a null.
     ///
@@ -189,13 +188,14 @@ impl<'a> ValueRef<'a> {
     /// define it, or `None` if the order is undefined.
     ///
     /// - Numbers of all numeric domains are ordered by value.
-    /// - Strings are ordered by code point, and `false` comes before `true`.
+    /// - Plain strings are ordered by code point, and `false` comes before `true`.
     /// - DateTimes, dates and times are ordered by XSD's partial order.
     /// - Durations are ordered by length if they [share a kind](Duration::shares_kind).
     /// - Tuples with the same label and length are ordered element by element.
     ///
     /// The order is undefined for a NaN,
-    /// and for a zoned and an unzoned dateTime, date or time that are too close to be ordered.
+    /// and for a dateTime, date or time with a timezone offset and one without
+    /// that are too close to be ordered.
     ///
     /// # Errors
     ///
@@ -290,7 +290,8 @@ impl Sub for ValueRef<'_> {
     ///
     /// Returns the errors of [addition](ValueRef::add),
     /// and [Incomparable](EvaluationError::Incomparable)
-    /// for a zoned and an unzoned dateTime, date or time, which have no distance.
+    /// for a dateTime, date or time with a timezone offset and one without,
+    /// which have no distance.
     fn sub(self, other: Self) -> Self::Output {
         let distance = |duration: Option<Duration>| {
             duration
@@ -427,11 +428,14 @@ impl ValueRef<'_> {
 }
 
 impl fmt::Display for ValueRef<'_> {
-    /// Writes the value in canonical term syntax.
+    /// Writes the value in term syntax.
     ///
     /// - An IRI is written without angle brackets if it [writes bare](IriRef::writes_bare),
     ///   and in angle brackets otherwise.
     /// - A string is quoted, with `\`, `"` and line breaks escaped.
+    /// - A language-tagged string is quoted in the same way, followed by `@` and its tag.
+    /// - A boolean is written `true` or `false`.
+    /// - An integer or a decimal is written in its canonical lexical form, such as `42` or `1.5`.
     /// - A finite float or double is written with its suffix `f` or `d`.
     /// - An infinite float or double, a NaN, a dateTime, a date, a time, a duration,
     ///   and a literal of a datatype without native support are written as typed literals.

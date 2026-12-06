@@ -103,8 +103,6 @@ impl Diagnostic {
     ///
     /// It is the error for a caught panic,
     /// and it has a note that asks the user to report the bug.
-    /// Library code panics instead of returning it,
-    /// unless the operation that found the bug undoes everything that it did.
     pub fn internal(message: impl Into<String>) -> Self {
         Self::error(Code::INTERNAL, message).with_note(INTERNAL_NOTE)
     }
@@ -266,6 +264,10 @@ impl Diagnostic {
 }
 
 impl fmt::Display for Diagnostic {
+    /// Writes `severity[code]: message`,
+    /// followed by one indented line per field, as `name: value`, per note and per hint.
+    ///
+    /// The labels are not written.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,

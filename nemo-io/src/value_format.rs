@@ -1,4 +1,4 @@
-//! Cell formats: how the text of a cell is read as a value, and how a value is written as a cell.
+//! Value formats: how the text of a cell is read as a value, and how a value is written as a cell.
 //!
 //! A [ValueFormat] reads and writes the cells that hold a value.
 //! A [ColumnFormat] is the format of one column:
@@ -13,14 +13,14 @@ use nemo_physical::value::{
 
 /// The way the cells of one column are read and written.
 ///
-/// [Term](Self::Term) reads a cell as a constant in term syntax, which says what its value is,
-/// and [Skip](Self::Skip) does not read it.
-/// Every other format is *typed*: it reads only values of one type,
+/// [Term](Self::Term) reads a cell as a constant in term syntax, which says what its value is.
+/// [Text](Self::Text) only writes, and [Skip](Self::Skip) neither reads nor writes.
+/// Every other format is *typed*: it reads only values of its own [domains](Self::domains),
 /// and a cell that does not contain such a value makes its row malformed.
 /// The [name](Self::name) of a typed format is the name of its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueFormat {
-    /// One constant in term syntax, as a program writes it ([ReadValue::from_term_syntax]).
+    /// One constant in term syntax, as a program writes it ([DataValue::from_term_syntax]).
     ///
     /// Examples are `alice`, `<http://example.org/a>`, `42`, `2.5d`, `true`, `"plain"`,
     /// `"hallo"@de`, the null `_:5`, a tuple and a map.
@@ -29,9 +29,10 @@ pub enum ValueFormat {
     /// The cell is read without a base IRI and without prefixes,
     /// so that a resource means the same to every program.
     ///
-    /// A value is written in canonical term syntax, which is its
-    /// [Display], and is read back as the same value.
-    /// A null is read back as a null of the resource that it is read from.
+    /// A value is written in term syntax, which [Display] writes and which reads back as the
+    /// same value.
+    /// A null label, such as `_:5`, names the same null throughout one resource
+    /// and another null in another resource.
     Term,
     /// The cell as it is, as a plain string.
     String,
@@ -82,12 +83,12 @@ pub enum ValueFormat {
     /// A column that is not read.
     ///
     /// Its cells are never parsed and deliver no value.
-    /// The column only counts toward the number of columns in the file.
+    /// The column only counts toward the number of columns in the resource.
     Skip,
 }
 
 impl ValueFormat {
-    /// The names that [from_name](Self::from_name) accepts, for diagnostics.
+    /// The names that [from_name](Self::from_name) accepts, as one comma-separated list.
     pub const NAMES: &str = "int, double, decimal, number, float, bool, string, langstring, iri, \
         datetime, date, time, duration, daytimeduration, yearmonthduration, term, text, skip";
 
@@ -165,7 +166,7 @@ impl ValueFormat {
     /// Returns the domains of the values the format reads.
     ///
     /// A typed format rejects a cell whose value would be of another domain,
-    /// so every value it reads is of these domains without a further check.
+    /// so every value it reads is of these domains.
     pub fn domains(&self) -> DomainSet {
         match self {
             ValueFormat::Term => DomainSet::ANY,
@@ -212,7 +213,8 @@ impl ValueFormat {
 
     /// Parses one cell, or returns `None` if it does not match the format.
     ///
-    /// `null` returns the null that a label names in the resource of the cell.
+    /// `null` maps a null label, such as `5` in `_:5`, to the null it names in the cell's
+    /// resource.
     /// It is called for each null of a [Term](Self::Term) cell, and by no other format.
     pub fn parse(&self, cell: &str, null: &mut dyn FnMut(&str) -> DataValue) -> Option<DataValue> {
         self.parse_cell(cell, null).map(ReadValue::into_owned)
@@ -261,7 +263,7 @@ impl ValueFormat {
     /// Appends the text of a value as a cell to `cell`,
     /// and returns whether the value fits the format.
     ///
-    /// - [Term](Self::Term) writes any value, in canonical term syntax.
+    /// - [Term](Self::Term) writes any value, in term syntax.
     /// - [Text](Self::Text) writes any value, as its lexical form if it has one.
     /// - A typed format writes only values of its own domains,
     ///   as their lexical forms without a datatype.
@@ -345,10 +347,12 @@ impl Display for ValueFormat {
 /// and whether the column admits a missing value.
 ///
 /// A column admits a missing value if its format has the marker `?`, as in `int?`.
-/// - Read under the marker, a missing value is a fresh null, so the column also holds nulls.
-///   Without the marker, a row with a missing value is dropped and counted.
+/// - Read under the marker, a missing value is a null that no label names,
+///   so the column also holds nulls.
+///   Without the marker, a row with a missing value is skipped and
+///   [counted](crate::load::RowCounts::missing).
 /// - Written under the marker, a null is a missing value,
-///   and a value whose cell would be empty has no form.
+///   and a value whose cell would be empty has no form ([write_into](Self::write_into)).
 ///
 /// In delimiter-separated values the missing value is the empty cell.
 /// Without the marker, a format that reads the empty text, as `string` does,
@@ -564,7 +568,7 @@ mod tests {
         assert!(ValueFormat::Text.domains().is_empty());
     }
 
-    /// The term format writes a value in canonical term syntax and reads it back,
+    /// The term format writes a value in term syntax and reads it back,
     /// and does not read a cell that is not one constant.
     #[test]
     fn term_cells_hold_one_constant_in_term_syntax() {

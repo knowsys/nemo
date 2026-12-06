@@ -21,19 +21,18 @@ use crate::{
 const BATCH: usize = 1 << 10;
 
 impl Engine {
-    /// Traces every stored row of the given predicates, and then the given facts,
+    /// Traces every fact of the given predicates and the given facts,
     /// as [trace](Self::trace) does.
     ///
-    /// Returns the traced facts, each with its node.
-    /// Every row and fact is proven first, and the proofs form one proof,
-    /// which is kept in memory until the trace ends.
-    /// The response is then passed to `sink` in [parts](crate::trace::TracePart).
+    /// Returns the given facts, each with its node if it holds.
+    /// The response is passed to `sink` in [parts](crate::trace::TracePart).
     /// Each fact is proven once and becomes one node,
     /// which is listed after the nodes of its premises.
+    /// The whole proof is held in memory until the last part has been passed to `sink`.
     ///
     /// # Errors
     ///
-    /// Returns what [trace](Self::trace) returns for the facts,
+    /// Returns what [trace](Self::trace) returns, also for empty inputs,
     /// what [cursor](Self::cursor) returns for a predicate,
     /// and the first error of `sink`, which ends the tracing.
     ///

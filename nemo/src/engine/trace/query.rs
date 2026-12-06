@@ -6,7 +6,7 @@
 //! The engine answers it with a program of its own (see [program]),
 //! which it runs on its stores in place of the loaded program and undoes afterwards
 //! ([run_query_program](Engine::run_query_program)).
-//! The query program reads the predicates that the engine stores whole from the store,
+//! The query program reads the predicates that are kept in full from the store,
 //! and derives every other predicate again.
 //!
 //! A *shaped* request (`tableEntriesForTreeNodes`) gives the tree,

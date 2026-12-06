@@ -105,11 +105,11 @@ impl Operator {
             Operator::Abs => doc(&["ABS(x: number) -> number"], "The absolute value."),
             Operator::Max => doc(
                 &["MAX(x: number, …) -> number"],
-                "The largest argument, as the type all the arguments promote to.",
+                "The largest argument, as a value of the widest type among the arguments.",
             ),
             Operator::Min => doc(
                 &["MIN(x: number, …) -> number"],
-                "The smallest argument, as the type all the arguments promote to.",
+                "The smallest argument, as a value of the widest type among the arguments.",
             ),
             Operator::And => doc(
                 &["AND(a: bool, …) -> bool"],
@@ -123,7 +123,8 @@ impl Operator {
             ),
             Operator::Not => doc(
                 &["NOT(a: bool) -> bool"],
-                "The negation of a boolean. An atom is negated with `not p(…)` instead.",
+                "The negation of a boolean. \
+                 An atom is negated with `~p(…)`, `not p(…)` or `NOT p(…)`.",
             ),
             Operator::IsIri => doc(&["isIri(x: any) -> bool"], "Whether the value is an IRI."),
             Operator::IsNumeric => doc(
@@ -181,8 +182,8 @@ impl Operator {
             ),
             Operator::IsNull => doc(
                 &["isNull(x: any) -> bool"],
-                "Whether the value is a null: a value an existential rule invented, \
-                 or a blank node.",
+                "Whether the value is a null: a value that an existential rule invented, \
+                 or a blank node read from RDF.",
             ),
             Operator::IsDecimal => doc(
                 &["isDecimal(x: any) -> bool"],

@@ -68,7 +68,7 @@ pub(crate) struct ValidationSetup<'a> {
     /// The written program that the statements were made from,
     /// in the validation of a program that is loaded.
     ///
-    /// A predicate that the written program derives is stored whole,
+    /// A predicate that the written program derives is kept in full,
     /// even if a pipeline stage replaced its rules by an import.
     pub(crate) written: Option<&'a WrittenProgram>,
     /// The predicates of the written program that every pipeline stage kept whole,
@@ -77,7 +77,7 @@ pub(crate) struct ValidationSetup<'a> {
     /// The validation registers those that the statements do not, after the statements.
     /// The stages removed every statement that gives such a predicate facts,
     /// as constant folding removes a rule that never fires,
-    /// so the predicate has no facts, and is stored whole as an empty table.
+    /// so the predicate has no facts, and is kept in full as an empty table.
     pub(crate) whole: &'a [(String, usize)],
     /// The column types with which the loaded program was analyzed, by predicate,
     /// in the validation of a written program that changes the loaded one.

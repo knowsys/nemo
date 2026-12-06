@@ -31,6 +31,7 @@ impl Iri {
     ///
     /// Such a text contains no character up to and including the space,
     /// and none of ``<>"{}|^`\``.
+    /// The form of [RFC 3987](https://www.rfc-editor.org/rfc/rfc3987) is not checked.
     /// In term syntax, such a text between angle brackets denotes the IRI with that text.
     pub fn is_valid(text: &str) -> bool {
         !text.chars().any(|character| {
@@ -156,6 +157,7 @@ impl fmt::Debug for Iri {
 }
 
 impl fmt::Display for Iri {
+    /// Writes the text of the IRI, without angle brackets.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -166,12 +168,12 @@ impl fmt::Display for Iri {
 ///
 /// Its owned form is [Iri].
 ///
-/// The view stores the IRI in two segments, which need not be adjacent in memory:
+/// The view has two parts:
 /// - the [namespace](Self::namespace), the text up to and including the last `/` or `#`;
 /// - the [local part](Self::local), the text after it.
 ///
 /// Equality and order are those of the whole text, which [to_cow](Self::to_cow) returns.
-/// Every view splits its IRI at the same place, so equal texts have equal segments.
+/// Every view splits its IRI at the same place, so equal texts have equal parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IriRef<'a> {
     /// The text up to and including the last `/` or `#`, which is empty if there is none.
@@ -190,7 +192,7 @@ impl<'a> IriRef<'a> {
         }
     }
 
-    /// Creates a view from its two segments,
+    /// Creates a view from its two parts,
     /// which must be split where [new](Self::new) splits their IRI.
     pub(crate) fn from_parts(namespace: &'a str, local: &'a str) -> Self {
         debug_assert!(
@@ -354,6 +356,9 @@ impl fmt::Display for BracketedIri<'_> {
 }
 
 impl fmt::Display for IriRef<'_> {
+    /// Writes the text of the IRI, without angle brackets.
+    ///
+    /// [bracketed](Self::bracketed) writes it in angle brackets.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.namespace)?;
         f.write_str(self.local)

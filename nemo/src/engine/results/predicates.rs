@@ -1,15 +1,15 @@
 //! The program's predicates, as the result methods name and describe them.
 //!
 //! The predicates are those of the written program.
-//! A predicate is *stored whole* if the engine stores every one of its facts.
-//! Every output is stored whole: every predicate that the program declares `@output` or
+//! A predicate is *kept in full* if the engine stores every one of its facts.
+//! Every output is kept in full: every predicate that the program declares `@output` or
 //! exports, or, if it declares none, that its rules and facts give facts,
 //! and every predicate that [keep](Engine::keep) selects.
 //! So is every predicate that an output needs and that rules and facts give facts.
 //! An imported predicate can be stored partially, without the columns or rows that no
 //! rule can use, or not at all, if the rules query its import at the endpoint.
 //! A predicate that no output needs is neither loaded nor derived.
-//! The methods that deliver a predicate's facts fail for a predicate that is not stored whole.
+//! The methods that deliver a predicate's facts fail for a predicate that is not kept in full.
 
 use nemo_physical::{
     diagnostics::Diagnostic,
@@ -90,7 +90,7 @@ pub enum PredicateSelection {
 /// One predicate of the program, as [predicates](Engine::predicates) lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PredicateInfo {
-    /// The predicate's resolved name.
+    /// The predicate's resolved name (see [predicates](Engine::predicates)).
     pub name: String,
     /// Its number of columns.
     pub arity: usize,
@@ -154,8 +154,9 @@ impl Engine {
     /// in declaration order.
     /// If it declares neither, they are its intensional predicates, sorted by name:
     /// those that its rules and facts give facts (see [PredicateRole]).
-    /// An output is stored whole,
+    /// An output is [kept in full](Self::keep),
     /// so [rows](Self::rows) and [count](Self::count) deliver all of its facts.
+    /// Returns none before [load](Self::load).
     pub fn outputs(&self) -> Vec<String> {
         match &self.loaded {
             Some(LoadedProgram { written, .. }) => written.outputs().to_vec(),
@@ -235,8 +236,8 @@ impl Engine {
         }
     }
 
-    /// Returns the table and the number of columns of a predicate of the program that the
-    /// engine stores whole: with every column,
+    /// Returns the table and the number of columns of a predicate of the program that is
+    /// kept in full: with every column,
     /// and with every fact that the written program gives it.
     ///
     /// The methods that read a predicate's facts read only such a predicate,
@@ -246,7 +247,7 @@ impl Engine {
     ///
     /// Fails if no program is loaded,
     /// for a name that is not one of the program's predicates,
-    /// and for a predicate that the engine does not store whole, naming what it leaves out.
+    /// and for a predicate that is not kept in full, naming what it leaves out.
     pub(crate) fn whole_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
         if self.loaded.is_none() {
             return Err(EngineError::NoProgram.diagnostic());
@@ -259,7 +260,7 @@ impl Engine {
             .diagnostic());
         };
 
-        // A predicate stored whole has a table column for each argument.
+        // A predicate kept in full has a table column for each argument.
         match self.stored_extent(predicate) {
             StoredExtent::Whole(table) => Ok(Registered {
                 table,
@@ -289,7 +290,7 @@ impl Engine {
     /// Returns the table and the number of columns of a predicate of the program whose
     /// stored facts have entry ids, which are their positions in the table.
     ///
-    /// These are the predicates that the engine stores whole.
+    /// These are the predicates that are kept in full.
     /// A predicate that a pipeline stage other than the filter pushdown narrowed has them
     /// too, for the facts that the engine stores.
     pub(crate) fn entry_id_table(&self, predicate: &str) -> Option<Registered> {
@@ -377,7 +378,7 @@ impl Engine {
 /// what it leaves out in the program's terms.
 fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
     let missing = match extent {
-        StoredExtent::Whole(_) => unreachable!("a predicate stored whole is delivered"),
+        StoredExtent::Whole(_) => unreachable!("a predicate kept in full is delivered"),
         StoredExtent::Partial { pruned, filtered } => {
             let arguments: Vec<String> = pruned
                 .iter()

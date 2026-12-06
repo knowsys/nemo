@@ -37,11 +37,9 @@ pub enum EngineEvent {
     RuleApplied {
         /// The rule's [position](crate::engine::Engine::compiled_rules).
         rule: usize,
-        /// The engine step at which the application ran.
+        /// The step at which the application ran.
         ///
-        /// The engine counts steps to order its writes to the stored tables.
-        /// Step 0 is the loaded facts,
-        /// and every rule application that runs gets a step of its own.
+        /// Steps number the rule applications in order, and step 0 is the input facts.
         step: u64,
         /// The wall time of the whole application, including storing.
         duration: u64,

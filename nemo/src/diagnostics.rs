@@ -1,6 +1,6 @@
 //! The diagnostics that the engine's public API reports.
 //!
-//! The diagnostic types of the physical and IO layers are re-exported here,
+//! The diagnostic types of [`nemo_physical`] and [`nemo_io`] are re-exported here,
 //! so that a dependency on this crate suffices to handle them.
 //! The codes are constants in [codes](crate::codes),
 //! and [codes::REGISTRY](crate::codes::REGISTRY) documents every code an engine reports.
@@ -16,8 +16,8 @@
 //! ```
 //!
 //! Many diagnostics have one of two fields:
-//! - the [resource](AboutResource) that a problem is about, defined by the IO layer;
-//! - the [predicate](AboutPredicate) that a problem is about, defined here.
+//! - the [resource](AboutResource) that a problem of an import or export is about;
+//! - the [predicate](AboutPredicate) that a problem is about.
 
 // Within the crate, problems are declared as kinds.
 // Each stage has one enum of kinds,

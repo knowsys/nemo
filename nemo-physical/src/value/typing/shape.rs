@@ -19,6 +19,10 @@ use crate::value::{
 };
 
 /// A shape of the tuples or of the maps of a type.
+///
+/// A *written-out* shape, a [TupleShape](crate::value::TupleShape) or a
+/// [MapShape](crate::value::MapShape), bounds the label and gives a type for each component.
+/// A *declared* shape names a label and stands for the type that [LabelTypes] declares for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shape<S> {
     /// The structures that fit a written-out shape.

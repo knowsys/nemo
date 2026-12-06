@@ -1,13 +1,12 @@
 //! Remote resources: the requests for them, their responses, and the clients that send the
 //! requests.
 //!
-//! Readers do not fetch.
-//! A remote resource is described by a [Request], which is plain data,
+//! Fetching a remote resource is separate from reading it.
+//! The resource is described by a [Request], which is plain data,
 //! and its [Response] is either the body's bytes or a [Failure].
 //! A [Client] sends requests.
 //! The crate has a blocking HTTP client behind the `http` feature,
 //! and other clients can send requests by other means, such as a browser's `fetch`.
-//! Building a request needs no feature, so every build can say what it would fetch.
 
 #[cfg(feature = "http")]
 mod blocking;
@@ -67,7 +66,8 @@ impl Request {
 
 /// The reason a request got no body.
 ///
-/// A failure is final, since a [Client] retries a request before it responds with one.
+/// A failure is final.
+/// A [Client] is expected to have retried the request before it responds with one.
 /// [smaller_may_succeed](Self::smaller_may_succeed) says whether a smaller request may succeed
 /// instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub enum Failure {
     /// The request got no response,
     /// for example because there was no connection, a timeout, or a broken transfer.
     Transport {
-        /// What the transport said.
+        /// The reason, as the connection or the HTTP library reported it.
         reason: String,
     },
     /// The response had a status outside the success range.
@@ -85,10 +85,10 @@ pub enum Failure {
         /// An excerpt of the response body, which may be empty.
         message: String,
     },
-    /// The response was successful, but its status or headers said that it contains only part
-    /// of the result ([of_partial_response](Self::of_partial_response)).
+    /// The response was successful, but its status or headers said that it holds only part
+    /// of the resource ([of_partial_response](Self::of_partial_response)).
     ///
-    /// Such a failure has no body, so no partial result is read.
+    /// The body is discarded.
     Partial {
         /// The HTTP status.
         status: u16,
@@ -115,7 +115,7 @@ impl Failure {
         }
     }
 
-    /// Creates the failure of a successful response that held only part of the result,
+    /// Creates the failure of a successful response that held only part of the resource,
     /// for the given reason.
     pub fn partial(status: u16, reason: impl Into<String>) -> Self {
         Self::Partial {
@@ -137,15 +137,15 @@ impl Failure {
     pub const PARTIAL_RESPONSE_HEADERS: [&'static str; 3] =
         ["X-SQL-State", "X-SQL-Message", "X-SPARQL-MaxRows"];
 
-    /// Returns the failure of a successful response that contains only part of its result,
+    /// Returns the failure of a successful response that holds only part of the resource,
     /// or `None` if the response is whole.
     ///
     /// `status` is the response's status,
     /// and `header` returns the value of a response header by its name, regardless of case.
     ///
     /// SPARQL defines no way to mark a partial result,
-    /// and a store that stops at its time or row limit responds with what it has.
-    /// So this reads the signals of one store, Virtuoso, which serves DBpedia:
+    /// and an endpoint that stops at its time or row limit responds with what it has.
+    /// The signals of one endpoint, Virtuoso, which serves DBpedia, are recognized:
     /// - status 206, for an "anytime" result cut off at its time limit,
     /// - `X-SQL-State`, with `X-SQL-Message`, for such a result sent with status 200,
     /// - `X-SPARQL-MaxRows`, for a result cut off without an error at its row limit
@@ -232,25 +232,25 @@ pub type Response = Result<Arc<[u8]>, Failure>;
 /// A sender of requests, which collects their responses.
 ///
 /// The `BlockingClient` behind the `http` feature sends requests over HTTP.
-/// Another client can respond from a cache or from fixtures,
+/// Another client can respond from a cache or with canned responses,
 /// or send requests through a proxy or with credentials.
 ///
 /// # Example
 ///
-/// A client that responds from fixtures:
+/// A client with canned responses:
 ///
 /// ```
-/// use std::{fmt, sync::Arc};
+/// use std::sync::Arc;
 ///
 /// use nemo_io::remote::{Client, Failure, Request, Response};
 ///
-/// struct Fixtures;
+/// struct Canned;
 ///
-/// impl Client for Fixtures {
+/// impl Client for Canned {
 ///     fn fetch_all(&self, requests: &[Request], _: &dyn Fn() -> bool) -> Option<Vec<Response>> {
 ///         let respond = |request: &Request| match request.url.as_str() {
 ///             "https://example.org/p.csv" => Ok(Arc::from(&b"1\n"[..])),
-///             _ => Err(Failure::response(404, "no fixture")),
+///             _ => Err(Failure::response(404, "no canned response")),
 ///         };
 ///         Some(requests.iter().map(respond).collect())
 ///     }
@@ -260,19 +260,18 @@ pub type Response = Result<Arc<[u8]>, Failure>;
 ///     Request::get("https://example.org/p.csv"),
 ///     Request::get("https://example.org/q.csv"),
 /// ];
-/// let responses = Fixtures.fetch_all(&requests, &|| false).expect("nothing cancels");
+/// let responses = Canned.fetch_all(&requests, &|| false).expect("nothing cancels");
 /// assert_eq!(responses[0].as_deref().ok(), Some(&b"1\n"[..]));
 /// assert!(responses[1].is_err());
 /// ```
 pub trait Client {
     /// Sends several requests, and returns one response per request, in order.
     ///
-    /// Returns `None` if `cancelled` returns true before all responses have arrived.
-    ///
-    /// A client retries a request before it responds with a [Failure].
+    /// An implementation checks `cancelled` while it waits,
+    /// and returns `None` if `cancelled` returns true before all responses have arrived.
+    /// It retries a request before it responds with a [Failure].
     /// If [Failure::of_partial_response] finds a successful response partial,
-    /// the client responds with that failure instead, so that no partial result is read as a
-    /// whole one.
+    /// it responds with that failure.
     fn fetch_all(
         &self,
         requests: &[Request],

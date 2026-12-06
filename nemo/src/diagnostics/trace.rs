@@ -7,9 +7,9 @@ diagnostic_kinds! {
     pub enum TraceError {
         PendingUpdates
             => PENDING_UPDATES = 7001, error,
-               "the engine has updates that reasoning has not processed",
-               explain "The engine holds updates that reasoning has not processed yet. \
-                        Traces describe the facts after reasoning.",
+               "facts or statements were added since reasoning last ran",
+               explain "Facts or statements were added to the program since reasoning last \
+                        ran. Traces describe the facts after reasoning.",
                hint "reason before tracing";
         Unfinished
             => UNFINISHED = 7002, error, "reasoning has not reached the fixpoint",
@@ -30,11 +30,12 @@ diagnostic_kinds! {
                hint "refer to a null by the label the engine prints for it";
         UnknownRule { rule: usize }
             => UNKNOWN_RULE = 7101, error, "statement {rule} is not a rule",
-               explain "A query names a statement index that is not a rule of the program as \
-                        written.";
+               explain "A query names a statement by its position in the program as written, \
+                        counted from 0, and that statement is not a rule.";
         UnknownHead { rule: usize, head: usize }
             => UNKNOWN_HEAD = 7102, error, "rule {rule} has no head atom {head}",
-               explain "A query names a head atom index that the rule does not have.";
+               explain "A query names a head atom by its position in the rule's head, and the \
+                        rule has no atom there.";
         HeadPredicateMismatch { rule: usize, head: usize }
             => HEAD_PREDICATE_MISMATCH = 7103, error,
                "head atom {head} of rule {rule} does not derive the predicate of this node",

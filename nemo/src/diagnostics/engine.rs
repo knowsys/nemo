@@ -13,7 +13,8 @@ diagnostic_kinds! {
                explain "A program source could not be read.";
         SourceTooLarge { name: String }
             => SOURCE_TOO_LARGE = 6002, error, "`{name}` is too large: the limit is 4 GiB",
-               explain "A program text can be at most 4 GiB long.";
+               explain "A program text can be at most 4 GiB long. A source or module text \
+                        given to the engine is longer.";
         NotLinked
             => NOT_LINKED = 6003, error, "the program uses modules and is not linked",
                explain "A program with a `@use` directive was loaded, extended, reloaded or \
@@ -84,7 +85,7 @@ diagnostic_kinds! {
                         The engine leaves out the rules, facts and imports that no output \
                         needs, so the facts of a predicate that no output needs are neither \
                         loaded nor derived. By default, an imported predicate is kept \
-                        without the arguments and facts that no rule uses, and the facts of \
+                        without the columns and facts that no rule uses, and the facts of \
                         an import that the rules query at its endpoint are not kept at all. \
                         Nemo may also have rewritten the rules of a predicate so that only a \
                         part of its facts is derived.\n\n\

@@ -7,7 +7,8 @@ use std::{fmt, sync::Arc};
 pub struct FileId(u32);
 
 impl FileId {
-    /// Creates the id with the given index.
+    /// Creates the id of the source text at the given index
+    /// in the list of source texts that the renderer of diagnostics keeps.
     pub const fn new(index: u32) -> Self {
         Self(index)
     }

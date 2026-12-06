@@ -20,7 +20,7 @@
 //! if the engine stores it whole ([whole_predicate](Engine::whole_predicate)).
 //! It derives any other predicate again, under a new name,
 //! from copies of the written statements that give the predicate facts,
-//! and copies in turn the predicates that these read and the engine does not store whole.
+//! and copies in turn the predicates that these read and that are not kept in full.
 //! The program has the written program's directives that give names, values and functions
 //! their meaning.
 

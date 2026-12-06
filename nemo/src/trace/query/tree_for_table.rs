@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::trace::query::{EntriesQuery, MetaInformation, QueryRule, TableEntries};
 
 /// The `treeForTable` query, which selects facts of one predicate whose derivation
-/// the server expands (nev: `TreeForTableQuery`).
+/// the engine expands (nev: `TreeForTableQuery`).
 ///
-/// The server keeps expanding a node as long as one written rule derives all of its facts.
+/// The engine keeps expanding a node as long as one written rule derives all of its facts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeForTableQuery {

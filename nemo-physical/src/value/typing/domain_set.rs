@@ -56,9 +56,9 @@ impl DomainSet {
     pub const INTEGER: Self = Self::of(ValueDomain::Integer);
     /// The domain of the decimals that are not integral.
     pub const DECIMAL: Self = Self::of(ValueDomain::Decimal);
-    /// The domain of 32-bit floats.
+    /// The float domain.
     pub const FLOAT: Self = Self::of(ValueDomain::Float);
-    /// The domain of 64-bit floats.
+    /// The double domain.
     pub const DOUBLE: Self = Self::of(ValueDomain::Double);
     /// The dateTime domain.
     pub const DATE_TIME: Self = Self::of(ValueDomain::DateTime);
@@ -75,13 +75,14 @@ impl DomainSet {
     ///
     /// [DURATION](Self::DURATION) is the set of all three duration domains.
     pub const MIXED_DURATION: Self = Self::of(ValueDomain::Duration);
-    /// The domain of labeled nulls.
+    /// The domain of nulls.
     pub const NULL: Self = Self::of(ValueDomain::Null);
     /// The tuple domain.
     pub const TUPLE: Self = Self::of(ValueDomain::Tuple);
     /// The map domain.
     pub const MAP: Self = Self::of(ValueDomain::Map);
-    /// The domain of the literals of datatypes without a domain of their own.
+    /// The domain of the literals of datatypes
+    /// [without native support](crate::value::OtherLiteral).
     pub const OTHER: Self = Self::of(ValueDomain::Other);
 
     /// The domains of exact numbers, integers and decimals.
@@ -127,7 +128,7 @@ impl DomainSet {
     /// The domains of RDF literals.
     ///
     /// These are the plain and language-tagged strings, booleans, numbers, dateTimes, dates,
-    /// times, durations, and the literals of datatypes without a domain of their own.
+    /// times, durations, and the literals of datatypes without native support.
     pub const LITERAL: Self = Self(
         Self::STRINGLIKE.0
             | bit(ValueDomain::Boolean)
@@ -152,9 +153,9 @@ impl DomainSet {
         Self(self.0 & !bit(domain))
     }
 
-    /// Returns the domains in either set.
+    /// Returns the domains in either set, as `|` does.
     ///
-    /// This is `|` for constant expressions, where operators cannot be called.
+    /// It is usable in constant expressions.
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }

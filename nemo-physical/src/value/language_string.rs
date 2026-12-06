@@ -11,7 +11,7 @@ use crate::value::reference::write_quoted;
 /// These are the literals of `rdf:langString`.
 /// Its borrowed view is [LanguageStringRef].
 ///
-/// Tags are case-insensitive and are stored in lowercase,
+/// Tags are case-insensitive and are kept in lowercase,
 /// so `"a"@EN` and `"a"@en` are the same value.
 ///
 /// A tag is *well-formed* if it consists of subtags separated by single hyphens.
@@ -114,7 +114,7 @@ impl fmt::Display for LanguageString {
 /// These are the literals of `rdf:langString`.
 /// Its owned form is [LanguageString], which also says which tags are well-formed.
 ///
-/// Tags are case-insensitive and are stored in lowercase,
+/// Tags are case-insensitive and are kept in lowercase,
 /// so `"a"@EN` and `"a"@en` are the same value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LanguageStringRef<'a> {
@@ -128,7 +128,6 @@ impl<'a> LanguageStringRef<'a> {
     /// Creates a view of a text and a language tag,
     /// or `None` for a tag that is not [well-formed](LanguageString) or not in lowercase.
     ///
-    /// A view cannot lowercase the tag without copying it.
     /// [LanguageString::new] accepts tags in any case.
     pub fn new(text: &'a str, language: &'a str) -> Option<Self> {
         let canonical =
@@ -195,7 +194,7 @@ fn well_formed_tag(tag: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// A tag is stored in lowercase, and a tag that is not well-formed is rejected.
+    /// A tag is kept in lowercase, and a tag that is not well-formed is rejected.
     #[test]
     fn tags_are_lowercased_and_checked() {
         let upper = LanguageString::new("hello", "EN-US").expect("tag is well-formed");

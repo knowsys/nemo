@@ -3,9 +3,9 @@
 //! A data value is a value as users of this crate see it,
 //! such as an IRI, a string, a number, a dateTime or a structured value.
 //! [DataValue] is the owned form.
-//! Its constructors bring each value into canonical form, so that it has one representation.
+//! Its constructors bring each value into canonical form.
 //! [ValueRef] is the borrowed view, which is obtained without allocation
-//! from an owned value or from the dictionary.
+//! from an owned value or from the engine's results.
 //!
 //! Every value belongs to one [domain](ValueDomain).
 //!

@@ -36,8 +36,7 @@
 //! * **Predicate names are Rust identifiers.**
 //!   A name that is a Rust keyword or contains a hyphen needs the builders or parsing.
 //!
-//! The expansions use only `$crate::…`, `::std::…` and `::core::…` paths,
-//! so that names at the call site cannot shadow them.
+//! Names at the call site do not affect the expansions.
 
 use crate::model::{Aggregate, AggregateKind, Term, TermKind};
 

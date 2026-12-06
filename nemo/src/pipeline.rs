@@ -19,10 +19,8 @@
 //! A module instance is registered as a source of its own,
 //! so that a span says which instance a statement belongs to.
 //!
-//! The pipeline of an [Engine](crate::engine::Engine) does not keep everything.
-//! The engine removes the statements of a program that it abandons or replaces,
-//! and the sources that it registered itself once nothing points into them
-//! (see [Engine::sources](crate::engine::Engine::sources)).
+//! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages_mut)
+//! over every program that it loads, extends or reloads.
 
 mod arena;
 mod commit;

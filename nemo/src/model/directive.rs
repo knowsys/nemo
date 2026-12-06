@@ -35,7 +35,7 @@ pub enum Directive {
     Base(BaseDirective),
     /// `@prefix pre: <iri> .`, which declares a prefix for names.
     Prefix(PrefixDirective),
-    /// `@import p from format { … } .`, which loads rows of a predicate.
+    /// `@import p from format { … } .`, which reads the rows of a predicate from a source.
     Import(ImportDirective),
     /// `@export p to format { … } .`, which writes the rows of a predicate.
     Export(ExportDirective),
@@ -160,7 +160,8 @@ impl Display for PrefixDirective {
 /// An output declaration, `@output p, q .`.
 ///
 /// It lists the predicates that the file makes available:
-/// - A program that is run directly outputs these predicates.
+/// - A program that an engine [loads](crate::engine::Engine::load) keeps these predicates
+///   for its results.
 /// - A module makes them available to a program that uses it, as `alias::name`,
 ///   and keeps its other predicates private to the copy of the module that the `@use` makes.
 #[derive(Debug, Clone)]

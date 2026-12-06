@@ -3,13 +3,13 @@
 //! This crate imports and exports tabular and RDF data:
 //! delimiter-separated values, RDF serializations, JSON, Parquet,
 //! and the solutions of SPARQL endpoints, compressed or not, local or remote.
-//! It reads into the row buffers and the dictionary of [`nemo_physical`],
+//! It reads data into the engine's storage,
 //! and has no rule-language or engine logic.
 //! It expects every configuration it is given, such as a format's options, to be valid already.
 //!
 //! The crate has three layers.
 //! At the top is the vocabulary that every format shares:
-//! - Cell [formats](mod@value_format) read the text of cells as values, and write values as cells.
+//! - Value [formats](mod@value_format) read the text of cells as values, and write values as cells.
 //!   A [column format](value_format::ColumnFormat) also says whether its column admits a
 //!   missing value.
 //! - A [file format](file_format::FileFormat) names a serialization and its metadata.
@@ -20,8 +20,8 @@
 //!
 //! In the middle are the format adapters, each with a reader and, except for SPARQL, a writer:
 //! [dsv], [rdf], [json], [sparql], and `parquet` behind its feature.
-//! A batch of [delimiter-separated](dsv::DsvBatch) or [RDF](rdf::RdfBatch) resources is parsed
-//! in parallel, while one thread interns the rows in order, as they arrive.
+//! Several [delimiter-separated](dsv::DsvBatch) or [RDF](rdf::RdfBatch) resources can be read
+//! together as one batch.
 //! At the bottom are the byte streams they read and write:
 //! [compression] wraps a byte stream, and [remote] has the requests for remote resources and
 //! the clients that send them.

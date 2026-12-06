@@ -13,7 +13,7 @@
 //!
 //! The stage applies to an imported predicate that nothing else gives facts,
 //! that is not protected, and that the written program does not derive:
-//! such a predicate is stored whole even if an earlier stage replaced its rules by an import.
+//! such a predicate is kept in full even if an earlier stage replaced its rules by an import.
 //! It leaves a predicate alone if the columns of one of its imports cannot be read off the
 //! directive: if its `format` option is not a list of format names,
 //! or if it names another number of columns than its format gives.

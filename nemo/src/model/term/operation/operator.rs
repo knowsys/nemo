@@ -8,8 +8,10 @@ pub enum Operator {
     /// Term identity, written `=`.
     ///
     /// `?x = ?y` holds exactly if both are the same term.
-    /// Joins and duplicate elimination use this equality.
-    /// It never raises an evaluation error.
+    /// A variable that occurs twice in a rule body matches by this equality.
+    /// Two facts with the same terms are one fact.
+    /// It never raises an [evaluation error](crate::engine::Engine::evaluation_errors),
+    /// which is an operation whose result has no value, such as a division by zero.
     Equal,
     /// Term distinctness, written `!=`, which is the negation of [Equal](Self::Equal).
     Unequal,
@@ -83,7 +85,7 @@ pub enum Operator {
     IsFloat,
     /// Whether the argument is a 64-bit float.
     IsDouble,
-    /// Whether the argument is a labeled null.
+    /// Whether the argument is a null.
     IsNull,
     /// Whether the argument is a decimal number, integers included.
     IsDecimal,
@@ -229,14 +231,13 @@ pub enum Operator {
     StrUuid,
     /// The current instant as a dateTime.
     Now,
-    /// A component of a structure,
-    /// which is a tuple's element at a 0-based index or a map's value at a key.
+    /// An element of a tuple at a 0-based index, or the value of a map at a key.
     ///
     /// It is also written `?t[0]`.
     Get,
-    /// The number of elements or pairs of a structure.
+    /// The number of elements of a tuple, or of pairs of a map.
     Length,
-    /// The label of a structure, or the empty string if it has none.
+    /// The label of a tuple or map, or the empty string if it has none.
     Label,
     /// The keys of a map as a tuple.
     Keys,
@@ -286,7 +287,7 @@ impl Operator {
     /// Returns the precedence of an infix operator, or `None` for any other operator.
     ///
     /// An operator with a higher precedence binds more tightly.
-    /// The parser and the display of operations use the same numbers.
+    /// `Display` puts a nested infix operation in parentheses where this precedence requires.
     pub const fn precedence(&self) -> Option<u8> {
         Some(match self {
             Operator::Equal
@@ -466,13 +467,13 @@ impl Operator {
     ///
     /// These names are reserved, exactly as written,
     /// so a program cannot use them as names of predicates or functions.
-    /// They are the names that term syntax reserves ([BUILTIN_NAMES]).
     pub const NAMES: &'static [&'static str] = BUILTIN_NAMES;
 
     /// Returns the builtin whose name differs from `name` only in case,
     /// or `None` if `name` is the name of a builtin or no name of a builtin is like it.
     ///
-    /// `strlen` is probably meant to be `STRLEN`, which the hints of reports suggest.
+    /// `strlen` is probably meant to be `STRLEN`.
+    /// A diagnostic for an unknown name suggests the builtin.
     pub fn differing_in_case(name: &str) -> Option<Self> {
         if Self::from_name(name).is_some() {
             return None;

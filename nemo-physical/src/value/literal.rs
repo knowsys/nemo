@@ -5,13 +5,14 @@ use std::{fmt, sync::Arc};
 use crate::value::{IriRef, datatype::Datatype, reference::write_quoted};
 
 /// An owned [literal](https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal)
-/// of a datatype without native support in this crate.
+/// of a datatype without native support, that is,
+/// one that no other variant of [ValueRef](crate::value::ValueRef) represents.
 ///
-/// The literal is stored as its lexical form and its datatype IRI.
+/// The literal consists of its lexical form and its datatype IRI.
 /// Its borrowed view is [OtherLiteralRef].
 ///
 /// The datatypes that [DataValue::typed_literal](crate::value::DataValue::typed_literal) parses
-/// have no such literals, since their literals become the values they denote.
+/// have no such literals: their literals become the values they denote.
 #[derive(Clone)]
 pub struct OtherLiteral(Arc<Parts>);
 
@@ -25,7 +26,7 @@ struct Parts {
 
 impl OtherLiteral {
     /// Creates a literal from its datatype IRI and lexical form,
-    /// or `None` for a datatype with dedicated support, such as `xsd:integer`.
+    /// or `None` for a datatype with native support, such as `xsd:integer`.
     pub fn new(datatype: impl Into<Box<str>>, lexical: impl Into<Box<str>>) -> Option<Self> {
         let datatype = datatype.into();
 
@@ -99,13 +100,13 @@ impl fmt::Display for OtherLiteral {
 }
 
 /// A borrowed [literal](https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal)
-/// of a datatype without native support in this crate.
+/// of a datatype [without native support](OtherLiteral).
 ///
-/// The literal is stored as its lexical form and its datatype IRI.
+/// The literal consists of its lexical form and its datatype IRI.
 /// Its owned form is [OtherLiteral].
 ///
 /// The datatypes that [DataValue::typed_literal](crate::value::DataValue::typed_literal) parses
-/// have no such literals, since their literals become the values they denote.
+/// have no such literals: their literals become the values they denote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OtherLiteralRef<'a> {
     /// The datatype IRI.
@@ -116,14 +117,14 @@ pub struct OtherLiteralRef<'a> {
 
 impl<'a> OtherLiteralRef<'a> {
     /// Creates a view of a datatype IRI and a lexical form,
-    /// or `None` for a datatype with dedicated support.
+    /// or `None` for a datatype with native support.
     pub fn new(datatype: &'a str, lexical: &'a str) -> Option<Self> {
         Datatype::of(datatype)
             .is_other()
             .then_some(Self { datatype, lexical })
     }
 
-    /// Creates a view of a lexical form and a datatype IRI without dedicated support.
+    /// Creates a view of a lexical form and a datatype IRI without native support.
     pub(crate) fn from_parts(datatype: &'a str, lexical: &'a str) -> Self {
         debug_assert!(
             Datatype::of(datatype).is_other(),
@@ -166,7 +167,7 @@ mod tests {
 
     use crate::value::datatype::{rdf, xsd};
 
-    /// A literal of a datatype with dedicated support cannot be created.
+    /// A literal of a datatype with native support cannot be created.
     #[test]
     fn native_datatypes_are_refused() {
         let xsd = |local: &str| format!("{}{local}", xsd::NAMESPACE);

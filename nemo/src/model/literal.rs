@@ -11,14 +11,15 @@ use crate::model::{Atom, Operation};
 pub enum Literal {
     /// An atom that must hold.
     Positive(Atom),
-    /// An atom that must not hold, written with `~`.
+    /// An atom that must not hold, written `~p(…)`, `not p(…)` or `NOT p(…)`.
+    /// `Display` writes `~`.
     Negative(Atom),
     /// An operation that must hold, like `?age >= 18`.
     Operation(Operation),
 }
 
 impl Literal {
-    /// Returns the atom of a positive or a negated literal, or `None` for an operation.
+    /// Returns the atom of a positive or a negative literal, or `None` for an operation.
     pub fn atom(&self) -> Option<&Atom> {
         match self {
             Literal::Positive(atom) | Literal::Negative(atom) => Some(atom),

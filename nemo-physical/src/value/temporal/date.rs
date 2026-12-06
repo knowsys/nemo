@@ -12,11 +12,12 @@ use crate::value::temporal::{
 /// An [`xsd:date`](https://www.w3.org/TR/xmlschema11-2/#date) value,
 /// a calendar day and the timezone offset that it was written with.
 ///
-/// A local day has no offset.
+/// A *zoned* value has an offset.
+/// An *unzoned* value has none: it is a local day.
 /// Equality, order and hashing follow term identity,
 /// so the same day in different offsets gives distinct values.
-/// The values are ordered by the instant at which the day starts, with a local day read as UTC,
-/// and then by offset, with no offset last.
+/// The values are ordered by the instant at which the day starts,
+/// with an unzoned day read as UTC, and then by offset, with no offset last.
 /// XSD's comparison by value is [value_eq](Self::value_eq) and [value_cmp](Self::value_cmp).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date(Instant);

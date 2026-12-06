@@ -47,6 +47,8 @@ pub trait Walk {
     ///
     /// These are the variables among its terms,
     /// and the variables in the scopes of its aggregates.
+    /// The variable that a `@parameter` declares and the parameters of a `@define`
+    /// are not terms, so they are left out.
     fn variables(&self) -> Vec<&Variable> {
         let mut variables = Vec::new();
         self.walk(&mut |term| match &term.kind {

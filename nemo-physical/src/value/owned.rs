@@ -18,7 +18,8 @@ use crate::value::{
 /// An owned data value, such as an IRI, a string, a number, a dateTime or a tuple.
 ///
 /// Its borrowed view is [ValueRef].
-/// The constructors bring each value into canonical form, so that it has one representation.
+/// The constructors bring each value into canonical form.
+/// Two values are equal exactly if they are the same term, however they were created.
 #[derive(Clone)]
 pub struct DataValue(Repr);
 
@@ -71,7 +72,7 @@ enum Repr {
     /// A duration whose seconds have a fraction finer than a millisecond,
     /// or lie beyond the 64-bit range of milliseconds.
     WideDuration(Arc<Duration>),
-    /// A labeled null, identified by its id.
+    /// A null, identified by its id.
     Null(u64),
     /// A tuple.
     Tuple(Arc<TupleValue>),
@@ -232,10 +233,9 @@ impl DataValue {
         }
     }
 
-    /// Creates a labeled null with the given id.
+    /// Creates a null with the given id.
     ///
     /// Nulls with the same id are the same value.
-    /// [fresh_null](crate::dictionary::Dictionary::fresh_null) returns an id for a new null.
     pub fn null(id: u64) -> Self {
         Self(Repr::Null(id))
     }
@@ -252,8 +252,8 @@ impl DataValue {
 
     /// Creates the value of a typed literal from its datatype IRI and lexical form.
     ///
-    /// A literal of a supported XSD datatype becomes the value it denotes, such as a number,
-    /// so that a literal and its value are the same term.
+    /// A literal of a datatype [with native support](OtherLiteral) becomes the value it denotes,
+    /// such as a number: the literal and its value are the same term.
     /// A literal of any other datatype keeps its lexical form, as an [other](Self::other) value.
     ///
     /// Returns `None` for a lexical form that the datatype does not accept,
@@ -266,11 +266,11 @@ impl DataValue {
         }
     }
 
-    /// Creates a literal of a datatype without native support,
+    /// Creates a literal of a datatype [without native support](OtherLiteral),
     /// which keeps its lexical form and datatype IRI.
     ///
-    /// Returns `None` for a datatype with dedicated support,
-    /// such as the datatypes that [typed_literal](Self::typed_literal) parses.
+    /// Returns `None` for a datatype with native support,
+    /// whose literals [typed_literal](Self::typed_literal) parses.
     pub fn other(datatype: impl Into<Box<str>>, lexical: impl Into<Box<str>>) -> Option<Self> {
         OtherLiteral::new(datatype, lexical).map(Self::from)
     }
@@ -406,7 +406,7 @@ impl fmt::Debug for DataValue {
 }
 
 impl fmt::Display for DataValue {
-    /// Writes the value in canonical term syntax, as its [view](Self::as_ref) does.
+    /// Writes the value in term syntax, as its [view](Self::as_ref) does.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.as_ref())
     }
@@ -544,7 +544,7 @@ mod tests {
         }
     }
 
-    /// A literal of a supported datatype becomes its value,
+    /// A literal of a datatype with native support becomes its value,
     /// and a literal of another datatype becomes an other value.
     #[test]
     fn typed_literals_of_native_datatypes_take_their_values() {

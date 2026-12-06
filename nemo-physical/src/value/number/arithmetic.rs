@@ -1,7 +1,7 @@
 //! Arithmetic on numbers.
 //!
-//! An operation first promotes both operands to the first type that can hold them,
-//! in the order integer, decimal, float, double, and then computes in that type:
+//! An operation first promotes both operands to the first domain that can hold them,
+//! in the order integer, decimal, float, double, and then computes in that domain:
 //! exactly for [decimals](DecimalRef), and as IEEE 754 defines it for floats and doubles.
 //!
 //! The operators are the `std::ops` traits with a [Result] output.
@@ -311,7 +311,7 @@ impl Rounding {
     }
 }
 
-/// Two numbers promoted to the first type that can hold both.
+/// Two numbers promoted to the first domain that can hold both.
 enum Pair<'a> {
     /// Both are exact.
     Decimal(DecimalRef<'a>, DecimalRef<'a>),
@@ -321,7 +321,7 @@ enum Pair<'a> {
     Double(Double, Double),
 }
 
-/// Promotes two numbers to the first type that can hold both,
+/// Promotes two numbers to the first domain that can hold both,
 /// in the order integer, decimal, float, double.
 fn promote<'a>(left: NumberRef<'a>, right: NumberRef<'a>) -> Pair<'a> {
     match (left, right) {
@@ -360,7 +360,7 @@ mod tests {
         NumberRef::Double(Double::new(value))
     }
 
-    /// The operands are promoted to the first type that can hold both.
+    /// The operands are promoted to the first domain that can hold both.
     #[test]
     fn the_ladder_picks_the_smallest_type() {
         let add = |left: &DataValue, right: NumberRef<'_>| (of(left) + right).expect("bounded");
