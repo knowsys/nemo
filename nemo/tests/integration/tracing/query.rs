@@ -21,7 +21,7 @@ use nemo::{
     },
 };
 
-use crate::common::{parse, rows, run};
+use crate::common::{parse, run};
 
 /// A chain program: three edges, reach as their closure.
 fn chain() -> Engine {
@@ -501,52 +501,6 @@ fn a_node_query_is_refused_while_a_run_is_suspended() {
     );
 }
 
-/// Returns the milliseconds since midnight of the first `HH:MM:SS.fff` in a text.
-fn time_of_day(text: &str) -> u64 {
-    let bytes = text.as_bytes();
-    let start = (0..bytes.len().saturating_sub(8))
-        .find(|&at| {
-            bytes[at].is_ascii_digit()
-                && bytes[at + 1].is_ascii_digit()
-                && bytes[at + 2] == b':'
-                && bytes[at + 5] == b':'
-        })
-        .unwrap_or_else(|| panic!("no time in {text}"));
-    let field = |at: usize| -> u64 { text[at..at + 2].parse().expect("two digits") };
-    let mut millis = (field(start) * 3600 + field(start + 3) * 60 + field(start + 6)) * 1000;
-    if bytes.get(start + 8) == Some(&b'.') {
-        let digits: String = text[start + 9..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .chain("000".chars())
-            .take(3)
-            .collect();
-        millis += digits.parse::<u64>().expect("three digits");
-    }
-    millis
-}
-
-/// A node query leaves the instant of the next loading method to that method.
-#[test]
-fn a_node_query_leaves_the_next_instant_alone() {
-    let mut engine = run("go(1) . stamp(?x, ?t) :- go(?x), ?t = NOW() . @output stamp .");
-    sleep(Duration::from_millis(300));
-    engine
-        .table_entries_for_tree_nodes(by_rule("stamp", 1))
-        .expect("the query answers");
-    sleep(Duration::from_millis(300));
-    engine.extend_program(parse("go(2) .")).expect("extends");
-    engine.reason().expect("reasons");
-
-    let stamps = rows(&mut engine, "stamp");
-    assert_eq!(stamps.len(), 2, "{stamps:?}");
-    let gap = time_of_day(&stamps[0]).abs_diff(time_of_day(&stamps[1]));
-    assert!(
-        gap >= 550,
-        "the extension took an instant {gap} ms after the load: {stamps:?}"
-    );
-}
-
 /// A sink that counts the events it receives.
 struct Counting(AtomicUsize);
 
@@ -562,7 +516,9 @@ fn a_node_query_records_no_telemetry() {
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let mut engine = Engine::new();
     engine.set_telemetry(counting.clone());
-    engine.set_resource("p.csv", b"1,5\n2,6\n".to_vec());
+    engine
+        .set_resource("p.csv", b"1,5\n2,6\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, int) } .

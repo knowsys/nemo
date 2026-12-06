@@ -215,7 +215,7 @@ pub(crate) struct DeltaWindow {
 ///
 /// Returns the derived rows per head table, without the rows already stored,
 /// and the evaluation-error counts.
-/// The filters and computed columns are evaluated in the run's context,
+/// The filters and computed columns are evaluated in the engine's context,
 /// which `environment` has, and `observe` asks for one [VariantObservation] per variant,
 /// unless the rule aggregates or has no variables.
 ///

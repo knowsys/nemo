@@ -166,14 +166,14 @@ impl Engine {
 
     /// Returns an evaluator of the terms of the loaded program.
     ///
-    /// It evaluates in the context of the latest run, as the run's own facts were evaluated,
+    /// It evaluates in the engine's context, as the runs do,
     /// and reports problems as the validation of a written program does.
     fn term_evaluator(&self) -> TermEvaluator<'_> {
         TermEvaluator::new(
             &self.translation,
             &self.stores.dictionary,
             &self.sources,
-            self.run.contexts.latest(),
+            self.context,
         )
     }
 }

@@ -31,7 +31,9 @@ p(2, "beta") .
     let source = r#"@import q from parquet { resource: "p.parquet" } . @output q ."#;
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     set_and_reason(&mut reader, program).expect("the file reads back");
     reader.reason().expect("nothing to derive");
     let mut rows = reader.rows("q").expect("the predicate loaded");
@@ -64,7 +66,9 @@ p(3, "gamma", 20) .
 big(?n) :- q(?id, ?name, ?n), ?n > 15 .
 @output big ."#,
     );
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     set_and_reason(&mut reader, program).expect("the file reads back");
     reader.reason().expect("the rule derives");
     assert!(
@@ -107,7 +111,9 @@ p(2, "beta") .
 @import q from parquet { resource: "p.parquet" } .
 @output q ."#,
     );
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     let refusal = set_and_reason(&mut reader, program)
         .expect_err("the columns are not shown to be integers and strings");
     assert_eq!(refusal.code(), codes::IMPORT_OUTSIDE_DECLARATION);
@@ -118,7 +124,9 @@ p(2, "beta") .
 @import q from parquet { resource: "p.parquet" } .
 @output q ."#,
     );
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     set_and_reason(&mut reader, program).expect("the file reads back");
     assert_eq!(reader.rows("q").expect("registered").len(), 2);
     assert!(reader.reports().is_empty(), "{:?}", reader.reports());
@@ -130,7 +138,9 @@ p(2, "beta") .
 @import q(?n, ?s) from parquet { resource: "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) .
 @output q ."#,
     );
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     set_and_reason(&mut reader, program).expect("the conditions establish the declared types");
     assert_eq!(reader.rows("q").expect("registered").len(), 2);
 }
@@ -160,7 +170,9 @@ fn named_columns_are_counted_against_the_file() {
 
     let mut reader = Engine::new();
     let program = parse(r#"@import q(?n) from parquet { resource: "p.parquet" } . @output q ."#);
-    reader.set_import_directory(directory);
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     let problem = set_and_reason(&mut reader, program).expect_err("the file has two columns");
     assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
     assert_eq!(
@@ -181,14 +193,18 @@ fn a_file_of_another_width_is_refused_alike_when_a_stage_names_its_columns() {
     for retained in [false, true] {
         let mut reader = Engine::new();
         if retained {
-            reader.keep_import_columns();
+            reader
+                .keep_import_columns()
+                .expect("the engine has no program");
         }
         let program = parse(
             r#"@import q from parquet { resource: "p.parquet" } .
 r(?a) :- q(?a, ?b, 5) .
 @output r ."#,
         );
-        reader.set_import_directory(directory);
+        reader
+            .set_import_directory(directory)
+            .expect("the engine has no program");
         let problem = set_and_reason(&mut reader, program).expect_err("the file has two columns");
         assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
     }
@@ -207,7 +223,9 @@ fn a_node_query_names_the_written_predicate_of_an_import_it_reads_again() {
 
     // The rule's condition narrows the import, so a query reads it again.
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             "@import q from parquet { resource: \"p.parquet\" } .

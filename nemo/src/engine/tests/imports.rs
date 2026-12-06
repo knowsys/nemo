@@ -28,7 +28,9 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     // out, and the two rows that differ only there become one.
     let program = parse(source);
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (2, 2));
@@ -38,8 +40,12 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     // and the row that no rule can use is still left out.
     let (program, _) = Program::parse(source);
     let mut engine = Engine::new();
-    engine.keep_import_columns();
-    engine.set_import_directory(directory);
+    engine
+        .keep_import_columns()
+        .expect("the engine has no program");
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (3, 3));
@@ -51,11 +57,11 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     );
 }
 
-/// Whether imports store every column is settled when a program is loaded or replaced.
-/// After `keep_import_columns`, an extension still leaves out the columns that no rule
-/// reads, and a replacement stores them.
+/// Keeping every column of the imports after the program is set stores what it stores when
+/// it is called before, once the next run has read the import again,
+/// and an extension keeps the columns too.
 #[test]
-fn retaining_import_columns_takes_effect_with_the_next_program() {
+fn retaining_import_columns_takes_effect_at_once() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     std::fs::write(
@@ -72,24 +78,39 @@ q(?a) :- p(?a, _, ?b) .
 @output q .
 ";
 
+    let mut before = Engine::new();
+    before
+        .keep_import_columns()
+        .expect("the engine has no program");
+    before
+        .set_import_directory(directory)
+        .expect("the engine has no program");
+    before
+        .set_program(parse(source))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(stored(&before, "p"), (3, 3));
+
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (2, 1));
 
-    engine.keep_import_columns();
+    engine
+        .keep_import_columns()
+        .expect("the program keeps every column");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(stored(&engine, "p"), stored(&before, "p"));
+    assert_eq!(count(&mut engine, "q"), count(&mut before, "q"));
+
     engine
         .extend_program(parse("r(?b) :- p(_, _, ?b) . @output r ."))
         .expect("the program extends");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(stored(&engine, "p"), (2, 2));
-
-    engine
-        .set_program(parse(source))
-        .expect("the program is replaced");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (3, 3));
 }
@@ -112,7 +133,9 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
         engine
             .keep_predicates(selection)
             .expect("no program is loaded");
-        engine.set_import_directory(directory);
+        engine
+            .set_import_directory(directory)
+            .expect("the engine has no program");
         engine
             .set_program(parse(source))
             .expect("the program loads");
@@ -153,7 +176,9 @@ q(?a) :- p(?a, ?label, ?b), ?b > 5 .
 ";
     let program = parse(source);
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (2, 2), "the label column is gone");
@@ -187,7 +212,9 @@ fn constrained_readers_push_their_filter_into_the_import() {
     let load = |source: &str| {
         let program = parse(source);
         let mut engine = Engine::new();
-        engine.set_import_directory(directory);
+        engine
+            .set_import_directory(directory)
+            .expect("the engine has no program");
         engine.set_program(program).expect("the program loads");
         engine.reason().expect("reasoning reaches the fixpoint");
         engine
@@ -249,21 +276,25 @@ u(?a) :- p(?a, ?v), ?v < RAND() .
 #[test]
 fn rdf_and_json_imports_prune_and_filter_too() {
     let mut engine = Engine::new();
-    engine.set_resource(
-        "graph.nt",
-        "<http://x/a> <http://x/p> <http://x/1> .
+    engine
+        .set_resource(
+            "graph.nt",
+            "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/a> <http://x/p> <http://x/2> .
 <http://x/b> <http://x/q> <http://x/3> .
 "
-        .as_bytes()
-        .to_vec(),
-    );
-    engine.set_resource(
-        "doc.json",
-        r#"[[1, "kind", "a"], [2, "kind", "b"], [3, "other", "c"], [4, "kind", "a"]]"#
             .as_bytes()
             .to_vec(),
-    );
+        )
+        .expect("the engine has no program");
+    engine
+        .set_resource(
+            "doc.json",
+            r#"[[1, "kind", "a"], [2, "kind", "b"], [3, "other", "c"], [4, "kind", "a"]]"#
+                .as_bytes()
+                .to_vec(),
+        )
+        .expect("the engine has no program");
     let source = r#"@import g from ntriples { resource: "graph.nt" } .
 @import j from json { resource: "doc.json" } .
 subject(?s) :- g(?s, <http://x/p>, ?o) .

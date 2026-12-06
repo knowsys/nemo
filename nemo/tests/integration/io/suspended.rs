@@ -259,7 +259,9 @@ s(?x) :- q(?x, ?y) ."#,
 #[test]
 fn a_run_asks_for_its_unregistered_remote_resources() {
     let mut engine = Engine::new();
-    engine.set_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec());
+    engine
+        .set_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec())
+        .expect("the engine has no program");
     let program = parse(
         r#"@prefix ex: <https://example.org/> .
 @import p from csv { resource: "https://example.org/data.csv" } .
@@ -280,7 +282,9 @@ s(?o) :- q(?s, ?p, ?o) ."#,
             "<https://example.org/7> <https://example.org/p> \"seven\" .\n",
         ),
     ]);
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     canned
         .serve(&mut engine, |engine| set_and_reason(engine, program))
         .unwrap_or_else(|problem| panic!("{problem:?}"));

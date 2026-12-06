@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use nemo::{
     codes,
-    engine::{Engine, ExportFormat, ExportSpec, PredicateRole},
+    engine::{Engine, ExportFormat, ExportSpec, PredicateRole, PredicateSelection},
     model::{Fact, SourceId},
     telemetry::Recorder,
     values::{ColumnFormat, ValueFormat},
@@ -14,10 +14,10 @@ use nemo::{
 use nemo_io::compression::Compression;
 use nemo_physical::{
     diagnostics::{Code, Diagnostic, Severity},
-    value::DataValue,
+    value::{DataValue, ValueRef},
 };
 
-use crate::common::{TempDirectory, arities, cells, count, parse, roles, run};
+use crate::common::{TempDirectory, arities, count, parse, roles, run};
 
 /// A predicate's role follows from where its rows come from: rules and facts, imports and
 /// `@input`, or both.
@@ -555,37 +555,69 @@ fn a_check_collects_what_parsing_and_the_engine_report() {
     assert!(engine.predicates().is_empty(), "nothing loaded");
 }
 
-/// A run's `NOW()` is the instant its facts were loaded at, however long after the load it
-/// starts, and the run after an extension has the instant of the extension.
+/// Returns the instant in the one row of a predicate, in milliseconds since 1970.
+fn instant(engine: &mut Engine, predicate: &str) -> i64 {
+    let rows = engine.rows(predicate).expect("the predicate exists");
+    let [row] = rows.as_slice() else {
+        panic!("one row of {predicate}: {rows:?}");
+    };
+    match row[0].as_ref() {
+        ValueRef::DateTime(instant) => instant
+            .unix_millis()
+            .expect("`NOW()` has whole milliseconds"),
+        other => panic!("{predicate} holds no instant: {other:?}"),
+    }
+}
+
+/// Every `NOW()` of an engine returns the instant at which the engine was created:
+/// in parameters, facts and rules, after a setting changes, in an extension,
+/// and in a run after the derived facts are discarded.
 #[test]
-fn a_run_evaluates_at_the_instant_its_facts_were_loaded_at() {
+fn every_now_returns_the_instant_at_which_the_engine_was_created() {
     let pause = || std::thread::sleep(Duration::from_millis(5));
-    let mut engine = Engine::new();
-    engine
-        .set_program(parse(
-            "started(NOW()) .
-             same(yes) :- started(?now), NOW() = ?now .",
-        ))
-        .expect("the program loads");
+    let mut earlier = Engine::new();
     pause();
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(cells(&mut engine, "same"), vec![vec![String::from("yes")]]);
+    let mut later = Engine::new();
+    later
+        .set_program(parse("at(NOW()) ."))
+        .expect("the program is set");
+    later.reason().expect("reasoning reaches the fixpoint");
 
     pause();
-    engine
-        .extend_program(parse(
-            "restarted(NOW()) .
-             again(yes) :- restarted(?now), NOW() = ?now .",
+    earlier
+        .set_program(parse(
+            "@parameter $set = NOW() .
+             set($set) .
+             fact(NOW()) .
+             derived(?t) :- fact(?t), ?t = NOW() .
+             spare(NOW()) .
+             @output set, fact, derived .",
         ))
-        .expect("the extension loads");
+        .expect("the program is set");
     pause();
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(cells(&mut engine, "again"), vec![vec![String::from("yes")]]);
-    assert_ne!(
-        cells(&mut engine, "started"),
-        cells(&mut engine, "restarted"),
-        "each run has its own instant"
+    earlier.reason().expect("reasoning reaches the fixpoint");
+    let created = instant(&mut earlier, "fact");
+    assert!(
+        created < instant(&mut later, "at"),
+        "the engine created first has the earlier instant"
     );
+
+    pause();
+    earlier
+        .keep_predicates(PredicateSelection::Named(vec![String::from("spare")]))
+        .expect("the fact is stored");
+    pause();
+    earlier
+        .extend_program(parse("extended(NOW()) . @output extended ."))
+        .expect("the extension is accepted");
+    pause();
+    earlier
+        .discard_derived_facts()
+        .expect("the engine has a program");
+    earlier.reason().expect("reasoning reaches the fixpoint");
+    for predicate in ["set", "derived", "spare", "extended"] {
+        assert_eq!(instant(&mut earlier, predicate), created, "{predicate}");
+    }
 }
 
 /// A replacement that fails leaves the sources of the engine's program,

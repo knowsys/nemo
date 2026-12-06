@@ -141,7 +141,7 @@ pub(super) enum FetchOutcome {
 /// respond to in full (see [split_too_large](PendingFetch::split_too_large)),
 /// is suspended again for the halves, and then reads every response.
 /// A failed request fails the application, or, under `on_error: warn`, is counted and skipped.
-/// The import's conditions are evaluated in the run's context, which `environment` has.
+/// The import's conditions are evaluated in the engine's context, which `environment` has.
 /// `index` is the rule's index, and `ids` the last request id given, which this advances.
 pub(super) fn apply(
     rule: &CompiledRule,

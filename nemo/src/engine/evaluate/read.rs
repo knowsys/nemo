@@ -19,7 +19,6 @@ use std::{
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::EvaluationContext,
     management::{Revision, TableId},
     stopwatch::Stopwatch,
     trie::RowBuffer,
@@ -70,12 +69,37 @@ impl fmt::Debug for UnreadImports {
     }
 }
 
-/// A run before it read its imports: its evaluation context,
-/// and the remote resources that it fetched and still needs.
-#[derive(Debug)]
+/// An import of the engine's program that a run read, whose rows are stored.
+#[derive(Debug, Clone)]
+pub(in crate::engine) struct ReadImport {
+    /// The position of the import's directive among the statements of the engine's staged
+    /// program.
+    pub(in crate::engine) statement: usize,
+    /// The resolved name of the import's predicate.
+    pub(in crate::engine) predicate: String,
+    /// The name under which registered bytes serve the import,
+    /// or `None` for an import that reads no resource.
+    pub(in crate::engine) resource: Option<String>,
+    /// Whether the import read a file by a relative path,
+    /// which the import directory resolves.
+    pub(in crate::engine) relative: bool,
+}
+
+impl ReadImport {
+    /// Returns the record of an import that a run read.
+    fn of(resolved: &ResolvedImport) -> Self {
+        Self {
+            statement: resolved.import.statement,
+            predicate: resolved.import.predicate.clone(),
+            resource: resolved.resource_name(),
+            relative: resolved.reads_relative_path(),
+        }
+    }
+}
+
+/// A run before it read its imports: the remote resources that it fetched and still needs.
+#[derive(Debug, Default)]
 pub(in crate::engine) struct SuspendedRead {
-    /// The run's evaluation context.
-    pub(in crate::engine) context: EvaluationContext,
     /// The remote resources fetched so far, by the position of the import that reads each.
     fetched: HashMap<usize, FetchedResource>,
     /// The requests sent, with their responses once given.
@@ -86,16 +110,6 @@ pub(in crate::engine) struct SuspendedRead {
 }
 
 impl SuspendedRead {
-    /// Creates the state of a run that evaluates in `context`, before any request.
-    pub(in crate::engine) fn new(context: EvaluationContext) -> Self {
-        Self {
-            context,
-            fetched: HashMap::new(),
-            slots: RequestSlots::default(),
-            sharing: Vec::new(),
-        }
-    }
-
     /// Returns the requests, among the given ones, whose resources have not been fetched.
     fn missing(&self, requests: Vec<ResourceRequest>) -> Vec<ResourceRequest> {
         requests
@@ -218,7 +232,7 @@ impl Engine {
         // as the validation of the program would have.
         let state = std::mem::take(&mut self.translation);
         let purpose = ValidationPurpose::Load { stages: &[] };
-        let (stores, setup, reading_setup) = self.translation_parts(purpose, reading.context);
+        let (stores, setup, reading_setup) = self.translation_parts(purpose);
         let validator = Validator::new(stores, setup, state, Vec::new());
         let mut reader = InputReader::new(validator, reading_setup, reading.fetched);
         let read = reader.read_unread(&unread.imports, &unread.exports, &|| cancel.is_cancelled());
@@ -242,6 +256,8 @@ impl Engine {
             .into_iter()
             .partition(|resolved| done.contains(&resolved.import.statement));
         self.unread = UnreadImports { imports, exports };
+        self.read_imports
+            .extend(read_imports.iter().map(ReadImport::of));
 
         let (kept, dropped): (Vec<SizedPredicate>, Vec<SizedPredicate>) =
             sized.into_iter().partition(|sized| {

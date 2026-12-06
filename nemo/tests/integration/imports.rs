@@ -31,7 +31,9 @@ q(?a) :- p(?a, 5) .
     let extension = "r(?a) :- p(?a, 7) . @output r .";
 
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program loads");
@@ -48,7 +50,9 @@ q(?a) :- p(?a, 5) .
     engine
         .keep_predicates(PredicateSelection::Named(vec![String::from("p")]))
         .expect("no program is loaded");
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program loads");
@@ -133,7 +137,9 @@ fn an_import_with_too_many_readers_is_loaded_whole() {
 #[test]
 fn an_option_given_twice_is_refused() {
     let mut engine = Engine::new();
-    engine.set_resource("p.csv", b"1,5,6\n".to_vec());
+    engine
+        .set_resource("p.csv", b"1,5,6\n".to_vec())
+        .expect("the engine has no program");
     let refusal = engine
         .set_program(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
@@ -163,23 +169,29 @@ fn limits_and_term_column_formats_apply() {
     let path = directory.join("nemo_engine_limit.csv");
     std::fs::write(&path, "1\n2\n3\n4\n").expect("the temp file writes");
     let mut engine = Engine::new();
-    engine.keep_import_columns();
-    engine.set_resource(
-        "graph.nt",
-        "<http://x/a> <http://x/p> <http://x/1> .
+    engine
+        .keep_import_columns()
+        .expect("the engine has no program");
+    engine
+        .set_resource(
+            "graph.nt",
+            "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/b> <http://x/p> <http://x/2> .
 <http://x/c> <http://x/p> <http://x/3> .
 "
-        .as_bytes()
-        .to_vec(),
-    );
+            .as_bytes()
+            .to_vec(),
+        )
+        .expect("the engine has no program");
     let source = r#"@import p from csv { resource: "nemo_engine_limit.csv", limit: 2 } .
 @import g from ntriples { resource: "graph.nt", format: (any, skip, any), limit: 2 } .
 @export p to csv { resource: "limited.csv", limit: 1 } .
 @output g .
 "#;
     let program = parse(source);
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 2, "the import stops at its limit");
@@ -194,7 +206,9 @@ fn limits_and_term_column_formats_apply() {
     let bad = r#"@import g from ntriples { resource: "graph.nt", format: (int, any, any) } ."#;
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
-    engine.set_resource("graph.nt", "".as_bytes().to_vec());
+    engine
+        .set_resource("graph.nt", "".as_bytes().to_vec())
+        .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
         .expect_err("terms take any or skip");
@@ -272,7 +286,9 @@ fn a_declaration_chooses_no_format_for_its_import() {
 
     let (program, _) = Program::parse(&source(""));
     let mut engine = Engine::new();
-    engine.set_resource("data.csv", b"1,true\n".to_vec());
+    engine
+        .set_resource("data.csv", b"1,true\n".to_vec())
+        .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
         .expect_err("terms are not all integers");
@@ -341,7 +357,9 @@ fn a_format_must_lie_within_the_declaration() {
              @output n ."
         ));
         let mut engine = Engine::new();
-        engine.set_resource("n.csv", b"1\n".to_vec());
+        engine
+            .set_resource("n.csv", b"1\n".to_vec())
+            .expect("the engine has no program");
         let refusal = engine
             .set_program(program)
             .expect_err("the format reads values outside the declaration");
@@ -532,7 +550,9 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
         "@import g from ntriples { resource: \"graph.nt\", format: (string, any, any) } . \n         @output g .",
     );
     let mut engine = Engine::new();
-    engine.set_resource("graph.nt", GRAPH.as_bytes().to_vec());
+    engine
+        .set_resource("graph.nt", GRAPH.as_bytes().to_vec())
+        .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
         .expect_err("terms take any or skip");
@@ -861,7 +881,9 @@ fn registered_resources_shadow_the_filesystem() {
     // No `data.csv` exists on disk.
     let program = parse("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) .");
     let mut engine = Engine::new();
-    engine.set_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec());
+    engine
+        .set_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(program)
         .expect("the import reads the bytes");
@@ -935,7 +957,9 @@ fn a_header_without_a_named_column_fails_the_import() {
         "@import p from csv { resource: \"p.csv\", columns: (\"name\", \"age\") } . @output p .",
     );
     let mut engine = Engine::new();
-    engine.set_resource("p.csv", b"name,years\nalice,30\n".to_vec());
+    engine
+        .set_resource("p.csv", b"name,years\nalice,30\n".to_vec())
+        .expect("the engine has no program");
     let failure = engine
         .set_program(program)
         .and_then(|()| engine.reason())

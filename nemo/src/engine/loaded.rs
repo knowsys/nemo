@@ -4,13 +4,20 @@ use std::sync::Arc;
 
 use crate::{
     engine::{Engine, compile::compiled::CompiledProgram, written::WrittenProgram},
+    model::Program,
     pipeline::Pipeline,
 };
 
-/// The program that an engine holds: as it was written, as the pipeline stages rewrote it,
-/// and as it was compiled.
+/// The program that an engine holds: as it was given, as it was written,
+/// as the pipeline stages rewrote it, and as it was compiled.
 #[derive(Debug)]
 pub(in crate::engine) struct LoadedProgram {
+    /// The programs that the engine was given, unlinked:
+    /// that of the last [set_program](Engine::set_program),
+    /// then those of the [extend_program](Engine::extend_program) calls since.
+    ///
+    /// A change of a setting that the program depends on links and stages them again.
+    pub(in crate::engine) given: Vec<Program>,
     /// The pipeline of the program: its written revision,
     /// and the revisions that the pipeline stages made of it.
     ///

@@ -7,14 +7,12 @@
 //! - [body] builds the plan of a rule body, wherever a body is evaluated.
 //! - [extensional] records which revision blocks of a table hold input facts rather than
 //!   derived ones.
-//! - [contexts] keeps the evaluation context of each run.
 //! - [run_state] is what the runs leave in the engine.
 //! - `fetch` applies the rules of bound SPARQL imports, which query an endpoint instead of
 //!   joining.
 
 pub(super) mod application;
 pub(super) mod body;
-pub(super) mod contexts;
 pub(super) mod extensional;
 pub(super) mod fetch;
 pub(super) mod read;
@@ -30,13 +28,13 @@ use nemo_physical::{
 
 /// What the plans of a rule application execute against:
 /// the engine's tables, the dictionary that encodes their values,
-/// and the context of the run, in which the plans evaluate expressions.
+/// and the engine's context, in which the plans evaluate expressions.
 pub(crate) struct PlanEnvironment<'e> {
     /// The tables.
     pub(crate) manager: &'e mut TableManager,
     /// The dictionary.
     pub(crate) dictionary: &'e mut Dictionary,
-    /// The run's evaluation context.
+    /// The engine's evaluation context.
     pub(crate) context: EvaluationContext,
 }
 

@@ -34,10 +34,12 @@ fn main() {
         .expect("the rows wait for the program");
     // An `@import` of a resource with a registered name reads the registered bytes
     // in place of a file.
-    engine.set_resource(
-        "thresholds.csv",
-        "sensor7,40000\nsensor23,10000\n".as_bytes().to_vec(),
-    );
+    engine
+        .set_resource(
+            "thresholds.csv",
+            "sensor7,40000\nsensor23,10000\n".as_bytes().to_vec(),
+        )
+        .expect("the engine has no program");
     engine
         .set_program_text("alerts.rls", PROGRAM)
         .expect("the program is set");

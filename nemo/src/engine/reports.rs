@@ -6,6 +6,9 @@
 //!
 //! A call that wants its own reports apart from the earlier ones takes a [ReportMark] when
 //! it begins. The reports *since* the mark are then the call's own.
+//!
+//! A report about reading an import belongs to the import,
+//! and stays while the import's rows are stored (see [own_since](Reports::own_since)).
 
 use std::fmt::Display;
 
@@ -24,30 +27,83 @@ impl ReportMark {
 
 /// The reports that an engine collected so far.
 #[derive(Debug, Default)]
-pub(crate) struct Reports(Vec<Diagnostic>);
+pub(crate) struct Reports {
+    /// The reports, in the order in which they were made.
+    diagnostics: Vec<Diagnostic>,
+    /// Per report, the import that it is about,
+    /// by the position of its directive among the statements of the engine's staged program,
+    /// or `None` for a report that belongs to no import.
+    owners: Vec<Option<usize>>,
+}
 
 impl Reports {
     /// Adds a diagnostic to the reports, with the location of every label that points into
     /// one of `sources`.
     pub(crate) fn add(&mut self, diagnostic: Diagnostic, sources: &Sources) {
-        self.0.push(sources.locate(diagnostic));
+        self.push(sources.locate(diagnostic), None);
+    }
+
+    /// Adds a report that belongs to `owner`.
+    fn push(&mut self, diagnostic: Diagnostic, owner: Option<usize>) {
+        self.diagnostics.push(diagnostic);
+        self.owners.push(owner);
     }
 
     /// Returns the position after the reports made so far.
     pub(crate) fn mark(&self) -> ReportMark {
-        ReportMark(self.0.len())
+        ReportMark(self.diagnostics.len())
     }
 
     /// Takes the reports made since `mark` out of the reports, and returns them.
     pub(crate) fn take_since(&mut self, mark: ReportMark) -> Vec<Diagnostic> {
-        self.0.split_off(mark.0.min(self.0.len()))
+        self.take_owned_since(mark)
+            .into_iter()
+            .map(|(diagnostic, _)| diagnostic)
+            .collect()
     }
 
-    /// Drops the reports made before `mark` was taken.
+    /// Takes the reports made since `mark` out of the reports, and returns them with their
+    /// owners.
+    fn take_owned_since(&mut self, mark: ReportMark) -> Vec<(Diagnostic, Option<usize>)> {
+        let at = mark.0.min(self.diagnostics.len());
+        let diagnostics = self.diagnostics.split_off(at);
+        let owners = self.owners.split_off(at);
+        diagnostics.into_iter().zip(owners).collect()
+    }
+
+    /// Makes the reports made since `mark` that belong to no import belong to the import whose
+    /// directive is at `statement` among the statements of the engine's staged program.
+    pub(crate) fn own_since(&mut self, mark: ReportMark, statement: usize) {
+        for owner in self.owners.iter_mut().skip(mark.0) {
+            owner.get_or_insert(statement);
+        }
+    }
+
+    /// Follows the imports to the positions of their directives in a new staged program:
+    /// `moved` returns the new position of the directive at a position,
+    /// or `None` if the import's rows are not kept, which drops the import's reports.
+    pub(crate) fn move_owners(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        let reports = self.take_owned_since(ReportMark::FIRST);
+        for (diagnostic, owner) in reports {
+            match owner.map(&moved) {
+                None => self.push(diagnostic, None),
+                Some(Some(statement)) => self.push(diagnostic, Some(statement)),
+                Some(None) => {}
+            }
+        }
+    }
+
+    /// Drops the reports made before `mark` was taken, apart from those that belong to an
+    /// import.
     ///
     /// The marks taken before this call are invalid afterwards.
     pub(crate) fn forget_before(&mut self, mark: ReportMark) {
-        self.0.drain(..mark.0.min(self.0.len()));
+        let reports = self.take_owned_since(ReportMark::FIRST);
+        for (position, (diagnostic, owner)) in reports.into_iter().enumerate() {
+            if position >= mark.0 || owner.is_some() {
+                self.push(diagnostic, owner);
+            }
+        }
     }
 
     /// Labels the reports made since `mark` with the `@use` directives that instantiated a
@@ -63,11 +119,11 @@ impl Reports {
             return;
         }
 
-        for report in self.take_since(mark) {
+        for (report, owner) in self.take_owned_since(mark) {
             let report = labels.iter().fold(report, |report, (span, label)| {
                 report.with_label(*span, label.clone())
             });
-            self.add(report, sources);
+            self.push(sources.locate(report), owner);
         }
     }
 
@@ -83,8 +139,8 @@ impl Reports {
             return;
         }
 
-        for report in self.take_since(mark) {
-            self.0.push(quote_built_statement(report, span, statement));
+        for (report, owner) in self.take_owned_since(mark) {
+            self.push(quote_built_statement(report, span, statement), owner);
         }
     }
 
@@ -104,10 +160,10 @@ impl Reports {
             known.0 <= mark.0,
             "the known reports include the presented ones"
         );
-        for report in self.take_since(mark) {
+        for (report, owner) in self.take_owned_since(mark) {
             let report = present(report);
-            if !self.0[known.0..].contains(&report) {
-                self.0.push(report);
+            if !self.diagnostics[known.0..].contains(&report) {
+                self.push(report, owner);
             }
         }
     }
@@ -118,15 +174,16 @@ impl Reports {
     pub(crate) fn map_since(
         &mut self,
         mark: ReportMark,
-        present: impl FnMut(Diagnostic) -> Diagnostic,
+        mut present: impl FnMut(Diagnostic) -> Diagnostic,
     ) {
-        let presented = self.take_since(mark).into_iter().map(present);
-        self.0.extend(presented);
+        for (report, owner) in self.take_owned_since(mark) {
+            self.push(present(report), owner);
+        }
     }
 
     /// Returns the reports collected so far.
     pub(crate) fn all(&self) -> &[Diagnostic] {
-        &self.0
+        &self.diagnostics
     }
 }
 

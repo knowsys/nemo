@@ -23,6 +23,7 @@ mod methods;
 mod multistage;
 mod parameters;
 mod rules;
+mod settings;
 mod sparql;
 mod stages;
 mod structures;

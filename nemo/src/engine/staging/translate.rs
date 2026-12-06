@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::{
     diagnostics::Diagnostic,
     dictionary::Dictionary,
-    function::EvaluationContext,
     management::{TableId, TableManager},
     trie::RowBuffer,
     value::{DataValue, ErrorCounts, LabelTypes, Type},
@@ -31,6 +30,7 @@ use crate::{
             },
         },
         evaluate::read::UnreadImports,
+        imported_rows::RowBlock,
         staging::{LoadKind, StagedLoad},
         stores::Registered,
         written::WrittenProgram,
@@ -85,8 +85,8 @@ pub(super) struct TranslatedProgram {
     pub(super) compiled: CompiledProgram,
     /// The rows of the program's facts, by table.
     pub(super) facts: HashMap<TableId, RowBuffer>,
-    /// The rows given through [add_rows](crate::engine::Engine::add_rows) before the
-    /// program was set, by table.
+    /// The rows given through [add_rows](crate::engine::Engine::add_rows) that the translation
+    /// checked against the program, by table.
     pub(super) imported: Vec<(TableId, RowBuffer)>,
     /// The imports that no run has read yet, which the next run reads.
     pub(super) unread: UnreadImports,
@@ -168,6 +168,7 @@ impl Engine {
             .collect();
         for table in stale {
             self.stores.extensional.remove(&table);
+            self.stores.shared.forget(table);
             self.stores.manager.drop_table(table);
         }
 
@@ -180,15 +181,18 @@ impl Engine {
     ///
     /// `preloaded` says, per statement, whether its data is already stored:
     /// the rows of a fact, or the rows of an import that a run read.
+    /// `added` are rows given through [add_rows](Engine::add_rows) that the translation
+    /// checks against the program and encodes.
     /// If the translation fails, the engine is returned to `checkpoint`.
     pub(super) fn translate(
         &mut self,
         load: &StagedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
+        added: &[RowBlock],
         checkpoint: Checkpoint,
     ) -> Result<TranslatedProgram, Diagnostic> {
-        let outcome = self.validate_staged(load, program, preloaded);
+        let outcome = self.validate_staged(load, program, preloaded, added);
         if outcome.is_err() {
             self.roll_back(checkpoint);
         }
@@ -197,7 +201,7 @@ impl Engine {
     }
 
     /// Validates a staged program, which registers its predicates and encodes its facts,
-    /// and encodes the rows given through [add_rows](Engine::add_rows) before it.
+    /// and checks and encodes the `added` rows.
     ///
     /// The imports that need reading are left for the next run.
     /// Whatever happens, the engine has the translation state that names the tables
@@ -207,8 +211,8 @@ impl Engine {
         load: &StagedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
+        added: &[RowBlock],
     ) -> Result<TranslatedProgram, Diagnostic> {
-        let context = self.loading_context();
         let purpose = if program.query {
             ValidationPurpose::Query {
                 stages: &program.stages,
@@ -227,9 +231,10 @@ impl Engine {
         state.clear_statement_state();
         state.globals = load.parameters.clone();
 
-        let (stores, mut setup, reading) = self.translation_parts(purpose, context);
+        let (stores, mut setup, reading) = self.translation_parts(purpose);
         setup.written = Some(&program.written);
         setup.whole = &program.whole;
+        setup.imported = added;
         let mut validator = Validator::new(stores, setup, state, preloaded);
         let validated = match validator.validate(&load.pipeline, load.pipeline.latest()) {
             Ok(validated) => validated,
@@ -276,9 +281,9 @@ impl Engine {
     /// of them.
     /// That translation then reports only these problems.
     ///
-    /// The validation of an extension or a `keep_predicates` gives the parameters of the
-    /// engine's program the values that they have there.
-    /// The validation of an extension or a replacement names, in an error about a type,
+    /// The validation of an extension gives the parameters of the engine's program the values
+    /// that they have there.
+    /// In an engine with a program, the validation names, in an error about a type,
     /// the types that the engine's program held in the column.
     pub(in crate::engine) fn validate_written(
         &mut self,
@@ -286,17 +291,13 @@ impl Engine {
         kind: LoadKind,
     ) -> Result<(HashMap<String, DataValue>, LabelTypes), Diagnostic> {
         let mut state = TranslationState::default();
-        if kind.keeps_loaded() {
+        if kind == LoadKind::Extend {
             state.globals = self.translation.globals.clone();
         }
         let previous = self.previous_types();
 
-        // The validation is part of a program method, and evaluates in its context,
-        // so that the parameters' values are those that the method's own evaluations see.
-        let context = self.loading_context();
         let mut scratch = self.scratch_stores(HashMap::new());
-        let (stores, mut setup, _) =
-            self.parts(ValidationPurpose::Validate, Some(&mut scratch), context);
+        let (stores, mut setup, _) = self.parts(ValidationPurpose::Validate, Some(&mut scratch));
         setup.previous_types = previous.as_ref();
         let mut validator = Validator::new(stores, setup, state, Vec::new());
         validator.validate(pipeline, pipeline.written())?;
@@ -329,11 +330,18 @@ impl Engine {
         &mut self,
         pipeline: &Pipeline,
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
+        // The rows given through `add_rows` are those that wait for a program,
+        // or those that the engine's program holds.
+        let held = self.loaded.is_some().then(|| self.held_added_rows());
         let mut scratch = self.scratch_stores(HashMap::new());
-        let (stores, setup, _) =
+        let (stores, mut setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
+        if let Some(held) = &held {
+            setup.imported = held;
+        }
         let mut validator = Validator::new(stores, setup, TranslationState::default(), Vec::new());
         let compiled = validator.validate(pipeline, pipeline.written())?.compiled;
+        validator.report_imported_values();
 
         Ok((compiled, scratch.into_predicates()))
     }
@@ -343,13 +351,11 @@ impl Engine {
     ///
     /// They are borrowed separately,
     /// so that the translation can write the stores while it reads the rest of the engine.
-    /// The validation evaluates its ground expressions in `context`.
     pub(in crate::engine) fn translation_parts<'a>(
         &'a mut self,
         purpose: ValidationPurpose<'a>,
-        context: EvaluationContext,
     ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
-        self.parts(purpose, None, context)
+        self.parts(purpose, None)
     }
 
     /// Returns scratch stores beside the engine's tables,
@@ -367,15 +373,12 @@ impl Engine {
     /// so that the engine's stores stay as they were.
     ///
     /// The validation still adds to the engine's reports.
-    /// Its ground expressions are evaluated at the instant chosen for the next run,
-    /// if one is chosen, and otherwise at the current instant, which this does not choose.
     fn scratch_translation_parts<'a>(
         &'a mut self,
         purpose: ValidationPurpose<'a>,
         scratch: &'a mut ScratchStores,
     ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
-        let context = self.run.next_context.unwrap_or_else(EvaluationContext::now);
-        self.parts(purpose, Some(scratch), context)
+        self.parts(purpose, Some(scratch))
     }
 
     /// Returns the stores and the setup of a validation,
@@ -386,7 +389,6 @@ impl Engine {
         &'a mut self,
         purpose: ValidationPurpose<'a>,
         scratch: Option<&'a mut ScratchStores>,
-        context: EvaluationContext,
     ) -> (ValidationStores<'a>, ValidationSetup<'a>, ReadingSetup<'a>) {
         let (manager, dictionary, predicates, errors) = match scratch {
             Some(scratch) => (
@@ -417,7 +419,7 @@ impl Engine {
                 written: None,
                 whole: &[],
                 previous_types: None,
-                context,
+                context: self.context,
                 imported: self.unloaded_rows.blocks(),
             },
             ReadingSetup {

@@ -36,10 +36,10 @@ run against the built module, for example `python examples/quickstart.py`.
 
 ## The engine
 
-- Input: `add_rows` gives rows to a predicate declared with `@input`, before or after
-  `set_program`.
+- Input: `add_rows` gives rows to a predicate declared with `@input`,
   `set_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `set_module` and `set_module_root` provide the modules of `@use`.
+  Each of them can be called before or after `set_program`.
 - Running: `set_program`, `extend_program`, `check_program` and `reason`. `reason` reads the
   imports and applies the rules, and releases the GIL. Ctrl-C, or `cancel()` from another thread,
   stops it, and `reason()` continues where it stopped.
@@ -66,7 +66,7 @@ define. An `@input` predicate is kept too. An import keeps only the columns and 
 can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
 is not kept in full raises an error. To keep more:
 
-- `keep_import_columns()`, before `set_program`, to keep every column of the imports;
+- `keep_import_columns()` to keep every column of the imports;
 - `keep_predicates(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a
   role: `"intensional"`, `"extensional"` or `"all"`. After `set_program`, `p` gains the facts that
   the program left out, and the next `reason()` reads the imports that were left out and derives

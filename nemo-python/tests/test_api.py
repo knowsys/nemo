@@ -172,16 +172,14 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
     engine.reason()
     assert sorted(engine.rows("small")) == [(1,), (2,)]
 
-    # A value for a parameter that the program does not declare refuses the program.
-    engine.set_parameter("limt", 4)
+    # A value for a parameter that the program does not declare is refused, and not set.
     with pytest.raises(nmo.DiagnosticsError) as refused:
-        engine.set_program(program)
+        engine.set_parameter("limt", 4)
     assert refused.value.diagnostics[0].code == "N6006"
-    assert engine.unset_parameter("limt")
+    assert not engine.unset_parameter("limt")
 
-    # The engine's program keeps its value until it is replaced.
+    # A value set after the program takes effect at once.
     engine.set_parameter("limit", 4)
-    engine.set_program(program)
     engine.reason()
     assert sorted(engine.rows("small")) == [(1,), (2,), (3,)]
 

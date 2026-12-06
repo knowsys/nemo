@@ -61,6 +61,19 @@ impl Inner {
         self.sources.absorb(self.engine.sources());
         outcome.map_err(|diagnostics| diagnostics::throw(diagnostics, &self.sources))
     }
+
+    /// Runs `call`, which changes a setting of the engine,
+    /// and returns the error to throw for its diagnostic.
+    fn change_setting<T>(
+        &mut self,
+        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic>,
+    ) -> Result<T, JsValue> {
+        let outcome = call(&mut self.engine);
+        // A change of a setting links the engine's program again,
+        // so the sources of its modules are added before the outcome is rendered against them.
+        self.sources.absorb(self.engine.sources());
+        outcome.map_err(|diagnostic| self.throw(diagnostic))
+    }
 }
 
 /// The reasoning engine for one program, which holds the program, reasons, and returns the
@@ -76,6 +89,13 @@ impl Inner {
 /// A method that may change the engine throws while an async method waits for responses.
 /// An error is thrown as an `Error` whose `diagnostics` property lists the diagnostics as
 /// plain objects.
+///
+/// The settings that a program depends on can be changed before `setProgram` or after it:
+/// `setParameter`, `unsetParameter`, `setModule`, `keepImportColumns` and `keepPredicates`.
+/// A change after it takes effect for the engine's program at once,
+/// which keeps what the change does not affect, as `setProgram` keeps it.
+/// If the program no longer passes with the new setting,
+/// the method throws, and the setting stays as it was.
 #[wasm_bindgen]
 #[derive(Debug, Default)]
 pub struct NemoEngine {
@@ -378,6 +398,8 @@ fn protocol_query<T: serde::de::DeserializeOwned>(query: &JsValue) -> Result<T, 
 #[wasm_bindgen]
 impl NemoEngine {
     /// Creates an empty engine.
+    ///
+    /// Every `NOW()` in the engine's programs returns the instant at which the engine was created.
     #[wasm_bindgen(constructor)]
     pub fn new() -> NemoEngine {
         NemoEngine::default()
@@ -416,11 +438,15 @@ impl NemoEngine {
             .map_err(|diagnostic| inner.throw(diagnostic))
     }
 
-    /// Drops the rows given through `addRows` to a predicate that wait for `setProgram`,
-    /// and returns whether there were any.
+    /// Drops the rows given through `addRows` to a predicate, and returns whether there were any.
     ///
-    /// A failed `setProgram` keeps the rows, and this drops the ones that need correcting.
-    /// The rows that `setProgram` accepted are input facts and stay.
+    /// Before `setProgram`, these are the rows that wait for it:
+    /// a failed `setProgram` keeps them, and this drops the ones that need correcting.
+    /// With a program, they are dropped from the predicate's facts,
+    /// and the program's own facts and imports keep their rows.
+    /// The next `reason()` drops the facts derived from the dropped rows,
+    /// and derives again what still follows.
+    /// Throws with code N6304 while a run is suspended.
     #[wasm_bindgen(js_name = "discardAddedRows")]
     pub fn discard_added_rows(&mut self, predicate: &str) -> Result<bool, JsValue> {
         let mut inner = self.state_mut()?;
@@ -434,52 +460,61 @@ impl NemoEngine {
     ///
     /// An `@import` of a resource with that name reads `content`.
     /// `content` is a `Uint8Array` or a string, and anything else throws.
+    /// The imports of the resource that `reason()` read are read again by the next `reason()`,
+    /// unless `content` is what the resource holds already.
+    /// Throws with code N6304 while a run is suspended.
     #[wasm_bindgen(js_name = "setResource")]
     pub fn set_resource(&mut self, name: &str, content: &JsValue) -> Result<(), JsValue> {
         let bytes = bytes_of(content, "setResource")?;
-        self.state_mut()?.engine.set_resource(name, bytes);
-        Ok(())
+        self.state_mut()?
+            .change_setting(|engine| engine.set_resource(name, bytes))
     }
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// `setProgram`, `extendProgram` and `checkProgram` give the parameter this value
-    /// in every program that they are given afterwards, whatever value its declaration states.
-    /// The engine's program keeps the values it was set with,
-    /// so a value set after `setProgram` takes effect with the next `setProgram`.
+    /// The parameter has this value in the engine's program (see `NemoEngine`),
+    /// and in every program given to `setProgram`, `extendProgram` and `checkProgram`,
+    /// whatever value its declaration states.
     /// `name` is the name of the parameter, with or without its `$`,
     /// and `value` is converted as a value of `addRows` is.
-    /// Throws for a value that does not convert, and for a null.
     /// While a value is set for a parameter that a program does not declare,
     /// setting the program throws with code N6006, until `unsetParameter` removes the value.
+    /// Throws for a value that does not convert, and for a null.
+    /// Throws if the engine's program has a problem with the value,
+    /// with code N6006 if it does not declare the parameter.
     #[wasm_bindgen(js_name = "setParameter")]
     pub fn set_parameter(&mut self, name: &str, value: &JsValue) -> Result<(), JsValue> {
         let value = to_value(value)?;
         let term = nemo::model::Term::value(&value)
             .ok_or_else(|| js_sys::Error::new("a null cannot be the value of a parameter"))?;
-        self.state_mut()?.engine.set_parameter(name, term);
-        Ok(())
+        self.state_mut()?
+            .change_setting(|engine| engine.set_parameter(name, term))
     }
 
     /// Removes the value that `setParameter` set for a parameter,
     /// and returns whether one was set.
+    ///
+    /// The parameter then has the value that its declaration states,
+    /// in the engine's program and in the programs given afterwards.
+    /// Throws if the engine's program has a problem without the value,
+    /// such as a declaration that states none.
     #[wasm_bindgen(js_name = "unsetParameter")]
     pub fn unset_parameter(&mut self, name: &str) -> Result<bool, JsValue> {
-        Ok(self.state_mut()?.engine.unset_parameter(name))
+        self.state_mut()?
+            .change_setting(|engine| engine.unset_parameter(name))
     }
 
     /// Provides the text of a module under `name`, the name with which a `@use` refers to it,
     /// such as `lib::tc`.
     ///
     /// A `@use` of the module then reads this text.
-    /// Throws if `name` is not a module name.
+    /// If the engine has a program, the text takes effect for it at once (see `NemoEngine`).
+    /// Throws if `name` is not a module name,
+    /// or if the engine's program has a problem with the text.
     #[wasm_bindgen(js_name = "setModule")]
     pub fn set_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
-        let mut inner = self.state_mut()?;
-        inner
-            .engine
-            .set_module(name, text)
-            .map_err(|diagnostic| inner.throw(diagnostic))
+        self.state_mut()?
+            .change_setting(|engine| engine.set_module(name, text))
     }
 
     /// Makes imports keep every column, including those that no rule reads,
@@ -488,11 +523,12 @@ impl NemoEngine {
     /// The rows that no rule can use are left out either way,
     /// so an import may still not be kept in full (see `keepPredicates`).
     /// `keepPredicates` keeps every column and row of an import.
-    /// Call it before `setProgram`.
+    /// If the engine has a program, the change takes effect for it at once (see `NemoEngine`),
+    /// and the next `reason()` reads the imports that left out columns again.
     #[wasm_bindgen(js_name = "keepImportColumns")]
     pub fn keep_import_columns(&mut self) -> Result<(), JsValue> {
-        self.state_mut()?.engine.keep_import_columns();
-        Ok(())
+        self.state_mut()?
+            .change_setting(nemo::engine::Engine::keep_import_columns)
     }
 
     /// Keeps every fact of the given predicates.
@@ -507,9 +543,10 @@ impl NemoEngine {
     /// selected by either.
     /// A selected import keeps every column and row.
     ///
-    /// Each call adds to the predicates, for every program set afterwards.
-    /// If the engine has a program, the call takes effect for it too:
-    /// the selected predicates gain the facts that the program left out,
+    /// Each call adds to the predicates, for the engine's program and every program set
+    /// afterwards.
+    /// If the engine has a program, the selection takes effect for it at once
+    /// (see `NemoEngine`): the selected predicates gain the facts that the program left out,
     /// and the next `reason()` reads the imports that were left out and derives the rest.
     /// Throws for a string that is not a role, for anything but a string or an array of
     /// strings, and with code N6304 while a run is suspended.
@@ -517,11 +554,8 @@ impl NemoEngine {
     #[wasm_bindgen(js_name = "keepPredicates")]
     pub fn keep_predicates(&mut self, predicates: &JsValue) -> Result<(), JsValue> {
         let selection = selection_of(predicates)?;
-        let mut inner = self.state_mut()?;
-        inner
-            .engine
-            .keep_predicates(selection)
-            .map_err(|diagnostic| inner.throw(diagnostic))
+        self.state_mut()?
+            .change_setting(|engine| engine.keep_predicates(selection))
     }
 
     /// Returns the requests of the suspended run that have no response yet,
@@ -583,8 +617,8 @@ impl NemoEngine {
     /// A fact or an import that both programs have is not read again,
     /// and a rule that both have keeps the facts that it derived.
     /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-    /// changes, is read anew, and the rows added to it through `addRows` are dropped,
-    /// with a warning.
+    /// changes, is read anew, and the rows added to it through `addRows` are checked against
+    /// the new program, which throws if it refuses one.
     /// The next `reason()` drops the derived facts that no longer hold,
     /// and continues to the fixpoint of the new program.
     /// Until then, reads still return them.
@@ -635,6 +669,7 @@ impl NemoEngine {
     /// Checks a program without setting it, and returns its diagnostics as plain objects.
     ///
     /// No data is read and nothing is stored.
+    /// The rows given through `addRows` are checked as `setProgram` checks them.
     /// Every problem, warnings included, is returned rather than thrown.
     #[wasm_bindgen(js_name = "checkProgram")]
     pub fn check_program(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {

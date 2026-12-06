@@ -36,7 +36,11 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
-        evaluate::{extensional::ExtensionalOrigin, read::UnreadImports, run_state::RunState},
+        evaluate::{
+            extensional::ExtensionalOrigin,
+            read::{ReadImport, UnreadImports},
+            run_state::RunState,
+        },
         loaded::LoadedProgram,
         staging::{
             LoadKind, StagedLoad,
@@ -108,6 +112,8 @@ struct HeldSession {
     loaded: Option<LoadedProgram>,
     /// The imports of the engine's program that no run has read yet.
     unread: UnreadImports,
+    /// The imports of the engine's program that a run read.
+    read_imports: Vec<ReadImport>,
     /// The run state of the engine's program, with the instant of the next run.
     run: RunState,
     /// The sink of the telemetry events.
@@ -150,18 +156,17 @@ impl Engine {
             .chain(self.translation.scratch.values().copied())
             .collect();
 
-        // The query program's input rows are stored at `start`, and it runs after them,
-        // in the context of the last run of the engine's program.
+        // The query program's input rows are stored at `start`, and it runs after them.
         let start = self.run.step.max(1);
         let run = RunState {
             step: start + 1,
-            next_context: Some(self.run.contexts.latest()),
             read_only,
             ..RunState::default()
         };
         let held = HeldSession {
             loaded: self.loaded.take(),
             unread: mem::take(&mut self.unread),
+            read_imports: mem::take(&mut self.read_imports),
             run: mem::replace(&mut self.run, run),
             telemetry: mem::take(&mut self.settings.telemetry),
         };
@@ -170,6 +175,7 @@ impl Engine {
 
         self.loaded = held.loaded;
         self.unread = held.unread;
+        self.read_imports = held.read_imports;
         self.run = held.run;
         self.settings.telemetry = held.telemetry;
         self.roll_back(checkpoint);
@@ -240,12 +246,14 @@ impl Engine {
         };
         let load = StagedLoad {
             kind: LoadKind::Load,
+            given: Vec::new(),
             pipeline,
             parameters,
+            reread: Vec::new(),
         };
         let checkpoint = self.checkpoint();
         let preloaded = vec![false; staged_statements(&load.pipeline).len()];
-        let translated = self.translate(&load, &staged_program, preloaded, checkpoint)?;
+        let translated = self.translate(&load, &staged_program, preloaded, &[], checkpoint)?;
 
         // The program's own facts are stored at the revision of its input rows, before its run.
         self.store_input(translated.facts, Revision(start), ExtensionalOrigin::Load);
@@ -253,6 +261,7 @@ impl Engine {
         self.run.last_applied = vec![0; translated.compiled.rules.len()];
         self.unread = translated.unread;
         self.loaded = Some(LoadedProgram {
+            given: load.given,
             pipeline: load.pipeline,
             written: staged_program.written,
             compiled: Arc::new(translated.compiled),

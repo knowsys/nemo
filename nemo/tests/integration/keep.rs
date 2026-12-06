@@ -2,8 +2,6 @@
 //! the predicates that [keep_predicates](Engine::keep_predicates) selects,
 //! before the program is set or after, and the `@input` predicates.
 
-use std::time::Duration;
-
 use nemo::{
     codes,
     engine::{Engine, PredicateSelection, remote::Progress},
@@ -28,9 +26,15 @@ fn named(names: &[&str]) -> PredicateSelection {
 #[test]
 fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     let mut engine = Engine::new();
-    engine.set_resource("spare.csv", b"1\n3\n".to_vec());
-    engine.set_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec());
-    engine.set_resource("narrow.csv", b"1,5\n2,7\n".to_vec());
+    engine
+        .set_resource("spare.csv", b"1\n3\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("narrow.csv", b"1,5\n2,7\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             r#"@import spare from csv { resource: "spare.csv", format: (int) } .
@@ -105,7 +109,9 @@ fn a_keep_reports_only_what_its_run_reads() {
     let reported =
         |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
     let mut engine = Engine::new();
-    engine.set_resource("odd.csv", b"1\nx\n".to_vec());
+    engine
+        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             r#"@import odd from csv { resource: "odd.csv", format: (int) } .
@@ -127,31 +133,6 @@ fn a_keep_reports_only_what_its_run_reads() {
         [codes::NEVER_FIRES, codes::MALFORMED_ROWS]
     );
     assert_eq!(rows(&mut engine, "odd"), ["1"]);
-}
-
-/// A `keep_predicates` gives the parameters the values that the load gave them,
-/// as an extension does, so a value that depends on the instant of the load stays.
-#[test]
-fn a_keep_evaluates_no_parameter_again() {
-    let mut engine = Engine::new();
-    engine
-        .set_program(parse(
-            "@parameter $loaded = NOW() .
-             at($loaded) .
-             spare(1) .
-             @output at .",
-        ))
-        .expect("the program loads");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    let at = rows(&mut engine, "at");
-
-    std::thread::sleep(Duration::from_millis(5));
-    engine
-        .keep_predicates(named(&["spare"]))
-        .expect("the fact is stored");
-    engine.reason().expect("reasoning continues");
-    assert_eq!(rows(&mut engine, "at"), at);
-    assert_eq!(rows(&mut engine, "spare"), ["1"]);
 }
 
 /// A `keep_predicates` leaves the imports that the selected predicates need to the next run,
@@ -191,34 +172,6 @@ fn a_keep_leaves_the_imports_to_the_next_run() {
         .complete(&mut engine, progress)
         .expect("the import is read");
     assert_eq!(rows(&mut engine, "p"), ["1", "2"]);
-}
-
-/// A `keep_predicates` writes no statement,
-/// so it accepts a value that is set for a parameter of a later extension.
-#[test]
-fn a_keep_leaves_parameters_to_the_next_program_method() {
-    let mut engine = Engine::new();
-    engine
-        .set_program(parse("p(1) . p(2) . q(?x) :- p(?x) . @output q ."))
-        .expect("the program is set");
-    engine.set_parameter("limit", 1);
-    engine
-        .set_module("m", "@input above . @output r . r(?x) :- above(?x) .")
-        .expect("the module registers");
-
-    engine
-        .keep_predicates(named(&["p"]))
-        .expect("no parameter is checked");
-    engine
-        .extend_program(parse(
-            "@parameter $limit = 0 .
-             @use m { above: large } as m .
-             large(?x) :- p(?x), ?x > $limit .
-             @output m::r .",
-        ))
-        .expect("the extension is accepted");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "m::r"), ["2"]);
 }
 
 /// An `@input` predicate is kept though no output needs it, with its facts and its rules,

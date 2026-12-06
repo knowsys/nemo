@@ -46,11 +46,19 @@ impl Engine {
     /// This serves modules that exist only in memory, such as an editor's unsaved buffer
     /// or a text in a browser.
     /// Registering a name again replaces its text.
+    /// If the engine has a program, the text [takes effect for it](crate::engine#settings)
+    /// at once.
     ///
     /// # Errors
     ///
-    /// Returns a parse error if `name` is not a module name,
-    /// and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
+    /// - Returns a parse error if `name` is not a module name,
+    ///   and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
+    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
+    ///   data from the network.
+    /// - Returns the first problem of the engine's program with the text,
+    ///   such as a module that does not parse or does not offer a name that the program uses.
+    ///
+    /// A call that fails changes nothing.
     pub fn set_module(&mut self, name: &str, text: impl Into<String>) -> Result<(), Diagnostic> {
         let module = ModuleName::parse(name)?;
         let text: String = text.into();
@@ -62,8 +70,22 @@ impl Engine {
             .with_resource(name.to_owned()));
         }
 
-        self.settings.modules.texts.insert(module, Arc::from(text));
-        Ok(())
+        self.refuse_while_suspended("setting a module")?;
+        let text: Arc<str> = Arc::from(text);
+        let texts = &mut self.settings.modules.texts;
+        if texts.get(&module) == Some(&text) {
+            return Ok(());
+        }
+
+        let previous = texts.insert(module.clone(), text);
+        self.restage(|settings| match previous {
+            Some(previous) => {
+                settings.modules.texts.insert(module, previous);
+            }
+            None => {
+                settings.modules.texts.remove(&module);
+            }
+        })
     }
 
     /// Declares a module root: a directory whose modules any file names as `name::module`.
@@ -71,11 +93,19 @@ impl Engine {
     /// The modules in a root name each other relative to their own directories,
     /// and cannot name modules outside the root with `super`.
     /// Declaring a name again replaces its directory.
+    /// If the engine has a program, the root [takes effect for it](crate::engine#settings)
+    /// at once.
     ///
     /// # Errors
     ///
-    /// Returns [NOT_A_ROOT_NAME](crate::codes::NOT_A_ROOT_NAME) if `name` is not a single plain
-    /// name, or is `super`.
+    /// - Returns [NOT_A_ROOT_NAME](crate::codes::NOT_A_ROOT_NAME) if `name` is not a single
+    ///   plain name, or is `super`.
+    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
+    ///   data from the network.
+    /// - Returns the first problem of the engine's program with the root,
+    ///   such as a module that cannot be read.
+    ///
+    /// A call that fails changes nothing.
     pub fn set_module_root(
         &mut self,
         name: &str,
@@ -95,10 +125,22 @@ impl Engine {
             return Err(not_a_root());
         }
 
-        self.settings
-            .modules
-            .roots
-            .insert(root.clone(), directory.into());
-        Ok(())
+        self.refuse_while_suspended("setting a module root")?;
+        let directory = directory.into();
+        let roots = &mut self.settings.modules.roots;
+        if roots.get(root) == Some(&directory) {
+            return Ok(());
+        }
+
+        let root = root.clone();
+        let previous = roots.insert(root.clone(), directory);
+        self.restage(|settings| match previous {
+            Some(previous) => {
+                settings.modules.roots.insert(root, previous);
+            }
+            None => {
+                settings.modules.roots.remove(&root);
+            }
+        })
     }
 }

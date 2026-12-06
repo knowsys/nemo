@@ -155,7 +155,9 @@ fn registered_bytes_beat_the_network() {
     let mut engine = Engine::new();
 
     // No server exists at this address; the registered bytes are used.
-    engine.set_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec());
+    engine
+        .set_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec())
+        .expect("the engine has no program");
     load_into(
         &mut engine,
         r#"@import p from csv { resource: "http://127.0.0.1:1/never.csv" } . @output p ."#,

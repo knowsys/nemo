@@ -76,7 +76,9 @@ fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine {
     let program = parse(source);
     let mut engine = Engine::new();
     for (name, content) in resources {
-        engine.set_resource(*name, content.as_bytes().to_vec());
+        engine
+            .set_resource(*name, content.as_bytes().to_vec())
+            .expect("the engine has no program");
     }
 
     engine.set_program(program).expect("the program loads");

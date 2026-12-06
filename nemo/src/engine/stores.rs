@@ -9,7 +9,7 @@ use nemo_physical::{
     value::ValueRef,
 };
 
-use crate::engine::evaluate::extensional::ExtensionalBlock;
+use crate::engine::evaluate::extensional::{ExtensionalBlock, SharedRows};
 
 /// Returns the value that a value stored in the engine's tables stands for.
 ///
@@ -46,4 +46,6 @@ pub(in crate::engine) struct Stores {
     pub(in crate::engine) predicates: HashMap<String, Registered>,
     /// Per table, its extensional blocks in ascending order.
     pub(in crate::engine) extensional: HashMap<TableId, Vec<ExtensionalBlock>>,
+    /// The input rows that a table holds for both origins.
+    pub(in crate::engine) shared: SharedRows,
 }

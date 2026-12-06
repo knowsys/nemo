@@ -26,7 +26,6 @@ use crate::{
         evaluate::{
             application::{LoggedApplication, scope_columns},
             body::{BodySpace, combined_positions},
-            contexts::RunContexts,
             extensional::ExtensionalBlock,
         },
         stores::decode_stored,
@@ -87,8 +86,8 @@ pub(super) struct ProofSearch<'a> {
     pub(super) program: &'a CompiledProgram,
     /// The application log, ascending by step.
     applications: &'a [LoggedApplication],
-    /// The evaluation context of each reasoning run.
-    pub(super) contexts: &'a RunContexts,
+    /// The engine's evaluation context, in which the runs applied the rules.
+    pub(super) context: EvaluationContext,
     /// The extensional blocks of each table, which contain loaded data.
     extensional: &'a HashMap<TableId, Vec<ExtensionalBlock>>,
     /// The engine's current step.
@@ -118,7 +117,7 @@ impl<'a> ProofSearch<'a> {
             dictionary: &mut engine.stores.dictionary,
             program,
             applications: &engine.run.applications,
-            contexts: &engine.run.contexts,
+            context: engine.context,
             extensional: &engine.stores.extensional,
             now: engine.run.step.max(1),
             outcomes,
@@ -551,7 +550,7 @@ impl<'a> ProofSearch<'a> {
             plan,
             space,
             result,
-            context: self.contexts.at(step),
+            context: self.context,
         }
     }
 
@@ -598,8 +597,7 @@ struct BodyPlan<'r> {
     /// The node of the body's result, with the variables in the rule's order
     /// and then the computed columns.
     result: NodeId,
-    /// The context of the run that applied the rule, in which the plan is executed,
-    /// so that `NOW()` returns the instant at which that run began.
+    /// The engine's evaluation context, in which the plan is executed.
     context: EvaluationContext,
 }
 

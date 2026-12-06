@@ -1,0 +1,228 @@
+//! Settings changed after the program is set: each takes effect for the engine's program at
+//! once, and gives the facts that it gives when it is changed before.
+
+use nemo::{codes, engine::Engine};
+use nemo_physical::diagnostics::{Code, Diagnostic};
+
+use crate::common::{Reads, TempDirectory, parse, rows};
+
+/// The program of the tests of resources: two imports, each the only source of a predicate.
+const TWO_IMPORTS: &str = r#"@import p from csv { resource: "p.csv", format: (int) } .
+@import r from csv { resource: "r.csv", format: (int) } .
+q(?x) :- p(?x) .
+s(?x) :- r(?x) .
+@output q, s ."#;
+
+/// Bytes registered after the program are read by the next run, as bytes registered before are,
+/// and bytes equal to those registered are not read again.
+#[test]
+fn a_resource_registered_after_the_program_is_read_again() {
+    let mut before = Engine::new();
+    before
+        .set_resource("p.csv", b"2\n3\n".to_vec())
+        .expect("the engine has no program");
+    before
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    before
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+
+    let mut engine = Engine::new();
+    let reads = Reads::install(&mut engine);
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+    assert_eq!(reads.take(), ["p.csv", "r.csv"]);
+
+    engine
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the program takes the bytes");
+    engine
+        .set_resource("p.csv", b"2\n3\n".to_vec())
+        .expect("the program takes the bytes");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        reads.take(),
+        ["p.csv"],
+        "only the changed resource is read again"
+    );
+    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+    assert_eq!(rows(&mut engine, "s"), rows(&mut before, "s"));
+}
+
+/// An import directory set after the program moves the imports that read a relative path,
+/// as one set before does, and leaves those that registered bytes serve.
+#[test]
+fn an_import_directory_set_after_the_program_moves_its_imports() {
+    let first = TempDirectory::new();
+    let second = TempDirectory::new();
+    std::fs::write(first.path().join("p.csv"), "1\n").expect("the temp file writes");
+    std::fs::write(second.path().join("p.csv"), "2\n3\n").expect("the temp file writes");
+    let load = |engine: &mut Engine| {
+        engine
+            .set_resource("r.csv", b"5\n".to_vec())
+            .expect("the engine has no program");
+        engine
+            .set_program(parse(TWO_IMPORTS))
+            .expect("the program is set");
+        engine.reason().expect("reasoning reaches the fixpoint");
+    };
+
+    let mut before = Engine::new();
+    before
+        .set_import_directory(second.path())
+        .expect("the engine has no program");
+    load(&mut before);
+
+    let mut engine = Engine::new();
+    let reads = Reads::install(&mut engine);
+    engine
+        .set_import_directory(first.path())
+        .expect("the engine has no program");
+    load(&mut engine);
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+    assert_eq!(reads.take().len(), 2);
+
+    engine
+        .set_import_directory(second.path())
+        .expect("the program takes the directory");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        reads.take().len(),
+        1,
+        "only the import of a file is read again"
+    );
+    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+    assert_eq!(rows(&mut engine, "s"), rows(&mut before, "s"));
+}
+
+/// The program of the tests of modules, which reads `p` of the module `m`.
+const USES_M: &str = "q(?x) :- m::p(?x) .\n@output q .";
+
+/// A module text set after the program takes effect for it at once, as one set before does.
+/// A text that the program refuses is not set: the engine keeps its program and the text
+/// before.
+#[test]
+fn a_module_text_set_after_the_program_takes_effect_at_once() {
+    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
+    let mut before = Engine::new();
+    before
+        .set_module("lib::m", "@output p . p(2) . p(3) .")
+        .expect("the engine has no program");
+    before
+        .set_program(parse(&source))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p . p(1) .")
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(&source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    engine
+        .set_module("lib::m", "@output p . p(2) . p(3) .")
+        .expect("the program takes the text");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+
+    engine
+        .set_module("lib::m", "@output other . other(1) .")
+        .expect_err("the module offers no `p`");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        rows(&mut engine, "q"),
+        ["2", "3"],
+        "the engine keeps its program"
+    );
+    engine
+        .set_program(parse(&source))
+        .expect("the text before stays");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+}
+
+/// A module root set after the program takes effect for it at once, as one set before does.
+#[test]
+fn a_module_root_set_after_the_program_takes_effect_at_once() {
+    let first = TempDirectory::new();
+    let second = TempDirectory::new();
+    std::fs::write(first.path().join("m.rls"), "@output p . p(1) .").expect("the temp file writes");
+    std::fs::write(second.path().join("m.rls"), "@output p . p(2) . p(3) .")
+        .expect("the temp file writes");
+    let source = format!("@use shared::m {{}} as m .\n{USES_M}");
+
+    let mut before = Engine::new();
+    before
+        .set_module_root("shared", second.path())
+        .expect("the engine has no program");
+    before
+        .set_program(parse(&source))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+
+    let mut engine = Engine::new();
+    engine
+        .set_module_root("shared", first.path())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(&source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    engine
+        .set_module_root("shared", second.path())
+        .expect("the program takes the root");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+}
+
+/// The warnings of reading an import stay while its rows are stored,
+/// also when a setting stages the program again.
+#[test]
+fn the_warnings_of_a_read_import_outlast_a_setting() {
+    let reported =
+        |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
+    let mut engine = Engine::new();
+    let reads = Reads::install(&mut engine);
+    engine
+        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@parameter $limit: int = 5 .
+               @import odd from csv { resource: "odd.csv", format: (int) } .
+               q(?x) :- odd(?x) .
+               limit($limit) .
+               @output q, limit ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(reported(&engine), [codes::MALFORMED_ROWS]);
+    assert_eq!(reads.take(), ["odd.csv"]);
+
+    engine
+        .set_parameter("limit", 0)
+        .expect("the program takes the value");
+    assert_eq!(reported(&engine), [codes::MALFORMED_ROWS]);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(reads.take().is_empty(), "the import is not read again");
+    assert_eq!(reported(&engine), [codes::MALFORMED_ROWS]);
+    assert_eq!(rows(&mut engine, "limit"), ["0"]);
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+}

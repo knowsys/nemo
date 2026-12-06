@@ -259,7 +259,7 @@ impl<'a> Run<'a> {
         }
         let mut engine = Engine::new();
         if let Some(directory) = &self.arguments.import_dir {
-            engine.set_import_directory(directory);
+            engine.set_import_directory(directory)?;
         }
         for setting in &self.arguments.module_root {
             let Some((name, directory)) = setting
@@ -276,7 +276,7 @@ impl<'a> Run<'a> {
         if self.arguments.traces() {
             // A trace names facts by all their columns, so the imports keep the columns
             // that no rule reads.
-            engine.keep_import_columns();
+            engine.keep_import_columns()?;
         }
         // A selection by role writes or prints every fact of the predicates it selects,
         // so the engine keeps all of them, as it keeps those of the outputs.

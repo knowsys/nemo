@@ -1,6 +1,6 @@
-//! Rebuilding predicates: a loading method unregisters the predicates that its change rebuilds
-//! before it translates the new program, which registers them anew,
-//! and drops the old tables once the translation is done.
+//! Rebuilding predicates: a program method unregisters the predicates that its change rebuilds
+//! before it translates the new program, which registers them anew and checks the rows added to
+//! them against the program, and drops the old tables once the translation is done.
 //!
 //! Which predicates these are is read off a [Pairing] of the loaded program's statements with
 //! the new program's (see the `change` module).
@@ -10,45 +10,27 @@ use std::collections::{HashMap, VecDeque};
 use nemo_physical::management::TableId;
 
 use crate::{
-    diagnostics::EngineError,
-    engine::{
-        Engine, compile::translation::TranslationState, evaluate::extensional::ExtensionalOrigin,
-        stores::Registered,
-    },
+    engine::{Engine, compile::translation::TranslationState, stores::Registered},
     model::{Directive, Identifier, Statement},
 };
 
-/// A table that a loading method replaces: the old table of a rebuilt predicate,
-/// or the scratch table of its bound import.
-pub(super) struct ReplacedTable {
-    /// The resolved name of the predicate.
-    pub(super) predicate: String,
-    /// The table.
-    pub(super) table: TableId,
-}
-
 /// Removes the predicates named in `names` from a translation state and the registered
-/// predicates, and returns their tables, including the scratch tables of bound imports.
+/// predicates, and returns the tables that the program method replaces:
+/// their tables, and the scratch tables of their bound imports.
 pub(super) fn unregister_from(
     state: &mut TranslationState,
     predicates: &mut HashMap<String, Registered>,
     names: &[String],
-) -> Vec<ReplacedTable> {
-    let mut replaced: Vec<ReplacedTable> = Vec::new();
+) -> Vec<TableId> {
+    let mut replaced = Vec::new();
     for name in names {
         if let Some(Registered { table, .. }) = predicates.remove(name) {
             state.seeds.remove(&table);
             state.open.remove(name);
-            replaced.push(ReplacedTable {
-                predicate: name.clone(),
-                table,
-            });
+            replaced.push(table);
         }
         if let Some(scratch) = state.scratch.remove(name) {
-            replaced.push(ReplacedTable {
-                predicate: name.clone(),
-                table: scratch,
-            });
+            replaced.push(scratch);
         }
     }
 
@@ -136,24 +118,11 @@ pub(super) fn input_predicate(statement: &Statement) -> Option<&Identifier> {
 
 impl Engine {
     /// Drops the replaced tables with their extensional blocks,
-    /// and forgets what the run state notes about them.
-    ///
-    /// The rows that were added through [add_rows](crate::engine::Engine::add_rows) to a
-    /// replaced table cannot be reproduced from statements,
-    /// so dropping them is reported with a warning.
-    pub(super) fn drop_replaced(&mut self, replaced: Vec<ReplacedTable>) {
-        for ReplacedTable { predicate, table } in replaced {
-            let blocks = self.stores.extensional.remove(&table).unwrap_or_default();
-            if blocks
-                .iter()
-                .any(|block| block.origin == ExtensionalOrigin::AddRows)
-            {
-                self.reports.add(
-                    EngineError::GivenFactsRemoved { predicate }.diagnostic(),
-                    &self.sources,
-                );
-            }
-
+    /// and forgets what the run state and the stores note about them.
+    pub(super) fn drop_replaced(&mut self, replaced: Vec<TableId>) {
+        for table in replaced {
+            self.stores.extensional.remove(&table);
+            self.stores.shared.forget(table);
             self.run.forget_table(table);
             self.stores.manager.drop_table(table);
         }

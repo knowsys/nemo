@@ -313,7 +313,9 @@ fn an_extension_stores_a_fact_once() {
 #[test]
 fn two_extensions_without_reasoning_between_them() {
     let mut engine = Engine::new();
-    engine.set_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec());
+    engine
+        .set_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             "@import p from csv { resource: \"p.csv\", format: (int, int) } .
@@ -565,7 +567,9 @@ fn replacement_keeps_unchanged_imports_unread() {
     let source = "@import p from csv{resource: \"nemo_multistage_replace.csv\", format: (int)} .
                   q(?x) :- p(?x) .";
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program loads");
@@ -624,20 +628,13 @@ fn replacement_keeps_imported_rows_of_unchanged_predicates() {
     assert_eq!(rows(&mut engine, "r"), vec!["1", "2", "5"]);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 
-    // `p` loses a fact: the rows added to it through `add_rows` drop, with a report.
+    // `p` loses a fact: it is rebuilt, and the rows added to it through `add_rows` stay.
     engine
         .set_program(parse("@input p . p(7) . q(?x) :- p(?x) ."))
         .expect("the replacement loads");
     engine.reason().expect("recomputation reasons");
-    assert_eq!(rows(&mut engine, "q"), vec!["7"]);
-    assert!(
-        engine
-            .reports()
-            .iter()
-            .any(|report| report.code() == codes::GIVEN_FACTS_REMOVED),
-        "{:?}",
-        engine.reports()
-    );
+    assert_eq!(rows(&mut engine, "q"), vec!["2", "7"]);
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
 /// A replacement of the loaded program keeps what the rules derived, and applies no rule again:
@@ -831,13 +828,10 @@ fn the_checks_tell_which_methods_fail() {
         .set_program(parse("@input p . p(1) . q(?x) :- p(?x) ."))
         .expect("the program loads");
     assert!(engine.has_program());
-    let report = engine.check_program(parse("r(1) ."));
+    let report = engine.check_program(parse("r(?x) :- s(?x, ?y) . s(1) ."));
     let found: Vec<Code> = report.diagnostics().iter().map(Diagnostic::code).collect();
-    assert_eq!(
-        found,
-        [codes::ALREADY_LOADED],
-        "a check needs an empty engine"
-    );
+    assert!(!found.is_empty(), "a check with a program finds problems");
+    assert!(engine.has_program(), "a check leaves the program");
 
     assert!(!engine.is_at_fixpoint());
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -888,10 +882,14 @@ s(?a, ?v) :- p(?a, ?v) .
     for retained in [false, true] {
         let mut engine = Engine::new();
         if retained {
-            engine.keep_import_columns();
+            engine
+                .keep_import_columns()
+                .expect("the engine has no program");
         }
 
-        engine.set_import_directory(directory);
+        engine
+            .set_import_directory(directory)
+            .expect("the engine has no program");
         engine.set_program(parse(first)).expect("the program loads");
         engine.reason().expect("reasoning reaches the fixpoint");
         assert_eq!(rows(&mut engine, "q"), vec!["1"]);
@@ -920,7 +918,9 @@ fn replacements_reread_every_import_the_new_rules_read_past() {
     let second = format!("{imports}s(?a, ?v, ?w) :- p(?a, ?v), r(?a, ?w) .\n");
 
     let mut engine = Engine::new();
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine
         .set_program(parse(&first))
         .expect("the program loads");

@@ -147,7 +147,9 @@ fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) ->
     let endpoint = Responder::endpoint(move |text| evaluate(&data, text));
     let mut engine = Engine::new();
     if !rewrite {
-        engine.set_stages(Stages::new());
+        engine
+            .set_stages(Stages::new())
+            .expect("the engine has no program");
     }
 
     let program = parse_into(&mut engine, source);

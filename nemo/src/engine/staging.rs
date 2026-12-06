@@ -3,22 +3,22 @@
 //!
 //! A *program method* ([set_program](crate::engine::Engine::set_program),
 //! [extend_program](crate::engine::Engine::extend_program),
-//! and [keep_predicates](crate::engine::Engine::keep_predicates) with a program)
+//! and, in an engine with a program, a change of a setting that the program depends on)
 //! first links its program and *stages* it: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the pipeline stages over it.
-//! It then [translates](translate) the staged program, which validates what the stages made
-//! of it, and stores the rows of its facts.
+//! A change of a setting links and stages the programs that the engine was given again.
+//! The method then [translates](translate) the staged program, which validates what the
+//! stages made of it, and stores the rows of its facts.
 //! The imports are left for the next run to [read](super::evaluate::read).
 //! The program methods share these steps, and differ in what they keep:
 //! a first program starts from nothing,
-//! and a replacement, an extension and a `keep_predicates` [change] the engine's program,
+//! and a replacement, an extension and a change of a setting [change] the engine's program,
 //! keeping what the statements that it shares with the new program stored.
 //!
 //! A program method that fails leaves the engine as it was, and its pipeline is dropped.
 //! One that succeeds puts its pipeline in the place of the engine's.
 
 mod change;
-mod context;
 mod query;
 mod rebuild;
 mod rows;
@@ -48,11 +48,11 @@ use crate::{
     engine::{
         Engine, PredicateSelection,
         compile::compiled::CompiledProgram,
-        evaluate::extensional::ExtensionalOrigin,
-        imported_rows::UnloadedRows,
+        evaluate::{extensional::ExtensionalOrigin, read::ReadImport},
         link::is_instance_parameter,
         loaded::LoadedProgram,
         reports::ReportMark,
+        settings::Settings,
         transform::{
             filter_pushdown::FilterPushdown, fold::FoldConstants, parameters::SubstituteParameters,
             projection_pushdown::ProjectionPushdown, sparql_rewrite, unused::UnusedStatements,
@@ -127,8 +127,12 @@ pub(in crate::engine) enum LoadKind {
     Extend,
     /// [set_program](Engine::set_program) in an engine with a program.
     Replace,
-    /// [keep_predicates](Engine::keep_predicates), in an engine with a program.
-    Keep,
+    /// A change of a setting that the engine's program depends on,
+    /// which stages the given programs again (see [restage](Engine::restage)).
+    Restage,
+    /// A change of the data that read imports read,
+    /// which reads them again (see [reread](Engine::reread)).
+    Reread,
 }
 
 impl LoadKind {
@@ -138,14 +142,18 @@ impl LoadKind {
             LoadKind::Load => "setting the program",
             LoadKind::Extend => "extending the program",
             LoadKind::Replace => "replacing the program",
-            LoadKind::Keep => "keeping predicates",
+            LoadKind::Restage => "staging the program again",
+            LoadKind::Reread => "reading imports again",
         }
     }
 
-    /// Returns whether the method changes the engine's program and keeps its statements,
-    /// which an extension and a `keep_predicates` do.
-    pub(in crate::engine) fn keeps_loaded(self) -> bool {
-        matches!(self, LoadKind::Extend | LoadKind::Keep)
+    /// Returns whether the method replaces the program that the engine was given:
+    /// a [set_program](Engine::set_program) or a change of a setting.
+    fn replaces(self) -> bool {
+        matches!(
+            self,
+            LoadKind::Replace | LoadKind::Restage | LoadKind::Reread
+        )
     }
 }
 
@@ -153,6 +161,10 @@ impl LoadKind {
 pub(in crate::engine) struct StagedLoad {
     /// The program method.
     pub(in crate::engine) kind: LoadKind,
+    /// The programs that the engine was given, as they were given:
+    /// that of the last [set_program](Engine::set_program),
+    /// then those of the [extend_program](Engine::extend_program) calls since.
+    pub(in crate::engine) given: Vec<Program>,
     /// The pipeline of the program: its written revision, and what the stages made of it.
     ///
     /// It becomes the engine's if the method succeeds, and is dropped otherwise.
@@ -160,6 +172,9 @@ pub(in crate::engine) struct StagedLoad {
     /// The values of the program's parameters, by name, which the parameter stage put in
     /// their place.
     pub(in crate::engine) parameters: HashMap<String, DataValue>,
+    /// The predicates, by resolved name, whose imports are read again,
+    /// which the method rebuilds whether their statements change or not.
+    pub(in crate::engine) reread: Vec<String>,
 }
 
 impl Engine {
@@ -170,7 +185,7 @@ impl Engine {
         } else {
             LoadKind::Load
         };
-        self.start_loading(kind, program)
+        self.start_loading(kind, program, Vec::new())
     }
 
     /// Returns the engine's program, for a method that changes it.
@@ -183,51 +198,140 @@ impl Engine {
     /// Links, writes and stages the program of a program method, translates it, and stores
     /// the rows of its facts (see [finish_loading](Self::finish_loading)).
     ///
-    /// A `keep_predicates` stages the engine's program again, with no statement added.
-    /// A failed extension or `keep_predicates` takes back what it reported
+    /// A change of a setting passes no program: it links the given programs again.
+    /// A change of the data that imports read passes none either:
+    /// it writes the written program of the engine again,
+    /// and rebuilds the predicates in `reread`.
+    /// A failed extension or change of a setting takes back what it reported
     /// (see [fail](Self::fail)).
     pub(in crate::engine) fn start_loading(
         &mut self,
         kind: LoadKind,
         program: Program,
+        reread: Vec<String>,
     ) -> Result<(), Diagnostic> {
         tracing::info!(statements = program.statements.len(), "{}", kind.activity());
 
         // The reports of linking the program are the program's too.
         let reports = self.reports.mark();
-        let linked = match kind {
-            LoadKind::Keep => Ok(program),
-            _ => self.link_program(program),
+        let (given, linked) = match kind {
+            LoadKind::Restage => {
+                let given = self.held().given.clone();
+                let linked = self.link_given(&given);
+                (given, linked)
+            }
+            LoadKind::Reread => {
+                let held = self.held();
+                let written = held.pipeline.program(held.pipeline.written());
+                (held.given.clone(), Ok(written))
+            }
+            LoadKind::Extend => {
+                let mut given = self.held().given.clone();
+                given.push(program.clone());
+                (given, self.link_program(program))
+            }
+            LoadKind::Load | LoadKind::Replace => {
+                (vec![program.clone()], self.link_program(program))
+            }
         };
         let written = linked.and_then(|program| self.write(kind, program));
-        let load = self.stage_for(kind, written, reports)?;
+        let mut load = self.stage_for(kind, given, written, reports)?;
+        load.reread = reread;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
-        if kind != LoadKind::Keep {
-            self.sweep_sources(Some(&load.pipeline));
-        }
+        self.sweep_sources(&load.pipeline, &load.given);
 
         self.finish_loading(load, reports)
     }
 
-    /// Records a selection of predicates to keep.
-    /// If the engine has a program, it is staged again, so that the stages leave the selected
-    /// predicates whole, and translated (see [finish_loading](Self::finish_loading)).
+    /// Links each of the given programs, and returns their statements as one program.
+    fn link_given(&mut self, given: &[Program]) -> Result<Program, Diagnostic> {
+        let mut statements = Vec::new();
+        for program in given {
+            statements.extend(self.link_program(program.clone())?.statements);
+        }
+
+        Ok(Program::new(statements))
+    }
+
+    /// Stages the engine's program again after a change of a setting that it depends on,
+    /// if the engine has a program, and stores what the change needs
+    /// (see [finish_loading](Self::finish_loading)).
     ///
-    /// The program is written again with no statement added, and then [changes](change) the
-    /// engine's program, which stores what that program left out and keeps the rest.
-    /// A value set for a parameter is not touched.
-    /// If the method fails, the selection is withdrawn (see [fail](Self::fail)).
+    /// The given programs are linked, written and staged with the new setting,
+    /// and the result is compared with the engine's program as a replacement is:
+    /// a statement that the change leaves as it was keeps what it stored.
+    /// If the programs no longer pass, `undo` puts the setting back,
+    /// the engine stays as it was, and the error is returned.
+    pub(in crate::engine) fn restage(
+        &mut self,
+        undo: impl FnOnce(&mut Settings),
+    ) -> Result<(), Diagnostic> {
+        if self.loaded.is_none() {
+            return Ok(());
+        }
+
+        let staged = self.start_loading(LoadKind::Restage, Program::default(), Vec::new());
+        if staged.is_err() {
+            undo(&mut self.settings);
+        }
+
+        self.located(staged)
+    }
+
+    /// Rebuilds the given predicates after a change of the data that their read imports read,
+    /// so that the next run reads their imports again (see [finish_loading](Self::finish_loading)).
+    ///
+    /// The written program of the engine is staged again with no change,
+    /// so every other statement keeps what it stored.
+    /// If that fails, `undo` puts the setting back,
+    /// the engine stays as it was, and the error is returned.
+    pub(in crate::engine) fn reread(
+        &mut self,
+        predicates: Vec<String>,
+        undo: impl FnOnce(&mut Settings),
+    ) -> Result<(), Diagnostic> {
+        if predicates.is_empty() {
+            return Ok(());
+        }
+
+        let staged = self.start_loading(LoadKind::Reread, Program::default(), predicates);
+        if staged.is_err() {
+            undo(&mut self.settings);
+        }
+
+        self.located(staged)
+    }
+
+    /// Returns the predicates of the read imports that `affected` selects, by resolved name.
+    pub(in crate::engine) fn read_predicates(
+        &self,
+        affected: impl Fn(&ReadImport) -> bool,
+    ) -> Vec<String> {
+        let mut predicates: Vec<String> = self
+            .read_imports
+            .iter()
+            .filter(|read| affected(read))
+            .map(|read| read.predicate.clone())
+            .collect();
+        predicates.sort_unstable();
+        predicates.dedup();
+        predicates
+    }
+
+    /// Records a selection of predicates to keep.
+    /// If the engine has a program, it is [staged again](Self::restage), so that the stages
+    /// leave the selected predicates whole,
+    /// which stores the facts that the program left out and keeps the rest.
+    /// If that fails, the selection is withdrawn.
     pub(in crate::engine) fn keep_selected(
         &mut self,
         selection: PredicateSelection,
     ) -> Result<(), Diagnostic> {
         self.settings.kept.push(selection);
-        if self.loaded.is_none() {
-            return Ok(());
-        }
-
-        self.start_loading(LoadKind::Keep, Program::default())
+        self.restage(|settings| {
+            settings.kept.pop();
+        })
     }
 
     /// Runs the pipeline stages over the written revision of a program method,
@@ -246,6 +350,7 @@ impl Engine {
     fn stage_for(
         &mut self,
         kind: LoadKind,
+        given: Vec<Program>,
         written: Result<Pipeline, Diagnostic>,
         reports: ReportMark,
     ) -> Result<StagedLoad, Diagnostic> {
@@ -259,8 +364,10 @@ impl Engine {
         match staged {
             Ok((pipeline, parameters)) => Ok(StagedLoad {
                 kind,
+                given,
                 pipeline,
                 parameters,
+                reread: Vec::new(),
             }),
             Err(problem) => Err(self.fail(kind, reports, problem)),
         }
@@ -270,15 +377,13 @@ impl Engine {
     /// the parameter stage with the given values,
     /// constant folding with the types that `@type` definitions declare,
     /// then the registered stages.
-    ///
-    /// The conditions are evaluated in the context of the program method.
     pub(in crate::engine) fn stages_with(
         &mut self,
         parameters: &HashMap<String, DataValue>,
         label_types: LabelTypes,
         pipeline: &Pipeline,
     ) -> Stages {
-        let folding = FoldConstants::new(label_types, self.loading_context());
+        let folding = FoldConstants::new(label_types, self.context);
         let statements = pipeline
             .statements(pipeline.written())
             .map(|(_, statement)| statement);
@@ -296,18 +401,18 @@ impl Engine {
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
-    /// An extension and a `keep_predicates` drop those that the engine reported already:
-    /// they validate the statements of the engine's program again, whose warnings were
+    /// An extension drops those that the engine reported already:
+    /// it validates the statements of the engine's program again, whose warnings were
     /// reported when it was set.
     fn finish_loading(&mut self, load: StagedLoad, reports: ReportMark) -> Result<(), Diagnostic> {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&load, &program),
-            LoadKind::Extend | LoadKind::Keep | LoadKind::Replace => {
+            LoadKind::Extend | LoadKind::Replace | LoadKind::Restage | LoadKind::Reread => {
                 self.change_staged(&load, &program)
             }
         };
-        let known = if load.kind.keeps_loaded() {
+        let known = if load.kind == LoadKind::Extend {
             ReportMark::FIRST
         } else {
             reports
@@ -321,14 +426,16 @@ impl Engine {
                 self.run.skeletons.clear();
                 self.run.last_applied.resize(compiled.rules.len(), 0);
                 self.loaded = Some(LoadedProgram {
+                    given: load.given,
                     pipeline: load.pipeline,
                     written: program.written,
                     compiled: Arc::new(compiled),
                 });
 
-                // The reports about a replaced program go with it.
+                // The reports about a replaced program go with it,
+                // apart from those about the imports whose rows are kept.
                 // An extension appends to the engine's program, and keeps them.
-                if load.kind == LoadKind::Replace {
+                if load.kind.replaces() {
                     self.reports.forget_before(reports);
                 }
 
@@ -352,16 +459,15 @@ impl Engine {
 
     /// Ends a program method that failed, and returns its error.
     ///
-    /// A failed extension or `keep_predicates` takes back the warnings that it reported since
-    /// `reports`, which are about a program that the engine does not hold,
-    /// and a failed `keep_predicates` withdraws its selection.
+    /// A failed extension or change of a setting takes back the warnings that it reported
+    /// since `reports`, which are about a program that the engine does not hold.
     /// A failed `set_program` keeps them, so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, reports: ReportMark, problem: Diagnostic) -> Diagnostic {
-        if kind.keeps_loaded() {
+        if matches!(
+            kind,
+            LoadKind::Extend | LoadKind::Restage | LoadKind::Reread
+        ) {
             self.reports.take_since(reports);
-        }
-        if kind == LoadKind::Keep {
-            self.settings.kept.pop();
         }
 
         problem
@@ -372,13 +478,22 @@ impl Engine {
     /// The program's facts go into revision 0.
     /// The rows added through [add_rows](Engine::add_rows) before the program get a revision
     /// of their own, as such rows do after it.
+    /// If the translation fails, they wait for the next program.
     fn load_staged(
         &mut self,
         load: &StagedLoad,
         program: &StagedProgram,
     ) -> Result<CompiledProgram, Diagnostic> {
         let checkpoint = self.checkpoint();
-        let translated = self.translate(load, program, Vec::new(), checkpoint)?;
+        let waiting = std::mem::take(&mut self.unloaded_rows);
+        let translated =
+            match self.translate(load, program, Vec::new(), waiting.blocks(), checkpoint) {
+                Ok(translated) => translated,
+                Err(problem) => {
+                    self.unloaded_rows = waiting;
+                    return Err(problem);
+                }
+            };
 
         self.assert_stored_types_of(&translated.compiled, &translated.facts);
         self.store_input(translated.facts, Revision(0), ExtensionalOrigin::Load);
@@ -394,8 +509,8 @@ impl Engine {
             self.run.step = 2;
         }
 
-        self.unloaded_rows = UnloadedRows::default();
         self.unread = translated.unread;
+        self.read_imports.clear();
 
         Ok(translated.compiled)
     }
@@ -424,7 +539,7 @@ impl Engine {
     ) -> Vec<TableId> {
         let mut grown = Vec::new();
         for (table, rows) in rows {
-            let rows = self.unstored_rows(table, rows);
+            let rows = self.unstored_rows(table, rows, origin);
             let order = ColumnOrder::identity(rows.arity());
             let stored = self.stores.manager.add_rows(table, revision, order, rows);
             if stored > 0 {
@@ -436,30 +551,51 @@ impl Engine {
         grown
     }
 
-    /// Returns the rows that a table does not hold as input facts yet.
+    /// Returns the rows of `origin` that a table does not hold as input facts yet.
     ///
+    /// A row that the table holds as an input fact of the other origin is
+    /// [recorded](crate::engine::evaluate::extensional::SharedRows) instead.
     /// A row that the table holds as a derived row is returned too, since a later run may drop
     /// the derived rows, and the table is invalidated:
     /// the next run drops its derived rows and derives them again, past the input rows.
-    fn unstored_rows(&mut self, table: TableId, rows: RowBuffer) -> RowBuffer {
+    fn unstored_rows(
+        &mut self,
+        table: TableId,
+        rows: RowBuffer,
+        origin: ExtensionalOrigin,
+    ) -> RowBuffer {
         if self.stores.manager.blocks(table).is_empty() {
             return rows;
         }
 
-        let extensional: Vec<Range<Revision>> = self
+        let extensional: Vec<(Range<Revision>, ExtensionalOrigin)> = self
             .stores
             .extensional
             .get(&table)
-            .map(|blocks| blocks.iter().map(|block| block.range.clone()).collect())
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .map(|block| (block.range.clone(), block.origin))
+                    .collect()
+            })
             .unwrap_or_default();
         let mut unstored = RowBuffer::new(rows.arity());
+        let mut shared = RowBuffer::new(rows.arity());
         let mut derived = false;
         for index in 0..rows.len() {
             let row = rows.row(index);
-            match self.stores.manager.revision_of(table, row) {
-                None => unstored.push_row(row),
-                Some(revision) if extensional.iter().any(|range| range.contains(&revision)) => {}
-                Some(_) => {
+            let Some(revision) = self.stores.manager.revision_of(table, row) else {
+                unstored.push_row(row);
+                continue;
+            };
+
+            match extensional
+                .iter()
+                .find(|(range, _)| range.contains(&revision))
+            {
+                Some((_, held)) if *held != origin => shared.push_row(row),
+                Some(_) => {}
+                None => {
                     derived = true;
                     unstored.push_row(row);
                 }
@@ -467,6 +603,9 @@ impl Engine {
         }
         if derived {
             self.run.invalidated.insert(table);
+        }
+        if !shared.is_empty() {
+            self.stores.shared.record(table, origin, shared);
         }
 
         unstored
@@ -534,45 +673,37 @@ impl Engine {
 
     /// Makes the pipeline of the program that a program method or a check is given.
     ///
-    /// Its written revision is the program, or, for an extension and a `keep_predicates`,
+    /// Its written revision is the program, or, for an extension,
     /// the written program of the engine with the program appended.
     /// The program's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
     /// The stages over the pipeline keep whole the predicates that the calls of
-    /// [keep_predicates](Engine::keep_predicates) select.
-    /// They keep every column of every import after
-    /// [keep_import_columns](Engine::keep_import_columns),
-    /// which an extension and a `keep_predicates` take from the pipeline of the engine's
-    /// program, so that they read no import again that its staging narrowed.
+    /// [keep_predicates](Engine::keep_predicates) select,
+    /// and every column of every import after
+    /// [keep_import_columns](Engine::keep_import_columns).
     ///
     /// Fails for a value set for a parameter that the program does not declare,
     /// and for an extension that changes the `@base`, a prefix or a parameter of the engine's
     /// program.
-    /// A `keep_predicates` adds no statement, and checks none of these.
     pub(in crate::engine) fn write(
         &mut self,
         kind: LoadKind,
         mut program: Program,
     ) -> Result<Pipeline, Diagnostic> {
-        if kind != LoadKind::Keep {
-            self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
-            self.sources.reserve_files(&program);
-        }
+        self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
+        self.sources.reserve_files(&program);
 
-        let every_column = if kind.keeps_loaded() {
+        if kind == LoadKind::Extend {
             self.check_extension(&program)?;
             let held = &self.held().pipeline;
             let mut statements = held.program(held.written()).statements;
             statements.append(&mut program.statements);
             program.statements = statements;
-            held.retains_import_columns()
-        } else {
-            self.settings.retain_import_columns
-        };
+        }
 
         let mut pipeline = Pipeline::new(program);
         pipeline.keep(self.selected_predicates(&pipeline));
-        if every_column {
+        if self.settings.retain_import_columns {
             pipeline.retain_import_columns();
         }
 

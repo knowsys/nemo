@@ -358,7 +358,9 @@ seen(?x) :- l::rows(?x) .";
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.set_import_directory("somewhere/else");
+    engine
+        .set_import_directory("somewhere/else")
+        .expect("the engine has no program");
     let problem = engine
         .set_program(program)
         .and_then(|()| engine.reason())
@@ -1170,7 +1172,9 @@ fn an_instance_keeps_the_keywords_of_its_import_options() {
     engine
         .set_module("lib::rows", module)
         .expect("the name is a module name");
-    engine.set_resource("https://example.org/rows.csv", b"a,1,x\nb,2,y\n".to_vec());
+    engine
+        .set_resource("https://example.org/rows.csv", b"a,1,x\nb,2,y\n".to_vec())
+        .expect("the engine has no program");
 
     let engine = run_in(
         engine,

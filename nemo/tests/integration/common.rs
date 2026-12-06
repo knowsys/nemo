@@ -16,6 +16,7 @@ use nemo::{
         remote::{Client, Failure, Progress, Request, Response},
     },
     model::Program,
+    telemetry::{EngineEvent, EventSink},
 };
 use nemo_physical::{
     diagnostics::{Code, Diagnostic},
@@ -100,7 +101,9 @@ pub(crate) fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine
     let program = parse(source);
     let mut engine = Engine::new();
     for (name, content) in resources {
-        engine.set_resource(*name, content.as_bytes().to_vec());
+        engine
+            .set_resource(*name, content.as_bytes().to_vec())
+            .expect("the engine has no program");
     }
 
     engine.set_program(program).expect("the program loads");
@@ -119,6 +122,38 @@ pub(crate) fn reported_count(engine: &Engine, code: Code) -> Option<u64> {
                 .expect("the warning reports its count")
         })
     })
+}
+
+/// Records the resources of the imports that an engine reads.
+#[derive(Debug, Default)]
+pub(crate) struct Reads(Mutex<Vec<String>>);
+
+impl EventSink<EngineEvent> for Reads {
+    fn record(&self, event: &EngineEvent) {
+        if let EngineEvent::Imported { resource, .. } = event {
+            self.0
+                .lock()
+                .expect("no test panics while it records")
+                .push(resource.clone());
+        }
+    }
+}
+
+impl Reads {
+    /// Installs a new recorder in the engine, and returns it.
+    pub(crate) fn install(engine: &mut Engine) -> Arc<Self> {
+        let reads = Arc::new(Self::default());
+        engine.set_telemetry(reads.clone());
+        reads
+    }
+
+    /// Returns the resources read since the last call, sorted.
+    pub(crate) fn take(&self) -> Vec<String> {
+        let mut read =
+            std::mem::take(&mut *self.0.lock().expect("no test panics while it records"));
+        read.sort();
+        read
+    }
 }
 
 /// Returns the problems that a check of a source reports.

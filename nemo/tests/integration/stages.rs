@@ -27,7 +27,7 @@ use crate::common::{arities, parse, roles, rows};
 fn push_stage(engine: &mut Engine, stage: impl Transformation + 'static) {
     let mut stages = engine.stages().clone();
     stages.push(stage);
-    engine.set_stages(stages);
+    engine.set_stages(stages).expect("the stages are set");
 }
 
 /// A stage noting, per run, how many statements it sees.
@@ -152,7 +152,9 @@ fn a_stage_list_refuses_the_names_of_the_engines_stages() {
     let refused = std::panic::catch_unwind(|| {
         let mut stages = Stages::new();
         stages.push(Named("sparql"));
-        Engine::new().set_stages(stages);
+        Engine::new()
+            .set_stages(stages)
+            .expect("the engine has no program");
     })
     .expect_err("the stage is refused");
     let message = refused
@@ -178,7 +180,9 @@ fn the_engines_own_stages_take_neighbours() {
             seen: Arc::new(Mutex::new(Vec::new())),
         },
     );
-    engine.set_stages(stages);
+    engine
+        .set_stages(stages)
+        .expect("the engine has no program");
     assert_eq!(
         engine.stages().names(),
         ["unused", "observe", "sparql", "filter", "projection"]
@@ -653,7 +657,9 @@ impl Transformation for Precomputed {
 fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     let mut engine = Engine::new();
     push_stage(&mut engine, Precomputed);
-    engine.set_resource("events.csv", b"1,2\n3,4\n".to_vec());
+    engine
+        .set_resource("events.csv", b"1,2\n3,4\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             "source(1, 2) . source(3, 4) .\n\
@@ -770,7 +776,9 @@ fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
 fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     let mut engine = Engine::new();
     push_stage(&mut engine, UnlessOutput(Precomputed));
-    engine.set_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec());
+    engine
+        .set_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec())
+        .expect("the engine has no program");
     engine
         .set_program(parse(
             "source(1, 2) . source(3, 4) .\n\
@@ -1020,4 +1028,31 @@ fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
     engine.reason().expect("reasoning reaches the fixpoint");
     let refused = engine.rows("r").expect_err("a part of `r` is missing");
     assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
+}
+
+/// Stages set after the program take effect for it at once, as stages set before do.
+#[test]
+fn stages_set_after_the_program_take_effect_at_once() {
+    let source = "s(1) . s(2) . r(?x) :- s(?x) . q(?x) :- r(?x) . @output q .";
+    let mut before = Engine::new();
+    push_stage(&mut before, RemoveR);
+    before
+        .set_program(parse(source))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+    assert!(
+        rows(&mut before, "q").is_empty(),
+        "the stage removes the rule of `r`"
+    );
+
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+
+    push_stage(&mut engine, RemoveR);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
 }

@@ -127,6 +127,35 @@ pub(crate) struct ResolvedImport {
     pub(crate) request: Option<ResourceRequest>,
 }
 
+impl ResolvedImport {
+    /// Returns the name under which bytes registered through
+    /// [set_resource](crate::engine::Engine::set_resource) serve the import,
+    /// or `None` for an import that reads no resource.
+    pub(crate) fn resource_name(&self) -> Option<String> {
+        match &self.reading {
+            ImportReading::Sparql(reading) => Some(reading.spec().resource()),
+            _ => self.options.resource().map(str::to_owned),
+        }
+    }
+
+    /// Returns whether the import reads a file by a relative path,
+    /// which is resolved against the [import directory](crate::engine::Engine::set_import_directory)
+    /// if one is set.
+    ///
+    /// The empty resource, which stands for standard input, and a URL are not paths.
+    pub(crate) fn reads_relative_path(&self) -> bool {
+        if self.import.format == FileFormat::Sparql {
+            return false;
+        }
+
+        self.options.resource().is_some_and(|resource| {
+            !resource.is_empty()
+                && !nemo_io::remote::Request::is_remote(resource)
+                && Path::new(resource).is_relative()
+        })
+    }
+}
+
 /// What reading a resolved import takes.
 #[derive(Clone)]
 pub(crate) enum ImportReading {
@@ -755,8 +784,12 @@ impl InputReader<'_> {
                 break;
             }
 
+            // What reading an import reports belongs to the import.
             let statement = resolved.import.statement;
-            match self.read_import(resolved.clone(), exports, &mut sized) {
+            let mark = self.validator.stores.reports.mark();
+            let outcome = self.read_import(resolved.clone(), exports, &mut sized);
+            self.validator.stores.reports.own_since(mark, statement);
+            match outcome {
                 Ok(Some(prepared)) => batch.push((statement, prepared)),
                 Ok(None) => read
                     .read

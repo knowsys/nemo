@@ -261,6 +261,7 @@ impl InputReader<'_> {
 
         let mut read = Vec::with_capacity(batch.len());
         for ((statement, prepared), loaded) in batch.into_iter().zip(loaded) {
+            let mark = self.validator.stores.reports.mark();
             self.absorb(
                 prepared.table,
                 prepared.width,
@@ -268,6 +269,7 @@ impl InputReader<'_> {
                 &prepared.resource,
                 true,
             );
+            self.validator.stores.reports.own_since(mark, statement);
             read.push((statement, std::mem::take(&mut self.validator.facts)));
         }
 

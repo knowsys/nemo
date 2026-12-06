@@ -57,6 +57,14 @@ impl Inner {
 /// One method runs at a time, except `cancel`.
 /// A method called from another Python thread while one runs raises `NemoError` instead of
 /// waiting.
+///
+/// The settings that a program depends on can be changed before `set_program` or after it:
+/// `set_parameter`, `unset_parameter`, `set_module`, `set_module_root`,
+/// `keep_import_columns` and `keep_predicates`.
+/// A change after it takes effect for the engine's program at once,
+/// which keeps what the change does not affect, as `set_program` keeps it.
+/// If the program no longer passes with the new setting,
+/// the method raises `DiagnosticsError`, and the setting stays as it was.
 #[pyclass(frozen, module = "nmo")]
 #[derive(Debug)]
 pub struct Engine {
@@ -106,6 +114,25 @@ impl Engine {
         // outcome is rendered against them.
         inner.sources.absorb(inner.engine.sources());
         outcome.map_err(|diagnostics| raise(py, diagnostics, &inner.sources))
+    }
+
+    /// Runs `call`, which changes a setting of the engine, with the GIL released,
+    /// and raises its error.
+    ///
+    /// A change of a setting links the engine's program again,
+    /// so the sources of the modules that it reads are added before the error is rendered
+    /// against them.
+    fn change_setting<T: Send>(
+        &self,
+        py: Python<'_>,
+        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic> + Send,
+    ) -> PyResult<T> {
+        let mut inner = self.lock()?;
+        let inner = &mut *inner;
+        let engine = &mut inner.engine;
+        let outcome = py.detach(|| call(engine));
+        inner.sources.absorb(inner.engine.sources());
+        outcome.map_err(|diagnostic| raise(py, vec![diagnostic], &inner.sources))
     }
 
     /// Runs `call` with the GIL released, on a thread of its own,
@@ -171,6 +198,8 @@ impl Engine {
 #[pymethods]
 impl Engine {
     /// Creates an empty engine.
+    ///
+    /// Every `NOW()` in the engine's programs returns the instant at which the engine was created.
     #[new]
     fn new() -> Self {
         Self::default()
@@ -203,11 +232,16 @@ impl Engine {
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Drops the rows given through `add_rows` to a predicate that wait for `set_program`,
+    /// Drops the rows given through `add_rows` to a predicate,
     /// and returns whether there were any.
     ///
-    /// A failed `set_program` keeps the rows, and this drops the ones that need correcting.
-    /// The rows that `set_program` accepted are input facts and stay.
+    /// Before `set_program`, these are the rows that wait for it:
+    /// a failed `set_program` keeps them, and this drops the ones that need correcting.
+    /// With a program, they are dropped from the predicate's facts,
+    /// and the program's own facts and imports keep their rows.
+    /// The next `reason()` drops the facts derived from the dropped rows,
+    /// and derives again what still follows.
+    /// Raises `DiagnosticsError` with code N6304 while reasoning is suspended.
     fn discard_added_rows(&self, py: Python<'_>, predicate: &str) -> PyResult<bool> {
         let mut inner = self.lock()?;
         inner
@@ -220,74 +254,79 @@ impl Engine {
     ///
     /// An `@import` of a resource with that name reads `content`, a `str` or `bytes`,
     /// instead of the file system.
-    /// Raises `TypeError` if `content` is neither.
-    fn set_resource(&self, name: &str, content: &Bound<'_, PyAny>) -> PyResult<()> {
+    /// The imports of the resource that `reason()` read are read again by the next `reason()`,
+    /// unless `content` is what the resource holds already.
+    /// Raises `TypeError` if `content` is neither,
+    /// and `DiagnosticsError` with code N6304 while reasoning is suspended.
+    fn set_resource(&self, py: Python<'_>, name: &str, content: &Bound<'_, PyAny>) -> PyResult<()> {
         let bytes: Vec<u8> = match content.extract::<String>() {
             Ok(text) => text.into_bytes(),
             Err(_) => content.extract::<Vec<u8>>()?,
         };
-        self.lock()?.engine.set_resource(name, bytes);
-        Ok(())
+        self.change_setting(py, |engine| engine.set_resource(name, bytes))
     }
 
     /// Provides the text of a module under `name`, the name with which a `@use` refers to it,
     /// such as `lib::tc`.
     ///
     /// A `@use` of the module then reads this text instead of its file.
-    /// Raises `DiagnosticsError` if `name` is not a module name.
+    /// If the engine has a program, the text takes effect for it at once (see `Engine`).
+    /// Raises `DiagnosticsError` if `name` is not a module name,
+    /// or if the engine's program has a problem with the text.
     fn set_module(&self, py: Python<'_>, name: &str, text: &str) -> PyResult<()> {
-        let mut inner = self.lock()?;
-        inner
-            .engine
-            .set_module(name, text)
-            .map_err(|diagnostic| inner.raise(py, diagnostic))
+        self.change_setting(py, |engine| engine.set_module(name, text))
     }
 
     /// Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
     ///
-    /// Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`.
+    /// If the engine has a program, the root takes effect for it at once (see `Engine`).
+    /// Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`,
+    /// or if the engine's program has a problem with the root.
     fn set_module_root(&self, py: Python<'_>, name: &str, directory: &str) -> PyResult<()> {
-        let mut inner = self.lock()?;
-        inner
-            .engine
-            .set_module_root(name, directory)
-            .map_err(|diagnostic| inner.raise(py, diagnostic))
+        self.change_setting(py, |engine| engine.set_module_root(name, directory))
     }
 
     /// Sets the value of a parameter, which a program declares with `@parameter`.
     ///
-    /// `set_program`, `extend_program` and `check_program` give the parameter this value
-    /// in every program that they are given afterwards, whatever value its declaration states.
-    /// The engine's program keeps the values it was set with,
-    /// so a value set after `set_program` takes effect with the next `set_program`.
+    /// The parameter has this value in the engine's program (see `Engine`),
+    /// and in every program given to `set_program`, `extend_program` and `check_program`,
+    /// whatever value its declaration states.
     /// `name` is the name of the parameter, with or without its `$`,
     /// and `value` is a Python value, which is converted to a Nemo value.
-    /// Raises `ValueError` or `TypeError` for a value that does not convert,
-    /// and `ValueError` for a null.
     /// While a value is set for a parameter that a program does not declare,
     /// setting the program raises `DiagnosticsError` with code N6006,
     /// until `unset_parameter` removes the value.
-    fn set_parameter(&self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+    /// Raises `ValueError` or `TypeError` for a value that does not convert,
+    /// and `ValueError` for a null.
+    /// Raises `DiagnosticsError` if the engine's program has a problem with the value,
+    /// with code N6006 if it does not declare the parameter.
+    fn set_parameter(&self, py: Python<'_>, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let value = to_value(value)?;
         let term = nemo::model::Term::value(&value)
             .ok_or_else(|| value_error("a null cannot be the value of a parameter"))?;
-        self.lock()?.engine.set_parameter(name, term);
-        Ok(())
+        self.change_setting(py, |engine| engine.set_parameter(name, term))
     }
 
     /// Removes the value that `set_parameter` set for a parameter,
     /// and returns whether one was set.
-    fn unset_parameter(&self, name: &str) -> PyResult<bool> {
-        Ok(self.lock()?.engine.unset_parameter(name))
+    ///
+    /// The parameter then has the value that its declaration states,
+    /// in the engine's program and in the programs given afterwards.
+    /// Raises `DiagnosticsError` if the engine's program has a problem without the value,
+    /// such as a declaration that states none.
+    fn unset_parameter(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
+        self.change_setting(py, |engine| engine.unset_parameter(name))
     }
 
     /// Sets the directory against which relative import resources are resolved.
     ///
     /// Without it, they are resolved against the directory of the program file that contains
     /// the import, or the working directory for a program parsed from text.
-    fn set_import_directory(&self, directory: &str) -> PyResult<()> {
-        self.lock()?.engine.set_import_directory(directory);
-        Ok(())
+    /// The imports that `reason()` read through a relative path are read again by the next
+    /// `reason()`, apart from those that a resource provided through `set_resource` serves.
+    /// Raises `DiagnosticsError` with code N6304 while reasoning is suspended.
+    fn set_import_directory(&self, py: Python<'_>, directory: &str) -> PyResult<()> {
+        self.change_setting(py, |engine| engine.set_import_directory(directory))
     }
 
     /// Makes imports keep every column, including those that no rule reads,
@@ -296,10 +335,10 @@ impl Engine {
     /// The rows that no rule can use are left out either way,
     /// so an import may still not be kept in full (see `keep_predicates`).
     /// `keep_predicates` keeps every column and row of an import.
-    /// Call it before `set_program`.
-    fn keep_import_columns(&self) -> PyResult<()> {
-        self.lock()?.engine.keep_import_columns();
-        Ok(())
+    /// If the engine has a program, the change takes effect for it at once (see `Engine`),
+    /// and the next `reason()` reads the imports that left out columns again.
+    fn keep_import_columns(&self, py: Python<'_>) -> PyResult<()> {
+        self.change_setting(py, nemo::engine::Engine::keep_import_columns)
     }
 
     /// Keeps every fact of the given predicates.
@@ -315,8 +354,9 @@ impl Engine {
     /// selected by either.
     /// A selected import keeps every column and row.
     ///
-    /// Each call adds to the predicates, for every program set afterwards.
-    /// If the engine has a program, the call takes effect for it too:
+    /// Each call adds to the predicates, for the engine's program and every program set
+    /// afterwards.
+    /// If the engine has a program, the selection takes effect for it at once (see `Engine`):
     /// the selected predicates gain the facts that the program left out,
     /// and the next `reason()` reads the imports that were left out and derives the rest.
     /// Raises `ValueError` for a string that is not a role,
@@ -342,10 +382,7 @@ impl Engine {
                     .collect::<PyResult<_>>()?,
             ),
         };
-        let mut inner = self.lock()?;
-        let engine = &mut inner.engine;
-        let outcome = py.detach(|| engine.keep_predicates(selection));
-        outcome.map_err(|diagnostic| inner.raise(py, diagnostic))
+        self.change_setting(py, |engine| engine.keep_predicates(selection))
     }
 
     /// Sets the engine's program: its facts become input facts,
@@ -359,8 +396,8 @@ impl Engine {
     /// A fact or an import that both programs have is not read again,
     /// and a rule that both have keeps the facts that it derived.
     /// A predicate that loses a fact, an import or its `@input`, or whose `@declare`
-    /// changes, is read anew, and the rows added to it through `add_rows` are dropped,
-    /// with a warning.
+    /// changes, is read anew, and the rows added to it through `add_rows` are checked against
+    /// the new program, which raises `DiagnosticsError` if it refuses one.
     /// The next `reason()` drops the derived facts that no longer hold,
     /// and continues to the fixpoint of the new program.
     /// Until then, reads still return them.
@@ -401,6 +438,7 @@ impl Engine {
     /// Checks a program without setting it, and returns its diagnostics.
     ///
     /// No data is read and nothing is stored.
+    /// The rows given through `add_rows` are checked as `set_program` checks them.
     /// Every problem, warnings included, is returned rather than raised.
     fn check_program(&self, program: &Program) -> PyResult<Vec<Diagnostic>> {
         let mut inner = self.lock()?;

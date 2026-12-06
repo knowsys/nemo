@@ -112,7 +112,6 @@ impl Run<'_> {
         let Some(value) = value else {
             return Err(malformed_setting(&parameter.setting));
         };
-        engine.set_parameter(&parameter.name, value);
-        Ok(())
+        engine.set_parameter(&parameter.name, value)
     }
 }

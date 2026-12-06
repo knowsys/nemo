@@ -703,9 +703,13 @@ fn imported_facts_trace_at_their_written_width_when_retained() {
 big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 ";
     let mut engine = Engine::new();
-    engine.keep_import_columns();
+    engine
+        .keep_import_columns()
+        .expect("the engine has no program");
     let program = parse_into(&mut engine, source);
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "big(\"a\") .");
@@ -746,7 +750,9 @@ big(?x) :- p(?x, ?label, ?n), ?n > 5 .
 ";
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, source);
-    engine.set_import_directory(directory);
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
     engine.set_program(program).expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "big(\"a\") .");

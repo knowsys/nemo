@@ -12,7 +12,6 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     analysis::NameScope,
-    diagnostics::EngineError,
     engine::{Engine, staging::LoadKind, written::WrittenProgram},
     model::Program,
 };
@@ -43,22 +42,17 @@ impl Engine {
     /// from the engine's, with every problem reported.
     ///
     /// Returns the types that the validation's type analysis inferred.
-    /// Fails for a problem that ends the check early:
-    /// the engine holds a program, or the program does not link.
+    /// Fails for a problem that ends the check early, such as a program that does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
         program: Program,
     ) -> Result<InferredTypes, Diagnostic> {
-        if self.loaded.is_some() {
-            return Err(EngineError::AlreadyLoaded.diagnostic());
-        }
-
         tracing::debug!(statements = program.statements.len(), "checking a program");
         let linked = self.link_program(program)?;
         let pipeline = self.write(LoadKind::Load, linked)?;
 
         // The sources that only earlier calls needed go, now that this call's program is written.
-        self.sweep_sources(Some(&pipeline));
+        self.sweep_sources(&pipeline, &[]);
 
         let (compiled, tables) = self.check_written(&pipeline)?;
 

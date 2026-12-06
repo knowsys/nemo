@@ -8,7 +8,7 @@ use nemo::{
     model::Fact,
 };
 use nemo_physical::{
-    diagnostics::Diagnostic,
+    diagnostics::{Code, Diagnostic},
     value::{DataValue, TupleValue},
 };
 
@@ -252,9 +252,9 @@ fn a_failed_load_keeps_the_imported_rows() {
     assert_eq!(engine.row_count("q").expect("q is derived"), 1);
 }
 
-/// Discarding a predicate's kept rows drops them alone,
+/// Discarding a predicate's waiting rows drops them alone,
 /// so that the rows can be given again and the program loads with them and the other rows.
-/// Rows that a load stored stay.
+/// With a program, discarding drops the given rows from the predicate's facts.
 #[test]
 fn discarded_rows_are_left_out_of_the_load() {
     let program = "@input p . @input r . @declare p(int) . q(?x) :- p(?x) . s(?x) :- r(?x) .";
@@ -291,10 +291,13 @@ fn discarded_rows_are_left_out_of_the_load() {
     assert_eq!(cells(&mut engine, "s"), [["1"], ["3"]]);
 
     assert!(
-        !engine.discard_added_rows("r").expect("not suspended"),
-        "none wait for a load"
+        engine.discard_added_rows("r").expect("not suspended"),
+        "r has given rows"
     );
-    assert_eq!(cells(&mut engine, "r"), [["1"], ["3"]]);
+    assert!(cells(&mut engine, "r").is_empty());
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(cells(&mut engine, "s").is_empty());
+    assert_eq!(cells(&mut engine, "q"), [["2"]]);
 }
 
 /// Rows go to a predicate that the program declares with `@input`.
@@ -332,9 +335,9 @@ fn imported_rows_need_an_input() {
     assert_eq!(cells(&mut engine, "q"), [["1"], ["2"]]);
 }
 
-/// A replacement keeps the rows given before the load while their predicate is unchanged,
-/// and reports dropping them when it rebuilds the predicate,
-/// as for rows given after the load.
+/// A replacement keeps the rows given before the first program,
+/// also when it rebuilds their predicate, which checks them against the new program.
+/// A program that refuses them is refused, and the engine stays as it was.
 #[test]
 fn a_replacement_keeps_the_rows_given_before_the_load() {
     let mut engine = Engine::new();
@@ -352,17 +355,23 @@ fn a_replacement_keeps_the_rows_given_before_the_load() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "r"), [["1"]]);
 
+    let refusal = engine
+        .set_program(parse("@input p . @declare p(string) . q(?x) :- p(?x) ."))
+        .expect_err("the given row is no string");
+    assert_eq!(
+        refusal.code(),
+        codes::FACT_OUTSIDE_DECLARATION,
+        "{refusal:?}"
+    );
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(cells(&mut engine, "r"), [["1"]]);
+
     engine
         .set_program(parse("@input p . @declare p(int) . q(?x) :- p(?x) ."))
-        .expect("the replacement loads");
-    assert!(
-        engine
-            .reports()
-            .iter()
-            .any(|report| report.code() == codes::GIVEN_FACTS_REMOVED),
-        "{:?}",
-        engine.reports()
-    );
+        .expect("the declaration admits the given row");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(cells(&mut engine, "q"), [["1"]]);
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
 /// A row given before the load traces as an input fact.
@@ -416,4 +425,69 @@ a(?x, !n), b(?x, !n) :- q(?x) .";
         .reason()
         .expect("reasoning reaches the fixpoint again");
     assert_eq!(count(&mut engine, "b"), 1);
+}
+
+/// A given row that equals a fact of the program stays when a replacement drops the fact,
+/// and a fact that equals a given row stays when the given rows are discarded.
+#[test]
+fn given_rows_and_equal_facts_outlast_each_other() {
+    let program = |facts: &str| parse(&format!("@input p . {facts} q(?x) :- p(?x) ."));
+    let mut engine = Engine::new();
+    engine
+        .set_program(program("p(1) . p(2) ."))
+        .expect("the program is set");
+    engine
+        .add_rows("p", [integers(&[1]), integers(&[3])])
+        .expect("`p` is an input");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(cells(&mut engine, "q"), [["1"], ["2"], ["3"]]);
+
+    // `p` loses the fact `p(1)`, and keeps the given row 1.
+    engine
+        .set_program(program("p(2) ."))
+        .expect("the given rows fit");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(cells(&mut engine, "q"), [["1"], ["2"], ["3"]]);
+
+    // `p` gains the fact `p(3)`, which it holds as a given row, and keeps it without them.
+    engine
+        .set_program(program("p(2) . p(3) ."))
+        .expect("the given rows fit");
+    assert!(engine.discard_added_rows("p").expect("not suspended"));
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(cells(&mut engine, "q"), [["2"], ["3"]]);
+}
+
+/// A check finds the problems of the rows given through `add_rows` that `set_program` finds,
+/// both for the rows that wait for a program and for those that the engine's program holds.
+#[test]
+fn a_check_takes_in_the_given_rows() {
+    let found = |engine: &mut Engine, source: &str| -> Vec<Code> {
+        let report = engine.check_program(parse(source));
+        report.diagnostics().iter().map(Diagnostic::code).collect()
+    };
+    let mut engine = Engine::new();
+    engine
+        .add_rows("p", [integers(&[1])])
+        .expect("the rows are kept for the program");
+    assert!(found(&mut engine, "q(?x) :- p(?x) .").contains(&codes::FACTS_WITHOUT_INPUT));
+    assert_eq!(
+        found(
+            &mut engine,
+            "@input p . @declare p(string) . q(?x) :- p(?x) ."
+        ),
+        [codes::FACT_OUTSIDE_DECLARATION]
+    );
+
+    engine
+        .set_program(parse("@input p . q(?x) :- p(?x) ."))
+        .expect("the program takes the rows");
+    assert_eq!(
+        found(
+            &mut engine,
+            "@input p . @declare p(string) . q(?x) :- p(?x) ."
+        ),
+        [codes::FACT_OUTSIDE_DECLARATION]
+    );
+    assert!(found(&mut engine, "@input p . @declare p(int) . q(?x) :- p(?x) .").is_empty());
 }

@@ -37,7 +37,7 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 
 - Input: `setResource` provides the bytes or text of an `@import` resource, `addRows` gives
   rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `setModule`
-  provides a module for `@use`.
+  provides a module for `@use`. Each of them can be called before or after `setProgram`.
 - Running: `setProgram`, `extendProgram`, `checkProgram` and `reason`, which reads the imports and
   applies the rules, and the forms of `reason` described below. `checkProgram` reports the
   diagnostics of a program without reading any data.
@@ -56,7 +56,7 @@ define. An `@input` predicate is kept too. An import keeps only the columns and 
 can use, and a SPARQL import that only rules read may not be stored at all. Reading a predicate that
 is not kept in full throws. To keep more:
 
-- `keepImportColumns()`, before `setProgram`, to keep every column of the imports;
+- `keepImportColumns()` to keep every column of the imports;
 - `keepPredicates(["p"])` to keep every fact of `p`, as for an `@output`. It also accepts a role:
   `"intensional"`, `"extensional"` or `"all"`. After `setProgram`, `p` gains the facts that the
   program left out, and the next `reason()` reads the imports that were left out and derives the

@@ -7,9 +7,15 @@
 //! ([drop_invalidated](Engine::drop_invalidated)),
 //! or when [discard_derived_facts](Engine::discard_derived_facts) drops them all.
 
-use std::{collections::HashSet, ops::Range};
+use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
+    ops::Range,
+};
 
-use nemo_physical::management::{Revision, TableId};
+use nemo_physical::{
+    management::{Revision, TableId},
+    trie::RowBuffer,
+};
 
 use crate::{
     engine::{
@@ -19,15 +25,62 @@ use crate::{
     telemetry::EngineEvent,
 };
 
-/// The origin of a block of extensional rows,
-/// which determines whether a [replacement](Engine::set_program) can reproduce the rows.
+/// The origin of a block of extensional rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtensionalOrigin {
-    /// The program's own facts and imports, which a replacement reproduces from the statements.
+    /// The program's own facts and imports, which a rebuild of their predicate reproduces from
+    /// the statements.
     Load,
     /// The rows added through [add_rows](Engine::add_rows),
-    /// which no statement reproduces.
+    /// which a rebuild of their predicate takes from the old table.
     AddRows,
+}
+
+/// The input rows that a table holds for both origins, in a block of one of them,
+/// since a table holds each row once.
+///
+/// A table records the rows that it holds for the other origin too,
+/// so that dropping the blocks of one origin keeps the rows that the other has.
+#[derive(Debug, Default)]
+pub(crate) struct SharedRows {
+    /// Per table, the rows added through [add_rows](Engine::add_rows) that the table held
+    /// already as rows of the program's facts or imports.
+    ///
+    /// A rebuild of the table's predicate stores them anew with the other rows added to it.
+    pub(crate) added: HashMap<TableId, RowBuffer>,
+    /// Per table, the rows of the program's facts and imports that the table held already as
+    /// rows added through [add_rows](Engine::add_rows).
+    ///
+    /// [discard_added_rows](Engine::discard_added_rows) stores them anew when it drops the rows
+    /// added to the predicate.
+    pub(crate) program: HashMap<TableId, RowBuffer>,
+}
+
+impl SharedRows {
+    /// Records rows of `origin` that a table held already as rows of the other origin.
+    pub(crate) fn record(&mut self, table: TableId, origin: ExtensionalOrigin, rows: RowBuffer) {
+        let record = match origin {
+            ExtensionalOrigin::Load => &mut self.program,
+            ExtensionalOrigin::AddRows => &mut self.added,
+        };
+        match record.entry(table) {
+            Entry::Vacant(entry) => {
+                entry.insert(rows);
+            }
+            Entry::Occupied(mut entry) => {
+                let held = entry.get_mut();
+                for index in 0..rows.len() {
+                    held.push_row(rows.row(index));
+                }
+            }
+        }
+    }
+
+    /// Forgets the records of a table that is dropped.
+    pub(crate) fn forget(&mut self, table: TableId) {
+        self.added.remove(&table);
+        self.program.remove(&table);
+    }
 }
 
 /// One block of extensional rows among a table's revisions.

@@ -19,7 +19,7 @@ use nemo_physical::diagnostics::{Diagnostic, Location};
 
 use crate::{
     engine::Engine,
-    model::{Program, SourceId, Span, UseDirective},
+    model::{Program, SourceId, Span, Statement, UseDirective},
     pipeline::Pipeline,
 };
 
@@ -296,23 +296,31 @@ impl Sources {
 
 impl Engine {
     /// Drops every transient source that nothing the engine holds points into,
-    /// and nothing in `staged`, the pipeline of a program that a method is about to set or
-    /// check.
+    /// and nothing in `staged` and `given`, the pipeline and the given programs of a program
+    /// that a method is about to set or check.
     ///
     /// The engine holds the pipeline of its program, whose statement versions point into the
-    /// files of their spans, and the reports, which point into the files of their labels.
-    pub(in crate::engine) fn sweep_sources(&mut self, staged: Option<&Pipeline>) {
-        let loaded = self.loaded.as_ref().map(|loaded| &loaded.pipeline);
-        let statements = [loaded, staged]
+    /// files of their spans, the programs it was given, which a change of a setting links again,
+    /// and the reports, which point into the files of their labels.
+    pub(in crate::engine) fn sweep_sources(&mut self, staged: &Pipeline, given: &[Program]) {
+        let loaded = self.loaded.as_ref();
+        let pipelines = loaded
+            .map(|loaded| &loaded.pipeline)
             .into_iter()
-            .flatten()
+            .chain([staged])
             .flat_map(Pipeline::spans);
+        let programs = loaded
+            .map_or(&[][..], |loaded| loaded.given.as_slice())
+            .iter()
+            .chain(given)
+            .flat_map(|program| &program.statements)
+            .filter_map(Statement::span);
         let labels = self
             .reports
             .all()
             .iter()
             .flat_map(|report| report.labels().iter().map(|label| label.span));
-        self.sources.sweep(statements.chain(labels));
+        self.sources.sweep(pipelines.chain(programs).chain(labels));
     }
 }
 

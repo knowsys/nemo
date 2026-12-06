@@ -1,9 +1,9 @@
-//! Changing the engine's program: extending it, replacing it, and keeping more of its
-//! predicates.
+//! Changing the engine's program: extending it, replacing it, and staging it again after a
+//! change of a setting.
 //!
 //! Each of these methods stages a whole program.
-//! An extension and a `keep_predicates` append to the written program,
-//! and a replacement brings a new one.
+//! An extension appends to the written program, a replacement brings a new one,
+//! and a change of a setting writes the given programs again.
 //! The pipeline stages run over the whole of it,
 //! so that the statements of the engine's program are rewritten with the change in view.
 //! The program that the stages make is compared with the engine's, statement by statement,
@@ -27,7 +27,7 @@
 //! Since the stages are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 //!
-//! A replacement accepts two changes that an extension cannot make:
+//! A replacement and a change of a setting accept two changes that an extension cannot make:
 //!
 //! - A `@declare` that only one of the programs has makes its predicate rebuilt.
 //!   An extension checks a new declaration against the stored rows.
@@ -101,7 +101,7 @@ impl Engine {
                 .with_hint("set a program first; an extension adds to the engine's program"));
         }
 
-        self.start_loading(LoadKind::Extend, program)
+        self.start_loading(LoadKind::Extend, program, Vec::new())
     }
 
     /// Checks that an extension changes no `@base`, prefix, or parameter of the engine's
@@ -171,7 +171,7 @@ impl Engine {
         let loaded = staged_statements(&held.pipeline);
         let new = staged_statements(&load.pipeline);
         let pairing = Pairing::of(loaded.iter().copied(), new.iter().copied());
-        let rebuilt = self.rebuilt_by(load.kind, &pairing, &loaded, &new);
+        let rebuilt = self.rebuilt_by(load, &pairing, &loaded, &new);
 
         // A fact of both programs is stored, and so is an import of both that a run read,
         // unless its predicate is rebuilt.
@@ -181,7 +181,7 @@ impl Engine {
             .into_iter()
             .filter_map(|statement| pairing.new[statement])
             .collect();
-        let preloaded = new
+        let preloaded: Vec<bool> = new
             .iter()
             .zip(&pairing.paired)
             .enumerate()
@@ -194,27 +194,57 @@ impl Engine {
             .collect();
 
         // The rebuilt predicates are unregistered, so that the new program registers
-        // them anew. Their tables are dropped only once the translation is done.
+        // them anew, and the translation checks the rows added to them against it.
+        // Their tables are dropped only once the translation is done.
+        let added = self.added_rows_of(&rebuilt.predicates);
         let checkpoint = self.checkpoint();
         let replaced = unregister_from(
             &mut self.translation,
             &mut self.stores.predicates,
             &rebuilt.predicates,
         );
-        let translated = self.translate(load, program, preloaded, checkpoint)?;
+        let translated = self.translate(load, program, preloaded.clone(), &added, checkpoint)?;
         let compiled = translated.compiled;
         self.unread = translated.unread;
 
-        let replaced_tables: HashSet<TableId> =
-            replaced.iter().map(|replaced| replaced.table).collect();
+        // What the engine records about a read import, and the reports about it,
+        // stay while its rows do.
+        let kept = |statement: usize| {
+            let position = pairing.new.get(statement).copied().flatten()?;
+            preloaded[position].then_some(position)
+        };
+        self.read_imports
+            .retain_mut(|read| match kept(read.statement) {
+                Some(position) => {
+                    read.statement = position;
+                    true
+                }
+                None => false,
+            });
+        self.reports.move_owners(kept);
+
+        let replaced_tables: HashSet<TableId> = replaced.iter().copied().collect();
         self.drop_replaced(replaced);
 
-        // The new rows go into one new revision.
+        // The new rows of the program go into one new revision,
+        // and the rows added to the rebuilt predicates into the next,
+        // so that each forms a block of its own origin.
         self.assert_stored_types_of(&compiled, &translated.facts);
         let revision = Revision(self.run.step);
-        let grown = self.store_input(translated.facts, revision, ExtensionalOrigin::Load);
+        let mut grown = self.store_input(translated.facts, revision, ExtensionalOrigin::Load);
         if !grown.is_empty() {
             self.run.step += 1;
+        }
+        let imported = translated
+            .imported
+            .iter()
+            .map(|(table, rows)| (table, rows));
+        self.assert_stored_types_of(&compiled, imported);
+        let revision = Revision(self.run.step);
+        let regained = self.store_input(translated.imported, revision, ExtensionalOrigin::AddRows);
+        if !regained.is_empty() {
+            self.run.step += 1;
+            grown.extend(regained);
         }
 
         if rebuilt.all {
@@ -234,9 +264,10 @@ impl Engine {
         Ok(compiled)
     }
 
-    /// Returns the registered predicates that a program method of the given kind rebuilds,
+    /// Returns the registered predicates that a program method rebuilds,
     /// from how the `loaded` statements pair with the `new` ones
-    /// (see the module documentation).
+    /// (see the module documentation),
+    /// and the predicates whose imports the method reads again.
     ///
     /// The names are resolved against the `@base` and the prefixes of the engine's program,
     /// which the new program shares unless every predicate is rebuilt.
@@ -244,7 +275,7 @@ impl Engine {
     /// resolved.
     fn rebuilt_by(
         &self,
-        kind: LoadKind,
+        load: &StagedLoad,
         pairing: &Pairing,
         loaded: &[&Statement],
         new: &[&Statement],
@@ -254,7 +285,7 @@ impl Engine {
 
         let mut all = false;
         let mut named: Vec<&Identifier> = dropped().filter_map(input_predicate).collect();
-        if kind == LoadKind::Replace {
+        if load.kind != LoadKind::Extend {
             for statement in dropped().chain(added()) {
                 let Statement::Directive(directive) = statement else {
                     continue;
@@ -273,7 +304,7 @@ impl Engine {
             }
         }
 
-        let mut changed: HashSet<String> = HashSet::new();
+        let mut changed: HashSet<String> = load.reread.iter().cloned().collect();
         for predicate in named {
             match self.translation.resolve(predicate) {
                 Some(name) => {

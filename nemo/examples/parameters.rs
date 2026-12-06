@@ -38,27 +38,29 @@ fn main() {
     println!("setting the program reports: {}", refused[0].message());
 
     // The engine gives a parameter its value in the programs that are set afterwards.
-    engine.set_parameter("minimum", 50);
+    engine
+        .set_parameter("minimum", 50)
+        .expect("the engine has no program");
     engine
         .set_program_text("scores.rls", PROGRAM)
         .expect("every parameter has a value");
     show_passed(&mut engine, "at least 50");
 
-    // The engine's program keeps the values that it was set with, and a replacement takes the
-    // values set since. A set value also replaces the value that a declaration states.
-    engine.set_parameter("minimum", 80);
-    engine.set_parameter("unit", "marks");
+    // A value set after the program takes effect for it at once.
+    // A set value also replaces the value that a declaration states.
     engine
-        .set_program_text("scores.rls", PROGRAM)
-        .expect("every parameter has a value");
+        .set_parameter("minimum", 80)
+        .expect("the program declares `$minimum`");
+    engine
+        .set_parameter("unit", "marks")
+        .expect("the program declares `$unit`");
     show_passed(&mut engine, "at least 80");
 
-    // A value for a parameter that the program does not declare refuses the program,
+    // A value for a parameter that the program does not declare is refused,
     // so that a misspelled name is noticed.
-    engine.set_parameter("minimun", 10);
     let refused = engine
-        .set_program_text("scores.rls", PROGRAM)
+        .set_parameter("minimun", 10)
         .expect_err("the program has no `$minimun`");
-    println!("the replacement reports: {}", refused[0].message());
-    println!("  note: {}", refused[0].notes().join("; "));
+    println!("setting `$minimun` reports: {}", refused.message());
+    println!("  note: {}", refused.notes().join("; "));
 }

@@ -15,9 +15,6 @@ diagnostic_kinds! {
             => SOURCE_TOO_LARGE = 6002, error, "`{name}` is too large: the limit is 4 GiB",
                explain "A program text can be at most 4 GiB long. A source or module text \
                         given to the engine is longer.";
-        AlreadyLoaded
-            => ALREADY_LOADED = 6004, error, "the engine already holds a program",
-               explain "A program was checked in an engine that already holds one.";
         NoProgram
             => NO_PROGRAM = 6005, error, "the engine has no program",
                explain "An operation needs a program, but the engine has none.";
@@ -46,16 +43,6 @@ diagnostic_kinds! {
                explain "An extension declares a parameter that the engine's program already \
                         declares. The program's rules already use its value.",
                hint "replace the program instead";
-        GivenFactsRemoved { predicate: String }
-            => GIVEN_FACTS_REMOVED = 6105, warning,
-               "the facts given to the input `{predicate}` from outside the program were \
-                removed, since the replacement derives `{predicate}` anew",
-               explain "A replacement derives anew the predicates that lost a fact, an import or \
-                        their `@input`, or whose declaration changed, and every predicate if \
-                        a directive such as `@parameter`, `@prefix` or `@type` changed. The \
-                        facts that such a predicate was given from outside the program \
-                        cannot be carried over.",
-               hint "give the facts again if they still apply";
         UnknownPredicate { predicate: String }
             => UNKNOWN_PREDICATE = 6201, error, "the program has no predicate `{predicate}`",
                explain "An operation names a predicate that the program does not have.";

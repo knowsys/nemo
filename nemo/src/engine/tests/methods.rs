@@ -1,5 +1,5 @@
 //! What the program methods and runs leave in the engine: its registered predicates,
-//! its program, its sources, and the instant of the next run.
+//! its program and its sources.
 
 use super::*;
 
@@ -28,64 +28,17 @@ fn outputs_are_declared_or_intensional() {
     assert_eq!(stored(&undeclared, "p"), (2, 1));
 }
 
-/// A program method that fails chooses no instant,
-/// and a run that stops before it applies a rule leaves its instant to the next run.
-#[test]
-fn a_run_that_reads_no_import_keeps_its_instant() {
-    let mut engine = Engine::new();
-    engine
-        .set_program(parse("r(1, 2) . q(?x) :- r(?x) ."))
-        .expect_err("`r` is used with two numbers of columns");
-    assert!(
-        engine.run.next_context.is_none(),
-        "a failed call chooses no instant"
-    );
-
-    let missing = "@import p from csv { resource: \"no-such-file.csv\" } . @output p .";
-    engine
-        .set_program(parse(missing))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    let chosen = engine.run.next_context;
-    assert!(chosen.is_some(), "a successful call chooses the instant");
-    engine.reason().expect_err("the resource is missing");
-    assert_eq!(
-        engine.run.next_context, chosen,
-        "a run that fails to read keeps the instant"
-    );
-
-    engine
-        .set_program(parse(
-            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .",
-        ))
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    let progress = engine
-        .start_reason()
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
-    assert!(
-        matches!(progress, Progress::Suspended(_)),
-        "the run is suspended for the resource"
-    );
-    assert!(engine.cancel_suspended());
-    assert_eq!(
-        engine.run.next_context, chosen,
-        "a discarded run keeps the instant"
-    );
-
-    engine
-        .extend_program(parse("r(1, 2) . q(?x) :- r(?x) ."))
-        .expect_err("`r` is used with two numbers of columns");
-    assert_eq!(
-        engine.run.next_context, chosen,
-        "a failed extension keeps the instant"
-    );
-}
-
-/// What an engine holds stays level over repeated checks, failed calls and replacements of
-/// programs of one size, each followed by a run: its statements, its sources,
+/// What an engine holds stays level over repeated checks, failed calls, changed settings and
+/// replacements of programs of one size, each followed by a run: its statements, its sources,
 /// its registered predicates and its log of rule applications.
 #[test]
 fn a_long_lived_engine_does_not_grow_with_its_calls() {
-    let program = |value: usize| format!("r({value}) . q(?x) :- r(?x) .\n");
+    let program = |value: usize| {
+        format!(
+            "@parameter $floor: int = 0 .\n@use lib::m {{}} as m .\n\
+             r({value}) . q(?x) :- r(?x), ?x >= $floor .\ns(?x) :- m::p(?x) .\n"
+        )
+    };
     let size = |engine: &Engine| {
         (
             engine
@@ -99,6 +52,9 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     };
 
     let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p . p(0) .")
+        .expect("the engine has no program");
     engine
         .set_program_text("main.rls", program(0))
         .unwrap_or_else(|problems| panic!("{problems:?}"));
@@ -127,8 +83,34 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
 
     assert_eq!(rows(&mut engine, "q"), [["5"]]);
 
+    // Changes of settings, which stage the program again, leave it level too.
+    let mut settled = None;
+    for round in 1..6 {
+        engine
+            .set_module("lib::m", format!("@output p . p({round}) ."))
+            .expect("the program takes the text");
+        engine
+            .set_parameter("floor", if round % 2 == 0 { 0 } else { 1 })
+            .expect("the program takes the value");
+        engine
+            .set_parameter("floor", "low")
+            .expect_err("`$floor` is an integer");
+        engine.reason().expect("reasoning reaches the fixpoint");
+
+        match settled {
+            None if round == 2 => settled = Some(size(&engine)),
+            None => {}
+            Some(settled) => assert_eq!(size(&engine), settled, "round {round}"),
+        }
+    }
+
+    assert_eq!(rows(&mut engine, "s"), [["5"]]);
+
     // An engine without a program stays level over its checks.
     let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p . p(0) .")
+        .expect("the engine has no program");
     let mut settled = None;
     for round in 0..4 {
         let report = engine.check_program_text("main.rls", program(round));

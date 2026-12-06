@@ -34,6 +34,58 @@ impl<'a> Validator<'a> {
 
         Ok(())
     }
+
+    /// Reports, in a check, the first value of each block of given rows that the program does
+    /// not allow.
+    ///
+    /// A block that the program refuses as a whole was reported when it was registered.
+    pub(crate) fn report_imported_values(&mut self) {
+        for block in self.setup.imported {
+            let name = block.predicate();
+            let registered = self.state.inputs.contains(name)
+                && self
+                    .stores
+                    .predicates
+                    .get(name)
+                    .is_some_and(|registered| registered.width == block.arity());
+            if !registered {
+                continue;
+            }
+
+            if let Err(problem) = self.check_imported_rows(block) {
+                self.stores.report(problem);
+            }
+        }
+    }
+
+    /// Checks the values of a block whose predicate is
+    /// [registered](Self::register_imported_rows) as the values of facts are checked.
+    ///
+    /// Only the columns whose type the check does not accept whole are read value by value.
+    /// The first refused value in row order is reported, as for facts.
+    pub(super) fn check_imported_rows(&self, block: &RowBlock) -> Result<(), Diagnostic> {
+        let name = block.predicate();
+        let read: Vec<bool> = block
+            .column_types()
+            .iter()
+            .enumerate()
+            .map(|(column, column_type)| !self.accepts_column(name, column, column_type))
+            .collect();
+        if !read.contains(&true) {
+            return Ok(());
+        }
+
+        for row in block.rows() {
+            for (position, value) in row.iter().enumerate() {
+                if read[position] {
+                    self.check_value(name, position, value.as_ref(), None)
+                        .map_err(|problem| problem.with_note(row_note(name, row)))?;
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl InputReader<'_> {
@@ -54,7 +106,7 @@ impl InputReader<'_> {
             .get(name)
             .expect("the block's predicate is registered")
             .table;
-        self.check_imported_rows(block)?;
+        self.validator.check_imported_rows(block)?;
 
         let mut rows = RowBuffer::new(block.arity());
         let mut encoded = Vec::with_capacity(block.arity());
@@ -72,34 +124,5 @@ impl InputReader<'_> {
         }
 
         Ok((table, rows))
-    }
-
-    /// Checks the values of a block as the values of facts are checked.
-    ///
-    /// Only the columns whose type the check does not accept whole are read value by value.
-    /// The first refused value in row order is reported, as for facts.
-    fn check_imported_rows(&self, block: &RowBlock) -> Result<(), Diagnostic> {
-        let name = block.predicate();
-        let read: Vec<bool> = block
-            .column_types()
-            .iter()
-            .enumerate()
-            .map(|(column, column_type)| !self.validator.accepts_column(name, column, column_type))
-            .collect();
-        if !read.contains(&true) {
-            return Ok(());
-        }
-
-        for row in block.rows() {
-            for (position, value) in row.iter().enumerate() {
-                if read[position] {
-                    self.validator
-                        .check_value(name, position, value.as_ref(), None)
-                        .map_err(|problem| problem.with_note(row_note(name, row)))?;
-                }
-            }
-        }
-
-        Ok(())
     }
 }

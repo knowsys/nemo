@@ -1,5 +1,5 @@
-% RAND, UUID, STRUUID and NOW give fresh values; only their shapes can
-% be checked. NOW is one instant throughout a run.
+% RAND, UUID and STRUUID give fresh values, and NOW the instant at which
+% the engine was created; only their shapes can be checked.
 
 go(1) .
 

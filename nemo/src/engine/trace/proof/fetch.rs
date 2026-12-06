@@ -158,10 +158,12 @@ impl ProofSearch<'_> {
 
         // The read ends at the end of the block that contains the step,
         // so it also returns rows added from the step on, which are passed over.
-        let context = self.contexts.at(step);
-        let found = plan.find_row(self.manager, self.dictionary, context, |manager, row| {
-            Verdict::for_row(row, added_before(manager, table, row, step))
-        });
+        let found = plan.find_row(
+            self.manager,
+            self.dictionary,
+            self.context,
+            |manager, row| Verdict::for_row(row, added_before(manager, table, row, step)),
+        );
 
         Ok(found)
     }

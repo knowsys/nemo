@@ -19,7 +19,6 @@ use std::{
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::EvaluationContext,
     management::{ColumnOrder, MergePolicy, Revision, TableId},
     stopwatch::Stopwatch,
     trie::Trie,
@@ -58,8 +57,6 @@ pub(in crate::engine) struct SuspendedReasoning {
     iteration_start: u64,
     /// The number of rows that the iteration stored before the run was suspended.
     derived: usize,
-    /// The run's evaluation context.
-    context: EvaluationContext,
     /// The suspended fetch.
     fetch: Box<PendingFetch>,
 }
@@ -180,7 +177,6 @@ impl Engine {
         rule: &CompiledRule,
         index: usize,
         step: u64,
-        context: EvaluationContext,
         observe: bool,
         suspended: Option<Box<PendingFetch>>,
     ) -> Result<ApplicationOutcome, Diagnostic> {
@@ -192,7 +188,7 @@ impl Engine {
         let mut environment = PlanEnvironment {
             manager: &mut self.stores.manager,
             dictionary: &mut self.stores.dictionary,
-            context,
+            context: self.context,
         };
         if let Some(fetch) = &rule.fetch {
             let outcome = fetch::apply(
@@ -338,37 +334,17 @@ impl Engine {
         }
 
         // A suspended run continues where it was suspended.
-        // A new run evaluates in the context that a call chose since the last run,
-        // if one did.
         let (reading, resumed) = match self.suspension.take() {
             Some(Suspension::Reason(suspended)) => (None, Some(suspended)),
             Some(Suspension::Read(reading)) => (Some(reading), None),
-            None => {
-                let context = self
-                    .run
-                    .next_context
-                    .take()
-                    .unwrap_or_else(EvaluationContext::now);
-                (Some(SuspendedRead::new(context)), None)
-            }
+            None => (Some(SuspendedRead::default()), None),
         };
         self.run.fixpoint = false;
 
-        let context = match (&reading, &resumed) {
-            (Some(reading), _) => reading.context,
-            (None, Some(suspended)) => suspended.context,
-            (None, None) => unreachable!("a run is new, or continues a suspended one"),
-        };
-        if let Some(reading) = reading {
-            match self.read_unread_imports(reading) {
-                Ok(None) => {}
-                Ok(Some(suspended)) => return Ok(self.suspend(Suspension::Read(suspended))),
-                Err(problem) => {
-                    // The run applied no rule, so the next one evaluates in its context.
-                    self.run.next_context = Some(context);
-                    return Err(problem);
-                }
-            }
+        if let Some(reading) = reading
+            && let Some(suspended) = self.read_unread_imports(reading)?
+        {
+            return Ok(self.suspend(Suspension::Read(suspended)));
         }
 
         // The run reads the program while it changes the rest of the engine.
@@ -384,10 +360,9 @@ impl Engine {
         // on them through negation or aggregation (see `drop_invalidated`).
         if resumed.is_none() {
             self.drop_invalidated(&program);
-            self.run.contexts.begin(self.run.step, context);
         }
 
-        let outcome = self.iterate_strata(&program, context, resumed);
+        let outcome = self.iterate_strata(&program, resumed);
         let ended = match outcome {
             Ok(RunOutcome::Suspended(suspended)) => {
                 return Ok(self.suspend(Suspension::Reason(suspended)));
@@ -432,7 +407,6 @@ impl Engine {
     fn iterate_strata(
         &mut self,
         program: &CompiledProgram,
-        context: EvaluationContext,
         resumed: Option<SuspendedReasoning>,
     ) -> Result<RunOutcome, Diagnostic> {
         let strata = &program.strata;
@@ -486,8 +460,7 @@ impl Engine {
                     }
                     None => (0, self.run.step, 0, None),
                 };
-                let (stored, outcome) =
-                    self.run_iteration(program, &active, next, context, suspended)?;
+                let (stored, outcome) = self.run_iteration(program, &active, next, suspended)?;
                 let derived = before + stored;
                 match outcome {
                     IterationOutcome::Completed => {}
@@ -499,7 +472,6 @@ impl Engine {
                             next,
                             iteration_start,
                             derived,
-                            context,
                             fetch,
                         }));
                     }
@@ -569,7 +541,6 @@ impl Engine {
         program: &CompiledProgram,
         active: &[usize],
         from: usize,
-        context: EvaluationContext,
         mut suspended: Option<Box<PendingFetch>>,
     ) -> Result<(usize, IterationOutcome), Diagnostic> {
         let CompiledProgram {
@@ -585,7 +556,7 @@ impl Engine {
             }
 
             let rule = &rules[index];
-            match self.apply_and_store(rule, index, column_types, context, suspended.take())? {
+            match self.apply_and_store(rule, index, column_types, suspended.take())? {
                 StoreOutcome::Stored(rows) => stored += rows,
                 StoreOutcome::Suspended(fetch) => {
                     let outcome = IterationOutcome::Suspended {
@@ -628,7 +599,6 @@ impl Engine {
         rule: &CompiledRule,
         index: usize,
         column_types: &HashMap<TableId, Vec<Type>>,
-        context: EvaluationContext,
         suspended: Option<Box<PendingFetch>>,
     ) -> Result<StoreOutcome, Diagnostic> {
         if suspended.is_none() && !self.has_fresh_input(rule, index) {
@@ -645,7 +615,7 @@ impl Engine {
             timings,
             counts,
             observations,
-        } = match self.apply_rule(rule, index, step, context, observe, suspended)? {
+        } = match self.apply_rule(rule, index, step, observe, suspended)? {
             ApplicationOutcome::Applied(applied) => applied,
             ApplicationOutcome::Suspended(fetch) => return Ok(StoreOutcome::Suspended(fetch)),
         };

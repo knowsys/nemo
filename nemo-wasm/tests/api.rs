@@ -546,8 +546,9 @@ fn exports_serialize_to_bytes() {
 #[wasm_bindgen_test]
 fn the_engine_continues_across_stages() {
     // Post-fixpoint rows are deltas; an extension recompiles over the
-    // stored data; `set_program` brings another program; and discarding the
-    // derived facts makes the next run derive them again.
+    // stored data; `set_program` brings another program, which refuses the given rows
+    // until they are discarded; and discarding the derived facts makes the next run derive
+    // them again.
     let program = NemoProgram::parse(format!("@input parent .\n{ANCESTORS}"), None);
     let mut engine = NemoEngine::new();
     engine.set_program(&program).expect("the program is set");
@@ -572,6 +573,14 @@ fn the_engine_continues_across_stages() {
     let replacement = NemoProgram::parse(
         String::from("parent(alice, bob) . ancestor(?x, ?y) :- parent(?x, ?y) ."),
         None,
+    );
+    engine
+        .set_program(&replacement)
+        .expect_err("the replacement does not declare `parent` with `@input`");
+    assert!(
+        engine
+            .discard_added_rows("parent")
+            .expect("no run is suspended")
     );
     engine
         .set_program(&replacement)

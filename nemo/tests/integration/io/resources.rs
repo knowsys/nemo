@@ -109,7 +109,9 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
                   q(?x) :- lib::rows(?x) .\n";
 
     let mut engine = Engine::new();
-    engine.set_import_directory(directory.join("data"));
+    engine
+        .set_import_directory(directory.join("data"))
+        .expect("the engine has no program");
     let file = engine
         .add_source(directory.join("main.rls").display().to_string(), source)
         .expect("the text is small");
@@ -130,16 +132,20 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
 #[test]
 fn imports_of_one_document_agree_on_its_blank_nodes() {
     let mut engine = Engine::new();
-    engine.set_resource(
-        "https://example.org/graph.nt",
-        "<urn:a> <urn:p> _:b .\n_:b <urn:q> <urn:c> .\n"
-            .as_bytes()
-            .to_vec(),
-    );
-    engine.set_resource(
-        "https://example.org/other.nt",
-        "_:b <urn:q> <urn:d> .\n".as_bytes().to_vec(),
-    );
+    engine
+        .set_resource(
+            "https://example.org/graph.nt",
+            "<urn:a> <urn:p> _:b .\n_:b <urn:q> <urn:c> .\n"
+                .as_bytes()
+                .to_vec(),
+        )
+        .expect("the engine has no program");
+    engine
+        .set_resource(
+            "https://example.org/other.nt",
+            "_:b <urn:q> <urn:d> .\n".as_bytes().to_vec(),
+        )
+        .expect("the engine has no program");
     super::load_into(
         &mut engine,
         r#"

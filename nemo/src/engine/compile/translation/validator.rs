@@ -396,11 +396,13 @@ impl<'a> Validator<'a> {
         self.declaration_directives(statements)?;
         let compiled = self.translate_statements(pipeline, statements, ids)?;
 
-        // The rows given through `add_rows` are data, which a check leaves out.
-        // Their predicates are registered as those of the program's facts are.
-        if !self.is_check() {
-            for block in self.setup.imported {
-                self.register_imported_rows(block)?;
+        // The predicates of the rows given through `add_rows` are registered as those of the
+        // program's facts are.
+        for block in self.setup.imported {
+            match self.register_imported_rows(block) {
+                Ok(()) => {}
+                Err(problem) if self.is_check() => self.stores.report(problem),
+                Err(problem) => return Err(problem),
             }
         }
         for (name, arity) in self.setup.whole {

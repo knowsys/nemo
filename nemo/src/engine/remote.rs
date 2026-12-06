@@ -355,15 +355,12 @@ impl Engine {
 
     /// Discards the suspended run, if any, with its requests and their responses.
     ///
-    /// A run suspended before it read its imports has read nothing,
-    /// and the next run evaluates in its context.
+    /// A run suspended before it read its imports has read nothing.
     /// A run suspended in a rule application ends as a cancelled one does,
     /// and reports what its fetches skipped.
     pub(super) fn abandon(&mut self) {
-        match self.suspension.take() {
-            Some(Suspension::Read(read)) => self.run.next_context = Some(read.context),
-            Some(Suspension::Reason(_)) => self.end_discarded_run(),
-            None => {}
+        if let Some(Suspension::Reason(_)) = self.suspension.take() {
+            self.end_discarded_run();
         }
     }
 
