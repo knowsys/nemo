@@ -96,12 +96,11 @@ mod tests {
     fn removed(source: &str, kept: &[&str]) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
-        let mut pipeline = Pipeline::new();
+        let mut pipeline = Pipeline::new(program.clone());
         let mut stages = Stages::new();
         stages.push(UnusedStatements);
-        let base = pipeline.load(program.clone());
-        pipeline.keep(base, kept.iter().map(|&name| name.to_owned()).collect());
-        let revision = pipeline.apply(&stages, base);
+        pipeline.keep(kept.iter().map(|&name| name.to_owned()).collect());
+        let revision = pipeline.apply(&stages);
 
         let kept: HashSet<String> = pipeline
             .program(revision)

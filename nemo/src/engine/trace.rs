@@ -172,7 +172,7 @@ impl Engine {
         TermEvaluator::new(
             &self.translation,
             &self.stores.dictionary,
-            &self.pipeline,
+            &self.sources,
             self.run.contexts.latest(),
         )
     }

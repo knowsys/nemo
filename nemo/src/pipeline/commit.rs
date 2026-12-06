@@ -31,7 +31,8 @@ fn stable_hash(text: &str) -> u32 {
     u32::try_from(folded).expect("the folded hash has 32 bits")
 }
 
-/// A commit in progress, which rewrites a base revision under the name of one stage.
+/// A commit in progress, which rewrites the latest revision of a pipeline,
+/// its base revision, under the name of one stage.
 ///
 /// Keeping a statement is the default.
 /// The working list starts as the list of the base revision,
@@ -178,8 +179,9 @@ pub struct Commit<'a> {
 }
 
 impl<'a> Commit<'a> {
-    /// Starts a commit over a base revision.
-    pub(crate) fn new(pipeline: &'a mut Pipeline, base: RevisionId, stage: &'static str) -> Self {
+    /// Starts a commit over the latest revision of a pipeline.
+    pub(crate) fn new(pipeline: &'a mut Pipeline, stage: &'static str) -> Self {
+        let base = pipeline.latest();
         let statements = pipeline.revision_statements(base).to_vec();
 
         Self {
@@ -206,14 +208,13 @@ impl<'a> Commit<'a> {
     /// so a predicate stays protected if an earlier stage replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
         let protected = self.protected.get_or_init(|| {
-            let written = self.pipeline.written_revision(self.base);
             let statements: Vec<&Statement> = self
                 .pipeline
-                .statements(written)
+                .statements(self.pipeline.written())
                 .map(|(_, statement)| statement)
                 .collect();
             self.scope()
-                .protected_predicates(&statements, self.pipeline.kept(written))
+                .protected_predicates(&statements, self.pipeline.kept())
         });
 
         protected.contains(predicate)
@@ -223,8 +224,7 @@ impl<'a> Commit<'a> {
     /// as the engine is told to by
     /// [retain_import_columns](crate::engine::Engine::retain_import_columns).
     pub fn retains_import_columns(&self) -> bool {
-        let written = self.pipeline.written_revision(self.base);
-        self.pipeline.retains_import_columns(written)
+        self.pipeline.retains_import_columns()
     }
 
     /// Returns whether a predicate, given by its resolved name, is intensional in the written
@@ -235,10 +235,9 @@ impl<'a> Commit<'a> {
     /// as by an import.
     pub fn is_intensional(&self, predicate: &str) -> bool {
         let intensional = self.intensional.get_or_init(|| {
-            let written = self.pipeline.written_revision(self.base);
             let statements = self
                 .pipeline
-                .statements(written)
+                .statements(self.pipeline.written())
                 .map(|(_, statement)| statement);
             self.scope().intensional_predicates(statements)
         });
@@ -337,7 +336,7 @@ impl<'a> Commit<'a> {
 
     /// Removes a live statement.
     ///
-    /// The version stays in the arena.
+    /// The pipeline still has the version, for the earlier revisions.
     ///
     /// # Panics
     ///
@@ -350,12 +349,9 @@ impl<'a> Commit<'a> {
     /// Finishes the commit, creating the revision.
     pub(crate) fn finish(self) -> RevisionId {
         self.pipeline.push_revision(ProgramRevision {
-            parent: Some(self.base),
             stage: Some(self.stage),
             application: None,
             statements: self.statements,
-            kept: HashSet::new(),
-            every_column: false,
         })
     }
 

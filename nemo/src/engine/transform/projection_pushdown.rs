@@ -65,7 +65,7 @@ pub(crate) struct ProjectionPushdown;
 
 impl ProjectionPushdown {
     /// The stage's name.
-    pub(crate) const NAME: &'static str = "columns";
+    pub(crate) const NAME: &'static str = "projection";
 }
 
 /// What one application of the stage notes:
@@ -620,26 +620,22 @@ mod tests {
 
     use crate::{
         model::Program,
-        pipeline::{Pipeline, RevisionId, Stages},
+        pipeline::{Pipeline, Stages},
     };
 
-    /// Runs the stage over a program, after `prepare` has set up the pipeline's loaded revision
+    /// Runs the stage over a program, after `prepare` has set up the program's pipeline
     /// and the stages that run before it,
     /// and returns the statements that they wrote, one per line, in program order.
     ///
     /// The eight digits of each fresh name are written as `#`.
-    fn written_with(
-        source: &str,
-        prepare: impl FnOnce(&mut Pipeline, RevisionId, &mut Stages),
-    ) -> String {
+    fn written_with(source: &str, prepare: impl FnOnce(&mut Pipeline, &mut Stages)) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
-        let mut pipeline = Pipeline::new();
+        let mut pipeline = Pipeline::new(program.clone());
         let mut stages = Stages::new();
-        let base = pipeline.load(program.clone());
-        prepare(&mut pipeline, base, &mut stages);
+        prepare(&mut pipeline, &mut stages);
         stages.push(ProjectionPushdown);
-        let revision = pipeline.apply(&stages, base);
+        let revision = pipeline.apply(&stages);
 
         let read: Vec<String> = program.statements.iter().map(ToString::to_string).collect();
         pipeline
@@ -656,7 +652,7 @@ mod tests {
     /// Runs the stage over a program, and returns the statements that it wrote
     /// (see [written_with]).
     fn written(source: &str) -> String {
-        written_with(source, |_, _, _| {})
+        written_with(source, |_, _| {})
     }
 
     /// A stage that adds the fact `p(1, 2) .` in front of the program.
@@ -803,12 +799,11 @@ mod tests {
 
         let source = format!("{import}q(?x) :- p(?x, _) .\n@output q .");
         assert_eq!(
-            written_with(&source, |pipeline, base, _| pipeline
-                .retain_import_columns(base)),
+            written_with(&source, |pipeline, _| pipeline.retain_import_columns()),
             ""
         );
         assert_eq!(
-            written_with(&source, |_, _, stages| stages.push(AddFact)),
+            written_with(&source, |_, stages| stages.push(AddFact)),
             "p(1, 2) ."
         );
         assert_ne!(

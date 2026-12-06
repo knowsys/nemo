@@ -530,13 +530,14 @@ impl Engine {
     /// Reports the rows an export dropped, if any.
     fn report_dropped(&mut self, spec: &ExportSpec, dropped: u64, resource: String) {
         if dropped > 0 {
-            self.pipeline.report(
+            self.reports.add(
                 TranslationError::ExportDropped {
                     dropped: dropped.into(),
                     predicate: spec.predicate.clone(),
                 }
                 .diagnostic()
                 .with_resource(resource),
+                &self.sources,
             );
         }
     }

@@ -1,7 +1,7 @@
 //! The validator: its stores and settings, the order in which it goes through a program's
 //! statements, and what the statement kinds share: names, tables, problems and warnings.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, fmt::Display, sync::Arc};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
@@ -34,11 +34,13 @@ use crate::{
         },
         compile::types,
         imported_rows::RowBlock,
+        reports::{Reports, quote_built_statement},
+        sources::Sources,
         stores::Registered,
         written::WrittenProgram,
     },
     model::{Directive, Fact, Identifier, Operation, Rule, Span, Statement, Term, Walk},
-    pipeline::{Pipeline, StatementId},
+    pipeline::{Pipeline, RevisionId, StatementId},
 };
 
 /// The stores that one validation registers and encodes in:
@@ -51,9 +53,17 @@ pub(crate) struct ValidationStores<'a> {
     /// The registered predicates by resolved name, each with its table
     /// and its number of columns.
     pub(crate) predicates: &'a mut HashMap<String, Registered>,
-    /// The pipeline that receives the program's reports,
-    /// and knows the files that its statements come from.
-    pub(crate) pipeline: &'a mut Pipeline,
+    /// The engine's sources, which know the files that the program's statements come from.
+    pub(crate) sources: &'a Sources,
+    /// The engine's reports, which receive the program's.
+    pub(crate) reports: &'a mut Reports,
+}
+
+impl ValidationStores<'_> {
+    /// Adds a diagnostic to the engine's reports.
+    pub(crate) fn report(&mut self, diagnostic: Diagnostic) {
+        self.reports.add(diagnostic, self.sources);
+    }
 }
 
 /// The settings of one validation.
@@ -280,7 +290,7 @@ impl<'a> Validator<'a> {
     pub(super) fn report_or_fail(&mut self, problem: Diagnostic) -> Result<(), Diagnostic> {
         match self.setup.purpose {
             ValidationPurpose::Check => {
-                self.stores.pipeline.report(problem);
+                self.stores.report(problem);
                 Ok(())
             }
             ValidationPurpose::Validate => Err(problem),
@@ -305,13 +315,16 @@ impl<'a> Validator<'a> {
     /// Returns a problem about a statement with what places it in the program beyond its own
     /// labels: the module instance that the statement belongs to,
     /// and the statement itself if it was built in code.
+    ///
+    /// `span` is the statement's span, and `statement` writes its text.
     pub(crate) fn about_statement(
         &self,
         problem: Diagnostic,
-        statement: StatementId,
+        span: Option<Span>,
+        statement: &dyn Display,
     ) -> Diagnostic {
-        let pipeline = &*self.stores.pipeline;
-        pipeline.quote_built_statement(pipeline.label_instances(problem, statement), statement)
+        let problem = self.stores.sources.label_instances(problem, span);
+        quote_built_statement(problem, span, statement)
     }
 
     /// Reports a warning about the program's statements,
@@ -320,11 +333,12 @@ impl<'a> Validator<'a> {
     /// or are no concern of the user for a query program.
     pub(super) fn warn(&mut self, warning: Diagnostic) {
         if !self.is_staged() {
-            self.stores.pipeline.report(warning);
+            self.stores.report(warning);
         }
     }
 
-    /// Validates a program: checks its statements, resolves them, and compiles its rules.
+    /// Validates a revision of a program's pipeline: checks its statements, resolves them,
+    /// and compiles its rules.
     ///
     /// The validation creates the nulls of blank nodes, and reads the names, parameters and
     /// declarations.
@@ -336,31 +350,40 @@ impl<'a> Validator<'a> {
     /// as for any value (see [rewrite_unvalued]).
     pub(crate) fn validate(
         &mut self,
-        statements: &[Statement],
-        ids: &[StatementId],
+        pipeline: &Pipeline,
+        revision: RevisionId,
     ) -> Result<Box<ValidatedProgram>, Diagnostic> {
-        self.namespace(statements)?;
+        let ids = pipeline.revision_statements(revision);
+        let statements: Vec<&Statement> = pipeline
+            .statements(revision)
+            .map(|(_, statement)| statement)
+            .collect();
+        self.namespace(&statements)?;
 
         let unvalued = std::mem::take(&mut self.unvalued);
         if unvalued.is_empty() {
-            return self.validate_statements(statements, ids);
+            return self.validate_statements(pipeline, &statements, ids);
         }
 
-        let written = ids
-            .iter()
-            .copied()
-            .zip(statements.iter().cloned())
+        let written = pipeline
+            .statements(revision)
+            .map(|(id, statement)| (id, statement.clone()))
             .collect();
-        let (ids, statements): (Vec<_>, Vec<_>) =
+        let (ids, rewritten): (Vec<_>, Vec<_>) =
             rewrite_unvalued(written, &unvalued).into_iter().unzip();
-        self.validate_statements(&statements, &ids)
+        let statements: Vec<&Statement> = rewritten.iter().collect();
+        self.validate_statements(pipeline, &statements, &ids)
     }
 
     /// Validates the statements of a program whose names are read
     /// (see [validate](Self::validate)).
+    ///
+    /// `ids` are the ids of the statements in `pipeline`,
+    /// whose statement of an id is the one that a problem quotes.
     fn validate_statements(
         &mut self,
-        statements: &[Statement],
+        pipeline: &Pipeline,
+        statements: &[&Statement],
         ids: &[StatementId],
     ) -> Result<Box<ValidatedProgram>, Diagnostic> {
         assert_eq!(
@@ -370,7 +393,7 @@ impl<'a> Validator<'a> {
         );
 
         self.declaration_directives(statements)?;
-        let compiled = self.translate_statements(statements, ids)?;
+        let compiled = self.translate_statements(pipeline, statements, ids)?;
 
         // The rows given through `import_rows` are data, which a check leaves out.
         // Their predicates are registered as those of the program's facts are.
@@ -387,10 +410,10 @@ impl<'a> Validator<'a> {
 
         // Imports are resolved last, when every predicate's arity is known,
         // and so are the export checks that need an arity.
-        let imports = self.resolve_imports(ids)?;
+        let imports = self.resolve_imports(statements)?;
         let opened = self.open_unsized(&imports);
         self.validate_exports()?;
-        let compiled = self.finish_program(compiled)?;
+        let compiled = self.finish_program(pipeline, compiled)?;
 
         Ok(Box::new(ValidatedProgram {
             compiled,
@@ -405,19 +428,19 @@ impl<'a> Validator<'a> {
     ///
     /// So a name may be used before its declaration,
     /// and `@type` definitions may refer to each other in any order.
-    fn namespace(&mut self, statements: &[Statement]) -> Result<(), Diagnostic> {
+    fn namespace(&mut self, statements: &[&Statement]) -> Result<(), Diagnostic> {
         // Blank nodes get their nulls first, so that every occurrence of a label maps to the
         // same null.
         self.create_blank_nodes(statements);
 
-        if let Err(problem) = NameScope::check_base(statements) {
+        if let Err(problem) = NameScope::check_base(statements.iter().copied()) {
             self.report_or_fail(problem)?;
         }
 
-        self.state.scope = NameScope::of(statements);
+        self.state.scope = NameScope::of(statements.iter().copied());
         let parameters: Vec<_> = statements
             .iter()
-            .filter_map(|statement| match statement {
+            .filter_map(|&statement| match statement {
                 Statement::Directive(Directive::Parameter(parameter)) => Some(parameter),
                 _ => None,
             })
@@ -426,7 +449,7 @@ impl<'a> Validator<'a> {
         // `@type` definitions come before anything typed or evaluated,
         // since parameters, declarations, and facts are all checked
         // against them.
-        for statement in statements {
+        for &statement in statements {
             if let Statement::Directive(Directive::Type(directive)) = statement
                 && let Err(problem) = self.type_directive(directive)
             {
@@ -437,7 +460,7 @@ impl<'a> Validator<'a> {
         // A second loop translates every definition once, so a bad field
         // is reported at its own directive however the definitions are
         // ordered.
-        for statement in statements {
+        for &statement in statements {
             if let Statement::Directive(Directive::Type(directive)) = statement {
                 match self.definition_type(&directive.definition, directive.span) {
                     Ok(declared) => {
@@ -459,9 +482,9 @@ impl<'a> Validator<'a> {
     /// A declaration that arrives after data, through [extend](crate::engine::Engine::extend),
     /// is checked against what the tables already contain,
     /// since the facts that it would have rejected are already stored.
-    fn declaration_directives(&mut self, statements: &[Statement]) -> Result<(), Diagnostic> {
+    fn declaration_directives(&mut self, statements: &[&Statement]) -> Result<(), Diagnostic> {
         let mut fresh = Vec::new();
-        for (index, statement) in statements.iter().enumerate() {
+        for (index, &statement) in statements.iter().enumerate() {
             let preloaded = self.is_preloaded(index);
             let outcome = match statement {
                 Statement::Directive(Directive::Declare(declare)) => {
@@ -501,12 +524,13 @@ impl<'a> Validator<'a> {
     /// The facts are collected as rows, the rules are compiled, and the directives take effect.
     fn translate_statements(
         &mut self,
-        statements: &[Statement],
+        pipeline: &Pipeline,
+        statements: &[&Statement],
         ids: &[StatementId],
     ) -> Result<CompiledRules, Diagnostic> {
         let mut compiled = CompiledRules::default();
-        for (index, statement) in statements.iter().enumerate() {
-            let mark = self.stores.pipeline.mark_reports();
+        for (index, &statement) in statements.iter().enumerate() {
+            let mark = self.stores.reports.mark();
             let outcome = match statement {
                 // A preloaded fact's rows and seeds are already stored.
                 Statement::Fact(_) if self.is_preloaded(index) => Ok(()),
@@ -544,11 +568,13 @@ impl<'a> Validator<'a> {
             // What the statement's translation reported is about the statement,
             // and so, in a module instance, about that instance.
             // A statement built in code is quoted, since no label can point at it.
-            let pipeline = &mut *self.stores.pipeline;
-            pipeline.label_instances_in_reports(mark, ids[index]);
-            pipeline.quote_built_statement_in_reports(mark, ids[index]);
+            let stated = pipeline.statement(ids[index]);
+            let span = stated.span();
+            let (reports, sources) = (&mut *self.stores.reports, self.stores.sources);
+            reports.label_instances_since(mark, span, sources);
+            reports.quote_built_statement_since(mark, span, stated);
             if let Err(problem) = outcome {
-                let problem = self.about_statement(problem, ids[index]);
+                let problem = self.about_statement(problem, span, stated);
 
                 // A statement that calls a nondeterministic function is evaluated anew by
                 // every validation. So this validation may find a problem in a value that the
@@ -570,6 +596,7 @@ impl<'a> Validator<'a> {
     /// puts the fetch rules at their reserved indices, and computes the strata.
     fn finish_program(
         &mut self,
+        pipeline: &Pipeline,
         mut compiled: CompiledRules,
     ) -> Result<CompiledProgram, Diagnostic> {
         order::choose(&mut compiled.rules);
@@ -596,7 +623,10 @@ impl<'a> Validator<'a> {
         );
         for types::TypeFinding { rule, diagnostic } in findings {
             let problem = match rule {
-                Some(rule) => self.about_statement(diagnostic, compiled.sources[rule].statement),
+                Some(rule) => {
+                    let stated = pipeline.statement(compiled.sources[rule].statement);
+                    self.about_statement(diagnostic, stated.span(), stated)
+                }
                 None => diagnostic,
             };
             if problem.severity() == Severity::Error {
@@ -734,9 +764,9 @@ impl<'a> Validator<'a> {
 
     /// Creates a null for every blank node label that the statements mention
     /// and that has no null yet.
-    fn create_blank_nodes(&mut self, statements: &[Statement]) {
+    fn create_blank_nodes(&mut self, statements: &[&Statement]) {
         let mut labels: Vec<&str> = Vec::new();
-        for statement in statements {
+        for &statement in statements {
             collect_blank_nodes(statement, &mut labels);
         }
 
@@ -779,7 +809,7 @@ impl<'a> Validator<'a> {
         &self,
         normalization: impl FnOnce(&NormalizationContext<'_>) -> T,
     ) -> T {
-        let text = |span: Span| self.stores.pipeline.span_text(span).map(str::to_owned);
+        let text = |span: Span| self.stores.sources.span_text(span).map(str::to_owned);
         normalization(&self.state.normalization_context(self, &text))
     }
 

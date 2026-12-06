@@ -62,7 +62,7 @@ impl<'a> Checker<'a> {
     fn over(engine: &'a Engine, revision: RevisionId) -> Self {
         let mut statements = HashSet::new();
         let mut inputs: HashSet<String> = HashSet::new();
-        for (id, statement) in engine.pipeline.statements(revision) {
+        for (id, statement) in engine.pipeline().statements(revision) {
             statements.insert(id);
             let predicate = match statement {
                 Statement::Fact(fact) => &fact.predicate,
@@ -104,7 +104,7 @@ impl<'a> Checker<'a> {
                 "is derived by a statement that is not in the revision",
             ));
         }
-        let statement = self.engine.pipeline.statement(instance.statement);
+        let statement = self.engine.pipeline().statement(instance.statement);
         if !matches!(
             statement,
             Statement::Rule(_) | Statement::Directive(Directive::Import(_))
@@ -223,11 +223,7 @@ fn is_instance(
 mod tests {
     use super::*;
 
-    use crate::{
-        engine::trace::proof::FoundProofs,
-        model::Fact,
-        testing::{parse, run},
-    };
+    use crate::{engine::trace::proof::FoundProofs, model::Fact, testing::run};
 
     /// The program of the tests: a path of two edges.
     const PATH: &str = "edge(a, b) . edge(b, c) .\n\
@@ -277,8 +273,7 @@ mod tests {
 
     /// Returns the written revision of a loaded engine.
     fn written(engine: &Engine) -> RevisionId {
-        let loaded = engine.loaded.as_ref().expect("a program is loaded");
-        loaded.written.revision()
+        engine.pipeline().written()
     }
 
     /// The proof that a trace finds is valid over the written program.
@@ -345,7 +340,18 @@ mod tests {
     #[test]
     fn a_statement_of_another_revision_is_a_defect() {
         let (mut engine, proof) = traced();
-        let facts_only = engine.pipeline.load(parse("edge(a, b) . edge(b, c) ."));
+        let pipeline = &mut engine
+            .loaded
+            .as_mut()
+            .expect("a program is loaded")
+            .pipeline;
+        let mut commit = pipeline.commit("facts");
+        for id in commit.ids() {
+            if matches!(commit.statement(id), Statement::Rule(_)) {
+                commit.remove(id);
+            }
+        }
+        let facts_only = commit.finish();
         let reason = defect(&engine, &proof, facts_only).expect("a defect");
         assert_eq!(
             reason,

@@ -115,7 +115,7 @@ fn a_stage_list_refuses_the_names_of_the_engines_stages() {
         "unused",
         "sparql",
         "filter",
-        "columns",
+        "projection",
     ] {
         let refused = std::panic::catch_unwind(|| {
             let mut engine = Engine::new();
@@ -136,7 +136,7 @@ fn a_stage_list_refuses_the_names_of_the_engines_stages() {
     engine.stages_mut().push(Named("mine"));
     assert_eq!(
         engine.stages_mut().names(),
-        ["unused", "sparql", "filter", "columns", "mine"]
+        ["unused", "sparql", "filter", "projection", "mine"]
     );
 }
 
@@ -145,7 +145,7 @@ fn the_engines_own_stages_take_neighbours() {
     let mut engine = Engine::new();
     assert_eq!(
         engine.stages_mut().names(),
-        ["unused", "sparql", "filter", "columns"]
+        ["unused", "sparql", "filter", "projection"]
     );
     engine.stages_mut().insert_before(
         "sparql",
@@ -155,7 +155,7 @@ fn the_engines_own_stages_take_neighbours() {
     );
     assert_eq!(
         engine.stages_mut().names(),
-        ["unused", "observe", "sparql", "filter", "columns"]
+        ["unused", "observe", "sparql", "filter", "projection"]
     );
 }
 

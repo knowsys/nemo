@@ -21,11 +21,10 @@ fn imported_rows_add_no_statements() {
     engine
         .load(parse("@input p . q(?x) :- p(?x) ."))
         .expect("the program loads");
-    let loaded = engine.loaded.as_ref().expect("loaded");
-    let (written, compiled) = (loaded.written.revision(), loaded.revision);
-    for revision in [written, compiled] {
+    let pipeline = engine.pipeline();
+    for revision in [pipeline.written(), pipeline.latest()] {
         assert_eq!(
-            engine.pipeline.statements(revision).count(),
+            pipeline.statements(revision).count(),
             2,
             "the `@input` and the rule are the only statements"
         );

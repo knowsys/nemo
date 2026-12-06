@@ -10,7 +10,7 @@ use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 use nemo_physical::diagnostics::{Diagnostic, FileId, Location};
 
-use crate::pipeline::RegisteredSource;
+use crate::engine::RegisteredSource;
 
 /// The source texts that rendering quotes, addressed by the [FileId] of a span.
 pub trait SourceLookup: Debug {

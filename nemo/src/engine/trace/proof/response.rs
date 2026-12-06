@@ -190,10 +190,10 @@ pub(super) fn constants(proof: &ProofDag) -> Vec<Term> {
 
 /// Returns a span as a [SourceLocation], or `None` if its file is not registered.
 fn source_location(engine: &Engine, span: Span) -> Option<SourceLocation> {
-    let (line, column) = engine.pipeline.line_column(span)?;
+    let (line, column) = engine.sources.line_column(span)?;
 
     Some(SourceLocation {
-        file: engine.pipeline.file_name(span.file)?.to_owned(),
+        file: engine.sources.file_name(span.file)?.to_owned(),
         start: span.start,
         end: span.end,
         line,
@@ -208,8 +208,7 @@ fn source_location(engine: &Engine, span: Span) -> Option<SourceLocation> {
 ///
 /// Panics for a statement that is not in the written program.
 pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRule {
-    let pipeline = &engine.pipeline;
-    let written = pipeline.statement(statement);
+    let written = engine.pipeline().statement(statement);
     let name = match written {
         Statement::Rule(rule) => rule.attributes.iter().find_map(|attribute| {
             matches!(&attribute.name, Identifier::Bare(bare) if bare == "name")
@@ -224,7 +223,7 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
     };
     let instances = written
         .span()
-        .map(|span| pipeline.instances(span.file))
+        .map(|span| engine.sources.instances(span.file))
         .unwrap_or_default()
         .into_iter()
         .map(|using| WrittenStatement {
@@ -237,7 +236,7 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
         rule: engine
             .loaded
             .as_ref()
-            .and_then(|loaded| loaded.written.index_of(statement))
+            .and_then(|loaded| loaded.pipeline.written_index(statement))
             .expect("rule references name written statements"),
         text: written.to_string(),
         name,

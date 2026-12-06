@@ -44,8 +44,8 @@ use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::{
     diagnostics::EngineError,
-    engine::{Engine, evaluate::reason::SuspendedReasoning, staging::Staged},
-    pipeline::{ArenaMark, ReportMark},
+    engine::{Engine, evaluate::reason::SuspendedReasoning, reports::ReportMark},
+    pipeline::Pipeline,
 };
 
 /// Why requests that the engine sent through its client got no responses.
@@ -199,7 +199,7 @@ impl LoadKind {
     }
 }
 
-/// Where a loading method began in the pipeline, which is where what it leaves there begins.
+/// Where a loading method began in the engine's reports.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LoadMarks {
     /// Where the method's reports begin.
@@ -211,15 +211,10 @@ pub(super) struct LoadMarks {
     ///
     /// A reload that succeeds drops the reports made before.
     pub(super) program_reports: ReportMark,
-    /// The pipeline's arena before the method staged its program.
-    ///
-    /// If the method fails or is discarded, the statements of its program are removed.
-    /// A reload that succeeds removes the statements added before.
-    pub(super) statements: ArenaMark,
 }
 
 /// The state of a loading method after the pipeline stages ran:
-/// its staged program, and the remote resources it fetched and still needs.
+/// the pipeline of its program, and the remote resources it fetched and still needs.
 ///
 /// A loading method first validates its program, which stores nothing,
 /// and lists the remote resources that its imports ask for.
@@ -231,8 +226,10 @@ pub(super) struct LoadMarks {
 pub(super) struct SuspendedLoad {
     /// The loading method.
     pub(super) kind: LoadKind,
-    /// The program, with the revisions the pipeline made of it.
-    pub(super) staged: Staged,
+    /// The pipeline of the program: its written revision, and what the stages made of it.
+    ///
+    /// It becomes the loaded program's if the method succeeds, and is dropped otherwise.
+    pub(super) pipeline: Pipeline,
     /// The remote resources fetched so far, by the position of the import that reads each.
     pub(super) fetched: HashMap<usize, FetchedResource>,
     /// The requests sent, with their responses once given.
@@ -244,7 +241,7 @@ pub(super) struct SuspendedLoad {
     ///
     /// The choice is undone if the method fails or is discarded.
     pub(super) chose_context: bool,
-    /// Where the method began in the pipeline.
+    /// Where the method began in the engine's reports.
     pub(super) marks: LoadMarks,
     /// The values of the program's parameters, by name, which the parameter stage put in
     /// their place.
@@ -255,13 +252,13 @@ impl SuspendedLoad {
     /// Creates the state of a loading method that began at `marks`, before any request.
     pub(super) fn new(
         kind: LoadKind,
-        staged: Staged,
+        pipeline: Pipeline,
         parameters: HashMap<String, DataValue>,
         marks: LoadMarks,
     ) -> Self {
         Self {
             kind,
-            staged,
+            pipeline,
             marks,
             parameters,
             fetched: HashMap::new(),
@@ -568,7 +565,7 @@ impl Engine {
             None => Ok(Progress::Done),
             Some(Suspension::Load(load)) => {
                 let chose = load.chose_context;
-                let reports = self.pipeline.mark_reports();
+                let reports = self.reports.mark();
                 let outcome = self.continue_loading(load, reports);
                 self.settle_context(chose, &outcome);
                 outcome
@@ -582,8 +579,8 @@ impl Engine {
 
     /// Discards the suspended method, if any, with its requests and their responses.
     ///
-    /// A suspended loading method withdraws its reports, removes the statements of its program
-    /// from the pipeline, and undoes its choice of the evaluation context.
+    /// A suspended loading method withdraws its reports, drops the pipeline of its program,
+    /// and undoes its choice of the evaluation context.
     /// A suspended `keep` also withdraws its selection.
     /// A suspended run ends as a cancelled one does, and reports what its fetches skipped.
     pub(super) fn abandon(&mut self) {
@@ -599,8 +596,7 @@ impl Engine {
             self.run.next_context = None;
         }
 
-        self.pipeline.take_reports(load.marks.reports);
-        self.pipeline.rewind(load.marks.statements);
+        self.reports.take_since(load.marks.reports);
         self.withdraw_selection(load.kind);
     }
 

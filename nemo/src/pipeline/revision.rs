@@ -1,7 +1,5 @@
 //! Revisions: versions of the program, each a list of live statements.
 
-use std::collections::HashSet;
-
 use serde::Serialize;
 
 use crate::pipeline::{StatementId, recovery::StageApplication};
@@ -37,26 +35,11 @@ pub struct RevisionText {
 /// One revision: the program as a list of live statement versions.
 #[derive(Debug)]
 pub(crate) struct ProgramRevision {
-    /// The revision that this one was derived from, or `None` for a loaded revision.
-    ///
-    /// A merged revision is derived from its base.
-    pub(crate) parent: Option<RevisionId>,
-    /// The stage that produced it, or `None` for a loaded or merged revision.
+    /// The stage that produced it, or `None` for the written revision.
     pub(crate) stage: Option<&'static str>,
     /// The application of a stage that wrote it, with the stage's record,
     /// or `None` for a revision that no stage of a stage list wrote.
     pub(crate) application: Option<StageApplication>,
     /// The live statements, in program order.
     pub(crate) statements: Vec<StatementId>,
-    /// For a loaded or merged revision, the predicates that the stages over it keep whole
-    /// beside its declared outputs, by resolved name
-    /// (see [Commit::is_protected](crate::pipeline::Commit::is_protected)).
-    ///
-    /// It is empty for a revision that a stage wrote.
-    pub(crate) kept: HashSet<String>,
-    /// For a loaded or merged revision, whether the stages over it keep every column of every
-    /// import (see [Commit::retains_import_columns](crate::pipeline::Commit::retains_import_columns)).
-    ///
-    /// It is false for a revision that a stage wrote.
-    pub(crate) every_column: bool,
 }

@@ -64,7 +64,7 @@ impl<'a> Converter<'a> {
         } = engine.loaded.as_ref().expect("a proof needs a program");
 
         Self {
-            pipeline: &engine.pipeline,
+            pipeline: engine.pipeline(),
             program,
             manager: &engine.stores.manager,
             dictionary: &engine.stores.dictionary,

@@ -272,7 +272,7 @@ impl Engine {
         tallies.sort_unstable_by_key(|(rule, _)| *rule);
         for (_, tally) in tallies {
             if tally.malformed > 0 {
-                self.pipeline.report(
+                self.reports.add(
                     TranslationError::MalformedRows {
                         count: tally.malformed.into(),
                         resource: tally.endpoint.clone(),
@@ -280,10 +280,11 @@ impl Engine {
                     .at(tally.span)
                     .with_resource(tally.endpoint.clone())
                     .with_predicate(tally.predicate.clone()),
+                    &self.sources,
                 );
             }
             if tally.blank_bindings > 0 {
-                self.pipeline.report(
+                self.reports.add(
                     TranslationError::BlankNodeBindings {
                         count: tally.blank_bindings.into(),
                         resource: tally.endpoint.clone(),
@@ -291,6 +292,7 @@ impl Engine {
                     .at(tally.span)
                     .with_resource(tally.endpoint.clone())
                     .with_predicate(tally.predicate.clone()),
+                    &self.sources,
                 );
             }
             if tally.failed == 0 {
@@ -310,7 +312,7 @@ impl Engine {
                 warning = warning.with_note(format!("the first failure was: {first}"));
             }
 
-            self.pipeline.report(warning);
+            self.reports.add(warning, &self.sources);
         }
     }
 
@@ -318,11 +320,11 @@ impl Engine {
     ///
     /// It reports what the run's fetches skipped, naming written predicates only.
     pub(in crate::engine) fn end_discarded_run(&mut self) {
-        let mark = self.pipeline.mark_reports();
+        let mark = self.reports.mark();
         self.report_fetch_tallies();
         if let Some(LoadedProgram { written, .. }) = &self.loaded {
-            self.pipeline
-                .map_reports(mark, |report| written.present(report));
+            self.reports
+                .map_since(mark, |report| written.present(report));
         }
     }
 

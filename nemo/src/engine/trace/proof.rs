@@ -139,14 +139,14 @@ impl FoundProofs {
         }
 
         let loaded = engine.loaded.as_ref().expect("a proof needs a program");
-        let applications = engine.pipeline.applications(loaded.revision);
+        let applications = loaded.pipeline.applications();
         let mut proof = converter.finish();
         #[cfg(debug_assertions)]
         if !applications.is_empty() {
             assert_valid(engine, &proof, ProofProgram::Compiled);
         }
         for application in applications {
-            proof = application.recover_proof(&proof, &engine.pipeline, &engine.translation);
+            proof = application.recover_proof(&proof, &loaded.pipeline, &engine.translation);
         }
         #[cfg(debug_assertions)]
         assert_valid(engine, &proof, ProofProgram::Written);
@@ -176,8 +176,8 @@ enum ProofProgram {
 fn assert_valid(engine: &Engine, proof: &ProofDag, program: ProofProgram) {
     let loaded = engine.loaded.as_ref().expect("a proof needs a program");
     let revision = match program {
-        ProofProgram::Compiled => loaded.revision,
-        ProofProgram::Written => loaded.written.revision(),
+        ProofProgram::Compiled => loaded.pipeline.latest(),
+        ProofProgram::Written => loaded.pipeline.written(),
     };
     if let Some(defect) = validity::defect(engine, proof, revision) {
         panic!("the proof over the {program:?} program is not valid: {defect}");

@@ -66,12 +66,11 @@ pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
 use crate::{
     analysis::NameScope,
     diagnostics::ModuleError,
-    engine::Engine,
+    engine::{Engine, reports::Reports, sources::Sources},
     model::{
         Directive, FileId, Identifier, IdentifierRenaming, IdentifierRole, Program, Span,
         Statement, UseDirective,
     },
-    pipeline::Pipeline,
 };
 
 /// What separates the alias of a `@use` from a name of the instance that it makes,
@@ -109,10 +108,11 @@ impl Engine {
     ) -> Result<Program, Diagnostic> {
         // The module files must get file ids apart from the program's,
         // whose text need not be registered.
-        self.pipeline.reserve_files(&program);
+        self.sources.reserve_files(&program);
 
         Linker {
-            pipeline: &mut self.pipeline,
+            sources: &mut self.sources,
+            reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
             files: HashMap::new(),
@@ -123,11 +123,13 @@ impl Engine {
     }
 }
 
-/// One linking of a program: the pipeline that module files are registered in,
-/// and the state that its instantiations share.
+/// One linking of a program: the sources that module files are registered in,
+/// the reports that collect its warnings, and the state that its instantiations share.
 struct Linker<'a> {
-    /// The pipeline, which registers the sources and collects the warnings.
-    pipeline: &'a mut Pipeline,
+    /// The engine's sources, in which the module files and their instances are registered.
+    sources: &'a mut Sources,
+    /// The engine's reports, which collect the warnings.
+    reports: &'a mut Reports,
     /// The module roots by name, with their directories.
     roots: &'a HashMap<String, PathBuf>,
     /// The registered module texts by location, read instead of the files.
@@ -147,7 +149,7 @@ impl Linker<'_> {
     /// Returns the directory of the program file containing a `@use` at the given span,
     /// or the working directory for a program without a file.
     fn directory(&self, span: Option<Span>) -> PathBuf {
-        match span.and_then(|span| self.pipeline.file_name(span.file)) {
+        match span.and_then(|span| self.sources.file_name(span.file)) {
             Some(name) => directory_of(Path::new(name)),
             None => PathBuf::from("."),
         }
@@ -348,7 +350,7 @@ impl Linker<'_> {
         let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         self.enter(directive, &canonical, chain)?;
         let file = self.read(&location, tree, directive)?;
-        let instance = self.pipeline.add_instance(file, written.clone());
+        let instance = self.sources.add_instance(file, written.clone());
 
         // A module used twice reports only once the names it offers but never writes.
         let first = !self.reported.contains(&file);
@@ -366,8 +368,8 @@ impl Linker<'_> {
         let mut renaming = InstanceRenaming::new(&module, &nested);
         expanded.extend(module.own_statements(&mut renaming)?);
         module.parameters(&mut expanded, directive)?;
-        if first {
-            module.report_unwritten(self.pipeline, directive, &public);
+        if first && let Some(warning) = module.unwritten_names(directive, &public) {
+            self.reports.add(warning, self.sources);
         }
 
         Ok((

@@ -16,7 +16,6 @@ use crate::{
     testing::{TempDirectory, arities, parse, run},
 };
 
-mod checking;
 mod imported_rows;
 mod imports;
 mod methods;
@@ -47,14 +46,9 @@ fn count(engine: &mut Engine, predicate: &str) -> usize {
 /// It is the predicate's own table, or, if its imports leave out columns,
 /// that of the predicate that they load into.
 fn stored(engine: &Engine, predicate: &str) -> (usize, usize) {
-    let revision = engine
-        .loaded
-        .as_ref()
-        .expect("a program is loaded")
-        .revision;
-    let name = engine
-        .pipeline
-        .applications(revision)
+    let pipeline = engine.pipeline();
+    let name = pipeline
+        .applications()
         .iter()
         .filter_map(|application| application.record::<LeftOutColumns>())
         .find_map(|record| record.fresh(predicate))

@@ -1,7 +1,7 @@
 //! Extending the loaded program with new statements.
 //!
-//! The extension is appended to the written program,
-//! and the pipeline stages run over the whole of it again,
+//! The extension is appended to the written program in a pipeline of its own,
+//! and the pipeline stages run over the whole of it,
 //! so that the loaded statements are rewritten with the extension in view.
 //! The program that the stages make is compared with the loaded one, statement by statement:
 //!
@@ -17,7 +17,7 @@
 //! Since the stages are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 
 use nemo_physical::{
     diagnostics::Diagnostic,
@@ -32,80 +32,24 @@ use crate::{
         evaluate::extensional::ExtensionalOrigin,
         remote::{LoadKind, Progress, SuspendedLoad},
         staging::{
-            Loaded, expect_linked,
-            rebuild::{input_predicate, unregister_from},
-            translate::{StagedProgram, Translated},
+            Loaded,
+            rebuild::{Pairing, input_predicate, unregister_from},
+            translate::{StagedProgram, Translated, staged_statements},
         },
     },
     model::{Directive, Program, Statement},
-    pipeline::{Pipeline, RevisionId, StatementId},
+    pipeline::Pipeline,
 };
 
-/// The statements that a loaded program and the program that replaces it have in common.
-///
-/// A statement version that both programs have is common to them.
-/// The other statements are compared by their rendering:
-/// two statements that render the same are the same, apart from their spans.
-/// A statement that one program has more often than the other counts as missing from the other
-/// as often.
-struct CommonStatements {
-    /// Per statement of the new program, whether the loaded program has it too.
-    kept: Vec<bool>,
-    /// The statements of the loaded program that the new program lacks.
-    dropped: Vec<Statement>,
-}
-
-impl CommonStatements {
-    /// Compares the statements of the loaded program's revision with those of the new one's.
-    ///
-    /// Only the statements whose version the other revision lacks are rendered,
-    /// which are few if the stages kept most statements of an extended program as they were.
-    fn between(pipeline: &Pipeline, loaded: RevisionId, new: RevisionId) -> Self {
-        let versions = |revision| -> HashSet<StatementId> {
-            pipeline
-                .revision_statements(revision)
-                .iter()
-                .copied()
-                .collect()
-        };
-        let (loaded_versions, new_versions) = (versions(loaded), versions(new));
-        let only_loaded: Vec<&Statement> = pipeline
-            .statements(loaded)
-            .filter(|(id, _)| !new_versions.contains(id))
-            .map(|(_, statement)| statement)
-            .collect();
-
-        let mut unmatched: HashMap<String, usize> = HashMap::new();
-        for statement in &only_loaded {
-            *unmatched.entry(statement.to_string()).or_default() += 1;
-        }
-
-        let kept = pipeline
-            .statements(new)
-            .map(|(id, statement)| {
-                loaded_versions.contains(&id)
-                    || match unmatched.get_mut(&statement.to_string()) {
-                        Some(count) if *count > 0 => {
-                            *count -= 1;
-                            true
-                        }
-                        _ => false,
-                    }
-            })
-            .collect();
-        let mut dropped = Vec::new();
-        for statement in only_loaded.into_iter().rev() {
-            if let Some(count) = unmatched.get_mut(&statement.to_string())
-                && *count > 0
-            {
-                *count -= 1;
-                dropped.push(statement.clone());
-            }
-        }
-        dropped.reverse();
-
-        Self { kept, dropped }
-    }
+/// Returns the statement of each rule of a compiled program, in rule order.
+fn rule_statements<'a>(
+    pipeline: &'a Pipeline,
+    program: &'a CompiledProgram,
+) -> impl Iterator<Item = &'a Statement> {
+    program
+        .sources
+        .iter()
+        .map(|source| pipeline.statement(source.statement))
 }
 
 impl Engine {
@@ -127,34 +71,12 @@ impl Engine {
         self.start_loading(LoadKind::Extend, program)
     }
 
-    /// Checks an extension, and adds the written program with the extension appended to the
-    /// pipeline as a written revision.
-    ///
-    /// The extension's parameters first get the values set through
-    /// [set_parameter](Engine::set_parameter).
-    /// The check fails for an extension that is not linked,
-    /// or that changes the `@base`, a prefix or a parameter of the loaded program.
-    pub(super) fn write_extension(
-        &mut self,
-        mut program: Program,
-    ) -> Result<RevisionId, Diagnostic> {
-        expect_linked(&program)?;
-        self.supply_parameters(&mut program, true)?;
-        let addition = self.pipeline.load(program);
-        self.check_extension(addition)?;
-        let held_written = self.held().written.revision();
-        let merged = self.pipeline.merge(held_written, addition);
-        self.keep_in(merged);
-        Ok(merged)
-    }
-
     /// Checks that an extension changes no `@base`, prefix, or parameter of the loaded
     /// program, which would change the meaning of the loaded statements or the stored values.
     ///
-    /// `addition` is the revision that contains the extension alone.
     /// Returns an error for the first directive that would change one.
-    fn check_extension(&self, addition: RevisionId) -> Result<(), Diagnostic> {
-        for (_, statement) in self.pipeline.statements(addition) {
+    pub(super) fn check_extension(&self, extension: &Program) -> Result<(), Diagnostic> {
+        for statement in &extension.statements {
             let Statement::Directive(directive) = statement else {
                 continue;
             };
@@ -215,21 +137,21 @@ impl Engine {
     ) -> Result<Loaded, Diagnostic> {
         let held = self.held();
         let loaded_program = std::sync::Arc::clone(&held.compiled);
-        let common = CommonStatements::between(&self.pipeline, held.revision, program.revision);
+        let loaded = staged_statements(&held.pipeline);
+        let new = staged_statements(&load.pipeline);
+        let pairing = Pairing::of(loaded.iter().copied(), new.iter().copied());
 
         // A predicate that lost a fact or an import is rebuilt, and so not read from the store.
-        let mut rebuilt: Vec<String> = common
-            .dropped
-            .iter()
+        let mut rebuilt: Vec<String> = pairing
+            .dropped(loaded)
             .filter_map(input_predicate)
             .filter_map(|predicate| self.translation.resolve(predicate))
             .collect();
         rebuilt.sort_unstable();
         rebuilt.dedup();
-        let preloaded = program
-            .statements
+        let preloaded = new
             .iter()
-            .zip(&common.kept)
+            .zip(&pairing.paired)
             .map(|(statement, &kept)| {
                 kept && !input_predicate(statement)
                     .and_then(|predicate| self.translation.resolve(predicate))
@@ -259,7 +181,13 @@ impl Engine {
         }
 
         self.run.dirty.extend(grown);
-        self.carry_progress(&loaded_program, &compiled, &replaced_tables, &rebuilt);
+        self.carry_progress(
+            &loaded_program,
+            &compiled,
+            &load.pipeline,
+            &replaced_tables,
+            &rebuilt,
+        );
         self.run.fixpoint = false;
 
         Ok(Loaded::Done(compiled))
@@ -267,8 +195,10 @@ impl Engine {
 
     /// Carries the progress of the loaded program's rules over to the new program's.
     ///
-    /// A rule of the new program whose statement renders as that of a loaded rule continues
-    /// where that rule left off, and the application log names it in place of that rule.
+    /// A rule of the new program whose statement is [paired](Pairing) with that of a loaded
+    /// rule continues where that rule left off, and the application log names it in place of
+    /// that rule.
+    /// `staged` is the pipeline of the new program.
     /// A new rule starts over, and its head tables are marked as gaining rows,
     /// so that the derived rows that depend on them through negation or aggregation are
     /// derived again.
@@ -279,31 +209,22 @@ impl Engine {
         &mut self,
         loaded: &CompiledProgram,
         new: &CompiledProgram,
+        staged: &Pipeline,
         replaced: &HashSet<TableId>,
         rebuilt: &[String],
     ) {
-        let text = |program: &CompiledProgram, index: usize| {
-            self.pipeline
-                .statement(program.sources[index].statement)
-                .to_string()
-        };
-        let mut unmatched: HashMap<String, VecDeque<usize>> = HashMap::new();
-        for index in 0..new.rules.len() {
-            unmatched
-                .entry(text(new, index))
-                .or_default()
-                .push_back(index);
-        }
-        let moved: Vec<Option<usize>> = (0..loaded.rules.len())
-            .map(|index| unmatched.get_mut(&text(loaded, index))?.pop_front())
-            .collect();
+        let Pairing {
+            new: moved,
+            paired: continued,
+        } = Pairing::of(
+            rule_statements(&self.held().pipeline, loaded),
+            rule_statements(staged, new),
+        );
 
         let mut last_applied = vec![0; new.rules.len()];
-        let mut continued = vec![false; new.rules.len()];
         for (index, target) in moved.iter().enumerate() {
             if let Some(target) = *target {
                 last_applied[target] = self.run.last_applied.get(index).copied().unwrap_or(0);
-                continued[target] = true;
             }
         }
         self.run.last_applied = last_applied;

@@ -1,8 +1,9 @@
 //! The written program: the program as loaded, before the pipeline stages rewrite it.
 //!
 //! Results, traces and diagnostics refer to statements by *statement index*:
-//! a statement's position in the written program, counted from 0.
-//! It is not the pipeline's [StatementId].
+//! a statement's position in the written program, counted from 0,
+//! which the program's pipeline gives for a statement
+//! ([written_index](crate::pipeline::Pipeline::written_index)).
 //! The indices follow from the program text alone, and an extension appends to them.
 //! The pipeline stages rewrite the program into the compiled program,
 //! and results are mapped back onto the written statements.
@@ -18,18 +19,12 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     analysis::NameScope,
     model::{Atom, Directive, Identifier, Span, Statement},
-    pipeline::{Pipeline, RevisionId, StatementId},
+    pipeline::Pipeline,
 };
 
-/// The written program of a loaded engine.
+/// What the written program of a pipeline establishes about its predicates.
 #[derive(Debug, Clone)]
 pub(crate) struct WrittenProgram {
-    /// The written revision.
-    revision: RevisionId,
-    /// The written statements, in order: a statement's position is its statement index.
-    statements: Vec<StatementId>,
-    /// Per written statement, its statement index.
-    indices: HashMap<StatementId, usize>,
     /// Every predicate the written statements name, by resolved name,
     /// with what they establish about it.
     predicates: HashMap<String, WrittenPredicate>,
@@ -39,10 +34,14 @@ pub(crate) struct WrittenProgram {
     outputs: Vec<String>,
     /// The protected predicates (see [is_protected](Self::is_protected)).
     protected: HashSet<String>,
-    /// The predicates that the pipeline stages made, each with the written predicate that
-    /// diagnostics name in its place.
-    stage_made: Vec<StageMade>,
+    /// The predicates that the pipeline stages made.
+    stage_made: StageMadePredicates,
 }
+
+/// The predicates that pipeline stages made of a written program,
+/// each with the written predicate that diagnostics name in its place.
+#[derive(Debug, Clone)]
+pub(crate) struct StageMadePredicates(Vec<StageMade>);
 
 /// A predicate that a pipeline stage made, as a diagnostic names it.
 #[derive(Debug, Clone)]
@@ -82,16 +81,14 @@ enum PredicateUse {
 }
 
 impl WrittenProgram {
-    /// Collects the written program from the revision `written`,
-    /// and the predicates that the pipeline stages made on the way to `revision`.
-    pub(crate) fn new(pipeline: &Pipeline, written: RevisionId, revision: RevisionId) -> Self {
-        let statements: Vec<StatementId> = pipeline.statements(written).map(|(id, _)| id).collect();
-        let indices = statements
-            .iter()
-            .enumerate()
-            .map(|(index, &id)| (id, index))
-            .collect();
-        let texts = || pipeline.statements(written).map(|(_, statement)| statement);
+    /// Collects the written program of a pipeline,
+    /// and the predicates that the pipeline stages made on the way to its latest revision.
+    pub(crate) fn new(pipeline: &Pipeline) -> Self {
+        let texts = || {
+            pipeline
+                .statements(pipeline.written())
+                .map(|(_, statement)| statement)
+        };
         let scope = NameScope::of(texts());
         let declared = scope.declared_outputs(texts());
         let outputs = if declared.is_empty() {
@@ -102,18 +99,18 @@ impl WrittenProgram {
         } else {
             declared
         };
-        let protected =
-            scope.protected_predicates(&texts().collect::<Vec<_>>(), pipeline.kept(written));
+        let protected = scope.protected_predicates(&texts().collect::<Vec<_>>(), pipeline.kept());
         let mut predicates = HashMap::new();
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
         }
-        let stage_made = stage_made(pipeline, written, revision, &scope, &predicates);
+        let made = pipeline
+            .statements(pipeline.latest())
+            .filter(|&(id, _)| pipeline.written_index(id).is_none())
+            .map(|(_, statement)| statement);
+        let stage_made = StageMadePredicates::among(texts(), made, &scope, &predicates);
 
         Self {
-            revision: written,
-            statements,
-            indices,
             predicates,
             outputs,
             protected,
@@ -121,21 +118,27 @@ impl WrittenProgram {
         }
     }
 
-    /// Returns the written revision.
-    pub(crate) fn revision(&self) -> RevisionId {
-        self.revision
-    }
-
-    /// Returns the statement index of a written statement,
-    /// or `None` for a statement a stage made.
-    pub(crate) fn index_of(&self, statement: StatementId) -> Option<usize> {
-        self.indices.get(&statement).copied()
-    }
-
-    /// Returns the statement with the given statement index,
-    /// or `None` for an index beyond the written program.
-    pub(crate) fn statement(&self, index: usize) -> Option<StatementId> {
-        self.statements.get(index).copied()
+    /// Returns the predicates that the statements of another program define beyond this one's.
+    ///
+    /// `pipeline` is the pipeline of this written program.
+    /// `statements` are those of a program that the engine wrote in its place:
+    /// each has the span of the written statement that it copies or stands for.
+    pub(crate) fn made_by<'a>(
+        &self,
+        pipeline: &'a Pipeline,
+        statements: impl Iterator<Item = &'a Statement>,
+    ) -> StageMadePredicates {
+        let written = || {
+            pipeline
+                .statements(pipeline.written())
+                .map(|(_, statement)| statement)
+        };
+        StageMadePredicates::among(
+            written(),
+            statements,
+            &NameScope::of(written()),
+            &self.predicates,
+        )
     }
 
     /// Returns whether the written program names a predicate, by its
@@ -195,12 +198,73 @@ impl WrittenProgram {
         self.predicates.get(predicate)?.arity
     }
 
+    /// Returns a diagnostic that names written predicates only
+    /// (see [StageMadePredicates::present]).
+    pub(crate) fn present(&self, diagnostic: Diagnostic) -> Diagnostic {
+        self.stage_made.present(diagnostic)
+    }
+}
+
+impl StageMadePredicates {
+    /// Returns the predicates that the statements `made` define beyond those of the `written`
+    /// statements, each with the written predicate that diagnostics name in its place.
+    ///
+    /// A statement that a stage wrote has the span of the written statement that it stands for.
+    /// The predicate that it defines, if the written program does not have it,
+    /// is named as the predicate of that written statement:
+    /// that of a fact or an import, or that of a rule's one head.
+    /// `scope` and `predicates` are those of the written statements.
+    fn among<'a>(
+        written: impl Iterator<Item = &'a Statement>,
+        made: impl Iterator<Item = &'a Statement>,
+        scope: &NameScope,
+        predicates: &HashMap<String, WrittenPredicate>,
+    ) -> Self {
+        let mut at: HashMap<Span, &Statement> = HashMap::new();
+        for statement in written {
+            if let Some(span) = statement.span() {
+                at.entry(span).or_insert(statement);
+            }
+        }
+
+        let mut found: Vec<StageMade> = Vec::new();
+        for statement in made {
+            let Some(stood_for) = statement.span().and_then(|span| at.get(&span)) else {
+                continue;
+            };
+            let Some(written) =
+                defined(stood_for).and_then(|identifier| scope.resolve(identifier, None).ok())
+            else {
+                continue;
+            };
+            let Some(identifier) = defined(statement) else {
+                continue;
+            };
+            let Ok(name) = scope.resolve(identifier, None) else {
+                continue;
+            };
+            if predicates.contains_key(&name)
+                || found.iter().any(|made| made.spellings.contains(&name))
+            {
+                continue;
+            }
+
+            let mut spellings = vec![identifier.to_string()];
+            if !spellings.contains(&name) {
+                spellings.push(name);
+            }
+            found.push(StageMade { spellings, written });
+        }
+
+        Self(found)
+    }
+
     /// Returns a diagnostic that names written predicates only.
     ///
     /// Each predicate that a stage made is named as the written predicate that its statement
     /// stands for: in each field that names it, and in the text where it is quoted.
     pub(crate) fn present(&self, diagnostic: Diagnostic) -> Diagnostic {
-        if self.stage_made.is_empty() {
+        if self.0.is_empty() {
             return diagnostic;
         }
 
@@ -209,7 +273,7 @@ impl WrittenProgram {
             .iter()
             .filter_map(|field| {
                 let made = self
-                    .stage_made
+                    .0
                     .iter()
                     .find(|made| made.spellings.contains(&field.value))?;
                 Some((field.name, made.written.clone()))
@@ -223,7 +287,7 @@ impl WrittenProgram {
 
         diagnostic.map_text(|text| {
             let mut text = text.to_owned();
-            for made in &self.stage_made {
+            for made in &self.0 {
                 for spelling in &made.spellings {
                     text = text.replace(&format!("`{spelling}`"), &format!("`{}`", made.written));
                 }
@@ -284,63 +348,6 @@ fn note_statement(
     // Every other predicate the statement names, as a declaration or an
     // output does.
     statement.visit_predicates(|predicate| note(predicate, PredicateUse::Read, None));
-}
-
-/// Returns the predicates that the pipeline stages made on the way from the revision `written`
-/// to `revision`, each with the written predicate that diagnostics name in its place.
-///
-/// A statement that a stage wrote has the span of the written statement that it stands for.
-/// The predicate that it defines, if the written program does not have it,
-/// is named as the predicate of that written statement:
-/// that of a fact or an import, or that of a rule's one head.
-fn stage_made(
-    pipeline: &Pipeline,
-    written: RevisionId,
-    revision: RevisionId,
-    scope: &NameScope,
-    predicates: &HashMap<String, WrittenPredicate>,
-) -> Vec<StageMade> {
-    let written_ids: HashSet<StatementId> =
-        pipeline.statements(written).map(|(id, _)| id).collect();
-    let mut at: HashMap<Span, &Statement> = HashMap::new();
-    for (_, statement) in pipeline.statements(written) {
-        if let Some(span) = statement.span() {
-            at.entry(span).or_insert(statement);
-        }
-    }
-
-    let mut made: Vec<StageMade> = Vec::new();
-    for (id, statement) in pipeline.statements(revision) {
-        if written_ids.contains(&id) {
-            continue;
-        }
-        let Some(stood_for) = statement.span().and_then(|span| at.get(&span)) else {
-            continue;
-        };
-        let Some(written) =
-            defined(stood_for).and_then(|identifier| scope.resolve(identifier, None).ok())
-        else {
-            continue;
-        };
-        let Some(identifier) = defined(statement) else {
-            continue;
-        };
-        let Ok(name) = scope.resolve(identifier, None) else {
-            continue;
-        };
-        if predicates.contains_key(&name) || made.iter().any(|made| made.spellings.contains(&name))
-        {
-            continue;
-        }
-
-        let mut spellings = vec![identifier.to_string()];
-        if !spellings.contains(&name) {
-            spellings.push(name);
-        }
-        made.push(StageMade { spellings, written });
-    }
-
-    made
 }
 
 /// Returns the predicate that a statement gives facts:

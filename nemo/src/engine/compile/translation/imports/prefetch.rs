@@ -172,7 +172,7 @@ impl InputReader<'_> {
             return Err(problem);
         }
 
-        self.validator.stores.pipeline.report(
+        self.validator.stores.report(
             TranslationError::ImportFailed {
                 resource: request.resource.clone(),
                 reason: failure.to_string(),

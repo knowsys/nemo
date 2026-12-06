@@ -227,6 +227,31 @@ fn a_keep_leaves_parameters_and_linked_sources_to_the_next_loading_method() {
     assert_eq!(rows(&mut engine, "m::r"), ["2"]);
 }
 
+/// A `keep` between the linking of a program and its reload leaves what the linking
+/// reported with the program, so the reload keeps it among the reports about the new program.
+#[test]
+fn a_keep_leaves_the_reports_of_a_linked_program_with_it() {
+    let codes_of =
+        |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
+    let mut engine = Engine::new();
+    engine
+        .add_module("promises", "@output real, ghost . real(1) .")
+        .expect("the name is a module name");
+    engine
+        .load(parse("p(1) . q(?x) :- p(?x) ."))
+        .expect("the program loads");
+    let linked = engine
+        .link(parse(
+            "@use promises {} as g . p(1) . answer(?x) :- g::real(?x), p(?x) .",
+        ))
+        .expect("the module links");
+    assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
+
+    engine.keep(named(&["p"])).expect("the predicate is kept");
+    engine.reload(linked).expect("the program reloads");
+    assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
+}
+
 /// An `@input` predicate is kept though no output needs it, with its facts and its rules,
 /// so that the rows given to it are stored and can be read.
 #[test]

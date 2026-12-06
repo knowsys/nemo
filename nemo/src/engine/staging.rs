@@ -1,7 +1,7 @@
 //! Loading, extending and reloading a program,
 //! and adding rows through [import_rows](crate::engine::Engine::import_rows).
 //!
-//! A loading method first *stages* its program: it adds the program to the pipeline as the
+//! A loading method first *stages* its program: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the pipeline stages over it.
 //! It then [translates](translate) the staged program, which validates what the stages made
 //! of it and reads its input, and stores the input rows.
@@ -9,10 +9,8 @@
 //! a first load starts from nothing, an [extension](extend) keeps everything that is stored,
 //! and a [reload] keeps the input rows of the predicates that the change leaves alone.
 //!
-//! A loading method that fails leaves the engine as it was,
-//! and the pipeline without the statements of its program.
-//! A reload that succeeds leaves the pipeline without the statements of the program that it
-//! replaced.
+//! A loading method that fails leaves the engine as it was, and its pipeline is dropped.
+//! One that succeeds puts its pipeline in the place of the loaded program's.
 
 mod context;
 mod extend;
@@ -51,24 +49,15 @@ use crate::{
         link::is_instance_parameter,
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, Progress, ResourceRequest, SuspendedLoad, Suspension},
+        reports::ReportMark,
         transform::{
             filter_pushdown::FilterPushdown, fold::FoldConstants, parameters::SubstituteParameters,
             projection_pushdown::ProjectionPushdown, sparql_rewrite, unused::UnusedStatements,
         },
     },
     model::{Directive, Program, Statement},
-    pipeline::{ReportMark, RevisionId, Stages},
+    pipeline::{Pipeline, Stages},
 };
-
-/// A program staged in the pipeline: its written revision,
-/// and the revision that the pipeline stages made of it.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Staged {
-    /// The written revision.
-    pub(super) written: RevisionId,
-    /// The revision that is compiled.
-    pub(super) revision: RevisionId,
-}
 
 /// The pipeline stages of an engine: its own,
 /// and those added through [stages_mut](Engine::stages_mut).
@@ -155,25 +144,28 @@ impl Engine {
     /// Stages the program of a loading method, and translates it as far as it gets
     /// (see [continue_loading](Self::continue_loading)).
     ///
-    /// A program that fails to stage leaves no statement in the pipeline.
-    /// A failed extension also takes back what it reported (see [fail](Self::fail)).
+    /// A `keep` stages the loaded program again, with no statement added.
+    /// It leaves a program that was linked for the next loading method as it is,
+    /// with its reports and its sources.
+    /// A failed extension or `keep` takes back what it reported (see [fail](Self::fail)).
     fn start_loading(&mut self, kind: LoadKind, program: Program) -> Result<Progress, Diagnostic> {
         // The reports of linking the program are the program's too.
-        let reports = self.pipeline.mark_reports();
+        let reports = self.reports.mark();
+        let program_reports = match kind {
+            LoadKind::Keep => reports,
+            _ => self.linked_from.take().unwrap_or(reports),
+        };
         let marks = LoadMarks {
             reports,
-            program_reports: self.linked_from.take().unwrap_or(reports),
-            statements: self.pipeline.mark(),
+            program_reports,
         };
-        let written = if kind == LoadKind::Extend {
-            self.write_extension(program)
-        } else {
-            self.write(program)
-        };
+        let written = self.write(kind, program);
         let load = self.stage_for(kind, written, marks)?;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
-        self.pipeline.sweep_sources();
+        if kind != LoadKind::Keep {
+            self.sweep_sources(Some(&load.pipeline));
+        }
 
         self.continue_loading(load, reports)
     }
@@ -193,28 +185,16 @@ impl Engine {
         selection: PredicateSelection,
     ) -> Result<Progress, Diagnostic> {
         self.settings.kept.push(selection);
-        let Some(loaded) = &self.loaded else {
+        if self.loaded.is_none() {
             return Ok(Progress::Done);
-        };
+        }
 
         tracing::info!("keeping more predicates of the loaded program");
-        let loaded = loaded.written.revision();
-        let reports = self.pipeline.mark_reports();
-        let marks = LoadMarks {
-            reports,
-            program_reports: reports,
-            statements: self.pipeline.mark(),
-        };
-        let nothing = self.pipeline.load(Program::default());
-        let written = self.pipeline.merge(loaded, nothing);
-        self.keep_in(written);
-        let load = self.stage_for(LoadKind::Keep, Ok(written), marks)?;
-
-        self.continue_loading(load, reports)
+        self.start_loading(LoadKind::Keep, Program::default())
     }
 
-    /// Stages the written revision of a loading method, which began at `marks`,
-    /// and returns the method's state before any request.
+    /// Runs the pipeline stages over the written revision of a loading method,
+    /// which began at `marks`, and returns the method's state before any request.
     ///
     /// The program as written is validated on its own before the stages run,
     /// in stores apart from the engine's, which also resolves its parameters.
@@ -230,18 +210,18 @@ impl Engine {
     fn stage_for(
         &mut self,
         kind: LoadKind,
-        written: Result<RevisionId, Diagnostic>,
+        written: Result<Pipeline, Diagnostic>,
         marks: LoadMarks,
     ) -> Result<SuspendedLoad, Diagnostic> {
-        let staged = written.and_then(|written| {
-            let (parameters, label_types) = self.validate_written(written, kind)?;
-            let stages = self.stages_with(&parameters, label_types, written);
-            let revision = self.pipeline.apply(&stages, written);
-            Ok((Staged { written, revision }, parameters))
+        let staged = written.and_then(|mut pipeline| {
+            let (parameters, label_types) = self.validate_written(&pipeline, kind)?;
+            let stages = self.stages_with(&parameters, label_types, &pipeline);
+            pipeline.apply(&stages);
+            Ok((pipeline, parameters))
         });
 
         match staged {
-            Ok((staged, parameters)) => Ok(SuspendedLoad::new(kind, staged, parameters, marks)),
+            Ok((pipeline, parameters)) => Ok(SuspendedLoad::new(kind, pipeline, parameters, marks)),
             Err(problem) => Err(self.fail(kind, marks, problem)),
         }
     }
@@ -256,12 +236,11 @@ impl Engine {
         &mut self,
         parameters: &HashMap<String, DataValue>,
         label_types: LabelTypes,
-        written: RevisionId,
+        pipeline: &Pipeline,
     ) -> Stages {
         let folding = FoldConstants::new(label_types, self.loading_context());
-        let statements = self
-            .pipeline
-            .statements(written)
+        let statements = pipeline
+            .statements(pipeline.written())
             .map(|(_, statement)| statement);
         let substitution = SubstituteParameters::new(parameters, statements);
         self.settings
@@ -277,8 +256,7 @@ impl Engine {
     /// Otherwise it translates the program and stores its data.
     /// If the translation needs remote resources that are not fetched yet,
     /// the method is suspended for them, having changed nothing.
-    /// A method that fails also changes nothing,
-    /// and leaves none of its program's statements in the pipeline.
+    /// A method that fails also changes nothing, and its pipeline is dropped.
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
@@ -294,7 +272,7 @@ impl Engine {
             return Ok(self.suspend(Suspension::Load(load)));
         }
 
-        let program = self.staged_program(&load.staged);
+        let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&mut load, &program),
             LoadKind::Extend | LoadKind::Keep => self.extend_staged(&mut load, &program),
@@ -305,8 +283,8 @@ impl Engine {
         } else {
             reports
         };
-        self.pipeline
-            .present_reports(reports, known, |report| program.written.present(report));
+        self.reports
+            .present_since(reports, known, |report| program.written.present(report));
 
         match outcome {
             Ok(Loaded::Done(compiled)) => {
@@ -314,17 +292,15 @@ impl Engine {
                 self.run.skeletons.clear();
                 self.run.last_applied.resize(compiled.rules.len(), 0);
                 self.loaded = Some(LoadedProgram {
+                    pipeline: load.pipeline,
                     written: program.written,
-                    revision: program.revision,
                     compiled: Arc::new(compiled),
                 });
 
-                // The statements of a replaced program go with it, and so do the reports
-                // about it. An extension appends to the loaded program, and keeps both.
+                // The reports about a replaced program go with it.
+                // An extension appends to the loaded program, and keeps them.
                 if load.kind == LoadKind::Reload {
-                    self.pipeline.forget_before(load.marks.statements);
-                    self.pipeline
-                        .forget_reports_before(load.marks.program_reports);
+                    self.reports.forget_before(load.marks.program_reports);
                 }
 
                 tracing::debug!(
@@ -351,15 +327,13 @@ impl Engine {
 
     /// Ends a loading method that failed, and returns its error.
     ///
-    /// Its statements leave the pipeline.
-    /// A failed extension or `keep` also takes back the warnings that it reported,
+    /// A failed extension or `keep` takes back the warnings that it reported,
     /// which are about a program that the engine does not hold, as a discarded one does,
     /// and a failed `keep` withdraws its selection.
     /// A failed load or reload keeps them, so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, marks: LoadMarks, problem: Diagnostic) -> Diagnostic {
-        self.pipeline.rewind(marks.statements);
         if kind.keeps_loaded() {
-            self.pipeline.take_reports(marks.reports);
+            self.reports.take_since(marks.reports);
         }
         self.withdraw_selection(kind);
 
@@ -549,47 +523,73 @@ impl Engine {
         Err(problem)
     }
 
-    /// Adds a program to the pipeline as a written revision, and returns the revision.
+    /// Makes the pipeline of the program that a loading method or a check is given.
     ///
+    /// Its written revision is the program, or, for an extension and a `keep`,
+    /// the loaded written program with the program appended.
     /// The program's parameters first get the values set through
     /// [set_parameter](Engine::set_parameter).
+    /// The stages over the pipeline keep whole the predicates that the calls of
+    /// [keep](Engine::keep) select.
+    /// They keep every column of every import after
+    /// [retain_import_columns](Engine::retain_import_columns),
+    /// which an extension and a `keep` take from the pipeline of the loaded program,
+    /// so that they read no import again that its load narrowed.
+    ///
     /// Fails for a program that is not linked,
-    /// and for a value set for a parameter that the program does not declare.
+    /// for a value set for a parameter that the program does not declare,
+    /// and for an extension that changes the `@base`, a prefix or a parameter of the loaded
+    /// program.
+    /// A `keep` adds no statement, and checks none of these.
     pub(in crate::engine) fn write(
         &mut self,
+        kind: LoadKind,
         mut program: Program,
-    ) -> Result<RevisionId, Diagnostic> {
-        expect_linked(&program)?;
-        self.supply_parameters(&mut program, false)?;
-        let written = self.pipeline.load(program);
-        self.keep_in(written);
-        Ok(written)
+    ) -> Result<Pipeline, Diagnostic> {
+        if kind != LoadKind::Keep {
+            expect_linked(&program)?;
+            self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
+            self.sources.reserve_files(&program);
+        }
+
+        let every_column = if kind.keeps_loaded() {
+            self.check_extension(&program)?;
+            let held = &self.held().pipeline;
+            let mut statements = held.program(held.written()).statements;
+            statements.append(&mut program.statements);
+            program.statements = statements;
+            held.retains_import_columns()
+        } else {
+            self.settings.retain_import_columns
+        };
+
+        let mut pipeline = Pipeline::new(program);
+        pipeline.keep(self.selected_predicates(&pipeline));
+        if every_column {
+            pipeline.retain_import_columns();
+        }
+
+        Ok(pipeline)
     }
 
-    /// Makes the stages over a written revision keep whole the predicates of its statements
-    /// that the calls of [keep](Engine::keep) select,
-    /// and keep every column of every import after
-    /// [retain_import_columns](Engine::retain_import_columns).
+    /// Returns the predicates of a pipeline's written program that the calls of
+    /// [keep](Engine::keep) select.
     ///
     /// A selection by role leaves out the predicates that no statement derives or gives
     /// facts, since no stage can leave out facts that they do not have.
-    pub(in crate::engine) fn keep_in(&mut self, written: RevisionId) {
-        if self.settings.retain_import_columns {
-            self.pipeline.retain_import_columns(written);
-        }
+    fn selected_predicates(&self, pipeline: &Pipeline) -> HashSet<String> {
+        let mut predicates = HashSet::new();
         if self.settings.kept.is_empty() {
-            return;
+            return predicates;
         }
 
-        let statements: Vec<&Statement> = self
-            .pipeline
-            .statements(written)
+        let statements: Vec<&Statement> = pipeline
+            .statements(pipeline.written())
             .map(|(_, statement)| statement)
             .collect();
         let scope = NameScope::of(statements.iter().copied());
         let intensional = || scope.intensional_predicates(statements.iter().copied());
         let extensional = || scope.extensional_predicates(statements.iter().copied());
-        let mut predicates = HashSet::new();
         for selection in &self.settings.kept {
             match selection {
                 PredicateSelection::Named(names) => predicates.extend(names.iter().cloned()),
@@ -601,31 +601,7 @@ impl Engine {
             }
         }
 
-        self.pipeline.keep(written, predicates);
-    }
-
-    /// Returns the pipeline stages that changed a staged program, in order,
-    /// or none if the compiled revision has the same statements as the written one.
-    pub(super) fn rewriting_stages(&self, staged: &Staged) -> Vec<&'static str> {
-        let same = |left: RevisionId, right: RevisionId| {
-            let ids = |revision| self.pipeline.statements(revision).map(|(id, _)| id);
-            ids(left).eq(ids(right))
-        };
-        if same(staged.written, staged.revision) {
-            return Vec::new();
-        }
-
-        let mut stages = Vec::new();
-        for pair in self.pipeline.lineage(staged.revision).windows(2) {
-            if let Some(stage) = self.pipeline.stage(pair[1])
-                && !stages.contains(&stage)
-                && !same(pair[0], pair[1])
-            {
-                stages.push(stage);
-            }
-        }
-
-        stages
+        predicates
     }
 
     /// Registers `text` under `name` for this call, parses and [links](Self::link) it,

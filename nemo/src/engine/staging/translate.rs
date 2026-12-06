@@ -33,12 +33,11 @@ use crate::{
             },
         },
         remote::{LoadKind, ResourceRequest, SuspendedLoad},
-        staging::Staged,
         stores::Registered,
         written::WrittenProgram,
     },
     model::Statement,
-    pipeline::{RevisionId, StatementId},
+    pipeline::Pipeline,
 };
 
 /// Stores that a validation registers and encodes in, in place of the engine's,
@@ -64,14 +63,9 @@ impl ScratchStores {
     }
 }
 
-/// A staged program as a loading method translates it.
+/// What a loading method knows about the program of a pipeline that the stages ran over,
+/// beside the pipeline: the program is translated from the pipeline's latest revision.
 pub(super) struct StagedProgram {
-    /// The revision that is compiled.
-    pub(super) revision: RevisionId,
-    /// The ids of the revision's statements, in program order.
-    pub(super) ids: Vec<StatementId>,
-    /// The revision's statements, in program order.
-    pub(super) statements: Vec<Statement>,
     /// The written program, which diagnostics refer to.
     pub(super) written: WrittenProgram,
     /// The pipeline stages that changed the written program, in order.
@@ -112,12 +106,21 @@ pub(super) struct Checkpoint {
     predicates: HashMap<String, Registered>,
 }
 
+/// Returns the statements of a pipeline's latest revision, in program order:
+/// the program as the pipeline stages left it, which a loading method translates.
+pub(super) fn staged_statements(pipeline: &Pipeline) -> Vec<&Statement> {
+    pipeline
+        .statements(pipeline.latest())
+        .map(|(_, statement)| statement)
+        .collect()
+}
+
 impl Engine {
-    /// Returns a staged program as a loading method translates it.
-    pub(super) fn staged_program(&self, staged: &Staged) -> StagedProgram {
-        let (ids, statements) = self.copied_statements(staged.revision);
-        let written = WrittenProgram::new(&self.pipeline, staged.written, staged.revision);
-        let applications = self.pipeline.applications(staged.revision);
+    /// Returns what a loading method knows about the program of a pipeline that the stages
+    /// ran over.
+    pub(super) fn staged_program(&self, pipeline: &Pipeline) -> StagedProgram {
+        let written = WrittenProgram::new(pipeline);
+        let applications = pipeline.applications();
         let whole = written
             .predicates()
             .filter(|&predicate| {
@@ -130,26 +133,15 @@ impl Engine {
             .collect();
 
         StagedProgram {
-            revision: staged.revision,
-            ids,
-            statements,
             written,
-            stages: self.rewriting_stages(staged),
+            stages: applications
+                .iter()
+                .rev()
+                .map(|application| application.stage_name())
+                .collect(),
             whole,
             query: false,
         }
-    }
-
-    /// Returns the ids of a revision's statements and copies of the statements, in program
-    /// order.
-    ///
-    /// A validation reads the copies, since it reports to the pipeline that holds the
-    /// statements.
-    fn copied_statements(&self, revision: RevisionId) -> (Vec<StatementId>, Vec<Statement>) {
-        self.pipeline
-            .statements(revision)
-            .map(|(id, statement)| (id, statement.clone()))
-            .unzip()
     }
 
     /// Returns the registered predicates and the translation state as they are now.
@@ -189,7 +181,8 @@ impl Engine {
         self.translation = checkpoint.translation;
     }
 
-    /// Translates a staged program, and returns how the translation ended.
+    /// Translates the staged program of a load, which is the latest revision of the load's
+    /// pipeline, and returns how the translation ended.
     ///
     /// `preloaded` says, per statement, whether its data is already stored.
     /// Unless the translation is done, the engine is returned to `checkpoint`.
@@ -247,7 +240,7 @@ impl Engine {
         setup.written = Some(&program.written);
         setup.whole = &program.whole;
         let mut validator = Validator::new(stores, setup, state, preloaded);
-        let validated = match validator.validate(&program.statements, &program.ids) {
+        let validated = match validator.validate(&load.pipeline, load.pipeline.latest()) {
             Ok(validated) => {
                 let missing = load.missing(validated.requests());
                 if missing.is_empty() {
@@ -280,7 +273,7 @@ impl Engine {
         })))
     }
 
-    /// Validates the written revision of a program that a loading method stages,
+    /// Validates the written revision of the pipeline that a loading method stages,
     /// in stores apart from the engine's, and returns the values of its parameters
     /// and the types that its `@type` definitions declare.
     ///
@@ -297,11 +290,9 @@ impl Engine {
     /// the types that the loaded program held in the column.
     pub(in crate::engine) fn validate_written(
         &mut self,
-        written: RevisionId,
+        pipeline: &Pipeline,
         kind: LoadKind,
     ) -> Result<(HashMap<String, DataValue>, LabelTypes), Diagnostic> {
-        let (ids, statements) = self.copied_statements(written);
-
         let mut state = TranslationState::default();
         if kind.keeps_loaded() {
             state.globals = self.translation.globals.clone();
@@ -316,7 +307,7 @@ impl Engine {
             self.parts(ValidationPurpose::Validate, Some(&mut scratch), context);
         setup.previous_types = previous.as_ref();
         let mut validator = Validator::new(stores, setup, state, Vec::new());
-        validator.validate(&statements, &ids)?;
+        validator.validate(pipeline, pipeline.written())?;
 
         let (state, _) = validator.finish();
         Ok((state.globals, state.label_types))
@@ -338,20 +329,19 @@ impl Engine {
         Some(types)
     }
 
-    /// Validates a written program that is checked, in stores apart from the engine's,
+    /// Validates the written revision of a pipeline that is checked, in stores apart from the
+    /// engine's,
     /// reporting every problem, and returns the compiled program and the predicates
     /// registered for it.
     pub(in crate::engine) fn check_written(
         &mut self,
-        written: RevisionId,
+        pipeline: &Pipeline,
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
-        let (ids, statements) = self.copied_statements(written);
-
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
         let mut validator = Validator::new(stores, setup, TranslationState::default(), Vec::new());
-        let compiled = validator.validate(&statements, &ids)?.compiled;
+        let compiled = validator.validate(pipeline, pipeline.written())?.compiled;
 
         Ok((compiled, scratch.into_predicates()))
     }
@@ -384,7 +374,7 @@ impl Engine {
     /// Returns the stores and the setup of a validation in `scratch`,
     /// so that the engine's stores stay as they were.
     ///
-    /// The validation still reports to the engine's pipeline.
+    /// The validation still adds to the engine's reports.
     /// Its ground expressions are evaluated at the instant chosen for the next run,
     /// if one is chosen, and otherwise at the current instant, which this does not choose.
     fn scratch_translation_parts<'a>(
@@ -426,7 +416,8 @@ impl Engine {
                 manager,
                 dictionary,
                 predicates,
-                pipeline: &mut self.pipeline,
+                sources: &self.sources,
+                reports: &mut self.reports,
             },
             ValidationSetup {
                 resources: &self.settings.resources,

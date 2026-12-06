@@ -378,11 +378,10 @@ mod tests {
     fn rewrite_once(source: &str) -> String {
         let program = parse(source);
         assert!(used(&program.statements));
-        let mut pipeline = Pipeline::new();
+        let mut pipeline = Pipeline::new(program);
         let mut stages = Stages::new();
         stages.push(SparqlRewrite);
-        let base = pipeline.load(program);
-        let revision = pipeline.apply(&stages, base);
+        let revision = pipeline.apply(&stages);
         let program = pipeline.program(revision);
         let text = program.to_string();
 

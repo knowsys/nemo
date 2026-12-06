@@ -25,8 +25,8 @@ use crate::{
         remote::{LoadKind, Progress, SuspendedLoad},
         staging::{
             Loaded,
-            rebuild::{ReplacedTable, input_predicate, unregister_from},
-            translate::{StagedProgram, Translated},
+            rebuild::{Pairing, ReplacedTable, input_predicate, unregister_from},
+            translate::{StagedProgram, Translated, staged_statements},
         },
         stores::Registered,
     },
@@ -47,7 +47,7 @@ struct RebuildScope {
 ///
 /// The predicate names are resolved by `state`, the translation state from before the reload.
 fn preloaded(
-    statements: &[Statement],
+    statements: &[&Statement],
     state: &TranslationState,
     predicates: &HashMap<String, Registered>,
 ) -> Vec<bool> {
@@ -90,20 +90,17 @@ impl Engine {
         load: &mut SuspendedLoad,
         program: &StagedProgram,
     ) -> Result<Loaded, Diagnostic> {
-        let held = self.held().revision;
-        let rebuild = self.rebuild_by_diff(&self.statements_of(held), &program.statements);
-        let rebuilt = self.rebuilt_predicates(&rebuild, &program.statements);
+        let loaded = staged_statements(&self.held().pipeline);
+        let new = staged_statements(&load.pipeline);
+        let rebuild = self.rebuild_by_diff(&loaded, &new);
+        let rebuilt = self.rebuilt_predicates(&rebuild, &new);
 
         // The rebuilt predicates are unregistered, so that the new program registers
         // them anew. Their tables are dropped only once the translation is done.
         let checkpoint = self.checkpoint();
         let replaced =
             unregister_from(&mut self.translation, &mut self.stores.predicates, &rebuilt);
-        let preloaded = preloaded(
-            &program.statements,
-            &checkpoint.translation,
-            &self.stores.predicates,
-        );
+        let preloaded = preloaded(&new, &checkpoint.translation, &self.stores.predicates);
         let translated = match self.translate(load, program, preloaded, checkpoint)? {
             Translated::Done(translated) => *translated,
             Translated::Missing(missing) => return Ok(Loaded::Missing(missing)),
@@ -127,27 +124,22 @@ impl Engine {
 
     /// Returns what a reload rebuilds, by comparing the old and the new statements.
     ///
-    /// The comparison is between rendered statements.
-    /// A rendered statement parses back to the same statement, and the rendering of an import
-    /// also lists the columns that it [only checks](crate::model::ImportDirective::checked_only),
-    /// so two statements are the same, apart from their spans, if they render the same.
-    /// A statement is unchanged if its rendering occurs as often in the old program as in
-    /// the new one.
+    /// A statement is unchanged if it is [paired](Pairing) with a statement of the other
+    /// program, and changed otherwise.
     /// A predicate is rebuilt if a statement defining it changed,
     /// and every predicate is rebuilt if a changed directive can change the meaning of any
     /// value, or if a changed statement names a predicate that cannot be resolved.
     fn rebuild_by_diff(
         &self,
-        old_statements: &[Statement],
-        new_statements: &[Statement],
+        old_statements: &[&Statement],
+        new_statements: &[&Statement],
     ) -> RebuildScope {
-        let statements: Vec<&Statement> = old_statements.iter().chain(new_statements).collect();
-        let rendered: Vec<String> = statements.iter().map(ToString::to_string).collect();
-        let mut net: HashMap<&str, i64> = HashMap::new();
-        for (index, text) in rendered.iter().enumerate() {
-            let count = if index < old_statements.len() { 1 } else { -1 };
-            *net.entry(text.as_str()).or_default() += count;
-        }
+        let (old, new) = (
+            || old_statements.iter().copied(),
+            || new_statements.iter().copied(),
+        );
+        let pairing = Pairing::of(old(), new());
+        let changed = pairing.dropped(old()).chain(pairing.added(new()));
 
         let mut rebuild = RebuildScope {
             all: false,
@@ -162,11 +154,7 @@ impl Engine {
             }
             None => rebuild.all = true,
         };
-        for (statement, text) in statements.into_iter().zip(&rendered) {
-            if net[text.as_str()] == 0 {
-                continue;
-            }
-
+        for statement in changed {
             match statement {
                 Statement::Fact(fact) => touch(&fact.predicate, &mut rebuild),
                 // Rules are compiled from the new program anyway.
@@ -196,13 +184,14 @@ impl Engine {
     /// A predicate of the last kind holds only derived rows, which a reload drops.
     /// The new program registers it anew if it uses it, with the number of columns that it
     /// uses it with.
-    fn rebuilt_predicates(&self, rebuild: &RebuildScope, statements: &[Statement]) -> Vec<String> {
+    fn rebuilt_predicates(&self, rebuild: &RebuildScope, statements: &[&Statement]) -> Vec<String> {
         if rebuild.all {
             return self.stores.predicates.keys().cloned().collect();
         }
 
         let with_input_statements: HashSet<String> = statements
             .iter()
+            .copied()
             .filter_map(input_predicate)
             .filter_map(|predicate| self.translation.resolve(predicate))
             .collect();

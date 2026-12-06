@@ -476,11 +476,10 @@ mod tests {
     fn narrowed_imports(source: &str) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
-        let mut pipeline = Pipeline::new();
+        let mut pipeline = Pipeline::new(program.clone());
         let mut stages = Stages::new();
         stages.push(FilterPushdown);
-        let base = pipeline.load(program.clone());
-        let revision = pipeline.apply(&stages, base);
+        let revision = pipeline.apply(&stages);
         let staged = pipeline.program(revision);
 
         // The revision parses back to itself.

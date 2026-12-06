@@ -1,8 +1,10 @@
 //! The program pipeline: statement versions, revisions, and the stages that rewrite them.
 //!
-//! A [Pipeline] keeps the *statement versions* of its programs in an arena.
-//! A *revision* of the program is a list of statement versions, which are *live* in it.
-//! A *pipeline stage* ([Transformation]) rewrites one revision into the next through a [Commit].
+//! A [Pipeline] holds one program: its *statement versions*, and its *revisions*.
+//! A revision of the program is a list of statement versions, which are *live* in it.
+//! The first revision is the program as it was written.
+//! A *pipeline stage* ([Transformation]) rewrites the latest revision into the next one
+//! through a [Commit].
 //! Keeping a statement is the default,
 //! so a statement leaves a revision only if a commit removes or replaces it.
 //!
@@ -15,20 +17,13 @@
 //! the spans of the statement's parts, which the stage copies from the parts that they stand
 //! for.
 //!
-//! The pipeline also registers the source texts that spans point into.
-//! A module instance is registered as a source of its own,
-//! so that a span says which instance a statement belongs to.
-//!
 //! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages_mut)
 //! over every program that it loads, extends or reloads.
 
-mod arena;
 mod commit;
 mod proof;
 mod recovery;
-mod reports;
 mod revision;
-mod sources;
 mod stage;
 
 pub use self::{
@@ -39,31 +34,24 @@ pub use self::{
     },
     recovery::{RecoveredNodes, RecoveryContext},
     revision::{RevisionId, RevisionText},
-    sources::RegisteredSource,
     stage::{Stages, Transformation},
 };
 
 pub(crate) use self::{
-    arena::ArenaMark,
     proof::CellContent,
     recovery::{ProgramNames, StageApplication, applied_rule, instantiate, ordered},
-    reports::ReportMark,
 };
 
 use std::{collections::HashSet, sync::Arc};
 
-use nemo_physical::diagnostics::Diagnostic;
-
 use crate::{
-    model::{Program, Statement},
-    pipeline::{
-        arena::Arena, revision::ProgramRevision, sources::Sources, stage::ErasedTransformation,
-    },
+    model::{Program, Span, Statement},
+    pipeline::{revision::ProgramRevision, stage::ErasedTransformation},
 };
 
-/// The id of one statement version in a pipeline's arena.
+/// The id of one statement version of a pipeline.
 ///
-/// Replaced and removed versions stay in the arena, so that the earlier revisions keep them.
+/// Replaced and removed versions stay in the pipeline, so that the earlier revisions keep them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StatementId(u32);
 
@@ -74,51 +62,74 @@ impl StatementId {
     }
 }
 
-/// The program pipeline.
+/// The pipeline of one program: its statement versions and its revisions.
 ///
-/// It has three parts: the registered source texts,
-/// the arena of statement versions and revisions, and the reports.
-#[derive(Debug, Default)]
+/// The revisions form a chain: the first is the program as written,
+/// and a stage made each later one from the one before it.
+/// Every statement version has an id, which is its number among those that the pipeline got.
+/// The written statements got theirs first, in program order,
+/// so the id of a written statement is its position in the written program.
+#[derive(Debug)]
 pub struct Pipeline {
-    /// The registered source texts.
-    sources: Sources,
-    /// The statement versions and the revisions.
-    arena: Arena,
-    /// The reports collected so far: warnings and non-fatal errors.
-    reports: Vec<Diagnostic>,
+    /// The statement versions, including the replaced and removed ones.
+    statements: Vec<Statement>,
+    /// The revisions, from the written one to the latest.
+    revisions: Vec<ProgramRevision>,
+    /// The predicates that the stages keep whole beside the declared outputs of the written
+    /// program, by resolved name (see [Commit::is_protected]).
+    kept: HashSet<String>,
+    /// Whether the stages keep every column of every import
+    /// (see [Commit::retains_import_columns]).
+    every_column: bool,
+}
+
+/// Returns the id of the revision at a position of a pipeline's chain.
+fn revision_at(position: usize) -> RevisionId {
+    RevisionId::new(u32::try_from(position).expect("revision counts stay below u32"))
 }
 
 impl Pipeline {
-    /// Creates an empty pipeline.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Adds a program as a new revision without a parent.
-    ///
-    /// The file ids of its spans are reserved,
-    /// so that [add_source](Self::add_source) gives none of them to a source.
-    pub fn load(&mut self, program: Program) -> RevisionId {
-        self.reserve_files(&program);
+    /// Creates the pipeline of a program, which is its [written](Self::written) revision.
+    pub fn new(program: Program) -> Self {
+        let mut pipeline = Self {
+            statements: Vec::new(),
+            revisions: Vec::new(),
+            kept: HashSet::new(),
+            every_column: false,
+        };
         let statements = program
             .statements
             .into_iter()
-            .map(|statement| self.intern(statement))
+            .map(|statement| pipeline.intern(statement))
             .collect();
-
-        self.push_revision(ProgramRevision {
-            parent: None,
+        pipeline.push_revision(ProgramRevision {
             stage: None,
             application: None,
             statements,
-            kept: HashSet::new(),
-            every_column: false,
-        })
+        });
+
+        pipeline
+    }
+
+    /// Returns the written revision: the program that the pipeline was created with.
+    pub fn written(&self) -> RevisionId {
+        revision_at(0)
+    }
+
+    /// Returns the latest revision: the one that the last stage made,
+    /// or the written one if no stage ran.
+    pub fn latest(&self) -> RevisionId {
+        revision_at(self.revisions.len() - 1)
     }
 
     /// Returns the statement version with the given id, even a replaced or removed one.
     pub fn statement(&self, id: StatementId) -> &Statement {
-        self.arena.statement(id)
+        &self.statements[id.index()]
+    }
+
+    /// Returns the span of every statement version that has one.
+    pub(crate) fn spans(&self) -> impl Iterator<Item = Span> + '_ {
+        self.statements.iter().filter_map(Statement::span)
     }
 
     /// Returns the live statements of a revision, in program order.
@@ -126,8 +137,7 @@ impl Pipeline {
         &self,
         revision: RevisionId,
     ) -> impl Iterator<Item = (StatementId, &Statement)> {
-        self.arena
-            .revision(revision)
+        self.revisions[revision.index()]
             .statements
             .iter()
             .map(|&id| (id, self.statement(id)))
@@ -142,64 +152,51 @@ impl Pipeline {
         )
     }
 
-    /// Returns a new revision with the live statements of `base`, followed by those of
-    /// `extension`.
-    ///
-    /// The new revision's parent is `base`,
-    /// so the stages that `base` has been through count as run for it.
-    pub fn merge(&mut self, base: RevisionId, extension: RevisionId) -> RevisionId {
-        let mut statements = self.arena.revision(base).statements.clone();
-        statements.extend_from_slice(&self.arena.revision(extension).statements);
-
-        self.push_revision(ProgramRevision {
-            parent: Some(base),
-            stage: None,
-            application: None,
-            statements,
-            kept: HashSet::new(),
-            every_column: false,
-        })
+    /// Returns the position of a statement in the written program, counted from 0,
+    /// or `None` for a statement version that a stage made.
+    pub(crate) fn written_index(&self, id: StatementId) -> Option<usize> {
+        (id.index() < self.revisions[0].statements.len()).then_some(id.index())
     }
 
-    /// Starts a commit that rewrites the revision `base` under the stage name `stage`.
+    /// Returns the statement at a position of the written program, counted from 0,
+    /// or `None` for a position beyond the program.
+    pub(crate) fn written_statement(&self, index: usize) -> Option<StatementId> {
+        self.revisions[0].statements.get(index).copied()
+    }
+
+    /// Starts a commit that rewrites the latest revision under the stage name `stage`.
     #[cfg(test)]
-    pub(crate) fn commit(&mut self, base: RevisionId, stage: &'static str) -> Commit<'_> {
-        Commit::new(self, base, stage)
+    pub(crate) fn commit(&mut self, stage: &'static str) -> Commit<'_> {
+        Commit::new(self, stage)
     }
 
-    /// Applies the stages of a list that a revision has not been through yet,
-    /// and returns the resulting revision.
-    ///
-    /// The stages run in list order.
+    /// Applies the stages of a list, in list order, each to the latest revision,
+    /// and returns the revision that the last one made.
     ///
     /// # Panics
     ///
     /// Panics if a stage runs before a stage that it requires.
-    pub fn apply(&mut self, stages: &Stages, base: RevisionId) -> RevisionId {
-        let mut current = base;
+    pub fn apply(&mut self, stages: &Stages) -> RevisionId {
         for stage in stages.entries() {
-            if self.ran(current, stage.name()) {
-                continue;
-            }
-
-            current = self.run(stage, current);
+            self.run(stage);
         }
 
-        current
+        self.latest()
     }
 
-    /// Runs one stage over a revision, after checking that the stages it requires have run,
-    /// and keeps the stage with its record for the revision that it writes.
-    fn run(&mut self, stage: &Arc<dyn ErasedTransformation>, base: RevisionId) -> RevisionId {
+    /// Runs one stage over the latest revision, after checking that the stages it requires
+    /// have run, and keeps the stage with its record for the revision that it writes.
+    fn run(&mut self, stage: &Arc<dyn ErasedTransformation>) {
         for required in stage.requires() {
             assert!(
-                self.ran(base, required),
+                self.ran(required),
                 "the `{}` stage requires the `{required}` stage before it",
                 stage.name()
             );
         }
 
-        let mut commit = Commit::new(self, base, stage.name());
+        let base = self.latest();
+        let mut commit = Commit::new(self, stage.name());
         let record = stage.apply(&mut commit);
         let revision = commit.finish();
 
@@ -212,154 +209,102 @@ impl Pipeline {
             .collect();
         // Without a statement of its own, the revision has other statements only if it lost some.
         let changed = !created.is_empty() || written.len() != read.len();
-        self.arena.revision_mut(revision).application = Some(StageApplication::new(
+        self.revisions[revision.index()].application = Some(StageApplication::new(
             Arc::clone(stage),
             record,
             created,
             changed,
         ));
-
-        revision
     }
 
-    /// Returns the applications of stages that changed the program on the way to a revision,
+    /// Returns the revisions whose program differs from that of the revision before:
+    /// the written revision, and each revision that a stage made by changing the program
+    /// that it read.
+    pub(crate) fn distinct_revisions(&self) -> impl Iterator<Item = RevisionId> + '_ {
+        self.revisions
+            .iter()
+            .enumerate()
+            .filter(|(_, revision)| {
+                revision
+                    .application
+                    .as_ref()
+                    .is_none_or(StageApplication::changed_program)
+            })
+            .map(|(position, _)| revision_at(position))
+    }
+
+    /// Returns the applications of the stages that changed the program,
     /// from the last to the first.
-    pub(crate) fn applications(&self, revision: RevisionId) -> Vec<&StageApplication> {
-        let mut applications = Vec::new();
-        let mut current = Some(revision);
-        while let Some(revision) = current {
-            let entry = self.arena.revision(revision);
-            if let Some(application) = &entry.application
-                && application.changed_program()
-            {
-                applications.push(application);
-            }
-
-            current = entry.parent;
-        }
-
-        applications
+    pub(crate) fn applications(&self) -> Vec<&StageApplication> {
+        self.revisions
+            .iter()
+            .rev()
+            .filter_map(|revision| revision.application.as_ref())
+            .filter(|application| application.changed_program())
+            .collect()
     }
 
-    /// Returns the chain of revisions that leads to a revision,
-    /// from its loaded root to the revision itself.
-    pub(crate) fn lineage(&self, revision: RevisionId) -> Vec<RevisionId> {
-        let mut chain = Vec::new();
-        let mut current = Some(revision);
-        while let Some(revision) = current {
-            chain.push(revision);
-            current = self.arena.revision(revision).parent;
-        }
-
-        chain.reverse();
-        chain
-    }
-
-    /// Returns the written revision that a revision was made from:
-    /// the revision itself or its nearest ancestor that no stage produced.
-    pub(crate) fn written_revision(&self, revision: RevisionId) -> RevisionId {
-        let mut current = revision;
-        loop {
-            let entry = self.arena.revision(current);
-            match entry.parent {
-                Some(parent) if entry.stage.is_some() => current = parent,
-                _ => return current,
-            }
-        }
-    }
-
-    /// Makes the stages over a loaded or merged revision keep the given predicates whole,
-    /// as they keep its declared outputs.
+    /// Makes the stages keep the given predicates whole,
+    /// as they keep the declared outputs of the written program.
     ///
     /// `predicates` are resolved names.
-    pub(crate) fn keep(&mut self, revision: RevisionId, predicates: HashSet<String>) {
-        let entry = self.arena.revision_mut(revision);
-        debug_assert!(entry.stage.is_none(), "only a written revision has outputs");
-        entry.kept = predicates;
+    pub(crate) fn keep(&mut self, predicates: HashSet<String>) {
+        self.kept = predicates;
     }
 
-    /// Returns the predicates that the stages over a loaded or merged revision keep whole
-    /// beside its declared outputs (see [keep](Self::keep)).
-    pub(crate) fn kept(&self, written: RevisionId) -> &HashSet<String> {
-        &self.arena.revision(written).kept
+    /// Returns the predicates that the stages keep whole beside the declared outputs of the
+    /// written program (see [keep](Self::keep)).
+    pub(crate) fn kept(&self) -> &HashSet<String> {
+        &self.kept
     }
 
-    /// Makes the stages over a loaded or merged revision keep every column of every import.
-    pub(crate) fn retain_import_columns(&mut self, revision: RevisionId) {
-        let entry = self.arena.revision_mut(revision);
-        debug_assert!(entry.stage.is_none(), "only a written revision has needs");
-        entry.every_column = true;
+    /// Makes the stages keep every column of every import.
+    pub(crate) fn retain_import_columns(&mut self) {
+        self.every_column = true;
     }
 
-    /// Returns whether the stages over a loaded or merged revision keep every column of every
-    /// import (see [retain_import_columns](Self::retain_import_columns)).
-    pub(crate) fn retains_import_columns(&self, written: RevisionId) -> bool {
-        self.arena.revision(written).every_column
+    /// Returns whether the stages keep every column of every import
+    /// (see [retain_import_columns](Self::retain_import_columns)).
+    pub(crate) fn retains_import_columns(&self) -> bool {
+        self.every_column
     }
 
-    /// Returns the stage that produced a revision, or `None` for a loaded or merged revision.
+    /// Returns the stage that produced a revision, or `None` for the written revision.
     pub fn stage(&self, revision: RevisionId) -> Option<&'static str> {
-        self.arena.revision(revision).stage
+        self.revisions[revision.index()].stage
     }
 
-    /// Returns whether a revision or one of its ancestors was produced by the named stage.
-    pub(crate) fn ran(&self, revision: RevisionId, stage: &str) -> bool {
-        let mut current = Some(revision);
-        while let Some(revision) = current {
-            let entry = self.arena.revision(revision);
-            if entry.stage == Some(stage) {
-                return true;
-            }
-
-            current = entry.parent;
-        }
-
-        false
+    /// Returns whether the named stage made one of the revisions.
+    pub(crate) fn ran(&self, stage: &str) -> bool {
+        self.revisions
+            .iter()
+            .any(|revision| revision.stage == Some(stage))
     }
 
-    /// Returns the number of statement versions that the arena has.
+    /// Returns the number of statement versions that the pipeline has.
     #[cfg(test)]
     pub(crate) fn statement_count(&self) -> usize {
-        self.arena.statement_count()
+        self.statements.len()
     }
 
-    /// Returns the position of the arena now:
-    /// what is added from now on comes after it, and everything else before it.
-    pub(crate) fn mark(&self) -> ArenaMark {
-        self.arena.mark()
-    }
-
-    /// Removes every statement version and revision added since `mark` was taken,
-    /// so that an abandoned program leaves nothing behind.
-    ///
-    /// The statement and revision ids given out since then are invalid afterwards.
-    pub(crate) fn rewind(&mut self, mark: ArenaMark) {
-        self.arena.rewind(mark);
-    }
-
-    /// Removes every statement version and revision added before `mark` was taken,
-    /// so that a replaced program leaves nothing behind.
-    ///
-    /// The ids given out before then are invalid afterwards, and the later ones stay valid.
-    /// What was added since must not refer to what is removed,
-    /// which holds for a program loaded since and what the stages made of it.
-    pub(crate) fn forget_before(&mut self, mark: ArenaMark) {
-        self.arena.forget_before(mark);
-    }
-
-    /// Adds a statement version to the arena, and returns its id.
+    /// Adds a statement version, and returns its id.
     pub(crate) fn intern(&mut self, statement: Statement) -> StatementId {
-        self.arena.intern(statement)
+        let id = u32::try_from(self.statements.len()).expect("statement counts stay below u32");
+        self.statements.push(statement);
+
+        StatementId(id)
     }
 
     /// Returns the ids of the live statements of a revision, in program order.
     pub(crate) fn revision_statements(&self, revision: RevisionId) -> &[StatementId] {
-        &self.arena.revision(revision).statements
+        &self.revisions[revision.index()].statements
     }
 
     /// Appends a revision, and returns its id.
     pub(crate) fn push_revision(&mut self, revision: ProgramRevision) -> RevisionId {
-        self.arena.push_revision(revision)
+        self.revisions.push(revision);
+
+        self.latest()
     }
 }
 

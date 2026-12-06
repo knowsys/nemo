@@ -147,7 +147,7 @@ impl Linker<'_> {
                 .with_resource(name));
         }
 
-        let file = self.pipeline.add_transient_source(name.clone(), text);
+        let file = self.sources.add_transient(name.clone(), text);
         self.files.insert(name, file);
         Ok(file)
     }
@@ -212,7 +212,7 @@ impl Linker<'_> {
         file: FileId,
         instance: FileId,
     ) -> Result<Vec<Statement>, Diagnostic> {
-        let text = self.pipeline.text(file).unwrap_or_default().to_owned();
+        let text = self.sources.text(file).unwrap_or_default().to_owned();
         let (module, diagnostics) = Program::parse_with_file(&text, instance);
         let first = self.reported.insert(file);
 
@@ -223,7 +223,7 @@ impl Linker<'_> {
             if failure.is_none() && diagnostic.severity() == Severity::Error {
                 failure = Some(diagnostic);
             } else if first {
-                self.pipeline.report(diagnostic);
+                self.reports.add(diagnostic, self.sources);
             }
         }
 

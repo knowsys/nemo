@@ -105,8 +105,8 @@ impl<'a> ProgramWriter<'a> {
             .expect("a query checked for a program")
             .written;
         let statements = engine
-            .pipeline
-            .statements(written.revision())
+            .pipeline()
+            .statements(engine.pipeline().written())
             .filter(|(_, statement)| {
                 matches!(
                     statement,
@@ -385,16 +385,9 @@ impl<'a> ProgramWriter<'a> {
     /// A head of a copied rule over another predicate gets a name of its own,
     /// so that the copy never derives into a stored predicate.
     fn copy_statements_of(&mut self, predicate: &str) {
-        let written = &self
-            .engine
-            .loaded
-            .as_ref()
-            .expect("a query checked for a program")
-            .written;
-        let statements: Vec<(StatementId, Statement)> = self
-            .engine
-            .pipeline
-            .statements(written.revision())
+        let pipeline = self.engine.pipeline();
+        let statements: Vec<(StatementId, Statement)> = pipeline
+            .statements(pipeline.written())
             .map(|(id, statement)| (id, statement.clone()))
             .collect();
         for (id, statement) in statements {
@@ -538,7 +531,7 @@ impl ProgramWriter<'_> {
                 continue;
             };
 
-            let Statement::Rule(rule) = self.engine.pipeline.statement(statement) else {
+            let Statement::Rule(rule) = self.engine.pipeline().statement(statement) else {
                 unreachable!("a query expands nodes by rules")
             };
             let premises: Vec<Identifier> = node

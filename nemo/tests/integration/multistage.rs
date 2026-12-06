@@ -226,6 +226,32 @@ fn extension_adds_facts_as_deltas() {
     assert_eq!(engine.derived_facts(), derived_before + 1);
 }
 
+/// After an extension, the revisions are those of the program as it is now:
+/// the loaded statements followed by the extension's, and what the stages made of them.
+#[test]
+fn revisions_after_an_extension_are_of_the_extended_program() {
+    let mut engine = Engine::new();
+    engine
+        .load(parse("p(1) . q(?x) :- p(?x) ."))
+        .expect("the program loads");
+    engine
+        .extend(parse("r(?x) :- q(?x) ."))
+        .expect("the program extends");
+
+    let revisions = engine.revisions();
+    let written: Vec<&str> = revisions
+        .iter()
+        .filter(|revision| revision.stage == "loaded")
+        .map(|revision| revision.text.as_str())
+        .collect();
+    assert_eq!(
+        written,
+        ["p(1) .
+q(?x) :- p(?x) .
+r(?x) :- q(?x) ."]
+    );
+}
+
 /// The step at which the engine derived a fact, as its trace gives it.
 fn derivation_step(engine: &mut Engine, fact: &str) -> u64 {
     let fact = Fact::parse(fact).expect("the fact parses");

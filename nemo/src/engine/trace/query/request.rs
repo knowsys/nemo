@@ -76,15 +76,10 @@ pub(super) struct Neighborhood {
 /// Returns, per predicate of the written program, by resolved name, the written rules around
 /// it.
 pub(super) fn neighborhoods(engine: &Engine) -> HashMap<String, Neighborhood> {
-    let written = &engine
-        .loaded
-        .as_ref()
-        .expect("a query checked for a program")
-        .written;
-
     let resolve = |predicate: &Identifier| engine.translation.resolve(predicate);
     let mut result: HashMap<String, Neighborhood> = HashMap::new();
-    for (statement, written_statement) in engine.pipeline.statements(written.revision()) {
+    let pipeline = engine.pipeline();
+    for (statement, written_statement) in pipeline.statements(pipeline.written()) {
         let (heads, body): (Vec<&Atom>, Vec<&Atom>) = match written_statement {
             Statement::Rule(rule) => (
                 rule.head.iter().collect(),
@@ -248,13 +243,9 @@ impl QueryTree {
 /// Fails for an id that names no rule, and for the fetch rule of a bound import.
 pub(super) fn named_rule(engine: &Engine, id: usize) -> Result<(StatementId, Rule), Diagnostic> {
     let unknown = || TraceError::UnknownRule { rule: id }.diagnostic();
-    let written = &engine
-        .loaded
-        .as_ref()
-        .expect("a query checked for a program")
-        .written;
-    let statement = written.statement(id).ok_or_else(unknown)?;
-    match engine.pipeline.statement(statement) {
+    let pipeline = engine.pipeline();
+    let statement = pipeline.written_statement(id).ok_or_else(unknown)?;
+    match pipeline.statement(statement) {
         Statement::Rule(rule) => Ok((statement, rule.clone())),
         Statement::Directive(Directive::Import(import)) if import.is_bound() => {
             Err(TraceError::QueryFetchRule.diagnostic())

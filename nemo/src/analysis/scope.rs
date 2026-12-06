@@ -56,11 +56,15 @@ impl NameScope {
     ///
     /// Returns [ConflictingBase](TranslationError::ConflictingBase) at the first `@base`
     /// whose IRI differs from the first one, with a label at the first one.
-    pub(crate) fn check_base(statements: &[Statement]) -> Result<(), Diagnostic> {
-        let mut bases = statements.iter().filter_map(|statement| match statement {
-            Statement::Directive(Directive::Base(directive)) => Some(directive),
-            _ => None,
-        });
+    pub(crate) fn check_base<'s>(
+        statements: impl IntoIterator<Item = &'s Statement>,
+    ) -> Result<(), Diagnostic> {
+        let mut bases = statements
+            .into_iter()
+            .filter_map(|statement| match statement {
+                Statement::Directive(Directive::Base(directive)) => Some(directive),
+                _ => None,
+            });
         let Some(first) = bases.next() else {
             return Ok(());
         };

@@ -1,4 +1,4 @@
-//! What the loading methods leave in the engine: its registered predicates, its statements,
+//! What the loading methods leave in the engine: its registered predicates, its program,
 //! its sources, and the instant of the next run.
 
 use super::*;
@@ -71,22 +71,16 @@ fn only_a_successful_loading_call_chooses_the_instant() {
     );
 }
 
-/// A loading method that fails, or that is discarded while it is suspended,
-/// leaves none of its program's statements in the pipeline.
+/// A loading method that fails when it reads its data, or that is discarded while it is
+/// suspended, leaves the engine with the program that it had, or with none.
 #[test]
-fn an_abandoned_loading_method_leaves_no_statements_behind() {
+fn an_abandoned_loading_method_leaves_the_program_that_was_loaded() {
+    let missing = "@import p from csv { resource: \"no-such-file.csv\" } . @output p .";
     let mut engine = Engine::new();
-    let empty = engine.pipeline.mark();
-
     engine
-        .load(parse("@use lib as l ."))
-        .expect_err("the program is not linked");
-    assert_eq!(engine.pipeline.mark(), empty);
-
-    engine
-        .load(parse("r(1, 2) . q(?x) :- r(?x) ."))
-        .expect_err("`r` is used with two numbers of columns");
-    assert_eq!(engine.pipeline.mark(), empty);
+        .load(parse(missing))
+        .expect_err("the resource is missing");
+    assert!(!engine.has_program());
 
     let progress = engine
         .start_load(parse(
@@ -94,57 +88,53 @@ fn an_abandoned_loading_method_leaves_no_statements_behind() {
         ))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert!(matches!(progress, Progress::Suspended(_)));
-    assert_ne!(engine.pipeline.mark(), empty);
     assert!(engine.discard_pending());
-    assert_eq!(engine.pipeline.mark(), empty);
+    assert!(!engine.has_program());
 
     engine
         .load(parse("r(1) . q(?x) :- r(?x) ."))
         .expect("the program loads");
-    let loaded = engine.pipeline.mark();
+    let loaded = engine.revisions();
     engine
-        .extend(parse("r(1, 2) ."))
-        .expect_err("`r` has one column");
-    assert_eq!(engine.pipeline.mark(), loaded);
+        .extend(parse(missing))
+        .expect_err("the resource is missing");
+    assert_eq!(engine.revisions(), loaded);
     engine
-        .reload(parse("r(1, 2) . q(?x) :- r(?x) ."))
-        .expect_err("`r` is used with two numbers of columns");
-    assert_eq!(engine.pipeline.mark(), loaded);
+        .reload(parse(missing))
+        .expect_err("the resource is missing");
+    assert_eq!(engine.revisions(), loaded);
 
     // The loaded program is still the one that runs.
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), [["1"]]);
 }
 
-/// A reload removes the statements of the program that it replaces from the pipeline,
-/// and the reloaded program still explains itself.
+/// A check while a loading method is suspended keeps the sources of the suspended program,
+/// which the method still points into when it is resumed.
 #[test]
-fn a_reload_leaves_no_statements_of_the_replaced_program_behind() {
+fn a_check_keeps_the_sources_of_a_suspended_method() {
     let mut engine = Engine::new();
-    engine
-        .load(parse("r(1) . q(?x) :- r(?x) ."))
-        .expect("the program loads");
-    let held = engine.pipeline.statement_count();
+    let file = engine
+        .add_transient_source(
+            "main.rls",
+            "@import p from csv { resource: \"http://example.org/p.csv\" } . @output p .
+",
+        )
+        .expect("the text is small");
+    let (program, problems) = engine.parse_source(file);
+    assert!(problems.is_empty(), "{problems:?}");
+    let progress = engine
+        .start_load(program)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert!(matches!(progress, Progress::Suspended(_)));
 
-    for value in 2..5 {
-        engine
-            .reload(parse(&format!("r({value}) . q(?x) :- r(?x) .")))
-            .expect("the program reloads");
-        assert_eq!(engine.pipeline.statement_count(), held);
-    }
-
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), [["4"]]);
-    assert_eq!(engine.revisions().len(), 1);
-    let rule = engine.rule(1).expect("the second statement is a rule");
-    assert_eq!(rule.text, "q(?x) :- r(?x) .");
-
-    // An extension still finds the statements that it appends to.
-    engine
-        .extend(parse("s(?x) :- q(?x) ."))
-        .expect("the program extends");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "s"), [["4"]]);
+    let report = engine.check_source(
+        "other.rls",
+        "q(1) .
+",
+    );
+    assert!(report.diagnostics().is_empty(), "{report:?}");
+    assert!(engine.source(file).is_some());
 }
 
 /// What an engine holds stays level over repeated checks, failed loads and reloads of
@@ -154,7 +144,10 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     let program = |value: usize| format!("r({value}) . q(?x) :- r(?x) .\n");
     let size = |engine: &Engine| {
         (
-            engine.pipeline.statement_count(),
+            engine
+                .loaded
+                .as_ref()
+                .map_or(0, |loaded| loaded.pipeline.statement_count()),
             engine.sources().count(),
             engine.stores.predicates.len(),
         )

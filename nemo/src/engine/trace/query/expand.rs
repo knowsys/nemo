@@ -201,7 +201,7 @@ fn level_program(
             .get(predicate)
             .map_or(&[][..], |neighborhood| neighborhood.below.as_slice());
         for &head in writers {
-            let Statement::Rule(rule) = engine.pipeline.statement(head.statement) else {
+            let Statement::Rule(rule) = engine.pipeline().statement(head.statement) else {
                 continue;
             };
             if check_kind(rule).is_err() {

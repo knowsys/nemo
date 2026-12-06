@@ -203,14 +203,13 @@ mod tests {
     fn folded(source: &str) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
-        let mut pipeline = Pipeline::new();
+        let mut pipeline = Pipeline::new(program);
         let mut stages = Stages::new();
         stages.push(FoldConstants::new(
             LabelTypes::default(),
             EvaluationContext::now(),
         ));
-        let base = pipeline.load(program);
-        let revision = pipeline.apply(&stages, base);
+        let revision = pipeline.apply(&stages);
         pipeline.program(revision).to_string()
     }
 

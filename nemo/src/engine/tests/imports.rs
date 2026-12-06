@@ -51,6 +51,42 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     );
 }
 
+/// Whether imports store every column is settled when a program is loaded or reloaded.
+/// After `retain_import_columns`, an extension still leaves out the columns that no rule
+/// reads, and a reload stores them.
+#[test]
+fn retaining_import_columns_takes_effect_with_the_next_load() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    std::fs::write(
+        directory.join("nemo_engine_retain.csv"),
+        "1,x,10
+2,y,20
+2,z,20
+",
+    )
+    .expect("the temp file writes");
+    let source =
+        "@import p from csv{resource: \"nemo_engine_retain.csv\", format: (int,string,int)} .
+q(?a) :- p(?a, _, ?b) .
+@output q .
+";
+
+    let mut engine = Engine::new();
+    engine.set_import_directory(directory);
+    engine.load(parse(source)).expect("the program loads");
+    assert_eq!(stored(&engine, "p"), (2, 1));
+
+    engine.retain_import_columns();
+    engine
+        .extend(parse("r(?b) :- p(_, _, ?b) . @output r ."))
+        .expect("the program extends");
+    assert_eq!(stored(&engine, "p"), (2, 2));
+
+    engine.reload(parse(source)).expect("the program reloads");
+    assert_eq!(stored(&engine, "p"), (3, 3));
+}
+
 /// An import that the engine is told to keep is kept in full, though its rules read only
 /// part of it, and stays whole when an extension adds a rule that reads less.
 #[test]

@@ -1,7 +1,12 @@
 //! Parquet through Arrow: the round trip through the engine, pruned and filtered imports, the
 //! values an import's columns hold, and the compression the format refuses.
 
-use nemo::{codes, engine::Engine, model::Program};
+use nemo::{
+    codes,
+    engine::Engine,
+    model::Program,
+    trace::query::{QueryChildren, TableEntriesForTreeNodesQuery},
+};
 use nemo_physical::value::DataValue;
 
 use crate::common::{TempDirectory, parse};
@@ -188,4 +193,50 @@ r(?a) :- q(?a, ?b, 5) .
         let problem = reader.load(program).expect_err("the file has two columns");
         assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
     }
+}
+
+/// A node query that reads an import again reports the import's problem under the predicate
+/// as written, though the query derives the predicate again under a name of its own.
+#[test]
+fn a_node_query_names_the_written_predicate_of_an_import_it_reads_again() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let mut writer = run("p(1, \"alpha\") . p(2, \"beta\") .
+@export p to parquet .
+");
+    writer.export(directory).expect("the export writes");
+
+    // The rule's condition narrows the import, so a query reads it again.
+    let mut engine = Engine::new();
+    engine.set_import_directory(directory);
+    engine
+        .load(parse(
+            "@import q from parquet { resource: \"p.parquet\" } .
+             r(?a) :- q(?a, \"alpha\") .
+             @output r .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let mut writer = run("p(1, \"alpha\", 3) .
+@export p to parquet .
+");
+    writer.export(directory).expect("the export writes");
+    let problem = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "r".into(),
+            table_entries: None,
+            child_information: Some(QueryChildren {
+                rule: 1,
+                head_index: 0,
+                children: Vec::new(),
+            }),
+        })
+        .expect_err("the file has three columns now");
+    assert_eq!(problem.code(), codes::PARQUET_ARITY, "{problem:?}");
+    assert_eq!(problem.field("predicate"), Some("q"));
+    assert_eq!(
+        problem.message(),
+        "`p.parquet` has 3 columns, but `q` has 2 arguments"
+    );
 }

@@ -9,9 +9,11 @@ use nemo_physical::{
 
 use crate::{
     analysis::{self, TermResolver, place_fact_arguments},
-    engine::compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
+    engine::{
+        compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
+        sources::Sources,
+    },
     model::{Fact, Identifier, Span, Term},
-    pipeline::Pipeline,
 };
 
 /// Evaluates terms as a translation of the loaded program evaluates them,
@@ -28,7 +30,7 @@ pub(crate) struct TermEvaluator<'a> {
     /// or `None` if no program has created one.
     program_blanks: Option<LabelScope>,
     /// The registered source texts, which a hint can quote.
-    pipeline: &'a Pipeline,
+    sources: &'a Sources,
     /// The context in which ground expressions are evaluated.
     context: EvaluationContext,
 }
@@ -40,14 +42,14 @@ impl<'a> TermEvaluator<'a> {
     pub(crate) fn new(
         state: &'a TranslationState,
         dictionary: &'a Dictionary,
-        pipeline: &'a Pipeline,
+        sources: &'a Sources,
         context: EvaluationContext,
     ) -> Self {
         Self {
             state,
             dictionary,
             program_blanks: dictionary.find_shared_label_scope(PROGRAM_BLANK_NODES),
-            pipeline,
+            sources,
             context,
         }
     }
@@ -60,7 +62,7 @@ impl<'a> TermEvaluator<'a> {
     /// Returns the fact with named arguments placed at their declared positions,
     /// or `None` if the fact has no named arguments.
     pub(crate) fn positional_fact(&self, fact: &Fact) -> Result<Option<Fact>, Diagnostic> {
-        let text = |span: Span| self.pipeline.span_text(span).map(str::to_owned);
+        let text = |span: Span| self.sources.span_text(span).map(str::to_owned);
         place_fact_arguments(fact, &self.state.normalization_context(self, &text))
     }
 

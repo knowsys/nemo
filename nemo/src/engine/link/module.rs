@@ -15,7 +15,6 @@ use crate::{
         files::identity, location::Location,
     },
     model::{Directive, Identifier, Statement, UseDirective},
-    pipeline::Pipeline,
 };
 
 /// A module file as one instantiation reads it.
@@ -192,16 +191,16 @@ impl InstantiatedModule {
         Ok(())
     }
 
-    /// Reports the names that the module offers but never writes.
+    /// Returns a warning about the names that the module offers but never writes,
+    /// or `None` if it writes every name that it offers.
     ///
     /// Without the warning, the using program would get an always empty predicate without
     /// explanation.
-    pub(super) fn report_unwritten(
+    pub(super) fn unwritten_names(
         &self,
-        pipeline: &mut Pipeline,
         directive: &UseDirective,
         public: &HashMap<String, Identifier>,
-    ) {
+    ) -> Option<Diagnostic> {
         let written = self.written();
         let mut missing: Vec<&str> = public
             .keys()
@@ -215,7 +214,7 @@ impl InstantiatedModule {
             })
             .collect();
         if missing.is_empty() {
-            return;
+            return None;
         }
 
         missing.sort_unstable();
@@ -247,7 +246,7 @@ impl InstantiatedModule {
             problem = problem.with_resource(identity(&self.path));
         }
 
-        pipeline.report(problem);
+        Some(problem)
     }
 
     /// Returns whether a resolved name is one of the module's inputs.

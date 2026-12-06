@@ -174,7 +174,7 @@ impl<'a> ResponseAssembly<'a> {
             .iter()
             .filter(|&&statement| seen.insert(statement))
             .flat_map(|&statement| {
-                let heads = match self.engine.pipeline.statement(statement) {
+                let heads = match self.engine.pipeline().statement(statement) {
                     Statement::Rule(rule) => rule.head.len(),
                     _ => 1,
                 };
@@ -199,7 +199,7 @@ impl<'a> ResponseAssembly<'a> {
     /// The rule is a rule statement or a bound import.
     /// A bound import's predicate is its head, and its binding atoms are its body.
     fn rule(&self, statement: StatementId, head: usize) -> QueryRule {
-        let written = self.engine.pipeline.statement(statement);
+        let written = self.engine.pipeline().statement(statement);
         let (relevant, body) = match written {
             Statement::Rule(rule) => (
                 self.atom(&rule.head[head], ""),
@@ -235,7 +235,7 @@ impl<'a> ResponseAssembly<'a> {
                 .engine
                 .loaded
                 .as_ref()
-                .and_then(|loaded| loaded.written.index_of(statement))
+                .and_then(|loaded| loaded.pipeline.written_index(statement))
                 .expect("neighborhoods name written statements"),
             relevant_head_predicate: relevant,
             relevant_head_predicate_index: head,

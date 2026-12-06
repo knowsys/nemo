@@ -599,6 +599,36 @@ fn a_discarded_load_withdraws_its_reports() {
     assert_eq!(never_fires(&engine), 1, "{:?}", engine.reports());
 }
 
+/// A reload that fails when it reads its data leaves the sources of the loaded program,
+/// so the engine still says where the program's rules are written.
+#[test]
+fn a_failed_reload_keeps_the_sources_of_the_loaded_program() {
+    let mut engine = Engine::new();
+    engine
+        .load_source(
+            "main.rls",
+            "r(1) .
+q(?x) :- r(?x) .
+",
+        )
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let written = engine
+        .rule(1)
+        .expect("the second statement is a rule")
+        .source;
+    assert!(written.is_some());
+
+    engine
+        .reload_source(
+            "next.rls",
+            "@import p from csv { resource: \"no-such-file.csv\" } . @output p .
+",
+        )
+        .expect_err("the resource is missing");
+    let rule = engine.rule(1).expect("the loaded program is as it was");
+    assert_eq!(rule.source, written);
+}
+
 /// A reload drops the reports about the program that it replaces.
 /// It keeps the reports about the new program, also those of linking it,
 /// and a reload that fails drops nothing.

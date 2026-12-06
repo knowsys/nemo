@@ -46,8 +46,10 @@ mod imported_rows;
 mod link;
 mod loaded;
 pub mod remote;
+mod reports;
 mod results;
 mod settings;
+mod sources;
 mod staging;
 mod stored_types;
 mod stores;
@@ -64,6 +66,7 @@ pub use results::{
     export::{ExportFormat, ExportSpec},
     predicates::{PredicateInfo, PredicateRole, PredicateSelection},
 };
+pub use sources::RegisteredSource;
 
 use std::{
     path::{Path, PathBuf},
@@ -86,11 +89,13 @@ use crate::{
         evaluate::run_state::RunState,
         loaded::LoadedProgram,
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
+        reports::{ReportMark, Reports},
         settings::Settings,
+        sources::Sources,
         stores::Stores,
     },
     model::{Directive, Fact, FileId, Identifier, Program, Statement, Term},
-    pipeline::{Pipeline, RegisteredSource, ReportMark, RevisionText, Stages, StatementId},
+    pipeline::{RevisionText, Stages},
     telemetry::{EngineEvent, EngineTimings, EventSink},
     trace::{
         TraceResponse, WrittenRule,
@@ -127,9 +132,10 @@ use crate::{
 /// ```
 #[derive(Debug, Default)]
 pub struct Engine {
-    /// The program pipeline, which stores the registered sources, the revisions of the
-    /// loaded program, and the reports.
-    pipeline: Pipeline,
+    /// The registered source texts, which spans point into.
+    sources: Sources,
+    /// The reports that the methods made so far.
+    reports: Reports,
     /// The stored data: the tables, the dictionary, and the registered predicates.
     stores: Stores,
     /// The program that the engine holds, or `None` before [load](Self::load).
@@ -183,7 +189,7 @@ impl Engine {
         text: impl Into<String>,
     ) -> Result<FileId, Diagnostic> {
         let (name, text) = Self::source_within_limit(name.into(), text.into())?;
-        Ok(self.pipeline.add_source(name, text))
+        Ok(self.sources.add(name, text))
     }
 
     /// Registers a source text for one call, as [add_source](Self::add_source) does,
@@ -195,7 +201,7 @@ impl Engine {
         text: impl Into<String>,
     ) -> Result<FileId, Diagnostic> {
         let (name, text) = Self::source_within_limit(name.into(), text.into())?;
-        Ok(self.pipeline.add_transient_source(name, text))
+        Ok(self.sources.add_transient(name, text))
     }
 
     /// Returns a source's name and text,
@@ -247,7 +253,7 @@ impl Engine {
         let (program, diagnostics) = Program::parse_with_file(text, file);
         let diagnostics = diagnostics
             .into_iter()
-            .map(|diagnostic| self.pipeline.locate(diagnostic))
+            .map(|diagnostic| self.sources.locate(diagnostic))
             .collect();
         (program, diagnostics)
     }
@@ -255,13 +261,13 @@ impl Engine {
     /// Returns the text registered under a file id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
     pub fn source(&self, file: FileId) -> Option<&str> {
-        self.pipeline.text(file)
+        self.sources.text(file)
     }
 
     /// Returns the name registered under a file id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
     pub fn file_name(&self, file: FileId) -> Option<&str> {
-        self.pipeline.file_name(file)
+        self.sources.file_name(file)
     }
 
     /// Returns every registered source.
@@ -279,7 +285,7 @@ impl Engine {
     /// the next loading method or check drops the others.
     /// A file id is given to no second source.
     pub fn sources(&self) -> impl Iterator<Item = RegisteredSource<'_>> {
-        self.pipeline.sources()
+        self.sources.iter()
     }
 
     /// Returns a diagnostic as text, which quotes the lines of the registered sources that the
@@ -295,13 +301,13 @@ impl Engine {
     /// the name of the source, the line and the column.
     /// Returns `None` for a span whose file id the engine did not hand out.
     pub fn location(&self, span: Span) -> Option<Location> {
-        self.pipeline.location(span)
+        self.sources.location(span)
     }
 
     /// Returns a result whose error has the location of every label
     /// that points into a registered source.
     fn located<T>(&self, result: Result<T, Diagnostic>) -> Result<T, Diagnostic> {
-        result.map_err(|problem| self.pipeline.locate(problem))
+        result.map_err(|problem| self.sources.locate(problem))
     }
 
     /// Sets the directory against which relative import resources are resolved,
@@ -390,7 +396,10 @@ impl Engine {
     /// The rows that no rule can use are still discarded.
     /// [keep](Self::keep) keeps an import in full.
     ///
-    /// It takes effect for programs loaded afterwards.
+    /// It takes effect when a program is [loaded](Self::load) or [reloaded](Self::reload)
+    /// afterwards.
+    /// A program that was loaded before still leaves out the columns that no rule reads,
+    /// also when it is [extended](Self::extend) or told to [keep](Self::keep) more predicates.
     pub fn retain_import_columns(&mut self) {
         self.settings.retain_import_columns = true;
     }
@@ -461,7 +470,7 @@ impl Engine {
     ///
     /// A stage is a [Transformation](crate::pipeline::Transformation).
     /// The list starts with the engine's own stages,
-    /// `unused`, `sparql`, `filter` and `columns`;
+    /// `unused`, `sparql`, `filter` and `projection`;
     /// two more, `parameters` and `fold`, run before the list.
     /// The names of these six stages are reserved: the list refuses an added stage that has
     /// one, also after the engine's stage of that name is removed,
@@ -515,7 +524,7 @@ impl Engine {
     /// a file that cannot be read or does not parse, a cycle, an alias used twice,
     /// a name that a module does not offer, or a binding or a parameter that does not fit.
     pub fn link(&mut self, program: Program) -> Result<Program, Diagnostic> {
-        let mark = self.pipeline.mark_reports();
+        let mark = self.reports.mark();
         self.linked_from.get_or_insert(mark);
 
         let linked = self.link_program(program);
@@ -743,16 +752,14 @@ impl Engine {
         // A check ends the linking of its program, as a loading method does.
         self.linked_from = None;
 
-        let mark = self.pipeline.mark_reports();
-        let statements = self.pipeline.mark();
+        let mark = self.reports.mark();
         let checked = self.check_inner(program);
-        self.pipeline.rewind(statements);
 
         let (types, aborted) = match self.located(checked) {
             Ok(types) => (Some(types), None),
             Err(problem) => (None, Some(problem)),
         };
-        let mut reports = self.pipeline.take_reports(mark);
+        let mut reports = self.reports.take_since(mark);
         reports.extend(aborted);
         CheckReport::new(reports, types)
     }
@@ -1006,14 +1013,14 @@ impl Engine {
     /// The run's reports and error name written predicates only
     /// ([present](crate::engine::written::WrittenProgram::present)).
     pub(in crate::engine) fn reason_until_suspended(&mut self) -> Result<Progress, Diagnostic> {
-        let mark = self.pipeline.mark_reports();
+        let mark = self.reports.mark();
         let outcome = self.reason_to_fixpoint();
         let Some(LoadedProgram { written, .. }) = &self.loaded else {
             return outcome;
         };
 
-        self.pipeline
-            .map_reports(mark, |report| written.present(report));
+        self.reports
+            .map_since(mark, |report| written.present(report));
         outcome.map_err(|problem| written.present(problem))
     }
 
@@ -1260,8 +1267,9 @@ impl Engine {
     /// with its text, `#[name]` and source position.
     /// Returns `None` for an index that names no such statement.
     pub fn rule(&self, id: usize) -> Option<WrittenRule> {
-        let statement = self.loaded.as_ref()?.written.statement(id)?;
-        match self.pipeline.statement(statement) {
+        let loaded = self.loaded.as_ref()?;
+        let statement = loaded.pipeline.written_statement(id)?;
+        match loaded.pipeline.statement(statement) {
             Statement::Rule(_) => {}
             Statement::Directive(Directive::Import(import)) if import.is_bound() => {}
             _ => return None,
@@ -1340,30 +1348,22 @@ impl Engine {
     /// Returns the written program, and the program after every stage that rewrote it
     /// (see [stages_mut](Self::stages_mut)), each as text.
     ///
+    /// After an [extension](Self::extend), the written program is the loaded program followed
+    /// by the extension.
     /// Returns none before [load](Self::load).
     pub fn revisions(&self) -> Vec<RevisionText> {
-        let Some(LoadedProgram { revision, .. }) = self.loaded else {
+        let Some(LoadedProgram { pipeline, .. }) = &self.loaded else {
             return Vec::new();
         };
 
-        let mut revisions = Vec::new();
-        let mut previous: Option<&[StatementId]> = None;
-        for revision in self.pipeline.lineage(revision) {
-            let statements = self.pipeline.revision_statements(revision);
-
-            // A stage that rewrote nothing is left out.
-            if previous == Some(statements) {
-                continue;
-            }
-
-            previous = Some(statements);
-            revisions.push(RevisionText {
-                stage: self.pipeline.stage(revision).unwrap_or("loaded"),
-                text: self.pipeline.program(revision).to_string(),
-            });
-        }
-
-        revisions
+        // A stage that rewrote nothing is left out.
+        pipeline
+            .distinct_revisions()
+            .map(|revision| RevisionText {
+                stage: pipeline.stage(revision).unwrap_or("loaded"),
+                text: pipeline.program(revision).to_string(),
+            })
+            .collect()
     }
 
     /// Returns the texts of the rules that the engine evaluates, by position.
@@ -1406,7 +1406,7 @@ impl Engine {
     /// A [reload](Self::reload) that succeeds drops the reports about the program that it
     /// replaces: those made before the new program was [linked](Self::link) and loaded.
     pub fn reports(&self) -> &[Diagnostic] {
-        self.pipeline.reports()
+        self.reports.all()
     }
 
     /// Returns the number of evaluation errors of all rule applications, by kind.

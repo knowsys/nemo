@@ -8,8 +8,8 @@ use nemo::{
     },
     fact,
     model::{
-        Directive, DirectiveOption, Fact, Identifier, ImportDirective, Literal, Program, Rule,
-        Statement, Term,
+        Directive, DirectiveOption, Fact, Identifier, ImportDirective, Literal, ParameterDirective,
+        Program, Rule, Statement, Term, Variable,
     },
     rule,
 };
@@ -630,6 +630,47 @@ fn a_warning_about_a_rule_built_in_code_quotes_the_rule() {
         panic!("expected one warning: {:?}", checked.diagnostics());
     };
     assert_eq!(warning.notes().last().map(String::as_str), Some(quote));
+}
+
+/// A check treats a parameter without a value as holding any value.
+/// A rule built in code that reads such a parameter is still quoted as it was built,
+/// by a problem of the rule and by a warning of the type analysis.
+#[test]
+fn a_check_quotes_a_built_rule_that_reads_a_parameter_without_a_value() {
+    let checked = |rule: Rule| {
+        Engine::new().check(Program::new(vec![
+            Statement::Directive(Directive::Parameter(ParameterDirective {
+                variable: Variable::global("limit"),
+                datatype: None,
+                value: None,
+                span: None,
+            })),
+            Statement::Fact(fact!(word("a"))),
+            Statement::Fact(fact!(value(1))),
+            Statement::Rule(rule),
+        ]))
+    };
+
+    // `?y` is not bound.
+    let unbound = checked(rule!(p(?x, ?y) :- value(?x), ?x < { Term::global("limit") }));
+    let [problem] = unbound.diagnostics() else {
+        panic!("expected one problem: {:?}", unbound.diagnostics());
+    };
+    assert_eq!(
+        problem.notes().last().map(String::as_str),
+        Some("in `p(?x, ?y) :- value(?x), ?x < $limit .`")
+    );
+
+    // `?x` joins a string column with an integer column, so the rule can never fire.
+    let dead = checked(rule!(dead(?x) :- word(?x), value(?x), ?x < { Term::global("limit") }));
+    let [warning] = dead.diagnostics() else {
+        panic!("expected one warning: {:?}", dead.diagnostics());
+    };
+    assert_eq!(warning.code(), codes::NEVER_FIRES);
+    assert_eq!(
+        warning.notes().last().map(String::as_str),
+        Some("in `dead(?x) :- word(?x), value(?x), ?x < $limit .`")
+    );
 }
 
 /// A problem that the planning of imports finds in a statement built in code quotes the

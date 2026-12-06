@@ -53,19 +53,19 @@ use crate::{
         compile::compiled::CompiledProgram,
         compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
         compile::translation::{
-            InputReader, Validator,
+            InputReader, ValidationStores, Validator,
             exports::export_arity_problems,
             options::{DirectiveOptions, distinct_options, named_format},
         },
         link::directory_of,
         remote::ResourceRequest,
+        reports::quote_built_statement,
         stores::Registered,
     },
     model::{
-        Atom, DirectiveOption, ImportDirective, Operation, Operator, Span, Substitution, Term,
-        TermKind, Variable, VariableKind, Walk,
+        Atom, DirectiveOption, ImportDirective, Operation, Operator, Span, Statement, Substitution,
+        Term, TermKind, Variable, VariableKind, Walk,
     },
-    pipeline::{Pipeline, StatementId},
     telemetry::EngineEvent,
     values::TypeSyntax,
 };
@@ -171,8 +171,8 @@ pub(crate) struct DroppedRows<'a> {
 }
 
 impl DroppedRows<'_> {
-    /// Reports the dropped rows to the pipeline, if there are any.
-    pub(crate) fn report(&self, pipeline: &mut Pipeline) {
+    /// Adds warnings about the dropped rows to the engine's reports, if there are any.
+    pub(crate) fn report(&self, stores: &mut ValidationStores<'_>) {
         let first = |line: Option<u64>| line.map(|line| format!("the first one is on line {line}"));
 
         if self.counts.malformed > 0 {
@@ -186,7 +186,7 @@ impl DroppedRows<'_> {
                 warning = warning.with_note(note);
             }
 
-            pipeline.report(warning);
+            stores.report(warning);
         }
 
         if self.counts.missing > 0 {
@@ -206,7 +206,7 @@ impl DroppedRows<'_> {
                 );
             }
 
-            pipeline.report(warning);
+            stores.report(warning);
         }
     }
 }
@@ -326,23 +326,20 @@ impl<'a> Validator<'a> {
     /// Every import passes the checks of its directive, and gets its table, unless it is
     /// [unsized](UnsizedImport), and the request for its resource if that is remote.
     /// An import whose directive has a problem is left out.
-    /// `ids` contains the pipeline id of each statement,
-    /// by which the problem of a directive built in code quotes the directive.
+    /// `statements` are the statements translated,
+    /// so that the problem of a directive built in code quotes the directive.
     pub(super) fn resolve_imports(
         &mut self,
-        ids: &[StatementId],
+        statements: &[&Statement],
     ) -> Result<Vec<ResolvedImport>, Diagnostic> {
         let imports = std::mem::take(&mut self.imports);
         let mut resolved = Vec::with_capacity(imports.len());
         for import in imports {
-            let directive = ids[import.statement];
+            let directive = statements[import.statement];
             match self.resolve_import(import) {
                 Ok(import) => resolved.push(import),
                 Err(problem) => {
-                    let problem = self
-                        .stores
-                        .pipeline
-                        .quote_built_statement(problem, directive);
+                    let problem = quote_built_statement(problem, directive.span(), directive);
                     self.report_or_fail(problem)?;
                 }
             }
@@ -882,7 +879,7 @@ impl InputReader<'_> {
         let directory = match self.reading.import_directory {
             Some(directory) => directory.to_path_buf(),
             None => span
-                .and_then(|span| self.validator.stores.pipeline.file_name(span.file))
+                .and_then(|span| self.validator.stores.sources.file_name(span.file))
                 .map_or_else(|| PathBuf::from("."), |name| directory_of(Path::new(name))),
         };
 
@@ -962,7 +959,7 @@ impl InputReader<'_> {
             counts: &loaded.counts,
             marker,
         }
-        .report(self.validator.stores.pipeline);
+        .report(&mut self.validator.stores);
         self.reading.errors.absorb(&loaded.counts.errors);
         tracing::debug!(resource, rows = loaded.rows.len(), counts = ?loaded.counts, "import read");
         if self.reading.telemetry.enabled() {

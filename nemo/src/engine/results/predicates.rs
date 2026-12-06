@@ -319,8 +319,9 @@ impl Engine {
             return Vec::new();
         }
 
-        self.pipeline
-            .applications(loaded.revision)
+        loaded
+            .pipeline
+            .applications()
             .iter()
             .filter(|application| !application.keeps_whole(predicate))
             .map(|application| application.stage_name())
@@ -334,8 +335,9 @@ impl Engine {
             return Vec::new();
         };
 
-        self.pipeline
-            .applications(loaded.revision)
+        loaded
+            .pipeline
+            .applications()
             .iter()
             .filter_map(|application| application.record::<LeftOutColumns>())
             .flat_map(|record| record.left_out(predicate))

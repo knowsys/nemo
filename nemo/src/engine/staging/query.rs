@@ -3,7 +3,7 @@
 //!
 //! A node query is answered by a program of its own, which reads the stored tables of the
 //! loaded program and derives into tables of its own.
-//! The program is staged and translated as a loaded program is,
+//! The program is staged in a pipeline of its own and translated as a loaded program is,
 //! with the stored predicates that it reads as predicates whose rows no statement shows,
 //! which only rule bodies read.
 //! Its input rows are stored, and the engine reasons with the query program and a run state of
@@ -12,7 +12,7 @@
 //! The predicates that the caller reads are read, and everything is undone:
 //! the loaded program and its run state come back,
 //! the tables that the query program registered are dropped,
-//! and the pipeline forgets the query program's statements and reports.
+//! and the query program goes with its pipeline and its reports.
 //! The arrangements that the run built of the stored tables stay,
 //! as do the values that it added to the dictionary.
 //!
@@ -40,14 +40,11 @@ use crate::{
         evaluate::{extensional::ExtensionalOrigin, run_state::RunState},
         loaded::LoadedProgram,
         remote::{LoadKind, LoadMarks, SuspendedLoad},
-        staging::{
-            Staged,
-            translate::{StagedProgram, Translated, TranslatedProgram},
-        },
+        staging::translate::{StagedProgram, Translated, TranslatedProgram, staged_statements},
         stores::{Registered, decode_stored},
-        written::WrittenProgram,
     },
     model::{Program, Statement},
+    pipeline::Pipeline,
     telemetry::SinkSlot,
     trace::query::Pagination,
 };
@@ -141,9 +138,8 @@ impl Engine {
             "a node query refuses while a method is suspended"
         );
         let marks = LoadMarks {
-            reports: self.pipeline.mark_reports(),
-            program_reports: self.pipeline.mark_reports(),
-            statements: self.pipeline.mark(),
+            reports: self.reports.mark(),
+            program_reports: self.reports.mark(),
         };
         let checkpoint = self.checkpoint();
         let read_only: HashSet<TableId> = self
@@ -176,8 +172,7 @@ impl Engine {
         self.run = held.run;
         self.settings.telemetry = held.telemetry;
         self.roll_back(checkpoint);
-        self.pipeline.take_reports(marks.reports);
-        self.pipeline.rewind(marks.statements);
+        self.reports.take_since(marks.reports);
         outcome
     }
 
@@ -207,49 +202,50 @@ impl Engine {
 
         // The parameters of the query program's copies of written statements have the values
         // that the loaded program's load gave them.
-        let written = self.pipeline.load(Program::new(statements));
+        let mut pipeline = Pipeline::new(Program::new(statements));
         let parameters = self.translation.globals.clone();
         let label_types = self.translation.label_types.clone();
-        let stages = self.stages_with(&parameters, label_types, written);
-        let revision = self.pipeline.apply(&stages, written);
+        let stages = self.stages_with(&parameters, label_types, &pipeline);
+        pipeline.apply(&stages);
 
         // The query program's statements have the spans of the written statements that they
         // copy or stand for, so its problems are presented as problems of these.
-        let presented = loaded
-            .map(|loaded| WrittenProgram::new(&self.pipeline, loaded.written.revision(), revision));
-        let staged = Staged { written, revision };
-        self.run_staged_query(staged, parameters, start, reads, marks)
+        let presented = loaded.map(|loaded| {
+            let staged = staged_statements(&pipeline).into_iter();
+            loaded.written.made_by(&loaded.pipeline, staged)
+        });
+        self.run_staged_query(pipeline, parameters, start, reads, marks)
             .map_err(|problem| match &presented {
                 Some(presented) => presented.present(problem),
                 None => problem,
             })
     }
 
-    /// Translates and runs a staged query program, whose input rows are stored at the
-    /// revision `start` and whose parameters have the given values, and reads its predicates.
+    /// Translates and runs the query program of a pipeline that the stages ran over,
+    /// whose input rows are stored at the revision `start` and whose parameters have the given
+    /// values, and reads its predicates.
     fn run_staged_query(
         &mut self,
-        staged: Staged,
+        pipeline: Pipeline,
         parameters: HashMap<String, DataValue>,
         start: u64,
         reads: &[ReadRequest],
         marks: LoadMarks,
     ) -> Result<Vec<PredicateReading>, Diagnostic> {
-        let revision = staged.revision;
         let staged_program = StagedProgram {
             query: true,
-            ..self.staged_program(&staged)
+            ..self.staged_program(&pipeline)
         };
-        let translated =
-            self.translate_query_program(staged, parameters, &staged_program, marks)?;
+        let (translated, pipeline) =
+            self.translate_query_program(pipeline, parameters, &staged_program, marks)?;
 
         // The program's own facts are stored at the revision of its input rows, before its run.
         self.store_input(translated.facts, Revision(start), ExtensionalOrigin::Load);
 
         self.run.last_applied = vec![0; translated.compiled.rules.len()];
         self.loaded = Some(LoadedProgram {
+            pipeline,
             written: staged_program.written,
-            revision,
             compiled: Arc::new(translated.compiled),
         });
 
@@ -322,20 +318,21 @@ impl Engine {
     }
 
     /// Translates a staged query program, sending the requests of its imports through the
-    /// engine's client.
+    /// engine's client, and returns what the translation leaves to store with the program's
+    /// pipeline.
     fn translate_query_program(
         &mut self,
-        staged: Staged,
+        pipeline: Pipeline,
         parameters: HashMap<String, DataValue>,
         program: &StagedProgram,
         marks: LoadMarks,
-    ) -> Result<TranslatedProgram, Diagnostic> {
-        let mut load = SuspendedLoad::new(LoadKind::Load, staged, parameters, marks);
+    ) -> Result<(TranslatedProgram, Pipeline), Diagnostic> {
+        let mut load = SuspendedLoad::new(LoadKind::Load, pipeline, parameters, marks);
         loop {
             let checkpoint = self.checkpoint();
-            let preloaded = vec![false; program.statements.len()];
+            let preloaded = vec![false; staged_statements(&load.pipeline).len()];
             match self.translate(&mut load, program, preloaded, checkpoint)? {
-                Translated::Done(translated) => return Ok(*translated),
+                Translated::Done(translated) => return Ok((*translated, load.pipeline)),
                 Translated::Missing(missing) => {
                     load.add_requests(missing, &mut self.request_ids);
                     let pending = load.slots.pending().collect();
