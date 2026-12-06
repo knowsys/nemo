@@ -15,8 +15,9 @@ use crate::value::reference::write_quoted;
 /// so `"a"@EN` and `"a"@en` are the same value.
 ///
 /// A tag is *well-formed* if it consists of subtags separated by single hyphens.
-/// Each subtag has one to eight ASCII letters or digits, and the first one has only letters.
-/// This is looser than the grammar of BCP 47.
+/// Each subtag has ASCII letters or digits, and the first one has only letters.
+/// This is the grammar of language tags in Turtle and SPARQL, which is looser than BCP 47:
+/// a subtag may be longer than eight characters, as in the `en-x-Q59342809` of Wikidata.
 #[derive(Clone)]
 pub struct LanguageString(Arc<Parts>);
 
@@ -182,7 +183,7 @@ fn well_formed_tag(tag: &str) -> bool {
     };
 
     let well_formed = |subtag: &str| {
-        (1..=8).contains(&subtag.len()) && subtag.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        !subtag.is_empty() && subtag.bytes().all(|byte| byte.is_ascii_alphanumeric())
     };
 
     well_formed(primary)
@@ -203,18 +204,12 @@ mod tests {
         assert_eq!(upper, lower);
         assert_eq!(upper.language(), "en-us");
         assert!(LanguageString::new("hello", "zh-hant-tw").is_some());
+        assert_eq!(
+            LanguageString::new("hello", "en-x-Q59342809").map(|value| value.language().to_owned()),
+            Some(String::from("en-x-q59342809"))
+        );
 
-        for tag in [
-            "",
-            "en us",
-            "en_US",
-            "-en",
-            "en-",
-            "en--us",
-            "1en",
-            "abcdefghi",
-            "en-é",
-        ] {
+        for tag in ["", "en us", "en_US", "-en", "en-", "en--us", "1en", "en-é"] {
             assert_eq!(LanguageString::new("hello", tag), None, "{tag:?}");
         }
     }
