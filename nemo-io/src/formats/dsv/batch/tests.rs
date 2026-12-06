@@ -73,7 +73,7 @@ fn byte_sources_match_file_reads() {
     let content: String = (0..500)
         .map(|index| format!("name-{index}\t{index}\n"))
         .collect();
-    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Term, ValueFormat::Term]);
+    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Nemo, ValueFormat::Nemo]);
     options.quoting = false;
 
     let mut batch = DsvBatch::new(vec![DsvResource::bytes(
@@ -138,7 +138,7 @@ fn batches_and_streams_agree_on_wide_values() {
     let path = directory.join("nemo_io_batch_wide_value.csv");
     let content = "a\n\"999999-01-01T00:00:00\"^^<http://www.w3.org/2001/XMLSchema#dateTime>\nb\n";
     fs::write(&path, content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Term]);
+    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Nemo]);
     options.quoting = false;
     let source = DsvResource::path(path.clone(), options.clone());
 
@@ -167,7 +167,7 @@ fn windowed_batches_match_sequential_reads() {
         .map(|index| format!("name-{index}\t{index}\n"))
         .collect();
     fs::write(&path, &content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Term, ValueFormat::Term]);
+    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Nemo, ValueFormat::Nemo]);
     options.quoting = false;
     let source = DsvResource::path(path.clone(), options.clone());
 
@@ -205,7 +205,7 @@ fn a_label_names_one_null_across_the_windows_of_a_file() {
         })
         .collect();
     fs::write(&path, &content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Term, ValueFormat::Term]);
+    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Nemo, ValueFormat::Nemo]);
     options.quoting = false;
 
     let mut batch = DsvBatch::new(vec![DsvResource::path(path, options)]);
@@ -250,7 +250,7 @@ fn the_windows_of_a_file_share_its_header() {
     }))
     .collect();
     fs::write(&path, &content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::tsv([ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvReaderOptions::tsv([ValueFormat::Nemo, ValueFormat::Integer]);
     options.quoting = false;
     options.columns = Some(vec![String::from("name"), String::from("number")]);
 
@@ -294,7 +294,7 @@ fn windowed_malformed_rows_keep_their_global_lines() {
     content.push_str("broken\n");
     content.push_str("name-tail\t400\n");
     fs::write(&path, &content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Nemo, ValueFormat::Integer]);
     options.quoting = false;
     let source = DsvResource::path(path.clone(), options);
 
@@ -371,7 +371,7 @@ e,9
 ",
     )
     .expect("the temp file writes");
-    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Nemo, ValueFormat::Integer]);
     options.condition = Some(greater_than(1, 5));
 
     let mut dictionary = Dictionary::new();
@@ -397,7 +397,7 @@ fn an_erroring_condition_is_counted_by_its_kind_in_both_paths() {
     let directory = temporary.path();
     let path = directory.join("nemo_io_filter_errors.csv");
     fs::write(&path, "a,7\nb,x\nc,3\n").expect("the temp file writes");
-    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Term, ValueFormat::Term]);
+    let mut options = DsvReaderOptions::csv(vec![ValueFormat::Nemo, ValueFormat::Nemo]);
     options.condition = Some(greater_than(1, 5));
 
     let mut dictionary = Dictionary::new();
@@ -437,7 +437,7 @@ fn limited_sources_read_as_one_window_and_count_like_the_streaming_reader() {
     }
 
     fs::write(&path, &content).expect("the temp file writes");
-    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvReaderOptions::tsv(vec![ValueFormat::Nemo, ValueFormat::Integer]);
     options.quoting = false;
     options.condition = Some(greater_than(1, 5));
     options.limit = Some(200);
@@ -516,7 +516,7 @@ fn runs_intern_like_a_straight_read() {
     let mut options = DsvReaderOptions::tsv(vec![
         ValueFormat::Iri,
         ValueFormat::Integer,
-        ValueFormat::Term,
+        ValueFormat::Nemo,
     ]);
     options.quoting = false;
     let mut filtered = options.clone();

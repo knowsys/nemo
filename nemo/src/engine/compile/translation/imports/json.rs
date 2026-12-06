@@ -50,7 +50,7 @@ impl Validator<'_> {
     ///
     /// - The directive's `format` option fixes them.
     /// - Otherwise the `columns` option, the directive's column variables or a `@declare` fix
-    ///   the number of columns, and every column is read as `term`.
+    ///   the number of columns, and every column is read as `any`.
     ///
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
     fn json_shape(
@@ -58,9 +58,9 @@ impl Validator<'_> {
         import: &PendingImport,
         options: &DirectiveOptions,
     ) -> Result<PlainShape, Diagnostic> {
-        let directive = plain_directive(options, true)?;
+        let directive = plain_directive(import.format, options, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
-        let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Term); columns];
+        let terms = |columns: usize| vec![ColumnFormat::new(ValueFormat::Any); columns];
         let formats = if let Some(formats) = &directive.formats {
             Some(formats.clone())
         } else if let Some(names) = &directive.columns {
@@ -103,14 +103,14 @@ impl Validator<'_> {
     }
 
     /// Resolves a JSON import whose shape gives no formats, with `arity` columns,
-    /// each of which is read as `term`.
+    /// each of which is read as `any`.
     pub(super) fn sized_json(
         &mut self,
         import: &PendingImport,
         mut shape: PlainShape,
         arity: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Term); arity]);
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); arity]);
         self.formatted_json(import, shape)
     }
 

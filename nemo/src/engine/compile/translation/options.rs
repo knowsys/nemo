@@ -223,11 +223,11 @@ fn column_formats(value: &OptionValue) -> Result<Vec<ColumnFormat>, Diagnostic> 
                 }
                 .at(keyword.span);
 
-                // The format that reads any value is `term`.
+                // A program that names `term` means the format that reads any value.
                 match keyword.name.as_str() {
-                    "any" => {
+                    "term" => {
                         let marker = if keyword.marked { "?" } else { "" };
-                        problem.with_hint(format!("write `term{marker}`, which reads any value"))
+                        problem.with_hint(format!("write `any{marker}`, which reads any value"))
                     }
                     _ => problem,
                 }
@@ -294,9 +294,14 @@ fn column_names(value: ValueRef<'_>) -> Option<Vec<String>> {
     distinct.then_some(names)
 }
 
-/// Checks the `columns` and `format` options of a directive against each other:
-/// there is one name per format, and an import has no format that only writes.
-fn check_columns(options: &DirectiveOptions, reading: bool) -> Result<(), Diagnostic> {
+/// Checks the `columns` and `format` options of a directive in `format` against each other:
+/// there is one name per column format, an import has no column format that only writes,
+/// and JSON has no column format that reads or writes text.
+fn check_columns(
+    format: FileFormat,
+    options: &DirectiveOptions,
+    reading: bool,
+) -> Result<(), Diagnostic> {
     if let (Some(names), Some(formats)) = (&options.columns, &options.formats)
         && names.value.len() != formats.value.len()
     {
@@ -321,13 +326,26 @@ fn check_columns(options: &DirectiveOptions, reading: bool) -> Result<(), Diagno
         .at(formats.value_span));
     }
 
+    if matches!(format, FileFormat::Json | FileFormat::Jsonl)
+        && let Some(formats) = &options.formats
+        && let Some(text) = formats
+            .value
+            .iter()
+            .find(|column| column.value == ValueFormat::Nemo)
+    {
+        return Err(TranslationError::JsonTextFormat {
+            format: text.to_string(),
+        }
+        .at(formats.value_span));
+    }
+
     Ok(())
 }
 
 /// Returns, per column of a source of terms, such as RDF statements or SPARQL solutions,
 /// whether a `format` option keeps it.
 ///
-/// `term` keeps a column and `skip` drops it.
+/// `any` keeps a column and `skip` drops it.
 /// No other format applies, since the source writes the terms itself.
 /// `columns` is the source's number of columns,
 /// and `span` is the position of the `format` option's value.
@@ -352,7 +370,7 @@ pub(super) fn term_columns(
     formats
         .iter()
         .map(|column| match (column.value, column.optional) {
-            (ValueFormat::Term, false) => Ok(true),
+            (ValueFormat::Any, false) => Ok(true),
             (ValueFormat::Skip, _) => Ok(false),
             _ => Err(TranslationError::TermColumnFormat {
                 format: column.to_string(),
@@ -512,7 +530,7 @@ pub(super) fn dsv_directive(
         return Err(TranslationError::HeaderOptions.at(ignore_headers.name_span));
     }
 
-    check_columns(options, reading)?;
+    check_columns(format, options, reading)?;
 
     let delimiter = match format {
         FileFormat::Csv => b',',
@@ -559,16 +577,17 @@ pub(crate) struct PlainDirectiveOptions {
     pub(super) path: Option<String>,
 }
 
-/// Returns the options of a JSON, RDF, or Parquet directive from the options that it gives,
-/// of an import if `reading` is set and of an export otherwise.
+/// Returns the options of a JSON, RDF, or Parquet directive in `format` from the options that
+/// it gives, of an import if `reading` is set and of an export otherwise.
 ///
 /// The options are checked against each other.
 pub(super) fn plain_directive(
+    format: FileFormat,
     options: &DirectiveOptions,
     reading: bool,
 ) -> Result<PlainDirectiveOptions, Diagnostic> {
     options.check_remote()?;
-    check_columns(options, reading)?;
+    check_columns(format, options, reading)?;
 
     Ok(PlainDirectiveOptions {
         resource: options.resource().map(str::to_owned),

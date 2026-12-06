@@ -4,7 +4,7 @@
 % under `string?`, and a row that is dropped with a warning under `string`.
 
 @import user from json { resource: "sources/users.json",
-    columns: ("id", "name", "email", "tags"), format: (int, string, string?, term) } .
+    columns: ("id", "name", "email", "tags"), format: (int, string, string?, any) } .
 @import strict from json { resource: "sources/users.json",
     columns: ("id", "email"), format: (int, string) } .
 

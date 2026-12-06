@@ -103,11 +103,11 @@ impl DsvReaderOptions {
         Self::new(b'\t', formats)
     }
 
-    /// Creates options for `arity` comma-separated columns in the [Term](ValueFormat::Term)
+    /// Creates options for `arity` comma-separated columns in the [Nemo](ValueFormat::Nemo)
     /// format, for tests.
     #[cfg(test)]
     pub(crate) fn csv_terms(arity: usize) -> Self {
-        Self::csv(vec![ValueFormat::Term; arity])
+        Self::csv(vec![ValueFormat::Nemo; arity])
     }
 
     /// Returns the arity: the number of columns that are neither skipped nor only checked.

@@ -276,7 +276,7 @@ mod tests {
 
         let mut exports = Vec::new();
         for compression in [Compression::Plain, Compression::Gzip] {
-            let mut dsv = DsvWriterOptions::csv(vec![ValueFormat::Term; 4]);
+            let mut dsv = DsvWriterOptions::csv(vec![ValueFormat::Nemo; 4]);
             dsv.compression = compression;
             exports.push((format!("CSV, {compression:?}"), export(DsvWriter::new(dsv))));
             let mut rdf = RdfWriterOptions::new(RdfVariant::NQuads);
@@ -285,7 +285,7 @@ mod tests {
                 format!("N-Quads, {compression:?}"),
                 export(RdfWriter::new(rdf)),
             ));
-            let mut json = JsonWriterOptions::new(vec![ValueFormat::Term; 4]);
+            let mut json = JsonWriterOptions::new(vec![ValueFormat::Any; 4]);
             json.compression = compression;
             exports.push((
                 format!("JSON, {compression:?}"),

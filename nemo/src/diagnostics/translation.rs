@@ -290,12 +290,12 @@ diagnostic_kinds! {
                         `@import p from csv { resource: ?f }, ?f = \"p.csv\" .`";
         ColumnFormatNotName
             => COLUMN_FORMAT_NOT_NAME = 5101, error,
-               "expected a column format name, such as int, string, iri, term, or skip",
+               "expected a column format name, such as int, string, iri, any, or skip",
                explain "The `format` option contains something other than the names of \
                         column formats. A column format is named like the type of its \
-                        values, such as `int`, `string` or `iri`, or it is `term`, `text` \
-                        or `skip`. A `?` after a name, as in `int?`, makes the column admit \
-                        a missing value.";
+                        values, such as `int`, `string` or `iri`, or it is `any`, `nemo`, \
+                        `text` or `skip`. A `?` after a name, as in `int?`, makes the column \
+                        admit a missing value.";
         ColumnFormatCount { format: String, columns: Count, found: Count }
             => COLUMN_FORMAT_COUNT = 5102, error,
                "`format` lists {found} column format{found:#}, but a `{format}` source has \
@@ -306,9 +306,9 @@ diagnostic_kinds! {
             => TERM_COLUMN_FORMAT = 5103, error,
                "column format `{format}` cannot be used in an RDF or SPARQL import",
                explain "The `format` option of an RDF or SPARQL import names a column \
-                        format other than `term` or `skip`. The columns of these sources \
+                        format other than `any` or `skip`. The columns of these sources \
                         hold RDF terms as the source writes them.",
-               hint "use `term` to keep the column, or `skip` to drop it";
+               hint "use `any` to keep the column, or `skip` to drop it";
         WriteOnlyFormat { format: String }
             => WRITE_ONLY_FORMAT = 5104, error,
                "column format `{format}` only applies to exports",
@@ -316,6 +316,14 @@ diagnostic_kinds! {
                         format writes the text of a value without saying what the value is, \
                         so no value can be read back from it.",
                hint "read the column as `string`";
+        JsonTextFormat { format: String }
+            => JSON_TEXT_FORMAT = 5115, error,
+               "column format `{format}` cannot be used in JSON",
+               explain "The `nemo` format reads and writes a value as text in Nemo's \
+                        syntax. JSON has no cells of text: each value is a string, a \
+                        number, a boolean, an array or an object, and says itself what it \
+                        is.",
+               hint "use `any`, which takes each value as JSON writes it";
         ColumnNameCount { names: Count, columns: Count }
             => COLUMN_NAME_COUNT = 5105, error,
                "`columns` has {names} name{names:#} for {columns} column{columns:#}",

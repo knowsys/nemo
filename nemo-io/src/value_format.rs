@@ -13,14 +13,24 @@ use nemo_physical::value::{
 
 /// The way the cells of one column are read and written.
 ///
-/// [Term](Self::Term) reads a cell as a constant in term syntax, which says what its value is.
+/// [Nemo](Self::Nemo) reads a cell as a constant in Nemo's term syntax, which says what its
+/// value is, and [Any](Self::Any) reads a value as the resource itself writes it.
 /// [Text](Self::Text) only writes, and [Skip](Self::Skip) neither reads nor writes.
 /// Every other format is *typed*: it reads only values of its own [domains](Self::domains),
 /// and a cell that does not contain such a value makes its row malformed.
 /// The [name](Self::name) of a typed format is the name of its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueFormat {
-    /// One constant in term syntax, as a program writes it ([DataValue::from_term_syntax]).
+    /// The value as the resource itself writes it.
+    ///
+    /// In delimiter-separated values, this is [Nemo](Self::Nemo).
+    /// In JSON, a value is read and written as JSON writes it, with a tag for each kind of value
+    /// that JSON lacks.
+    /// Where a source writes terms itself, as RDF and SPARQL results do,
+    /// it is the term as written, and the only format besides [Skip](Self::Skip).
+    Any,
+    /// One constant in Nemo's term syntax, as a program writes it
+    /// ([DataValue::from_term_syntax]).
     ///
     /// Examples are `alice`, `<http://example.org/a>`, `42`, `2.5d`, `true`, `"plain"`,
     /// `"hallo"@de`, the null `_:5`, a tuple and a map.
@@ -33,7 +43,9 @@ pub enum ValueFormat {
     /// same value.
     /// A null label, such as `_:5`, names the same null throughout one resource
     /// and another null in another resource.
-    Term,
+    ///
+    /// JSON has no cells of text, so in JSON the format reads and writes no value.
+    Nemo,
     /// The cell as it is, as a plain string.
     String,
     /// The cell as it is, as an IRI, if it is a [valid](Iri::is_valid) one.
@@ -90,11 +102,12 @@ pub enum ValueFormat {
 impl ValueFormat {
     /// The names that [from_name](Self::from_name) accepts, as one comma-separated list.
     pub const NAMES: &str = "int, double, decimal, number, float, bool, string, langstring, iri, \
-        datetime, date, time, duration, daytimeduration, yearmonthduration, term, text, skip";
+        datetime, date, time, duration, daytimeduration, yearmonthduration, any, nemo, text, skip";
 
     /// Every format.
-    pub const ALL: [Self; 18] = [
-        ValueFormat::Term,
+    pub const ALL: [Self; 19] = [
+        ValueFormat::Any,
+        ValueFormat::Nemo,
         ValueFormat::String,
         ValueFormat::Iri,
         ValueFormat::Integer,
@@ -132,7 +145,8 @@ impl ValueFormat {
             "duration" => ValueFormat::Duration,
             "daytimeduration" => ValueFormat::DayTimeDuration,
             "yearmonthduration" => ValueFormat::YearMonthDuration,
-            "term" => ValueFormat::Term,
+            "any" => ValueFormat::Any,
+            "nemo" => ValueFormat::Nemo,
             "text" => ValueFormat::Text,
             "skip" => ValueFormat::Skip,
             _ => return None,
@@ -157,7 +171,8 @@ impl ValueFormat {
             ValueFormat::Duration => "duration",
             ValueFormat::DayTimeDuration => "daytimeduration",
             ValueFormat::YearMonthDuration => "yearmonthduration",
-            ValueFormat::Term => "term",
+            ValueFormat::Any => "any",
+            ValueFormat::Nemo => "nemo",
             ValueFormat::Text => "text",
             ValueFormat::Skip => "skip",
         }
@@ -169,7 +184,7 @@ impl ValueFormat {
     /// so every value it reads is of these domains.
     pub fn domains(&self) -> DomainSet {
         match self {
-            ValueFormat::Term => DomainSet::ANY,
+            ValueFormat::Any | ValueFormat::Nemo => DomainSet::ANY,
             ValueFormat::String => DomainSet::STRING,
             ValueFormat::Iri => DomainSet::IRI,
             ValueFormat::Integer => DomainSet::INTEGER,
@@ -215,7 +230,8 @@ impl ValueFormat {
     ///
     /// `null` maps a null label, such as `5` in `_:5`, to the null it names in the cell's
     /// resource.
-    /// It is called for each null of a [Term](Self::Term) cell, and by no other format.
+    /// It is called for each null of a [Nemo](Self::Nemo) or [Any](Self::Any) cell,
+    /// and by no other format.
     pub fn parse(&self, cell: &str, null: &mut dyn FnMut(&str) -> DataValue) -> Option<DataValue> {
         self.parse_cell(cell, null).map(ReadValue::into_owned)
     }
@@ -228,7 +244,9 @@ impl ValueFormat {
         null: &mut dyn FnMut(&str) -> DataValue,
     ) -> Option<ReadValue<'a>> {
         let value = match self {
-            ValueFormat::Term => return ReadValue::from_term_syntax(cell, null),
+            ValueFormat::Any | ValueFormat::Nemo => {
+                return ReadValue::from_term_syntax(cell, null);
+            }
             ValueFormat::String => return Some(ReadValue::String(cell)),
             ValueFormat::Iri => return Iri::is_valid(cell).then_some(ReadValue::Iri(cell)),
             ValueFormat::Text | ValueFormat::Skip => return None,
@@ -263,7 +281,7 @@ impl ValueFormat {
     /// Appends the text of a value as a cell to `cell`,
     /// and returns whether the value fits the format.
     ///
-    /// - [Term](Self::Term) writes any value, in term syntax.
+    /// - [Nemo](Self::Nemo) and [Any](Self::Any) write any value, in term syntax.
     /// - [Text](Self::Text) writes any value, as its lexical form if it has one.
     /// - A typed format writes only values of its own domains,
     ///   as their lexical forms without a datatype.
@@ -272,7 +290,7 @@ impl ValueFormat {
     /// Nothing is appended for a value that does not fit.
     pub fn write_into(&self, value: ValueRef<'_>, cell: &mut String) -> bool {
         let written = match (self, value) {
-            (ValueFormat::Term, value) => write!(cell, "{value}"),
+            (ValueFormat::Any | ValueFormat::Nemo, value) => write!(cell, "{value}"),
             (ValueFormat::Text, value) => match value.lexical_form() {
                 Some(text) => {
                     cell.push_str(&text);
@@ -501,15 +519,15 @@ mod tests {
     }
 
     /// Every format's name maps back to the format and is among the accepted names,
-    /// while `any` and `integer` name no format.
+    /// while `term` and `integer` name no format.
     #[test]
-    fn names_round_trip_and_any_names_no_format() {
+    fn names_round_trip_and_term_names_no_format() {
         for format in ValueFormat::ALL {
             assert_eq!(ValueFormat::from_name(format.name()), Some(format));
             assert!(ValueFormat::NAMES.contains(format.name()));
         }
 
-        assert_eq!(ValueFormat::from_name("any"), None);
+        assert_eq!(ValueFormat::from_name("term"), None);
         assert_eq!(ValueFormat::from_name("integer"), None);
         assert_eq!(ValueFormat::Integer.to_string(), "int");
     }
@@ -568,10 +586,10 @@ mod tests {
         assert!(ValueFormat::Text.domains().is_empty());
     }
 
-    /// The term format writes a value in term syntax and reads it back,
+    /// The `nemo` format writes a value in term syntax and reads it back,
     /// and does not read a cell that is not one constant.
     #[test]
-    fn term_cells_hold_one_constant_in_term_syntax() {
+    fn nemo_cells_hold_one_constant_in_term_syntax() {
         let pair = DataValue::tuple(TupleValue::new(vec![
             DataValue::integer(1),
             DataValue::string("a"),
@@ -590,15 +608,15 @@ mod tests {
             (DataValue::null(0), "_:0"),
             (pair, "(1, \"a\")"),
         ] {
-            let written = ValueFormat::Term.write(value.as_ref());
+            let written = ValueFormat::Nemo.write(value.as_ref());
             assert_eq!(written.as_deref(), Some(cell));
-            assert_eq!(read(ValueFormat::Term, cell), Some(value), "cell {cell:?}");
+            assert_eq!(read(ValueFormat::Nemo, cell), Some(value), "cell {cell:?}");
         }
 
         // A full IRI needs its brackets, a text with spaces its quotes, and a prefixed name
         // a declaration that a cell does not have.
         for cell in ["", "http://example.org/a", "Alice Smith", "ex:a", "1 + 2"] {
-            assert_eq!(read(ValueFormat::Term, cell), None, "cell {cell:?}");
+            assert_eq!(read(ValueFormat::Nemo, cell), None, "cell {cell:?}");
         }
     }
 

@@ -80,8 +80,8 @@ fn malformed_rows_are_counted_never_silent() {
 fn delimiters_are_configurable() {
     let mut dictionary = Dictionary::new();
     let reader = DsvReader::new(DsvReaderOptions::tsv(vec![
-        ValueFormat::Term,
-        ValueFormat::Term,
+        ValueFormat::Nemo,
+        ValueFormat::Nemo,
     ]));
     let loaded = reader
         .read(
@@ -119,7 +119,7 @@ fn writers_serialize_cells_in_the_term_format() {
         ],
     ];
     let mut target = Vec::new();
-    let written = DsvWriter::new(DsvWriterOptions::csv(vec![ValueFormat::Term; 2]))
+    let written = DsvWriter::new(DsvWriterOptions::csv(vec![ValueFormat::Nemo; 2]))
         .write(&mut target, rows.iter().map(Vec::as_slice))
         .expect("the rows write");
     assert_eq!(written.rows, 2);
@@ -283,9 +283,9 @@ fn a_null_is_written_as_a_missing_value_where_the_column_admits_it() {
     // Without the marker a null has no form, and the empty string is the empty cell.
     assert_eq!(write(["int", "string"]), (String::from("1,a\n3,\n"), 1));
 
-    // A term column keeps the null, and its marker writes the null as a missing value.
+    // A `nemo` column keeps the null, and its marker writes the null as a missing value.
     assert_eq!(
-        write(["term", "term?"]),
+        write(["nemo", "nemo?"]),
         (String::from("1,\"\"\"a\"\"\"\n_:7,\n3,\"\"\"\"\"\"\n"), 0)
     );
 }
@@ -372,7 +372,7 @@ fn skipped_columns_are_left_out_of_the_record() {
     let mut target = Vec::new();
     let written = DsvWriter::new(DsvWriterOptions::new(
         b',',
-        vec![ValueFormat::Skip, ValueFormat::Term],
+        vec![ValueFormat::Skip, ValueFormat::Nemo],
     ))
     .write(&mut target, rows.iter().map(Vec::as_slice))
     .expect("the rows write");
@@ -439,12 +439,12 @@ fn compressed_writes_read_back() {
         DataValue::string("hello"),
         DataValue::iri("urn:x"),
     ]];
-    DsvWriter::new(DsvWriterOptions::new(b',', vec![ValueFormat::Term; 3]))
+    DsvWriter::new(DsvWriterOptions::new(b',', vec![ValueFormat::Nemo; 3]))
         .write_path(&path, rows.iter().map(Vec::as_slice))
         .expect("the rows write");
 
     let mut dictionary = Dictionary::new();
-    let loaded = DsvReader::new(DsvReaderOptions::new(b',', vec![ValueFormat::Term; 3]))
+    let loaded = DsvReader::new(DsvReaderOptions::new(b',', vec![ValueFormat::Nemo; 3]))
         .read_path(&path, &mut dictionary, EvaluationContext::now())
         .expect("the file reads back");
     assert_eq!(loaded.decoded(&dictionary), rows);
@@ -454,7 +454,7 @@ fn compressed_writes_read_back() {
 fn round_trip(rows: &[Vec<DataValue>]) -> Vec<Vec<DataValue>> {
     let width = rows[0].len();
     let mut target = Vec::new();
-    let written = DsvWriter::new(DsvWriterOptions::csv(vec![ValueFormat::Term; width]))
+    let written = DsvWriter::new(DsvWriterOptions::csv(vec![ValueFormat::Nemo; width]))
         .write(&mut target, rows.iter().map(Vec::as_slice))
         .expect("the rows write");
     assert_eq!(
@@ -463,7 +463,7 @@ fn round_trip(rows: &[Vec<DataValue>]) -> Vec<Vec<DataValue>> {
     );
 
     let mut dictionary = Dictionary::new();
-    let loaded = DsvReader::new(DsvReaderOptions::csv(vec![ValueFormat::Term; width]))
+    let loaded = DsvReader::new(DsvReaderOptions::csv(vec![ValueFormat::Nemo; width]))
         .read(target.as_slice(), &mut dictionary, EvaluationContext::now())
         .expect("the output reads back");
     assert_eq!(loaded.counts.malformed, 0, "no row is malformed");
@@ -580,7 +580,7 @@ fn named_columns_are_found_by_the_header() {
     // The `note` column is not named, so its cells are not read, whatever they hold.
     let input = "age,note,name\n30,\"not, a term\",alice\nold,,bob\n17,x\n";
     let names = ["name", "age"];
-    let mut options = DsvReaderOptions::csv([ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvReaderOptions::csv([ValueFormat::Nemo, ValueFormat::Integer]);
     options.columns = Some(names.map(String::from).to_vec());
     let mut dictionary = Dictionary::new();
     let loaded = DsvReader::new(options)
@@ -604,18 +604,18 @@ fn named_columns_are_found_by_the_header() {
 /// A header that lacks a named column, or has it more than once, fails the read.
 #[test]
 fn a_header_must_have_each_named_column_once() {
-    let problem = read_named(&["name", "age"], &["term", "int"], "name,years\nalice,30\n")
+    let problem = read_named(&["name", "age"], &["nemo", "int"], "name,years\nalice,30\n")
         .expect_err("the header has no `age`");
     assert_eq!(problem.code(), crate::codes::HEADER_LACKS_COLUMN);
     assert_eq!(problem.field("name"), Some("age"));
 
-    let problem = read_named(&["name"], &["term"], "name,age,name\nalice,30,bob\n")
+    let problem = read_named(&["name"], &["nemo"], "name,age,name\nalice,30,bob\n")
         .expect_err("the header has `name` twice");
     assert_eq!(problem.code(), crate::codes::HEADER_REPEATS_COLUMN);
 
     // A column that is not named may repeat, and an empty resource has no header.
-    assert!(read_named(&["name"], &["term"], "name,age,age\nalice,30,31\n").is_ok());
-    let problem = read_named(&["name"], &["term"], "").expect_err("there is no header");
+    assert!(read_named(&["name"], &["nemo"], "name,age,age\nalice,30,31\n").is_ok());
+    let problem = read_named(&["name"], &["nemo"], "").expect_err("there is no header");
     assert_eq!(problem.code(), crate::codes::HEADER_LACKS_COLUMN);
 }
 
@@ -627,7 +627,7 @@ fn a_written_header_names_the_columns_for_a_reader() {
         vec![DataValue::iri("alice"), DataValue::integer(30)],
         vec![DataValue::iri("bob"), DataValue::integer(17)],
     ];
-    let mut options = DsvWriterOptions::csv([ValueFormat::Term, ValueFormat::Integer]);
+    let mut options = DsvWriterOptions::csv([ValueFormat::Nemo, ValueFormat::Integer]);
     options.columns = Some(vec![String::from("name"), String::from("age, in years")]);
     let mut target = Vec::new();
     DsvWriter::new(options)
@@ -636,7 +636,7 @@ fn a_written_header_names_the_columns_for_a_reader() {
     let written = String::from_utf8(target).expect("the output is text");
     assert_eq!(written, "name,\"age, in years\"\nalice,30\nbob,17\n");
 
-    let mut options = DsvReaderOptions::csv([ValueFormat::Integer, ValueFormat::Term]);
+    let mut options = DsvReaderOptions::csv([ValueFormat::Integer, ValueFormat::Nemo]);
     options.columns = Some(vec![String::from("age, in years"), String::from("name")]);
     let mut dictionary = Dictionary::new();
     let loaded = DsvReader::new(options)

@@ -73,7 +73,7 @@ pub enum ExportFormat {
         /// The file extension that goes with the format's name, such as `csv`.
         extension: String,
         /// The column formats, or `None` to write every column in the
-        /// [Term](crate::values::ValueFormat::Term) format.
+        /// [Any](crate::values::ValueFormat::Any) format.
         ///
         /// A column whose format admits a missing value writes a null as an empty cell.
         formats: Option<Vec<ColumnFormat>>,
@@ -99,7 +99,7 @@ pub enum ExportFormat {
         /// rather than as the elements of one array.
         lines: bool,
         /// The column formats, or `None` to write every column in the
-        /// [Term](crate::values::ValueFormat::Term) format,
+        /// [Any](crate::values::ValueFormat::Any) format,
         /// in which each value says what it is.
         formats: Option<Vec<ColumnFormat>>,
         /// The keys of the columns, with which a record is an object,
@@ -179,7 +179,7 @@ impl ExportSpec {
     }
 
     /// Creates a specification that writes a predicate as comma-separated values,
-    /// with every column in the [Term](crate::values::ValueFormat::Term) format.
+    /// with every column in the [Any](crate::values::ValueFormat::Any) format.
     pub fn csv(predicate: impl Into<String>) -> Self {
         Self {
             predicate: predicate.into(),
@@ -480,7 +480,7 @@ impl Engine {
                 let arity = self.arity_of(&spec.predicate).unwrap_or(0);
                 let formats = formats
                     .clone()
-                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Term); arity]);
+                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Any); arity]);
                 let mut options = DsvWriterOptions::new(*delimiter, formats);
                 options.columns = columns.clone();
                 options.compression = spec.compression;
@@ -505,7 +505,7 @@ impl Engine {
                 let arity = self.arity_of(&spec.predicate).unwrap_or(0);
                 let formats = formats
                     .clone()
-                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Term); arity]);
+                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Any); arity]);
                 let mut options = JsonWriterOptions::new(formats);
                 options.lines = *lines;
                 options.columns = columns.clone();

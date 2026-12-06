@@ -14,10 +14,10 @@
 
 % These files can be created with the python script call
 %  python make-test-strings.py 10 lcs10
-@import docA from csv{resource: "sources/lcs10-doca.csv", format: (term,term)} .
-@import docB from csv{resource: "sources/lcs10-docb.csv", format: (term,term)} .
-@import s from csv{resource: "sources/lcs10-succ.csv", format: (term,term)} .
-@import sLetter from csv{resource: "sources/lcs10-letters.csv", format: (term,term)} .
+@import docA from csv{resource: "sources/lcs10-doca.csv", format: (any,any)} .
+@import docB from csv{resource: "sources/lcs10-docb.csv", format: (any,any)} .
+@import s from csv{resource: "sources/lcs10-succ.csv", format: (any,any)} .
+@import sLetter from csv{resource: "sources/lcs10-letters.csv", format: (any,any)} .
 
 docAend(?X) :- docA(?X,ENDOFA) .
 docBend(?X) :- docB(?X,ENDOFB) .

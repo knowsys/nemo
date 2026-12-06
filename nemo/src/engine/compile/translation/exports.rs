@@ -77,7 +77,7 @@ impl<'a> Validator<'a> {
                 }
             }
             FileFormat::Rdf(_) => {
-                let shape = plain_directive(&options()?, false)?;
+                let shape = plain_directive(format, &options()?, false)?;
                 let variant = self.rdf_variant(format, shape.resource.as_deref(), export.span)?;
 
                 // The program's own prefixes and base, so that the
@@ -105,7 +105,7 @@ impl<'a> Validator<'a> {
                 }
             }
             FileFormat::Json | FileFormat::Jsonl => {
-                let shape = plain_directive(&options()?, false)?;
+                let shape = plain_directive(format, &options()?, false)?;
                 ExportSpec {
                     predicate,
                     resource: shape.resource,
@@ -133,7 +133,7 @@ impl<'a> Validator<'a> {
                 };
                 #[cfg(feature = "parquet")]
                 {
-                    let shape = plain_directive(&options()?, false)?;
+                    let shape = plain_directive(format, &options()?, false)?;
                     ExportSpec {
                         predicate,
                         resource: shape.resource,

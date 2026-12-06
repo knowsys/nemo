@@ -1,13 +1,15 @@
 //! The mapping between JSON values and Nemo's values.
 //!
-//! In a `term` column, each value says what it is.
+//! In an `any` column, each value says what it is.
 //! The kinds that JSON has are written as they are:
 //! a string, a boolean, an integer of any size, a double (a number with a fraction or an
 //! exponent), a tuple without a label (an array),
 //! and a map without a label whose keys are strings (an object).
 //! Every other value is an object whose keys start with `@`,
 //! the first of which names the value's format, as in `{"@iri": "http://example.org/a"}`.
-//! In a column with any other format, a cell holds the value's bare form.
+//! In a column with a typed format, a cell holds the value's bare form.
+//! JSON has no cells of text, so the format `nemo`, which reads and writes text, reads and
+//! writes no JSON value.
 
 use std::fmt::Write;
 
@@ -54,7 +56,7 @@ pub(super) fn read(
     }
 }
 
-/// Reads a JSON value as the bare form of a format, or as a term under [ValueFormat::Term].
+/// Reads a JSON value as the bare form of a format, or as a term under [ValueFormat::Any].
 fn bare(
     cell: &Json<'_>,
     format: ValueFormat,
@@ -62,7 +64,7 @@ fn bare(
 ) -> Option<DataValue> {
     let mut no_null = |_: &str| DataValue::null(0);
     match (format, cell) {
-        (ValueFormat::Term, cell) => term(cell, null),
+        (ValueFormat::Any, cell) => term(cell, null),
 
         // A language string has no bare form in JSON, so its column holds the tagged form.
         (ValueFormat::LanguageString, Json::Object(_)) => {
@@ -196,7 +198,11 @@ fn tagged(
     let format = ValueFormat::from_name(tag.strip_prefix('@')?)?;
     let typed = !matches!(
         format,
-        ValueFormat::Term | ValueFormat::Text | ValueFormat::Skip | ValueFormat::LanguageString
+        ValueFormat::Any
+            | ValueFormat::Nemo
+            | ValueFormat::Text
+            | ValueFormat::Skip
+            | ValueFormat::LanguageString
     );
 
     typed
@@ -217,7 +223,7 @@ pub(super) fn write(value: ValueRef<'_>, format: ColumnFormat, out: &mut String)
 
     let start = out.len();
     match format.value {
-        ValueFormat::Term => {
+        ValueFormat::Any => {
             write_term(value, out);
             true
         }
@@ -250,7 +256,7 @@ pub(super) fn write(value: ValueRef<'_>, format: ColumnFormat, out: &mut String)
 
             fits
         }
-        ValueFormat::Skip => false,
+        ValueFormat::Nemo | ValueFormat::Skip => false,
 
         // Every other format writes a string that holds the bare form.
         other => {

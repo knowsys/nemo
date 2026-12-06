@@ -77,7 +77,7 @@ impl Validator<'_> {
         import: &PendingImport,
         options: &DirectiveOptions,
     ) -> Result<RdfShape, Diagnostic> {
-        let directive = plain_directive(options, true)?;
+        let directive = plain_directive(import.format, options, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
         let variant = self.rdf_variant(import.format, Some(&resource), import.span)?;
 

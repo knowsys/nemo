@@ -50,7 +50,7 @@ impl Validator<'_> {
         options: &DirectiveOptions,
         in_memory: &dyn Fn(&str) -> bool,
     ) -> Result<ParquetShape, Diagnostic> {
-        let directive = plain_directive(options, true)?;
+        let directive = plain_directive(import.format, options, true)?;
         let resource = required_resource(directive.resource, import)?;
         if Request::is_remote(&resource) || in_memory(&resource) || resource.is_empty() {
             return Err(unsupported(

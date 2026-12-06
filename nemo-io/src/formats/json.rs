@@ -6,7 +6,7 @@
 //!
 //! A record is an array with one element per column,
 //! or an object whose keys are the names of the columns.
-//! In a [Term](crate::value_format::ValueFormat::Term) column, each value says what it is:
+//! In an [Any](crate::value_format::ValueFormat::Any) column, each value says what it is:
 //!
 //! | JSON | value |
 //! |---|---|

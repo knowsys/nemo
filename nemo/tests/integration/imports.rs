@@ -170,7 +170,7 @@ fn limits_and_term_column_formats_apply() {
         .to_vec(),
     );
     let source = r#"@import p from csv { resource: "nemo_engine_limit.csv", limit: 2 } .
-@import g from ntriples { resource: "graph.nt", format: (term, skip, term), limit: 2 } .
+@import g from ntriples { resource: "graph.nt", format: (any, skip, any), limit: 2 } .
 @export p to csv { resource: "limited.csv", limit: 1 } .
 @output g .
 "#;
@@ -187,11 +187,11 @@ fn limits_and_term_column_formats_apply() {
     let written = std::fs::read_to_string(out.join("limited.csv")).expect("written");
     assert_eq!(written.lines().count(), 1, "the export stops at its limit");
 
-    let bad = r#"@import g from ntriples { resource: "graph.nt", format: (int, term, term) } ."#;
+    let bad = r#"@import g from ntriples { resource: "graph.nt", format: (int, any, any) } ."#;
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
     engine.add_resource("graph.nt", "".as_bytes().to_vec());
-    let refusal = engine.load(program).expect_err("terms take term or skip");
+    let refusal = engine.load(program).expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
 }
 
@@ -324,11 +324,11 @@ fn formats_check_pruned_import_columns() {
 }
 
 /// With both a `format` and a declaration, the format reads and the declaration checks.
-/// `term` reads values of every type, so a narrower declaration refuses it,
+/// `any` reads values of every type, so a narrower declaration refuses it,
 /// as it refuses a typed format that reads values outside it.
 #[test]
 fn a_format_must_lie_within_the_declaration() {
-    for (declared, format) in [("string", "term"), ("int", "decimal")] {
+    for (declared, format) in [("string", "any"), ("int", "decimal")] {
         let (program, _) = Program::parse(&format!(
             "@declare n(x: {declared}) .
              @import n from csv {{ resource: \"n.csv\", format: ({format}) }} .
@@ -413,13 +413,13 @@ fn the_marker_is_refused_where_no_value_can_be_missing() {
     );
 
     let problems =
-        check("@import g from ntriples { resource: \"g.nt\", format: (term?, term, term) } .");
+        check("@import g from ntriples { resource: \"g.nt\", format: (any?, any, any) } .");
     assert_eq!(
         problems[0].code(),
         codes::TERM_COLUMN_FORMAT,
         "{problems:?}"
     );
-    assert_eq!(problems[0].field("format"), Some("term?"));
+    assert_eq!(problems[0].field("format"), Some("any?"));
 }
 
 /// A format that reads values its declared type does not contain is refused
@@ -430,7 +430,7 @@ fn a_format_wider_than_the_declaration_is_an_error_at_check() {
         ("string", "int"),
         ("iri", "double"),
         ("int", "number"),
-        ("int | string", "term"),
+        ("int | string", "any"),
     ] {
         let problems = check(&format!(
             "@declare p(x: {declared}) .
@@ -500,7 +500,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
         let format = if declaration.contains("p: iri") {
             ""
         } else {
-            ", format: (term, skip, term)"
+            ", format: (any, skip, any)"
         };
         let problems = check(&format!(
             "{declaration} @import g from ntriples {{ resource: \"graph.nt\"{format} }} ."
@@ -516,18 +516,18 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
 
     // Format only: every statement loads.
     let mut engine = load_resources(
-        "@import g from ntriples { resource: \"graph.nt\", format: (term, skip, term) } . \n         @output g .",
+        "@import g from ntriples { resource: \"graph.nt\", format: (any, skip, any) } . \n         @output g .",
         &[("graph.nt", GRAPH)],
     );
     assert_eq!(count(&mut engine, "g"), 3);
 
     // `string` is a format for reading cells, and RDF columns contain terms.
     let (program, _) = Program::parse(
-        "@import g from ntriples { resource: \"graph.nt\", format: (string, term, term) } . \n         @output g .",
+        "@import g from ntriples { resource: \"graph.nt\", format: (string, any, any) } . \n         @output g .",
     );
     let mut engine = Engine::new();
     engine.add_resource("graph.nt", GRAPH.as_bytes().to_vec());
-    let refusal = engine.load(program).expect_err("terms take term or skip");
+    let refusal = engine.load(program).expect_err("terms take any or skip");
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
     assert_eq!(refusal.field("format"), Some("string"));
 }
@@ -581,7 +581,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     let mut engine = load_resources(
         "@declare age(who: iri, years: int) .
          @import age(?who, ?p, ?years) from ntriples {
-             resource: \"graph.nt\", format: (term, skip, term)
+             resource: \"graph.nt\", format: (any, skip, any)
          } where ISIRI(?who), ISINTEGER(?years) .
          @output age .",
         &[("graph.nt", GRAPH)],
@@ -604,7 +604,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     // Without the conditions, the declaration is refused.
     let problems = check(
         "@declare age(who: iri, years: int) .
-         @import age from ntriples { resource: \"graph.nt\", format: (term, skip, term) } .",
+         @import age from ntriples { resource: \"graph.nt\", format: (any, skip, any) } .",
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].code(), codes::IMPORT_OUTSIDE_DECLARATION);
@@ -613,7 +613,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     let problems = check(
         "@declare age(who: iri, years: int) .
          @import age(?who, ?p, ?years) from ntriples {
-             resource: \"nowhere.nt\", format: (term, skip, term)
+             resource: \"nowhere.nt\", format: (any, skip, any)
          } where ISIRI(?who), ISINTEGER(?years) .",
     );
     assert!(problems.is_empty(), "{problems:?}");
@@ -628,12 +628,12 @@ fn import_conditions_read_the_columns_the_import_names() {
             codes::BINDING_VARIABLE_UNKNOWN,
         ),
         (
-            "@import p(?a, ?b) from csv { resource: \"p.csv\", format: (term, skip) } \
+            "@import p(?a, ?b) from csv { resource: \"p.csv\", format: (any, skip) } \
              where ?b > 1 .",
             codes::CONDITION_ON_SKIPPED_COLUMN,
         ),
         (
-            "@import p(?a) from csv { resource: \"p.csv\", format: (term, term) } \
+            "@import p(?a) from csv { resource: \"p.csv\", format: (any, any) } \
              where ?a > 1 .",
             codes::IMPORT_COLUMN_COUNT,
         ),
@@ -643,11 +643,11 @@ fn import_conditions_read_the_columns_the_import_names() {
         ),
         // The column variables are checked without a `where` clause too.
         (
-            "@import p(?a) from csv { resource: \"p.csv\", format: (term, term) } .",
+            "@import p(?a) from csv { resource: \"p.csv\", format: (any, any) } .",
             codes::IMPORT_COLUMN_COUNT,
         ),
         (
-            "@import p(?n, ?n) from csv { resource: \"p.csv\", format: (term, term) } \
+            "@import p(?n, ?n) from csv { resource: \"p.csv\", format: (any, any) } \
              where ?n = alice .",
             codes::DUPLICATE_COLUMN_VARIABLE,
         ),
@@ -966,7 +966,7 @@ fn json_directives_check_their_options() {
     assert_eq!(
         import(
             "json",
-            "path: \"/items\", columns: (\"a\", \"b\"), format: (int?, term)"
+            "path: \"/items\", columns: (\"a\", \"b\"), format: (int?, any)"
         ),
         None
     );
@@ -986,10 +986,46 @@ fn json_directives_check_their_options() {
     );
 }
 
-/// The column format `any` is written `term`, which the error about it says.
+/// JSON has no cells of text, so `nemo` is refused on a JSON import and export and points at
+/// `any`, while a CSV file takes both.
+/// RDF statements take `any` and `skip` only.
 #[test]
-fn the_column_format_any_is_pointed_to_term() {
-    for (format, hint) in [("any", "write `term`"), ("any?", "write `term?`")] {
+fn the_nemo_format_needs_cells_of_text() {
+    for directive in [
+        "@import p from json { resource: \"p.json\", format: (int, nemo) } .",
+        "@import p from jsonl { resource: \"p.jsonl\", format: (int, nemo?) } .",
+        "p(1, 2) . @export p to json { resource: \"p.json\", format: (int, nemo) } .",
+    ] {
+        let problems = check(directive);
+        assert_eq!(
+            problems.first().map(Diagnostic::code),
+            Some(codes::JSON_TEXT_FORMAT),
+            "{directive}: {problems:?}"
+        );
+        assert!(
+            problems[0]
+                .hints()
+                .iter()
+                .any(|hint| hint.contains("`any`")),
+            "{directive}: {problems:?}"
+        );
+    }
+
+    let problems = check("@import p from csv { resource: \"p.csv\", format: (any, nemo) } .");
+    assert!(problems.is_empty(), "{problems:?}");
+    let problems =
+        check("@import g from ntriples { resource: \"g.nt\", format: (nemo, skip, any) } .");
+    assert_eq!(
+        problems.first().map(Diagnostic::code),
+        Some(codes::TERM_COLUMN_FORMAT),
+        "{problems:?}"
+    );
+}
+
+/// A program that names the column format `term` is pointed to `any`.
+#[test]
+fn the_column_format_term_is_pointed_to_any() {
+    for (format, hint) in [("term", "write `any`"), ("term?", "write `any?`")] {
         let problems = check(&format!(
             "@import p from csv {{ resource: \"p.csv\", format: (int, {format}) }} ."
         ));

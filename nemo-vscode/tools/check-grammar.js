@@ -227,7 +227,7 @@ const CASES = [
   },
   {
     name: "an option block's keys are options and format's value is types",
-    source: '@export p to dsv { delimiter: ";", format: (int, term), limit: 10 } .',
+    source: '@export p to dsv { delimiter: ";", format: (int, nemo), limit: 10 } .',
     expect: [
       { text: "to", scope: "keyword.control.connective" },
       { text: "dsv", scope: "support.type", not: "property-name" },
@@ -235,7 +235,7 @@ const CASES = [
       { text: "format", scope: "support.type.property-name" },
       { text: "limit", scope: "support.type.property-name" },
       { text: "int", scope: "support.type", not: "property-name" },
-      { text: "term", scope: "support.type", not: "property-name" },
+      { text: "nemo", scope: "support.type", not: "property-name" },
     ],
   },
   {

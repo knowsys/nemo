@@ -1,6 +1,6 @@
-% The column formats `term`, `iri` and `decimal`:
+% The column formats `nemo`, `iri` and `decimal`:
 %
-%   term     A cell is read as a program reads a term: a number in any
+%   nemo     A cell is read as a program reads a term: a number in any
 %            notation, a "…" string, an <…> IRI, and a bare name such
 %            as `word` as an IRI.
 %   iri      A cell, as written, is an IRI: `alice` is <alice>.
@@ -8,7 +8,7 @@
 %
 % The case reads `double` columns too.
 
-@import asTerm from csv { resource: "sources/formats.csv", format: (term, term) } .
+@import asTerm from csv { resource: "sources/formats.csv", format: (nemo, nemo) } .
 @import asNumbers from csv { resource: "sources/numbers-only.csv", format: (decimal, double) } .
 @import asIris from csv { resource: "sources/names.csv", format: (iri) } .
 

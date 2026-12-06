@@ -63,8 +63,8 @@ DIRECTIVES = [
     "input", "output", "parameter", "prefix", "type", "use",
 ]
 # The base types and the column formats: one vocabulary where a type
-# has a strict reading, plus the lexical formats `term` and `skip`.
-TYPES = ["any", "string", "langstring", "iri", "int", "double", "float", "decimal", "number", "datetime", "date", "time", "duration", "daytimeduration", "yearmonthduration", "bool", "null", "tuple", "map", "term", "skip"]
+# has a strict reading, plus the lexical formats `nemo` and `skip`.
+TYPES = ["any", "string", "langstring", "iri", "int", "double", "float", "decimal", "number", "datetime", "date", "time", "duration", "daytimeduration", "yearmonthduration", "bool", "null", "tuple", "map", "nemo", "skip"]
 # The aggregate scope word: `#sum(?v per ?w)`.
 # Only before a variable sigil, so the plain constant `per` keeps its
 # constant colour.
@@ -214,7 +214,7 @@ def grammar():
                     {"include": "#any"},
                 ],
             },
-            # `format: (int, term)`, or a single format.
+            # `format: (int, nemo)`, or a single format.
             "column-formats": {
                 "begin": rf"{AFTER_NAME}(format)\s*(:)(?!{CONTINUES}|[:-])",
                 "beginCaptures": {

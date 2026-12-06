@@ -75,7 +75,7 @@ impl JsonReaderOptions {
 /// A record is an array with one element per column,
 /// or an object if the options name the [keys](JsonReaderOptions::columns) of the columns.
 /// Each cell is read by its column's format:
-/// under [Term](ValueFormat::Term) the JSON value says what it is,
+/// under [Any](ValueFormat::Any) the JSON value says what it is,
 /// and under any other format it is the bare form of a value.
 ///
 /// A record of the wrong kind or length, and a cell that its format does not read,

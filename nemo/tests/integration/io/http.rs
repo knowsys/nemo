@@ -219,7 +219,7 @@ fn sparql_imports_take_a_base_and_column_formats() {
     let (base, requests) = serve("?a\t?b\n<http://example.org/x>\t42\n", "200 OK", 1);
     let mut engine = run(&format!(
         r#"@import q from sparql {{ endpoint: "{base}/sparql", base: <http://example.org/>,
-    format: (skip, term),
+    format: (skip, any),
     query: """SELECT ?a ?b WHERE {{ ?a <p> ?b }}""" }} .
 @output q .
 "#

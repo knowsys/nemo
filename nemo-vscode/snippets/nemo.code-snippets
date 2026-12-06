@@ -42,7 +42,7 @@
   "Import with column formats": {
     "prefix": "importformat",
     "body": [
-      "@import ${1:predicate} from csv { resource: \"${2:data.csv}\", format: (${3|term,text,string,int,double,decimal,iri,skip|}, ${4|term,text,string,int,double,decimal,iri,skip|}) } ."
+      "@import ${1:predicate} from csv { resource: \"${2:data.csv}\", format: (${3|any,nemo,text,string,int,double,decimal,iri,skip|}, ${4|any,nemo,text,string,int,double,decimal,iri,skip|}) } ."
     ],
     "description": "Read a file, giving the format of each column"
   },

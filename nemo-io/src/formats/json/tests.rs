@@ -111,13 +111,13 @@ fn written_records_are_read_back() {
     for (lines, keys) in [(false, false), (false, true), (true, false), (true, true)] {
         let columns =
             keys.then(|| vec![String::from("a"), String::from("b c"), String::from("@d")]);
-        let mut writing = JsonWriterOptions::new(formats(&["term", "term", "term"]));
+        let mut writing = JsonWriterOptions::new(formats(&["any", "any", "any"]));
         writing.lines = lines;
         writing.columns = columns.clone();
         let (text, dropped) = write(writing, &rows);
         assert_eq!(dropped, 0);
 
-        let mut reading = JsonReaderOptions::new(formats(&["term", "term", "term"]));
+        let mut reading = JsonReaderOptions::new(formats(&["any", "any", "any"]));
         reading.lines = lines;
         reading.columns = columns;
         let (read, counts) = read(reading, &text).expect("the text reads");
@@ -155,7 +155,7 @@ fn a_document_writes_one_record_per_line() {
     ];
 
     let (text, _) = write(
-        JsonWriterOptions::new(formats(&["term", "term", "term"])),
+        JsonWriterOptions::new(formats(&["any", "any", "any"])),
         &rows,
     );
     assert_eq!(
@@ -171,7 +171,7 @@ fn a_document_writes_one_record_per_line() {
     );
 
     // Without rows, the document is the empty array.
-    let (text, _) = write(JsonWriterOptions::new(formats(&["term"])), &[]);
+    let (text, _) = write(JsonWriterOptions::new(formats(&["any"])), &[]);
     assert_eq!(text, "[\n]\n");
 
     // With keys and formats, a record is an object of bare forms, and a skipped column is
@@ -226,7 +226,7 @@ fn objects_are_read_by_the_keys_of_the_columns() {
         ["5", "Eve", null, []]
     ]"#;
     let keys = ["id", "name", "email", "tags"].map(String::from).to_vec();
-    let mut options = JsonReaderOptions::new(formats(&["int", "string", "string?", "term"]));
+    let mut options = JsonReaderOptions::new(formats(&["int", "string", "string?", "any"]));
     options.columns = Some(keys.clone());
     let (rows, counts) = read(options, text).expect("the text reads");
 
@@ -253,7 +253,7 @@ fn objects_are_read_by_the_keys_of_the_columns() {
     assert_eq!((counts.malformed, counts.missing), (2, 0));
 
     // Without the marker, the two records without an email are counted apart.
-    let mut options = JsonReaderOptions::new(formats(&["int", "string", "string", "term"]));
+    let mut options = JsonReaderOptions::new(formats(&["int", "string", "string", "any"]));
     options.columns = Some(keys);
     let (rows, counts) = read(options, text).expect("the text reads");
     assert_eq!((rows.len(), counts.missing, counts.malformed), (1, 2, 2));
@@ -288,13 +288,13 @@ fn typed_columns_hold_bare_forms() {
     assert_eq!(rows[1][1], DataValue::double(2.0));
 }
 
-/// In a term column, the spelling of a number decides, and an object with `@` keys is one of
+/// In an `any` column, the spelling of a number decides, and an object with `@` keys is one of
 /// the tagged forms or nothing.
 #[test]
 fn term_cells_say_what_they_are() {
     let cell = |text: &str| {
         let (rows, _) = read(
-            JsonReaderOptions::new(formats(&["term"])),
+            JsonReaderOptions::new(formats(&["any"])),
             &format!("[[{text}]]"),
         )
         .expect("the text reads");
@@ -338,7 +338,8 @@ fn term_cells_say_what_they_are() {
         r#"{"@iri": 5}"#,
         r#"{"@int": 7}"#,
         r#"{"@int": "seven"}"#,
-        r#"{"@term": "alice"}"#,
+        r#"{"@any": "alice"}"#,
+        r#"{"@nemo": "alice"}"#,
         r#"{"@langstring": "hallo"}"#,
         r#"{"@map": [[1]]}"#,
         r#"{"a": 1, "a": 2}"#,
@@ -353,7 +354,7 @@ fn term_cells_say_what_they_are() {
 #[test]
 fn the_records_are_an_array_in_the_document() {
     let text = r#"{"message": {"items": [["a"], ["b"]], "total": 2}}"#;
-    let mut options = JsonReaderOptions::new(formats(&["term"]));
+    let mut options = JsonReaderOptions::new(formats(&["any"]));
     options.path = Some(String::from("/message/items"));
     let (rows, _) = read(options.clone(), text).expect("the text reads");
     assert_eq!(rows.len(), 2);

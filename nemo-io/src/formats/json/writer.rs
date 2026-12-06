@@ -50,7 +50,7 @@ impl JsonWriterOptions {
 /// A record is an array with one element per column,
 /// or an object if the options name the [keys](JsonWriterOptions::columns) of the columns.
 /// Each value is written by its column's format:
-/// under [Term](ValueFormat::Term) the JSON value says what it is,
+/// under [Any](ValueFormat::Any) the JSON value says what it is,
 /// and under any other format it is the bare form of the value.
 /// A [JsonReader](super::JsonReader) with the same options reads the rows back.
 ///

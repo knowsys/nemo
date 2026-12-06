@@ -44,7 +44,7 @@ use super::{
 /// };
 /// use nemo_physical::{dictionary::Dictionary, function::EvaluationContext};
 ///
-/// let reader = DsvReader::new(DsvReaderOptions::csv(vec![ValueFormat::Term, ValueFormat::Integer]));
+/// let reader = DsvReader::new(DsvReaderOptions::csv(vec![ValueFormat::Nemo, ValueFormat::Integer]));
 /// let mut dictionary = Dictionary::new();
 /// let text = "alice,1\nbob,two\ncarol,3\n";
 /// let loaded = reader

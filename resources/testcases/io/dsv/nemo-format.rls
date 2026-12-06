@@ -1,0 +1,6 @@
+% The `nemo` format reads each field as a term: integers, IRIs, quoted
+% strings and typed literals.
+
+@import cells from csv { resource: "sources/terms.csv", format: (nemo, nemo) } .
+
+cell(?k, ?v) :- cells(?k, ?v) .
