@@ -947,22 +947,24 @@ mod tests {
         assert_eq!(hints, [("1", "x:"), ("2", "y:")]);
     }
 
-    /// A problem in a `@module` block of the document that a `@use` copies is placed at the
-    /// statement in the block.
+    /// A problem in a `@module` block of the document is placed at the statement in the block,
+    /// both for a block that a `@use` copies and for a block that no `@use` reaches.
     #[test]
-    fn a_problem_in_a_used_block_is_placed_in_the_block() {
-        let source = "@module m {\n    @output q .\n    q(?x) :- r(?x) .\n}\n@use m .\n";
-        let document = Document::new(source.to_string(), None, &[]);
-        let report = document
-            .diagnostics()
-            .iter()
-            .find(|report| report.code() == nemo::codes::NEVER_FIRES)
-            .unwrap_or_else(|| panic!("the rule never fires: {:?}", document.diagnostics()));
-        let label = report
-            .labels()
-            .iter()
-            .find(|label| document.holds(label.span))
-            .expect("a label is in the document");
-        assert_eq!(document.range(label.span).0, (2, 4), "{report:?}");
+    fn a_problem_in_a_block_is_placed_in_the_block() {
+        let block = "@module m {\n    @output q .\n    q(?x) :- r(?x) .\n}\n";
+        for source in [format!("{block}@use m .\n"), block.to_owned()] {
+            let document = Document::new(source, None, &[]);
+            let report = document
+                .diagnostics()
+                .iter()
+                .find(|report| report.code() == nemo::codes::NEVER_FIRES)
+                .unwrap_or_else(|| panic!("the rule never fires: {:?}", document.diagnostics()));
+            let label = report
+                .labels()
+                .iter()
+                .find(|label| document.holds(label.span))
+                .expect("a label is in the document");
+            assert_eq!(document.range(label.span).0, (2, 4), "{report:?}");
+        }
     }
 }

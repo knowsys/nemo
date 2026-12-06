@@ -116,24 +116,129 @@ impl Engine {
         &mut self,
         program: Program,
     ) -> Result<Program, Diagnostic> {
+        self.link_reaching(program, &mut HashSet::new())
+    }
+
+    /// Links a program as [link_program](Self::link_program) does,
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
+    /// also if linking fails.
+    pub(in crate::engine) fn link_reaching(
+        &mut self,
+        program: Program,
+        reached: &mut HashSet<Vec<String>>,
+    ) -> Result<Program, Diagnostic> {
         // The module files must get source ids apart from the program's,
         // whose text need not be registered.
         self.sources.reserve_files(&program);
         let blocks = ProgramBlocks::of(&program, &self.sources)?;
+        self.linker(blocks, reached).link(program, &[])
+    }
 
+    /// Links the `@module` block at `path` in a program as a program of its own,
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
+    /// also if linking fails.
+    ///
+    /// The block's names are resolved in its scope, with the declarations around it,
+    /// and its `@use`s find their modules from the block outwards, as in a copy of the block.
+    pub(in crate::engine) fn link_block(
+        &mut self,
+        program: &Program,
+        path: &[String],
+        reached: &mut HashSet<Vec<String>>,
+    ) -> Result<Program, Diagnostic> {
+        self.sources.reserve_files(program);
+        let blocks = ProgramBlocks::of(program, &self.sources)?;
+        self.linker(blocks, reached)
+            .link(block_program(program, path), path)
+    }
+
+    /// Returns a linker of the program whose blocks are given.
+    fn linker<'a>(
+        &'a mut self,
+        program: ProgramBlocks,
+        reached: &'a mut HashSet<Vec<String>>,
+    ) -> Linker<'a> {
         Linker {
             sources: &mut self.sources,
             reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
-            program: blocks,
+            program,
             files: HashMap::new(),
             blocks: HashMap::new(),
             reported: HashSet::new(),
             warned: HashSet::new(),
             count: 0,
+            reached,
         }
-        .link(program)
+    }
+}
+
+/// Returns the paths of the `@module` blocks of a program, each before the blocks inside it,
+/// or none if two blocks in one file or block have the same name.
+pub(in crate::engine) fn block_paths(program: &Program) -> Vec<Vec<String>> {
+    /// Adds the paths of the blocks among `statements`, which lie inside the block at `path`.
+    fn add(statements: &[Statement], path: &mut Vec<String>, paths: &mut Vec<Vec<String>>) {
+        for statement in statements {
+            if let Statement::Module(block) = statement {
+                path.push(block.name.clone());
+                paths.push(path.clone());
+                add(&block.statements, path, paths);
+                path.pop();
+            }
+        }
+    }
+
+    if Blocks::of(&program.statements).is_err() {
+        return Vec::new();
+    }
+
+    let mut paths = Vec::new();
+    add(&program.statements, &mut Vec::new(), &mut paths);
+    paths
+}
+
+/// Returns the `@module` block at `path` in a program as a program of its own:
+/// the `@prefix` declarations around the block and the `@base` that holds there,
+/// then the block's statements, whose declarations replace them.
+fn block_program(program: &Program, path: &[String]) -> Program {
+    let is_base =
+        |statement: &&Statement| matches!(statement, Statement::Directive(Directive::Base(_)));
+    let is_prefix =
+        |statement: &&Statement| matches!(statement, Statement::Directive(Directive::Prefix(_)));
+
+    let mut base = None;
+    let mut prefixes = Vec::new();
+    let mut statements = &program.statements;
+    let mut span = program.span;
+    for name in path {
+        // The first `@base` of a file or block counts, and replaces the one around it.
+        if let Some(own) = statements.iter().find(is_base) {
+            base = Some(own);
+        }
+        prefixes.extend(statements.iter().filter(is_prefix));
+        let block = statements
+            .iter()
+            .find_map(|statement| match statement {
+                Statement::Module(block) if block.name == *name => Some(block),
+                _ => None,
+            })
+            .expect("the path leads to a block");
+        statements = &block.statements;
+        span = block.span;
+    }
+    if statements.iter().any(|statement| is_base(&statement)) {
+        base = None;
+    }
+
+    Program {
+        statements: base
+            .into_iter()
+            .chain(prefixes)
+            .chain(statements)
+            .cloned()
+            .collect(),
+        span,
     }
 }
 
@@ -164,6 +269,8 @@ struct Linker<'a> {
     warned: HashSet<ModuleKey>,
     /// How many instantiations have been expanded so far.
     count: usize,
+    /// The paths of the program's blocks that a `@use` copied so far.
+    reached: &'a mut HashSet<Vec<String>>,
 }
 
 /// A module as the chain of instantiations knows it: the canonical path of its file,
@@ -180,8 +287,9 @@ impl Linker<'_> {
         }
     }
 
-    /// Links a program (see [link_program](Engine::link_program)).
-    fn link(mut self, program: Program) -> Result<Program, Diagnostic> {
+    /// Links a program (see [link_program](Engine::link_program)),
+    /// whose `@use`s are written in the program's block at `path`.
+    fn link(mut self, program: Program, path: &[String]) -> Result<Program, Diagnostic> {
         // A program without a `@use` instantiates nothing. A qualified name
         // in it belongs to no instantiation, and translation reports it.
         let is_use =
@@ -219,7 +327,7 @@ impl Linker<'_> {
             file: None,
             directory: &Location::program(),
             blocks: &blocks,
-            path: &[],
+            path,
         };
         for statement in &program.statements {
             let Statement::Directive(Directive::Use(directive)) = statement else {
@@ -441,6 +549,9 @@ impl Linker<'_> {
         chain: &mut Vec<ModuleKey>,
     ) -> Result<(Vec<Statement>, InstanceInterface), Diagnostic> {
         let definition = self.find(directive, context, program)?;
+        if definition.file.is_none() {
+            self.reached.insert(definition.blocks.clone());
+        }
         let key = self.key(&definition, program);
         self.enter(directive, &key, chain)?;
         let (file, module) = match &definition.file {

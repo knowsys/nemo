@@ -2,7 +2,7 @@
 //! on its own.
 
 use nemo::{codes, engine::Engine, model::Program};
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::diagnostics::{Code, Diagnostic};
 
 use crate::common::{check, count, parse};
 
@@ -374,4 +374,60 @@ fn a_condition_on_an_import_without_column_names_is_checked() {
             .any(|problem| problem.code() == codes::BINDING_VARIABLE_UNKNOWN),
         "{problems:?}"
     );
+}
+
+/// Returns the codes of the problems that a check of a program finds.
+fn found(source: &str) -> Vec<Code> {
+    check(source).iter().map(Diagnostic::code).collect()
+}
+
+/// A check finds the problems of each `@module` block, once:
+/// of a block that no `@use` reaches in a check of the block,
+/// and of a used block in its copy.
+#[test]
+fn a_check_finds_the_problems_of_every_block_once() {
+    let block = "@module m { @output q . q(?x) :- r(?x) . }";
+    assert_eq!(found(block), [codes::NEVER_FIRES]);
+    assert_eq!(
+        found(&format!("{block} @use m . @output m::q .")),
+        [codes::NEVER_FIRES]
+    );
+    // The first block is used only by the second, which no `@use` reaches.
+    assert_eq!(
+        found(&format!("{block} @module user {{ @use m . }}")),
+        [codes::NEVER_FIRES]
+    );
+    assert_eq!(
+        found("@module a { @use b . } @module b { @use a . }"),
+        [codes::USED_IN_CYCLE]
+    );
+}
+
+/// A block that no `@use` reaches is checked in its own scope:
+/// with the declarations around it that it does not replace,
+/// with its `@use`s finding modules from the block outwards,
+/// and with its inputs and its parameters without a value open, as in a module's check.
+#[test]
+fn a_block_is_checked_in_its_own_scope() {
+    let problems = check(
+        "
+        @prefix ex: <http://example.org/> .
+        @base <http://example.org/outer/> .
+        @module outer {
+            @module inner {
+                @output p .
+                p(1) .
+            }
+            @module user {
+                @base <http://example.org/user/> .
+                @input e .
+                @parameter $n: int .
+                @use inner .
+                @output ex:r .
+                ex:r(?x) :- e(?x), inner::p(?x), ?x > $n .
+            }
+        }
+    ",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
 }

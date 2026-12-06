@@ -76,6 +76,7 @@ pub use results::{
 pub use sources::RegisteredSource;
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -824,6 +825,7 @@ impl Engine {
     ///
     /// The check links the program and finds every problem that
     /// [set_program](Self::set_program) would find, but stores nothing.
+    /// It also checks each `@module` block that no `@use` reaches, as a program of its own.
     /// A parameter has the value [set](Self::set_parameter) for it, as for `set_program`,
     /// and the rows given through [add_rows](Self::add_rows) are checked as `set_program`
     /// checks them.
@@ -839,15 +841,23 @@ impl Engine {
     /// also in an engine that holds a program, which stays as it is.
     pub fn check_program(&mut self, program: Program) -> CheckReport {
         let mark = self.reports.mark();
-        let checked = self.check_inner(program);
+        let paths = link::block_paths(&program);
+        let blocks = (!paths.is_empty()).then(|| program.clone());
+        let mut reached = HashSet::new();
+        let checked = self.check_inner(program, &mut reached);
 
-        let (types, aborted) = match self.located(checked) {
-            Ok(types) => (Some(types), None),
-            Err(problem) => (None, Some(problem)),
+        let types = match checked {
+            Ok(types) => Some(types),
+            Err(problem) => {
+                self.reports.add(problem, &self.sources);
+                None
+            }
         };
-        let mut reports = self.reports.take_since(mark);
-        reports.extend(aborted);
-        CheckReport::new(reports, types)
+        if let Some(program) = blocks {
+            self.check_blocks(&program, paths, reached);
+        }
+
+        CheckReport::new(self.reports.take_since(mark), types)
     }
 
     /// Registers a program text, parses it, and [sets](Self::set_program) it as the

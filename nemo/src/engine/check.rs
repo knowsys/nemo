@@ -8,6 +8,8 @@ mod rule_types;
 
 pub use self::{inferred_types::InferredTypes, report::CheckReport, rule_types::RuleTypes};
 
+use std::collections::HashSet;
+
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
@@ -41,14 +43,77 @@ impl Engine {
     /// Runs a check: links the program, and validates the written program in stores apart
     /// from the engine's, with every problem reported.
     ///
-    /// Returns the types that the validation's type analysis inferred.
+    /// Returns the types that the validation's type analysis inferred,
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
     /// Fails for a problem that ends the check early, such as a program that does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
         program: Program,
+        reached: &mut HashSet<Vec<String>>,
     ) -> Result<InferredTypes, Diagnostic> {
         tracing::debug!(statements = program.statements.len(), "checking a program");
-        let linked = self.link_program(program)?;
+        let linked = self.link_reaching(program, reached)?;
+        self.check_linked(linked)
+    }
+
+    /// Checks each `@module` block of a program that is not in `covered`,
+    /// the blocks that the check of the program copied,
+    /// as a program of its own (see [link_block](Self::link_block)),
+    /// and adds the problems that each check finds to the reports.
+    ///
+    /// A block that another of these blocks uses is checked in that block's copy of it,
+    /// so that each block is checked once.
+    /// Of blocks that only use each other, the first in the program is checked.
+    pub(in crate::engine) fn check_blocks(
+        &mut self,
+        program: &Program,
+        paths: Vec<Vec<String>>,
+        mut covered: HashSet<Vec<String>>,
+    ) {
+        let unreached: Vec<Vec<String>> = paths
+            .into_iter()
+            .filter(|path| !covered.contains(path))
+            .collect();
+
+        // What each block reaches, found by linking it alone, without keeping its reports.
+        let reaches: Vec<HashSet<Vec<String>>> = unreached
+            .iter()
+            .map(|path| {
+                let mark = self.reports.mark();
+                let mut reached = HashSet::new();
+                let _ = self.link_block(program, path, &mut reached);
+                self.reports.take_since(mark);
+                reached
+            })
+            .collect();
+        let used_by_another = |index: usize| {
+            reaches
+                .iter()
+                .enumerate()
+                .any(|(other, reached)| other != index && reached.contains(&unreached[index]))
+        };
+        let unused: Vec<usize> = (0..unreached.len())
+            .filter(|&index| !used_by_another(index))
+            .collect();
+
+        for index in unused.into_iter().chain(0..unreached.len()) {
+            if !covered.insert(unreached[index].clone()) {
+                continue;
+            }
+            covered.extend(reaches[index].iter().cloned());
+
+            let checked = self
+                .link_block(program, &unreached[index], &mut HashSet::new())
+                .and_then(|linked| self.check_linked(linked));
+            if let Err(problem) = checked {
+                self.reports.add(problem, &self.sources);
+            }
+        }
+    }
+
+    /// Validates a linked program in stores apart from the engine's,
+    /// with every problem reported, and returns the types that the type analysis inferred.
+    fn check_linked(&mut self, linked: Program) -> Result<InferredTypes, Diagnostic> {
         let pipeline = self.write(LoadKind::Load, linked)?;
 
         // The sources that only earlier calls needed go, now that this call's program is written.
