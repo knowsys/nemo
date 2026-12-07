@@ -4,7 +4,13 @@
 //! A run sends the requests of the imports that it reads before it reads any,
 //! and each import reads the response found by the position of its directive.
 
-use std::{io::Read, sync::Arc};
+use std::{
+    io::Read,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use nemo_io::{codes, file_format::FileFormat, remote::Request};
 use nemo_physical::diagnostics::Diagnostic;
@@ -76,8 +82,16 @@ impl Validator<'_> {
     }
 }
 
-/// Returns the bytes of standard input, read to its end.
-fn standard_input() -> Result<Arc<[u8]>, Diagnostic> {
+/// Whether an import read standard input, which a process can read only once.
+static STANDARD_INPUT_READ: AtomicBool = AtomicBool::new(false);
+
+/// Returns the bytes of standard input, read to its end,
+/// or `None` if an import read them before.
+fn standard_input() -> Result<Option<Arc<[u8]>>, Diagnostic> {
+    if STANDARD_INPUT_READ.swap(true, Ordering::Relaxed) {
+        return Ok(None);
+    }
+
     let mut bytes = Vec::new();
     Read::read_to_end(&mut std::io::stdin().lock(), &mut bytes).map_err(|error| {
         Diagnostic::error(
@@ -86,7 +100,7 @@ fn standard_input() -> Result<Arc<[u8]>, Diagnostic> {
         )
         .with_resource(String::from("<stdin>"))
     })?;
-    Ok(Arc::from(bytes))
+    Ok(Some(Arc::from(bytes)))
 }
 
 impl InputReader<'_> {
@@ -95,6 +109,8 @@ impl InputReader<'_> {
     ///
     /// A failed fetch fails the import,
     /// or, with `on_error: warn`, leaves the import reading nothing, with a warning.
+    /// The imports of standard input that one reader reads share its bytes. Standard input
+    /// that an earlier reader read leaves the import reading nothing, with a warning.
     ///
     /// # Panics
     ///
@@ -128,7 +144,16 @@ impl InputReader<'_> {
         }
 
         if self.standard_input.is_none() {
-            self.standard_input = Some(standard_input()?);
+            let Some(bytes) = standard_input()? else {
+                self.validator.stores.report(
+                    TranslationError::StdinReadAgain
+                        .at(import.span)
+                        .with_resource(String::from("<stdin>")),
+                );
+                import.reads_nothing = true;
+                return Ok(Some(Arc::from([])));
+            };
+            self.standard_input = Some(bytes);
         }
 
         Ok(self.standard_input.clone())

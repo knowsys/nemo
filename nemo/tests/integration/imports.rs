@@ -1128,3 +1128,62 @@ same(?s) :- a(?s, ?p, ?o), b(?s, ?p, ?o) .
         "`a` and `b` read the same blank node"
     );
 }
+
+/// An import of standard input that is read a second time warns that standard input was read
+/// already, and gets no rows.
+///
+/// The test runs again as a child process, which reads the standard input that it is given.
+#[test]
+fn an_import_of_standard_input_read_again_warns() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    const CHILD: &str = "NEMO_TEST_STANDARD_INPUT";
+    const NAME: &str = "imports::an_import_of_standard_input_read_again_warns";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = Command::new(std::env::current_exe().expect("the test has its binary"))
+            .args([NAME, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the test runs as a child");
+        child
+            .stdin
+            .take()
+            .expect("standard input is piped")
+            .write_all(b"1\n2\n")
+            .expect("the child takes its input");
+        let output = child.wait_with_output().expect("the child ends");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "" } . @output p ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(count(&mut engine, "p"), 2);
+
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "", limit: 1 } . @output p ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(count(&mut engine, "p"), 0);
+    let warnings = engine
+        .reports()
+        .iter()
+        .filter(|report| report.code() == codes::STDIN_READ_AGAIN)
+        .count();
+    assert_eq!(warnings, 1);
+}

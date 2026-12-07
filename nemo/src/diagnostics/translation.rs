@@ -512,6 +512,13 @@ diagnostic_kinds! {
                         outside the column format a CSV export declares for it, or a term \
                         that RDF does not allow in its position, such as a literal as a \
                         subject.";
+        StdinReadAgain
+            => STDIN_READ_AGAIN = 5512, warning,
+               "`<stdin>` can be read only once, so this import is empty",
+               explain "An import from standard input, the empty resource, was read again, \
+                        for example because a new program or a setting changed the import. \
+                        Standard input was read to its end the first time, so the import \
+                        gets no rows.";
     }
 }
 
