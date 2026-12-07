@@ -9,5 +9,6 @@
 withQuoting(?X, ?Y) :- quoted(?X, ?Y) .
 withoutQuoting(?X, ?Y) :- plain(?X, ?Y) .
 
-% Read with quoting, `"Foo"@en` is the cell `Foo@en`, which is no term.
+% Read with quoting, `"Foo"@en` is the cell `Foo@en`, which is no term
+% but a bare name: the IRI with that text.
 withoutItsQuotes(?X, ?Y) :- stripped(?X, ?Y) .

@@ -34,10 +34,12 @@ pub enum ValueFormat {
     ///
     /// Examples are `alice`, `<http://example.org/a>`, `42`, `2.5d`, `true`, `"plain"`,
     /// `"hallo"@de`, the null `_:5`, a tuple and a map.
-    /// A cell with any other text is not read:
-    /// a full IRI needs its angle brackets, and a text with spaces needs its quotes.
+    /// Any other text is a bare name, the IRI with that text, if it is a [valid](Iri::is_valid)
+    /// IRI, such as `9_1_0` or `http://example.org/a`.
+    /// A cell with any other text is not read: a text with spaces needs its quotes.
     /// The cell is read without a base IRI and without prefixes,
-    /// so that a resource means the same to every program.
+    /// so that a resource means the same to every program:
+    /// `ex:a` is the IRI with that text.
     ///
     /// A value is written in term syntax, which [Display] writes and which reads back as the
     /// same value.
@@ -244,8 +246,14 @@ impl ValueFormat {
         null: &mut dyn FnMut(&str) -> DataValue,
     ) -> Option<ReadValue<'a>> {
         let value = match self {
+            // The cell's boundaries delimit a bare name, so a name that a program could not
+            // write without angle brackets, such as `9_1_0` or `http://e/a`, is read as well.
+            // Whitespace around it is skipped, as around a constant.
             ValueFormat::Any | ValueFormat::Nemo => {
-                return ReadValue::from_term_syntax(cell, null);
+                return ReadValue::from_term_syntax(cell, null).or_else(|| {
+                    let name = cell.trim_ascii();
+                    (!name.is_empty() && Iri::is_valid(name)).then_some(ReadValue::Iri(name))
+                });
             }
             ValueFormat::String => return Some(ReadValue::String(cell)),
             ValueFormat::Iri => return Iri::is_valid(cell).then_some(ReadValue::Iri(cell)),
@@ -587,7 +595,7 @@ mod tests {
     }
 
     /// The `nemo` format writes a value in term syntax and reads it back,
-    /// and does not read a cell that is not one constant.
+    /// reads any other text that an IRI can hold as that IRI, and reads no other cell.
     #[test]
     fn nemo_cells_hold_one_constant_in_term_syntax() {
         let pair = DataValue::tuple(TupleValue::new(vec![
@@ -613,9 +621,23 @@ mod tests {
             assert_eq!(read(ValueFormat::Nemo, cell), Some(value), "cell {cell:?}");
         }
 
-        // A full IRI needs its brackets, a text with spaces its quotes, and a prefixed name
-        // a declaration that a cell does not have.
-        for cell in ["", "http://example.org/a", "Alice Smith", "ex:a", "1 + 2"] {
+        // Any other text that an IRI can hold is a bare name. A prefixed name is not
+        // expanded, since a cell has no declarations.
+        for (cell, iri) in [
+            ("9_1_0", "9_1_0"),
+            (" 9_1_0 ", "9_1_0"),
+            ("http://example.org/a", "http://example.org/a"),
+            ("ex:a", "ex:a"),
+        ] {
+            assert_eq!(
+                read(ValueFormat::Nemo, cell),
+                Some(DataValue::iri(iri)),
+                "cell {cell:?}"
+            );
+        }
+
+        // A text with spaces needs its quotes, and a broken IRI or string is no name.
+        for cell in ["", " ", "Alice Smith", "1 + 2", "<http://e/a", "\"open"] {
             assert_eq!(read(ValueFormat::Nemo, cell), None, "cell {cell:?}");
         }
     }

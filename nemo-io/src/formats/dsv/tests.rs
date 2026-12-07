@@ -129,8 +129,9 @@ fn writers_serialize_cells_in_the_term_format() {
     );
 }
 
-/// A term cell that is not one constant makes its row malformed:
-/// a full IRI without brackets, and a text without quotes.
+/// A term cell that is neither one constant nor a bare name makes its row malformed,
+/// such as a text with spaces without its quotes.
+/// A full IRI without brackets is a bare name.
 /// An empty cell is a missing value, which is counted apart.
 #[test]
 fn a_cell_that_is_no_constant_makes_its_row_malformed() {
@@ -153,7 +154,7 @@ fn a_cell_that_is_no_constant_makes_its_row_malformed() {
         .expect("the source reads");
 
     let counts = &loaded.counts;
-    assert_eq!((counts.malformed, counts.first_malformed), (2, Some(2)));
+    assert_eq!((counts.malformed, counts.first_malformed), (1, Some(3)));
     assert_eq!((counts.missing, counts.first_missing), (1, Some(4)));
     assert_eq!(
         loaded.decoded(&dictionary),
@@ -161,6 +162,10 @@ fn a_cell_that_is_no_constant_makes_its_row_malformed() {
             vec![
                 DataValue::iri("http://example.org/a"),
                 DataValue::integer(1)
+            ],
+            vec![
+                DataValue::iri("http://example.org/a"),
+                DataValue::integer(2)
             ],
             vec![DataValue::string("Alice Smith"), DataValue::integer(5)],
         ]

@@ -10,4 +10,6 @@ asString(5, "") .
 asString(6, "\"Alice Smith\"") .
 
 asTerm(1, <http://example.org/a>) .
+asTerm(2, <http://example.org/a>) .
+asTerm(4, <ex:a>) .
 asTerm(6, "Alice Smith") .
