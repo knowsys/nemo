@@ -6,7 +6,6 @@ use cpu_time::ProcessTime;
 #[cfg(all(not(test), not(target_family = "wasm")))]
 use cpu_time::ThreadTime;
 use linked_hash_map::LinkedHashMap;
-use once_cell::sync::Lazy;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
@@ -19,11 +18,11 @@ use std::{
 #[cfg(target_family = "wasm")]
 use wasmtimer::std::Instant;
 
-/// Global instance of the [TimedCode]
-static TIMECODE_INSTANCE: Lazy<Mutex<TimedCode>> = Lazy::new(|| {
-    let instance = TimedCode::new();
-    Mutex::new(instance)
-});
+thread_local! {
+    /// Thread-local instance of the [TimedCode]
+    static TIMECODE_INSTANCE: &'static Mutex<TimedCode> =
+        Box::leak(Box::new(Mutex::new(TimedCode::new())));
+}
 
 /// Represents a block of code that is timed
 #[derive(Default, Copy, Clone)]
@@ -127,9 +126,9 @@ impl TimedCode {
         }
     }
 
-    /// Return the global instance
+    /// Return the instance of the current thread
     pub fn instance() -> MutexGuard<'static, TimedCode> {
-        TIMECODE_INSTANCE.lock().unwrap()
+        TIMECODE_INSTANCE.with(|instance| instance.lock().unwrap())
     }
 
     /// Return an iterator through the sub-nodes
