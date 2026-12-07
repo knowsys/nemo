@@ -195,21 +195,22 @@ impl DsvValueFormat {
                 }
             }
             b'"' => {
-                if let Some(pos) = input.rfind('\"') {
+                // The closing quote must come after the opening one; a lone `"` is not a literal.
+                if let Some(pos) = input.rfind('\"').filter(|&pos| pos > 0) {
                     if pos == input.len() - 1 {
-                        return Ok(AnyDataValue::new_plain_string(
-                            input[1..input.len() - 1].to_string(),
-                        ));
+                        return Ok(AnyDataValue::new_plain_string(Self::unescape_string(
+                            &input[1..pos],
+                        )));
                     } else if input.as_bytes()[pos + 1] == b'@' {
                         return Ok(AnyDataValue::new_language_tagged_string(
-                            input[1..pos].to_string(),
+                            Self::unescape_string(&input[1..pos]),
                             input[pos + 2..input.len()].to_string(),
                         ));
                     } else if input.as_bytes()[input.len() - 1] == b'>'
                         && input.len() > pos + 4
                         && &input[pos..pos + 4] == "\"^^<"
                         && let Ok(dv) = AnyDataValue::new_from_typed_literal(
-                            input[1..pos].to_string(),
+                            Self::unescape_string(&input[1..pos]),
                             input[pos + 4..input.len() - 1].to_string(),
                         )
                     {
@@ -238,6 +239,37 @@ impl DsvValueFormat {
 
         // Otherwise treat the input as a string literal
         Ok(AnyDataValue::new_plain_string(input.to_string()))
+    }
+
+    /// Undo the escaping applied when quoted literals are serialized
+    /// (see `quote_string` in `nemo_physical`), so that `\\`, `\"`, `\n` and `\r`
+    /// inside a quoted literal are read back as the characters they stand for.
+    ///
+    /// Backslashes that are not followed by one of these characters are kept as they are.
+    fn unescape_string(input: &str) -> String {
+        let mut result = String::with_capacity(input.len());
+        let mut chars = input.chars();
+
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                result.push(c);
+                continue;
+            }
+
+            match chars.next() {
+                Some('\\') => result.push('\\'),
+                Some('"') => result.push('"'),
+                Some('n') => result.push('\n'),
+                Some('r') => result.push('\r'),
+                Some(other) => {
+                    result.push('\\');
+                    result.push(other);
+                }
+                None => result.push('\\'),
+            }
+        }
+
+        result
     }
 
     /// Serialize [AnyDataValue]s into CSV strings. This method handles
@@ -329,5 +361,62 @@ impl DsvValueFormat {
             | nemo_physical::datavalues::ValueDomain::Null
             | nemo_physical::datavalues::ValueDomain::Other => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use nemo_physical::datavalues::AnyDataValue;
+
+    use super::DsvValueFormat;
+
+    fn round_trip(value: AnyDataValue) -> AnyDataValue {
+        let serialized = DsvValueFormat::serialize_any_value_to_string(&value)
+            .expect("value should be serializable");
+        DsvValueFormat::parse_any_value_from_string(serialized).expect("value should parse")
+    }
+
+    #[test]
+    fn dsv_round_trip_escaped_strings() {
+        for string in [
+            "plain",
+            "a\"b",
+            "back\\slash",
+            "two\nlines",
+            "carriage\rreturn",
+            "\\\"",
+            "ends with backslash\\",
+        ] {
+            let plain = AnyDataValue::new_plain_string(string.to_string());
+            assert_eq!(round_trip(plain.clone()), plain, "plain string {string:?}");
+
+            let tagged =
+                AnyDataValue::new_language_tagged_string(string.to_string(), "en".to_string());
+            assert_eq!(
+                round_trip(tagged.clone()),
+                tagged,
+                "tagged string {string:?}"
+            );
+
+            let other = AnyDataValue::new_other(
+                string.to_string(),
+                "http://example.org/datatype".to_string(),
+            );
+            assert_eq!(round_trip(other.clone()), other, "typed literal {string:?}");
+        }
+    }
+
+    #[test]
+    fn dsv_parse_unknown_escapes_are_kept() {
+        assert_eq!(
+            DsvValueFormat::parse_any_value_from_string(r#""C:\path\to""#.to_string()).unwrap(),
+            AnyDataValue::new_plain_string(r"C:\path\to".to_string())
+        );
+    }
+
+    #[test]
+    fn dsv_parse_lone_quote() {
+        // Used to panic with a slice index error
+        assert!(DsvValueFormat::parse_any_value_from_string("\"".to_string()).is_ok());
     }
 }
