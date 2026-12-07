@@ -283,3 +283,34 @@ fn the_warnings_of_linking_outlast_a_resource_read_again() {
     assert_eq!(rows(&mut engine, "q"), ["2"]);
     assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
 }
+
+/// Bytes registered for an import that a run read end the fixpoint until the next run reads
+/// them, and bytes equal to those registered keep it.
+#[test]
+fn a_resource_that_is_read_again_ends_the_fixpoint() {
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(engine.is_at_fixpoint());
+
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the bytes are those registered");
+    assert!(engine.is_at_fixpoint(), "the same bytes");
+    engine
+        .set_resource("p.csv", b"2\n".to_vec())
+        .expect("the program takes the bytes");
+    assert!(!engine.is_at_fixpoint(), "new bytes");
+
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(engine.is_at_fixpoint());
+    assert_eq!(rows(&mut engine, "q"), ["2"]);
+}

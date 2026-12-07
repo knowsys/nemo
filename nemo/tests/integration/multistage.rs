@@ -649,7 +649,7 @@ fn replacement_of_the_same_program_keeps_what_was_derived() {
         .set_program(parse(source))
         .expect("the replacement loads");
     assert_eq!(engine.derived_fact_count(), 1, "derived rows kept");
-    assert!(!engine.is_at_fixpoint());
+    assert!(engine.is_at_fixpoint(), "nothing is left to derive");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), derived);
 }

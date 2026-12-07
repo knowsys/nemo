@@ -747,3 +747,81 @@ fn a_cursor_on_a_predicate_that_no_run_sized_reads_no_rows() {
     assert!(!engine.is_cursor_valid(&cursor), "`p` has a row now");
     assert_eq!(engine.cursor("p").expect("`p` has a row").remaining(), 1);
 }
+
+/// A change that leaves nothing to read or derive keeps the fixpoint,
+/// so the facts can be traced without another run.
+#[test]
+fn a_change_that_leaves_nothing_to_derive_keeps_the_fixpoint() {
+    let source = "@parameter $limit: int = 2 .
+                  n(1) . n(2) . n(3) .
+                  small(?x) :- n(?x), ?x < $limit .";
+    let mut engine = run(source);
+    assert!(engine.is_at_fixpoint());
+
+    engine
+        .set_program(parse(source))
+        .expect("the same program is set");
+    assert!(engine.is_at_fixpoint(), "the same program");
+    engine
+        .set_parameter("limit", 2)
+        .expect("the program declares the parameter");
+    assert!(
+        engine.is_at_fixpoint(),
+        "the value that the declaration states"
+    );
+    engine
+        .keep_predicates(PredicateSelection::Named(vec![String::from("small")]))
+        .expect("the predicate is an output already");
+    assert!(
+        engine.is_at_fixpoint(),
+        "a predicate that is kept in full already"
+    );
+
+    let fact = Fact::parse("small(1) .").expect("the fact parses");
+    let response = engine
+        .trace(&[fact])
+        .expect("the engine is at the fixpoint");
+    assert!(response.proof(0).is_some(), "the fact holds");
+}
+
+/// A change that leaves something to read or derive ends the fixpoint until the next run.
+#[test]
+fn a_change_that_leaves_work_ends_the_fixpoint() {
+    let rules = "low(?x) :- n(?x), ?x < 2 . low(?x) :- n(?x), ?x < 1 . @output low .";
+    let mut engine = run(&format!("n(1) . n(2) . {rules}"));
+    let fact = Fact::parse("low(1) .").expect("the fact parses");
+
+    let changes = [
+        ("a new fact", format!("n(0) . n(1) . n(2) . {rules}")),
+        ("a removed fact", format!("n(1) . n(2) . {rules}")),
+        (
+            "a removed rule",
+            String::from("n(1) . n(2) . low(?x) :- n(?x), ?x < 2 . @output low ."),
+        ),
+    ];
+    for (change, source) in changes {
+        engine
+            .set_program(parse(&source))
+            .expect("the program is replaced");
+        assert!(!engine.is_at_fixpoint(), "{change}");
+        engine
+            .trace(std::slice::from_ref(&fact))
+            .expect_err("the engine is not at the fixpoint");
+        engine.reason().expect("reasoning continues");
+        assert!(engine.is_at_fixpoint(), "{change}");
+    }
+
+    engine
+        .set_resource("t.csv", b"7\n".to_vec())
+        .expect("no import reads the resource");
+    assert!(engine.is_at_fixpoint(), "a resource that no import reads");
+    engine
+        .extend_program(parse(
+            r#"@import t from csv { resource: "t.csv", format: (int) } . @output t ."#,
+        ))
+        .expect("the program is extended");
+    assert!(!engine.is_at_fixpoint(), "an import that is not read yet");
+    engine.reason().expect("reasoning continues");
+    assert!(engine.is_at_fixpoint());
+    assert_eq!(count(&mut engine, "t"), 1);
+}

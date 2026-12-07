@@ -42,7 +42,8 @@ pub(in crate::engine) struct RunState {
     /// They are the loaded program's tables while a node query runs its own program on the
     /// engine's stores.
     pub(in crate::engine) read_only: HashSet<TableId>,
-    /// Whether the last run reached the fixpoint and nothing was added since.
+    /// Whether the last run reached the fixpoint,
+    /// and no change since left something to read or derive.
     ///
     /// A cancelled run leaves it false.
     pub(in crate::engine) fixpoint: bool,

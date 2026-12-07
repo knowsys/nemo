@@ -266,7 +266,12 @@ impl Engine {
                 &replaced_tables,
                 &rebuilt.changed,
             );
-            self.run.fixpoint = false;
+
+            // A change that leaves nothing to read or derive keeps the fixpoint.
+            let settled = self.run.dirty.is_empty()
+                && self.run.invalidated.is_empty()
+                && self.unread.imports.is_empty();
+            self.run.fixpoint &= settled;
         }
 
         Ok(compiled)
