@@ -57,11 +57,19 @@ AFTER_NAME = f"(?<!{CONTINUES})"
 # literal, an IRI (a `<` without `=` or a space after it), or the `:` of
 # the empty prefix.
 STARTS_NEGATED = rf"[{LETTER}_0-9?$\"]|!(?!=)|<(?![=\s])|:(?=[{LETTER}_0-9])"
-# What follows the name of a predicate or a function term: its arguments,
-# or the `{` of a map that the name labels. The parser takes a name as a
-# map's label only where the `{` touches it; after a space, as in the
-# `csv { … }` of an import, the braces hold options.
-APPLIED = r"(?=\s*\(|\{)"
+# What follows an atom's predicate: its arguments.
+CALLED = r"(?=\s*\()"
+# What follows the label of a tuple or a map: the tuple's arguments, or
+# the map's `{`. The parser takes a name as a map's label only where the
+# `{` touches it; after a space, as in the `csv { … }` of an import, the
+# braces hold options.
+LABELLED = r"(?=\s*\(|\{)"
+# A tuple or a map that starts with its label, as a lookahead.
+LABELLED_TERM = rf"(?:{NAME}::{NAME}|{NAME}:{LOCAL_NAME}|{NAME}){LABELLED}"
+# The `.` that ends a statement. A bracket left open, as while it is
+# being typed, closes there, so that it does not recolour the rest of
+# the file.
+STATEMENT_END = r"(?=\.(?:\s|$))"
 
 DIRECTIVES = [
     "base", "declare", "define", "export", "extern", "import",
@@ -81,6 +89,10 @@ CONNECTIVE = {"name": "keyword.control.connective.nemo"}
 # `variable.other.constant` and leave `constant.other` plain, most other
 # themes do the reverse, and the inner scope wins where a theme colours it.
 CONSTANT = "variable.other.constant.nemo constant.other.nemo"
+# The label of a tuple or a map, as `point` in `point(1, 2)`, has a colour
+# apart from predicates and constants: themes colour it as a type, which
+# is also how a label reads in a `@type` definition.
+LABEL = "entity.name.type.label.nemo"
 # An option's key, scoped like a JSON key rather than as a type.
 OPTION = {"name": "support.type.property-name.nemo"}
 TERMINATOR = {"name": "punctuation.terminator.statement.nemo"}
@@ -93,6 +105,31 @@ PREDICATE_CAPTURES = {
     "3": {"name": "punctuation.separator.namespace.nemo"},
     "4": {"name": "entity.name.function.nemo"},
 }
+
+
+# What a statement holds, outside the words a directive gives meaning to.
+# At this level, a name applied to arguments is an atom's predicate.
+STATEMENT = [
+    "comment", "attribute", "language-tag", "prefix-declaration",
+    "import-statement", "declare-statement", "type-statement",
+    "parameter-statement", "module-block", "directive-statement",
+    "directive", "aggregate", "format-string-block", "format-string",
+    "string-block", "string", "iri", "number", "variable", "boolean",
+    "negation-word", "builtin",
+    "qualified-call", "qualified-term-label", "qualified",
+    "prefixed-call", "prefixed-term-label", "prefixed",
+    "predicate", "term-label",
+    "aggregate-scope", "label", "constant", "operand", "parenthesized",
+    "operator", "punctuation",
+]
+# The same inside a term, where a name applied to arguments labels a
+# tuple, and braces hold a map.
+TERM = [name for name in STATEMENT if name not in ("qualified-call", "prefixed-call", "predicate")]
+TERM.insert(TERM.index("operator"), "braced")
+
+
+def includes(names):
+    return [{"include": f"#{name}"} for name in names]
 
 
 def builtins():
@@ -123,42 +160,8 @@ def grammar():
         "scopeName": "source.nemo",
         "patterns": [{"include": "#any"}],
         "repository": {
-            "any": {
-                "patterns": [
-                    {"include": "#comment"},
-                    {"include": "#attribute"},
-                    {"include": "#language-tag"},
-                    {"include": "#prefix-declaration"},
-                    {"include": "#import-statement"},
-                    {"include": "#declare-statement"},
-                    {"include": "#type-statement"},
-                    {"include": "#parameter-statement"},
-                    {"include": "#module-block"},
-                    {"include": "#directive-statement"},
-                    {"include": "#directive"},
-                    {"include": "#aggregate"},
-                    {"include": "#format-string-block"},
-                    {"include": "#format-string"},
-                    {"include": "#string-block"},
-                    {"include": "#string"},
-                    {"include": "#iri"},
-                    {"include": "#number"},
-                    {"include": "#variable"},
-                    {"include": "#boolean"},
-                    {"include": "#negation-word"},
-                    {"include": "#builtin"},
-                    {"include": "#qualified-call"},
-                    {"include": "#qualified"},
-                    {"include": "#prefixed-call"},
-                    {"include": "#prefixed"},
-                    {"include": "#predicate"},
-                    {"include": "#aggregate-scope"},
-                    {"include": "#label"},
-                    {"include": "#constant"},
-                    {"include": "#operator"},
-                    {"include": "#punctuation"},
-                ]
-            },
+            "any": {"patterns": includes(STATEMENT)},
+            "term": {"patterns": includes(TERM)},
             # `@prefix ex: <iri> .` in one stroke, so the declared prefix
             # gets its namespace colour rather than reading as a label.
             "prefix-declaration": {
@@ -233,21 +236,33 @@ def grammar():
                     {"include": "#type-expression"},
                 ],
             },
-            # Terms in brackets inside a directive, kept apart so that
-            # the directive's own words are not read inside them.
+            # Brackets hold terms, so a name applied to arguments inside
+            # them labels a tuple; inside a directive, they also keep the
+            # directive's own words from being read there.
             "parenthesized": {
                 "begin": r"\(",
-                "end": r"\)",
+                "end": rf"\)|{STATEMENT_END}",
                 "beginCaptures": {"0": SECTION},
                 "endCaptures": {"0": SECTION},
-                "patterns": [{"include": "#parenthesized"}, {"include": "#any"}],
+                "patterns": [{"include": "#term"}],
             },
             "braced": {
                 "begin": r"\{",
-                "end": r"\}",
+                "end": rf"\}}|{STATEMENT_END}",
                 "beginCaptures": {"0": SECTION},
                 "endCaptures": {"0": SECTION},
-                "patterns": [{"include": "#braced"}, {"include": "#any"}],
+                "patterns": [{"include": "#term"}],
+            },
+            # A tuple or a map after a comparison or an arithmetic
+            # operator, as in `?p = point(?x, 2)`: its label and brackets.
+            "operand": {
+                "begin": rf"(?:(!==|!=|==|>=|<=|=|>|<)|([+\-*/]))(?=\s*(?:{LABELLED_TERM}|\{{))",
+                "beginCaptures": {
+                    "1": {"name": "keyword.operator.comparison.nemo"},
+                    "2": {"name": "keyword.operator.arithmetic.nemo"},
+                },
+                "end": rf"(?<=[)}}])|{STATEMENT_END}",
+                "patterns": [{"include": "#term"}],
             },
             # `@declare p(column, …)`, `@input p(column, …)`, and
             # `@extern f(type, …) -> type`: types after the name.
@@ -367,10 +382,11 @@ def grammar():
                     {"include": "#comment"},
                     {"include": "#label"},
                     {"include": "#variable"},
+                    # A name before brackets, a base type's too, labels
+                    # the tuple or map type.
+                    {"match": rf"{AFTER_NAME}{NAME}(?=\s*[({{])", "name": LABEL},
                     {
-                        # A base type's name before brackets labels the
-                        # tuple or map instead.
-                        "match": rf"{AFTER_NAME}(?:{alternation(TYPES)}){NOT_NAME}(?!\s*[({{])",
+                        "match": rf"{AFTER_NAME}(?:{alternation(TYPES)}){NOT_NAME}",
                         "name": "support.type.nemo",
                     },
                     {"match": rf"{AFTER_NAME}{NAME}", "name": "entity.name.type.nemo"},
@@ -452,7 +468,7 @@ def grammar():
                             "0": {"name": "punctuation.section.embedded.begin.nemo"}
                         },
                         "endCaptures": {"0": {"name": "punctuation.section.embedded.end.nemo"}},
-                        "patterns": [{"include": "#any"}],
+                        "patterns": [{"include": "#term"}],
                     },
                 ]
             },
@@ -552,12 +568,12 @@ def grammar():
                 "match": rf"{AFTER_NAME}(?:{alternation(builtins())}){NOT_NAME}(?=\s*\()",
                 "name": "keyword.other.builtin.nemo",
             },
-            # A qualified or prefixed name applied to arguments, or
-            # labelling a map, names a predicate or a function term;
-            # anywhere else it is a constant, like its bare and `<…>`
-            # siblings.
+            # A qualified or prefixed name applied to arguments names a
+            # predicate at the top of a statement and labels a tuple
+            # inside a term; anywhere else it is a constant, like its bare
+            # and `<…>` siblings.
             "qualified-call": {
-                "match": rf"({NAME})(::)({NAME}){APPLIED}",
+                "match": rf"({NAME})(::)({NAME}){CALLED}",
                 "captures": {
                     "1": {"name": "entity.name.namespace.nemo"},
                     "2": {"name": "punctuation.separator.namespace.nemo"},
@@ -573,12 +589,35 @@ def grammar():
                 },
             },
             "prefixed-call": {
-                "match": rf"({NAME})(:)({LOCAL_NAME}){APPLIED}",
+                "match": rf"({NAME})(:)({LOCAL_NAME}){CALLED}",
                 "captures": {
                     "1": {"name": "entity.name.namespace.nemo"},
                     "2": {"name": "punctuation.separator.namespace.nemo"},
                     "3": {"name": "entity.name.function.nemo"},
                 },
+            },
+            # The label of a tuple or a map. At the top of a statement,
+            # where the predicate patterns take a name before `(` first,
+            # only a map's label is left to these.
+            "qualified-term-label": {
+                "match": rf"({NAME})(::)({NAME}){LABELLED}",
+                "captures": {
+                    "1": {"name": "entity.name.namespace.nemo"},
+                    "2": {"name": "punctuation.separator.namespace.nemo"},
+                    "3": {"name": LABEL},
+                },
+            },
+            "prefixed-term-label": {
+                "match": rf"({NAME})(:)({LOCAL_NAME}){LABELLED}",
+                "captures": {
+                    "1": {"name": "entity.name.namespace.nemo"},
+                    "2": {"name": "punctuation.separator.namespace.nemo"},
+                    "3": {"name": LABEL},
+                },
+            },
+            "term-label": {
+                "match": rf"{AFTER_NAME}{NAME}{LABELLED}",
+                "name": LABEL,
             },
             "prefixed": {
                 "match": rf"({NAME})(:)(?:({LOCAL_NAME})|(?={ENDS_TERM}))",
@@ -589,7 +628,7 @@ def grammar():
                 },
             },
             "predicate": {
-                "match": rf"{AFTER_NAME}{NAME}{APPLIED}",
+                "match": rf"{AFTER_NAME}{NAME}{CALLED}",
                 "name": "entity.name.function.nemo",
             },
             # An argument's or a column's `name:`, told from a prefixed

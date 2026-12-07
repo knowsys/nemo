@@ -412,14 +412,63 @@ const CASES = [
     ],
   },
   {
-    name: "a map's label is coloured as a function term's name",
-    source: "p(point(1, 2), config{port: 80}, ex:conf{a: 1}, lib::cfg{b: 2}) .",
+    name: "a tuple's or a map's label is coloured apart from predicates and constants",
+    source:
+      "shape(point(1, 2), config{port: 80}, ex:pt(3), lib::cfg{b: circle(4)}, dresden) :- base(?x) .",
     expect: [
-      { text: "point", scope: "entity.name.function" },
-      { text: "config", scope: "entity.name.function", not: "variable.other.constant" },
-      { text: "conf", scope: "entity.name.function", not: "variable.other.constant" },
-      { text: "cfg", scope: "entity.name.function", not: "variable.other.constant" },
+      { text: "shape", scope: "entity.name.function" },
+      { text: "base", scope: "entity.name.function" },
+      { text: "point", scope: "entity.name.type.label", not: "entity.name.function" },
+      { text: "config", scope: "entity.name.type.label", not: "variable.other.constant" },
+      { text: "pt", scope: "entity.name.type.label", not: "entity.name.function" },
+      { text: "cfg", scope: "entity.name.type.label", not: "variable.other.constant" },
+      { text: "circle", scope: "entity.name.type.label" },
+      { text: "dresden", scope: "variable.other.constant" },
       { text: "port", scope: "variable.parameter" },
+    ],
+  },
+  {
+    name: "a tuple or a map after an operator is a term, not an atom",
+    source: "r(?p) :- q(?x), ?p = point(?x, STRLEN(?x)), ?m != {a: pair(1, 2)}, ?n = ?x + f(1) .",
+    expect: [
+      { text: "q", scope: "entity.name.function" },
+      { text: "point", scope: "entity.name.type.label" },
+      { text: "STRLEN", scope: "keyword.other.builtin" },
+      { text: "pair", scope: "entity.name.type.label" },
+      { text: "f", scope: "entity.name.type.label" },
+      { text: "!=", scope: "keyword.operator.comparison" },
+      { text: "+", scope: "keyword.operator.arithmetic" },
+    ],
+  },
+  {
+    name: "a term over several lines keeps its labels, and the next statement its predicates",
+    source: "p(\n  point(1,\n    2)) .\nq(?x) :- r(?x) .",
+    expect: [
+      { text: "point", scope: "entity.name.type.label" },
+      { text: "q", scope: "entity.name.function" },
+      { text: "r", scope: "entity.name.function" },
+    ],
+  },
+  {
+    name: "a bracket left open closes with its statement",
+    source: "p(point(1 .\nq(?x) :- r(?x) .",
+    expect: [
+      { text: "q", scope: "entity.name.function" },
+      { text: "r", scope: "entity.name.function" },
+    ],
+  },
+  {
+    name: "labels in a type, an import's clause and a format string",
+    source:
+      '@type numbers = nil() | cons(int, numbers) .\n' +
+      "@import t from csv { resource: \"t.csv\" } where s(pair(?x, 1)) .\n" +
+      'u(f"{box(1)}") .',
+    expect: [
+      { text: "nil", scope: "entity.name.type.label" },
+      { text: "cons", scope: "entity.name.type.label" },
+      { text: "s", scope: "entity.name.function" },
+      { text: "pair", scope: "entity.name.type.label" },
+      { text: "box", scope: "entity.name.type.label" },
     ],
   },
   {
