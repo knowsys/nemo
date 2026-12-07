@@ -412,6 +412,17 @@ const CASES = [
     ],
   },
   {
+    name: "a map's label is coloured as a function term's name",
+    source: "p(point(1, 2), config{port: 80}, ex:conf{a: 1}, lib::cfg{b: 2}) .",
+    expect: [
+      { text: "point", scope: "entity.name.function" },
+      { text: "config", scope: "entity.name.function", not: "variable.other.constant" },
+      { text: "conf", scope: "entity.name.function", not: "variable.other.constant" },
+      { text: "cfg", scope: "entity.name.function", not: "variable.other.constant" },
+      { text: "port", scope: "variable.parameter" },
+    ],
+  },
+  {
     name: "names take letters beyond ASCII, and local names a dot inside",
     source: "straße(?größe, ex:café, fhir:Observation.status, $höhe) .",
     expect: [

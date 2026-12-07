@@ -57,6 +57,11 @@ AFTER_NAME = f"(?<!{CONTINUES})"
 # literal, an IRI (a `<` without `=` or a space after it), or the `:` of
 # the empty prefix.
 STARTS_NEGATED = rf"[{LETTER}_0-9?$\"]|!(?!=)|<(?![=\s])|:(?=[{LETTER}_0-9])"
+# What follows the name of a predicate or a function term: its arguments,
+# or the `{` of a map that the name labels. The parser takes a name as a
+# map's label only where the `{` touches it; after a space, as in the
+# `csv { … }` of an import, the braces hold options.
+APPLIED = r"(?=\s*\(|\{)"
 
 DIRECTIVES = [
     "base", "declare", "define", "export", "extern", "import",
@@ -547,11 +552,12 @@ def grammar():
                 "match": rf"{AFTER_NAME}(?:{alternation(builtins())}){NOT_NAME}(?=\s*\()",
                 "name": "keyword.other.builtin.nemo",
             },
-            # A qualified or prefixed name applied to arguments is a
-            # predicate; anywhere else it is a constant, like its bare
-            # and `<…>` siblings.
+            # A qualified or prefixed name applied to arguments, or
+            # labelling a map, names a predicate or a function term;
+            # anywhere else it is a constant, like its bare and `<…>`
+            # siblings.
             "qualified-call": {
-                "match": rf"({NAME})(::)({NAME})(?=\s*\()",
+                "match": rf"({NAME})(::)({NAME}){APPLIED}",
                 "captures": {
                     "1": {"name": "entity.name.namespace.nemo"},
                     "2": {"name": "punctuation.separator.namespace.nemo"},
@@ -567,7 +573,7 @@ def grammar():
                 },
             },
             "prefixed-call": {
-                "match": rf"({NAME})(:)({LOCAL_NAME})(?=\s*\()",
+                "match": rf"({NAME})(:)({LOCAL_NAME}){APPLIED}",
                 "captures": {
                     "1": {"name": "entity.name.namespace.nemo"},
                     "2": {"name": "punctuation.separator.namespace.nemo"},
@@ -583,7 +589,7 @@ def grammar():
                 },
             },
             "predicate": {
-                "match": rf"{AFTER_NAME}{NAME}(?=\s*\()",
+                "match": rf"{AFTER_NAME}{NAME}{APPLIED}",
                 "name": "entity.name.function.nemo",
             },
             # An argument's or a column's `name:`, told from a prefixed
