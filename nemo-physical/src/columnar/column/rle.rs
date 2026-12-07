@@ -24,9 +24,9 @@ where
 {
     /// Constructs a new ColumnRle from a vector of RleElements.
     pub(crate) fn from_rle_elements(elements: Vec<RleElement<T>>) -> ColumnRle<T> {
-        let mut values: Vec<T> = vec![];
-        let mut end_indices: Vec<NonZeroUsize> = vec![];
-        let mut increments: Vec<T::Step> = vec![];
+        let mut values: Vec<T> = Vec::with_capacity(elements.len());
+        let mut end_indices: Vec<NonZeroUsize> = Vec::with_capacity(elements.len());
+        let mut increments: Vec<T::Step> = Vec::with_capacity(elements.len());
 
         elements.iter().for_each(|e| {
             values.push(e.value);
