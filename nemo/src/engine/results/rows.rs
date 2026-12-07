@@ -18,6 +18,9 @@ use crate::{
 impl Engine {
     /// Opens a cursor over a predicate's stored rows, for [read_chunk](Self::read_chunk) to read.
     ///
+    /// A predicate whose number of arguments only its imports give has no rows
+    /// until a run reads a row of them.
+    ///
     /// # Errors
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
@@ -25,6 +28,18 @@ impl Engine {
     /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
     /// [kept in full](Self::keep_predicates), naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
+        if self.is_unsized(predicate) {
+            return Ok(PredicateCursor {
+                predicate: predicate.to_owned(),
+                table: None,
+                range: Revision(0)..Revision(0),
+                arity: 0,
+                position: 0,
+                rows: 0,
+                blocks: Vec::new(),
+            });
+        }
+
         // A predicate kept in full has a table column for each argument.
         let Registered { table, width } = self.whole_predicate(predicate)?;
         let range = Revision(0)..Revision(self.run.step.max(1));
@@ -32,7 +47,8 @@ impl Engine {
         let blocks = self.stores.manager.blocks(table);
 
         Ok(PredicateCursor {
-            table,
+            predicate: predicate.to_owned(),
+            table: Some(table),
             range,
             arity: width,
             position: 0,
@@ -65,17 +81,21 @@ impl Engine {
         if !self.is_cursor_valid(cursor) {
             return Err(EngineError::CursorInvalidated.diagnostic());
         }
+        // A cursor with rows to deliver reads a table.
+        let Some(table) = cursor.table else {
+            return Ok(chunk);
+        };
 
         let order = ColumnOrder::identity(cursor.arity);
         self.stores
             .manager
-            .ensure_order(cursor.table, cursor.range.clone(), &order);
+            .ensure_order(table, cursor.range.clone(), &order);
 
         // The walk enters at the cursor's position and decoding stops
         // at the budget.
         let mut decoded = Vec::with_capacity(cursor.arity);
         self.stores.manager.for_each_row_from(
-            cursor.table,
+            table,
             cursor.range.clone(),
             &order,
             cursor.position,

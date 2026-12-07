@@ -128,6 +128,7 @@ impl Engine {
     ///   Running such a rule again would add new values beside the old rows,
     ///   so the derived rows of its head tables are dropped too.
     ///
+    /// The warnings about the fetches that gave a dropped table rows go with them.
     /// A reset rule starts over, as if it had never been applied.
     /// The application log loses the applications of each rule whose head tables were all
     /// dropped, since none of the rows that they wrote is stored any more.
@@ -188,6 +189,8 @@ impl Engine {
         for &table in &dropped {
             removed += self.drop_derived(table);
         }
+        self.reports
+            .drop_fetch_reports(|table| dropped.contains(&table));
 
         for (last_applied, flag) in self.run.last_applied.iter_mut().zip(&reset) {
             if *flag {
@@ -250,7 +253,8 @@ impl Engine {
         removed
     }
 
-    /// Drops the derived rows of every registered predicate, and forgets what the runs derived,
+    /// Drops the derived rows of every registered predicate with the warnings about the fetches
+    /// that gave rows, and forgets what the runs derived,
     /// so that the next run applies every rule from the start.
     pub(in crate::engine) fn drop_every_derived(&mut self) {
         let tables: Vec<TableId> = self
@@ -263,6 +267,7 @@ impl Engine {
         for &table in &tables {
             removed += self.drop_derived(table);
         }
+        self.reports.drop_fetch_reports(|_| true);
 
         let rules = self.run.last_applied.len();
         self.run.forget_derivations();

@@ -118,8 +118,10 @@ pub(super) fn input_predicate(statement: &Statement) -> Option<&Identifier> {
 
 impl Engine {
     /// Drops the replaced tables with their extensional blocks,
-    /// and forgets what the run state and the stores note about them.
+    /// and forgets what the run state, the stores and the reports note about them.
     pub(super) fn drop_replaced(&mut self, replaced: Vec<TableId>) {
+        self.reports
+            .drop_fetch_reports(|table| replaced.contains(&table));
         for table in replaced {
             self.stores.extensional.remove(&table);
             self.stores.shared.forget(table);

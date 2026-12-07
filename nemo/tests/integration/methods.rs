@@ -6,7 +6,9 @@ use std::{sync::Arc, time::Duration};
 
 use nemo::{
     codes,
-    engine::{Engine, ExportFormat, ExportSpec, PredicateRole, PredicateSelection},
+    engine::{
+        Engine, ExportFormat, ExportSpec, PredicateCursor, PredicateRole, PredicateSelection,
+    },
     model::{Fact, SourceId},
     telemetry::Recorder,
     values::{ColumnFormat, ValueFormat},
@@ -683,4 +685,65 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
         .set_program_text("main.rls", "r(1) . q(?x) :- r(?x) .\n")
         .unwrap_or_else(|problems| panic!("{problems:?}"));
     assert_eq!(codes_of(&engine), []);
+}
+
+/// A replacement keeps the reports about its own program
+/// when it drops an import whose reading reported a warning.
+#[test]
+fn a_replacement_that_drops_a_read_import_keeps_its_own_reports() {
+    let codes_of =
+        |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
+
+    let mut engine = Engine::new();
+    engine
+        .set_module("promises", "@output real, ghost . real(1) .")
+        .expect("the name is a module name");
+    engine
+        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "@import odd from csv { resource: \"odd.csv\", format: (int) } .\n\
+             q(?x) :- odd(?x) .\n",
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(codes_of(&engine), [codes::MALFORMED_ROWS]);
+
+    // The new program has no import, and linking it warns about `ghost`.
+    engine
+        .set_program(parse(
+            "@use promises {} as g .\nanswer(?x) :- g::real(?x) .\n",
+        ))
+        .expect("the program is set");
+    assert_eq!(codes_of(&engine), [codes::OFFERS_UNWRITTEN]);
+}
+
+/// A cursor on a predicate whose number of arguments only its import gives reads no rows
+/// until a run reads a row of the import, and is valid until then.
+#[test]
+fn a_cursor_on_a_predicate_that_no_run_sized_reads_no_rows() {
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", b"1,2\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "p.csv" } . @output p ."#,
+        ))
+        .expect("the program is set");
+
+    let mut cursor = engine.cursor("p").expect("`p` has no rows yet");
+    assert!(cursor.is_done());
+    assert!(
+        engine
+            .read_chunk(&mut cursor, PredicateCursor::BUDGET)
+            .expect("the cursor is valid")
+            .is_empty()
+    );
+    assert!(engine.is_cursor_valid(&cursor));
+
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(!engine.is_cursor_valid(&cursor), "`p` has a row now");
+    assert_eq!(engine.cursor("p").expect("`p` has a row").remaining(), 1);
 }

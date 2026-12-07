@@ -5,26 +5,27 @@
 //! since the functions that add a report or a label locate it in the engine's [Sources].
 //!
 //! A call that wants its own reports apart from the earlier ones takes a [ReportMark] when
-//! it begins. The reports *since* the mark are then the call's own.
+//! it begins. The reports *since* the mark are then the call's own,
+//! also when earlier reports are dropped in between.
 //!
 //! A report about reading an import belongs to the import,
 //! and stays while the import's rows are stored (see [own_since](Reports::own_since)).
-//! A report about the fetches of the imports with a `where` clause goes when the derived facts
-//! are discarded, which drops the rows that the fetches gave
+//! A report about the fetches of an import with a `where` clause belongs to the table that
+//! the fetches gave rows, and stays while the table's derived rows do
 //! (see [drop_fetch_reports](Reports::drop_fetch_reports)).
 
 use std::fmt::Display;
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::{diagnostics::Diagnostic, management::TableId};
 
 use crate::{engine::sources::Sources, model::Span};
 
-/// A position in an engine's reports, after the reports made when it was taken.
+/// A point in an engine's reports: the reports made after it was taken are those since it.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ReportMark(usize);
+pub(crate) struct ReportMark(u64);
 
 impl ReportMark {
-    /// The position before every report.
+    /// The point before every report.
     pub(crate) const FIRST: ReportMark = ReportMark(0);
 }
 
@@ -33,8 +34,20 @@ impl ReportMark {
 pub(crate) struct Reports {
     /// The reports, in the order in which they were made.
     diagnostics: Vec<Diagnostic>,
-    /// Per report, what it belongs to.
-    owners: Vec<Owner>,
+    /// Per report, what it belongs to and when it was made.
+    entries: Vec<Entry>,
+    /// The number of reports made so far.
+    made: u64,
+}
+
+/// What the reports keep about a report beside its diagnostic.
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    /// What the report belongs to.
+    owner: Owner,
+    /// The number of reports made before it,
+    /// which places it after the marks taken before it, whichever reports are dropped.
+    number: u64,
 }
 
 /// What a report belongs to, which says how long it stays.
@@ -45,57 +58,85 @@ enum Owner {
     /// The import whose directive is at this position among the statements of the engine's
     /// staged program.
     Import(usize),
-    /// The fetches of the imports with a `where` clause.
-    Fetches,
+    /// The fetches of an import with a `where` clause that gave rows to this table.
+    Fetches(TableId),
 }
 
 impl Reports {
     /// Adds a diagnostic to the reports, with the location of every label that points into
     /// one of `sources`.
     pub(crate) fn add(&mut self, diagnostic: Diagnostic, sources: &Sources) {
-        self.push(sources.locate(diagnostic), Owner::Program);
+        self.make(sources.locate(diagnostic), Owner::Program);
     }
 
-    /// Adds a report about the fetches of the imports with a `where` clause,
-    /// as [add](Self::add) does.
-    pub(crate) fn add_fetch_report(&mut self, diagnostic: Diagnostic, sources: &Sources) {
-        self.push(sources.locate(diagnostic), Owner::Fetches);
+    /// Adds a report about the fetches of an import with a `where` clause that gave rows to
+    /// `table`, as [add](Self::add) does.
+    pub(crate) fn add_fetch_report(
+        &mut self,
+        diagnostic: Diagnostic,
+        table: TableId,
+        sources: &Sources,
+    ) {
+        self.make(sources.locate(diagnostic), Owner::Fetches(table));
     }
 
-    /// Adds a report that belongs to `owner`.
-    fn push(&mut self, diagnostic: Diagnostic, owner: Owner) {
+    /// Adds a new report that belongs to `owner`.
+    fn make(&mut self, diagnostic: Diagnostic, owner: Owner) {
+        let number = self.made;
+        self.made += 1;
+        self.push(diagnostic, Entry { owner, number });
+    }
+
+    /// Puts a report after the others.
+    fn push(&mut self, diagnostic: Diagnostic, entry: Entry) {
         self.diagnostics.push(diagnostic);
-        self.owners.push(owner);
+        self.entries.push(entry);
     }
 
-    /// Returns the position after the reports made so far.
+    /// Returns the point after the reports made so far.
     pub(crate) fn mark(&self) -> ReportMark {
-        ReportMark(self.diagnostics.len())
+        ReportMark(self.made)
+    }
+
+    /// Returns the position of the first report made since `mark`.
+    fn position(&self, mark: ReportMark) -> usize {
+        self.entries.partition_point(|entry| entry.number < mark.0)
     }
 
     /// Takes the reports made since `mark` out of the reports, and returns them.
     pub(crate) fn take_since(&mut self, mark: ReportMark) -> Vec<Diagnostic> {
-        self.take_owned_since(mark)
+        self.take_entries_since(mark)
             .into_iter()
             .map(|(diagnostic, _)| diagnostic)
             .collect()
     }
 
     /// Takes the reports made since `mark` out of the reports, and returns them with their
-    /// owners.
-    fn take_owned_since(&mut self, mark: ReportMark) -> Vec<(Diagnostic, Owner)> {
-        let at = mark.0.min(self.diagnostics.len());
+    /// entries.
+    fn take_entries_since(&mut self, mark: ReportMark) -> Vec<(Diagnostic, Entry)> {
+        let at = self.position(mark);
         let diagnostics = self.diagnostics.split_off(at);
-        let owners = self.owners.split_off(at);
-        diagnostics.into_iter().zip(owners).collect()
+        let entries = self.entries.split_off(at);
+        diagnostics.into_iter().zip(entries).collect()
+    }
+
+    /// Keeps the reports for which `keep` holds, with the changes it makes to their entries,
+    /// and drops the others.
+    fn retain(&mut self, mut keep: impl FnMut(&mut Entry) -> bool) {
+        for (diagnostic, mut entry) in self.take_entries_since(ReportMark::FIRST) {
+            if keep(&mut entry) {
+                self.push(diagnostic, entry);
+            }
+        }
     }
 
     /// Makes the reports made since `mark` that belong to the program belong to the import
     /// whose directive is at `statement` among the statements of the engine's staged program.
     pub(crate) fn own_since(&mut self, mark: ReportMark, statement: usize) {
-        for owner in self.owners.iter_mut().skip(mark.0) {
-            if *owner == Owner::Program {
-                *owner = Owner::Import(statement);
+        let at = self.position(mark);
+        for entry in &mut self.entries[at..] {
+            if entry.owner == Owner::Program {
+                entry.owner = Owner::Import(statement);
             }
         }
     }
@@ -104,42 +145,26 @@ impl Reports {
     /// `moved` returns the new position of the directive at a position,
     /// or `None` if the import's rows are not kept, which drops the import's reports.
     pub(crate) fn move_owners(&mut self, moved: impl Fn(usize) -> Option<usize>) {
-        let reports = self.take_owned_since(ReportMark::FIRST);
-        for (diagnostic, owner) in reports {
-            match owner {
-                Owner::Import(statement) => {
-                    if let Some(statement) = moved(statement) {
-                        self.push(diagnostic, Owner::Import(statement));
-                    }
+        self.retain(|entry| match entry.owner {
+            Owner::Import(statement) => match moved(statement) {
+                Some(statement) => {
+                    entry.owner = Owner::Import(statement);
+                    true
                 }
-                owner => self.push(diagnostic, owner),
-            }
-        }
+                None => false,
+            },
+            _ => true,
+        });
     }
 
-    /// Drops the reports made before `mark` was taken, apart from those that belong to an
-    /// import.
-    ///
-    /// The marks taken before this call are invalid afterwards.
+    /// Drops the reports about the program that were made before `mark` was taken.
     pub(crate) fn forget_before(&mut self, mark: ReportMark) {
-        let reports = self.take_owned_since(ReportMark::FIRST);
-        for (position, (diagnostic, owner)) in reports.into_iter().enumerate() {
-            if position >= mark.0 || matches!(owner, Owner::Import(_)) {
-                self.push(diagnostic, owner);
-            }
-        }
+        self.retain(|entry| entry.number >= mark.0 || entry.owner != Owner::Program);
     }
 
-    /// Drops the reports about the fetches of the imports with a `where` clause.
-    ///
-    /// The marks taken before this call are invalid afterwards.
-    pub(crate) fn drop_fetch_reports(&mut self) {
-        let reports = self.take_owned_since(ReportMark::FIRST);
-        for (diagnostic, owner) in reports {
-            if owner != Owner::Fetches {
-                self.push(diagnostic, owner);
-            }
-        }
+    /// Drops the reports about the fetches that gave rows to the tables that `dropped` selects.
+    pub(crate) fn drop_fetch_reports(&mut self, dropped: impl Fn(TableId) -> bool) {
+        self.retain(|entry| !matches!(entry.owner, Owner::Fetches(table) if dropped(table)));
     }
 
     /// Labels the reports made since `mark` with the `@use` directives that instantiated a
@@ -155,11 +180,11 @@ impl Reports {
             return;
         }
 
-        for (report, owner) in self.take_owned_since(mark) {
+        for (report, entry) in self.take_entries_since(mark) {
             let report = labels.iter().fold(report, |report, (span, label)| {
                 report.with_label(*span, label.clone())
             });
-            self.push(sources.locate(report), owner);
+            self.push(sources.locate(report), entry);
         }
     }
 
@@ -175,8 +200,8 @@ impl Reports {
             return;
         }
 
-        for (report, owner) in self.take_owned_since(mark) {
-            self.push(quote_built_statement(report, span, statement), owner);
+        for (report, entry) in self.take_entries_since(mark) {
+            self.push(quote_built_statement(report, span, statement), entry);
         }
     }
 
@@ -196,10 +221,12 @@ impl Reports {
             known.0 <= mark.0,
             "the known reports include the presented ones"
         );
-        for (report, owner) in self.take_owned_since(mark) {
+        let reports = self.take_entries_since(mark);
+        let known = self.position(known);
+        for (report, entry) in reports {
             let report = present(report);
-            if !self.diagnostics[known.0..].contains(&report) {
-                self.push(report, owner);
+            if !self.diagnostics[known..].contains(&report) {
+                self.push(report, entry);
             }
         }
     }
@@ -212,8 +239,8 @@ impl Reports {
         mark: ReportMark,
         mut present: impl FnMut(Diagnostic) -> Diagnostic,
     ) {
-        for (report, owner) in self.take_owned_since(mark) {
-            self.push(present(report), owner);
+        for (report, entry) in self.take_entries_since(mark) {
+            self.push(present(report), entry);
         }
     }
 

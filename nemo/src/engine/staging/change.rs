@@ -76,6 +76,14 @@ impl Rebuilt {
     fn contains(&self, name: &String) -> bool {
         self.predicates.binary_search(name).is_ok()
     }
+
+    /// Returns whether the statements that give rows to the predicate with the given resolved
+    /// name store them again: those of a rebuilt predicate,
+    /// and those of a changed predicate that has no table,
+    /// such as one whose imports read no row.
+    fn stores_again(&self, name: &String) -> bool {
+        self.contains(name) || self.changed.contains(name)
+    }
 }
 
 /// Returns the statement of each rule of a compiled program, in rule order.
@@ -174,7 +182,7 @@ impl Engine {
         let rebuilt = self.rebuilt_by(load, &pairing, &loaded, &new);
 
         // A fact of both programs is stored, and so is an import of both that a run read,
-        // unless its predicate is rebuilt.
+        // unless the statements of its predicate store their rows again.
         let unread: HashSet<usize> = self
             .unread
             .statements()
@@ -189,7 +197,7 @@ impl Engine {
                 kept && !unread.contains(&position)
                     && !input_predicate(statement)
                         .and_then(|predicate| self.translation.resolve(predicate))
-                        .is_some_and(|name| rebuilt.contains(&name))
+                        .is_some_and(|name| rebuilt.stores_again(&name))
             })
             .collect();
 

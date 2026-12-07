@@ -89,6 +89,9 @@ pub(in crate::engine) struct FetchTally {
     endpoint: String,
     /// The import's predicate.
     predicate: String,
+    /// The table that the fetches give rows, whose derived rows the warnings about them go
+    /// with.
+    table: TableId,
     /// The directive's source position.
     span: Option<Span>,
     /// The number of requests sent.
@@ -206,7 +209,7 @@ impl Engine {
                 FetchOutcome::Applied(applied, fetched) => (*applied, fetched),
             };
             if fetched.requests > 0 || fetched.malformed > 0 || fetched.blank_bindings > 0 {
-                self.tally_fetch(index, fetch, &fetched);
+                self.tally_fetch(rule, index, fetch, &fetched);
             }
             if fetched.requests > 0 {
                 self.settings.telemetry.record(&EngineEvent::Fetched {
@@ -234,7 +237,14 @@ impl Engine {
 
     /// Adds a fetch application's requests, failures, and malformed rows to its rule's
     /// tally for the run.
-    fn tally_fetch(&mut self, index: usize, fetch: &CompiledFetch, fetched: &Fetched) {
+    fn tally_fetch(
+        &mut self,
+        rule: &CompiledRule,
+        index: usize,
+        fetch: &CompiledFetch,
+        fetched: &Fetched,
+    ) {
+        let table = rule.heads.first().expect("a fetch rule has its head").table;
         let tally = self
             .run
             .fetch_tallies
@@ -242,6 +252,7 @@ impl Engine {
             .or_insert_with(|| FetchTally {
                 endpoint: fetch.endpoint.clone(),
                 predicate: fetch.predicate.clone(),
+                table,
                 span: fetch.span,
                 sent: 0,
                 failed: 0,
@@ -278,6 +289,7 @@ impl Engine {
                     .at(tally.span)
                     .with_resource(tally.endpoint.clone())
                     .with_predicate(tally.predicate.clone()),
+                    tally.table,
                     &self.sources,
                 );
             }
@@ -290,6 +302,7 @@ impl Engine {
                     .at(tally.span)
                     .with_resource(tally.endpoint.clone())
                     .with_predicate(tally.predicate.clone()),
+                    tally.table,
                     &self.sources,
                 );
             }
@@ -310,7 +323,8 @@ impl Engine {
                 warning = warning.with_note(format!("the first failure was: {first}"));
             }
 
-            self.reports.add_fetch_report(warning, &self.sources);
+            self.reports
+                .add_fetch_report(warning, tally.table, &self.sources);
         }
     }
 

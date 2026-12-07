@@ -146,15 +146,6 @@ impl LoadKind {
             LoadKind::Reread => "reading imports again",
         }
     }
-
-    /// Returns whether the method replaces the program that the engine was given:
-    /// a [set_program](Engine::set_program) or a change of a setting.
-    fn replaces(self) -> bool {
-        matches!(
-            self,
-            LoadKind::Replace | LoadKind::Restage | LoadKind::Reread
-        )
-    }
 }
 
 /// A program method after the pipeline stages ran over its program.
@@ -234,7 +225,10 @@ impl Engine {
                 (vec![program.clone()], self.link_program(program))
             }
         };
-        let written = linked.and_then(|program| self.write(kind, program));
+        let written = linked.and_then(|mut program| {
+            self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
+            self.write(kind, program)
+        });
         let mut load = self.stage_for(kind, given, written, reports)?;
         load.reread = reread;
 
@@ -401,8 +395,9 @@ impl Engine {
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
-    /// An extension drops those that the engine reported already:
-    /// it validates the statements of the engine's program again, whose warnings were
+    /// An extension and a change of the data that imports read drop those that the engine
+    /// reported already:
+    /// they validate the statements of the engine's program again, whose warnings were
     /// reported when it was set.
     fn finish_loading(&mut self, load: StagedLoad, reports: ReportMark) -> Result<(), Diagnostic> {
         let program = self.staged_program(&load.pipeline);
@@ -412,7 +407,7 @@ impl Engine {
                 self.change_staged(&load, &program)
             }
         };
-        let known = if load.kind == LoadKind::Extend {
+        let known = if matches!(load.kind, LoadKind::Extend | LoadKind::Reread) {
             ReportMark::FIRST
         } else {
             reports
@@ -432,10 +427,12 @@ impl Engine {
                     compiled: Arc::new(compiled),
                 });
 
-                // The reports about a replaced program go with it,
-                // apart from those about the imports whose rows are kept.
-                // An extension appends to the engine's program, and keeps them.
-                if load.kind.replaces() {
+                // A replacement and a change of a setting report the problems of the program
+                // they stage again, so the earlier reports about the program go.
+                // A change of the data that imports read keeps them, since it does not link
+                // the program again, and so does an extension, which adds to the program.
+                // The reports about reading imports stay while the rows read do.
+                if matches!(load.kind, LoadKind::Replace | LoadKind::Restage) {
                     self.reports.forget_before(reports);
                 }
 
@@ -618,7 +615,11 @@ impl Engine {
     /// The values of a module instance's parameters come from its `@use`.
     /// For an `extension`, the parameters of the engine's program count as declared.
     /// Fails for a value whose parameter is not declared.
-    fn supply_parameters(&self, program: &mut Program, extension: bool) -> Result<(), Diagnostic> {
+    pub(in crate::engine) fn supply_parameters(
+        &self,
+        program: &mut Program,
+        extension: bool,
+    ) -> Result<(), Diagnostic> {
         if self.settings.parameters.is_empty() {
             return Ok(());
         }
@@ -675,22 +676,18 @@ impl Engine {
     ///
     /// Its written revision is the program, or, for an extension,
     /// the written program of the engine with the program appended.
-    /// The program's parameters first get the values set through
-    /// [set_parameter](Engine::set_parameter).
     /// The stages over the pipeline keep whole the predicates that the calls of
     /// [keep_predicates](Engine::keep_predicates) select,
     /// and every column of every import after
     /// [keep_import_columns](Engine::keep_import_columns).
     ///
-    /// Fails for a value set for a parameter that the program does not declare,
-    /// and for an extension that changes the `@base`, a prefix or a parameter of the engine's
+    /// Fails for an extension that changes the `@base`, a prefix or a parameter of the engine's
     /// program.
     pub(in crate::engine) fn write(
         &mut self,
         kind: LoadKind,
         mut program: Program,
     ) -> Result<Pipeline, Diagnostic> {
-        self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
         self.sources.reserve_files(&program);
 
         if kind == LoadKind::Extend {

@@ -431,3 +431,48 @@ fn a_block_is_checked_in_its_own_scope() {
     );
     assert!(problems.is_empty(), "{problems:?}");
 }
+
+/// A value set for a parameter of the program is no problem of a block that no `@use`
+/// reaches, which has parameters of its own.
+#[test]
+fn a_parameter_of_the_program_is_no_problem_of_its_blocks() {
+    let mut engine = Engine::new();
+    engine
+        .set_parameter("limit", 5)
+        .expect("the engine has no program");
+    let report = engine.check_program(parse(
+        "@parameter $limit: int = 1 .
+         p($limit) .
+         @output p .
+         @module m {
+             @output q .
+             q(1) .
+         }",
+    ));
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+}
+
+/// A problem in a block of a checked text has its place in the text,
+/// also in a text that holds only blocks.
+#[test]
+fn a_problem_in_a_block_of_a_checked_text_has_its_location() {
+    let mut engine = Engine::new();
+    let report = engine.check_program_text(
+        "lib.rls",
+        "@module m {\n    @output q .\n    q(?x) :- r(?x) .\n}\n",
+    );
+    let warning = report
+        .diagnostics()
+        .iter()
+        .find(|problem| problem.code() == codes::NEVER_FIRES)
+        .unwrap_or_else(|| panic!("the rule never fires: {:?}", report.diagnostics()));
+    let location = warning
+        .location()
+        .unwrap_or_else(|| panic!("the warning has a location: {warning:?}"));
+    assert_eq!(location.source.as_deref(), Some("lib.rls"));
+    assert_eq!(location.line, 3);
+}

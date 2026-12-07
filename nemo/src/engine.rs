@@ -825,12 +825,13 @@ impl Engine {
     ///
     /// The check links the program and finds every problem that
     /// [set_program](Self::set_program) would find, but stores nothing.
-    /// It also checks each `@module` block that no `@use` reaches, as a program of its own.
     /// A parameter has the value [set](Self::set_parameter) for it, as for `set_program`,
     /// and the rows given through [add_rows](Self::add_rows) are checked as `set_program`
     /// checks them.
     /// A parameter without a value, which `set_program` refuses, stands for any value of its
     /// declared type, as an `@input` predicate stands for any rows its declaration allows.
+    /// The check also checks each `@module` block that no `@use` reaches,
+    /// as a program of its own.
     ///
     /// Unlike `set_program`, a check does not stop at the first problem.
     /// It reports every problem it found, warnings included,
@@ -842,9 +843,8 @@ impl Engine {
     pub fn check_program(&mut self, program: Program) -> CheckReport {
         let mark = self.reports.mark();
         let paths = link::block_paths(&program);
-        let blocks = (!paths.is_empty()).then(|| program.clone());
         let mut reached = HashSet::new();
-        let checked = self.check_inner(program, &mut reached);
+        let checked = self.check_inner(&program, &mut reached);
 
         let types = match checked {
             Ok(types) => Some(types),
@@ -853,7 +853,7 @@ impl Engine {
                 None
             }
         };
-        if let Some(program) = blocks {
+        if !paths.is_empty() {
             self.check_blocks(&program, paths, reached);
         }
 
@@ -1119,7 +1119,6 @@ impl Engine {
         }
 
         self.drop_every_derived();
-        self.reports.drop_fetch_reports();
         Ok(())
     }
 
@@ -1214,10 +1213,6 @@ impl Engine {
     ///
     /// Returns what [cursor](Self::cursor) returns.
     pub fn rows(&mut self, predicate: &str) -> Result<Vec<Vec<DataValue>>, Diagnostic> {
-        if self.is_unsized(predicate) {
-            return Ok(Vec::new());
-        }
-
         let mut cursor = self.cursor(predicate)?;
         let mut rows = Vec::with_capacity(cursor.remaining());
         while !cursor.is_done() {
@@ -1234,22 +1229,24 @@ impl Engine {
     /// A cursor on a predicate that a [replacement](Self::set_program) rebuilt is not valid.
     /// [read_chunk](Self::read_chunk) refuses a cursor that is not valid.
     pub fn is_cursor_valid(&self, cursor: &PredicateCursor) -> bool {
+        // A cursor without a table was opened on a predicate without rows,
+        // and is valid while the predicate has none.
+        let Some(table) = cursor.table else {
+            return self.is_unsized(&cursor.predicate);
+        };
+
         // A replacement drops the table of a predicate that it rebuilds,
         // and the table manager answers only for the tables it holds.
         let held = self
             .stores
             .predicates
             .values()
-            .any(|registered| registered.table == cursor.table);
+            .any(|registered| registered.table == table);
 
         // The blocks are compared first, since counting the rows of a range panics if the range
         // does not align with the table's blocks, which a merge of blocks can cause.
-        held && self.stores.manager.blocks(cursor.table) == cursor.blocks
-            && self
-                .stores
-                .manager
-                .row_count(cursor.table, cursor.range.clone())
-                == cursor.rows
+        held && self.stores.manager.blocks(table) == cursor.blocks
+            && self.stores.manager.row_count(table, cursor.range.clone()) == cursor.rows
     }
 
     /// Returns the number of stored rows of a predicate, counted without decoding any values.

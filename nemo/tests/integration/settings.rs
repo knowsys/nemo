@@ -226,3 +226,60 @@ fn the_warnings_of_a_read_import_outlast_a_setting() {
     assert_eq!(rows(&mut engine, "limit"), ["0"]);
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 }
+
+/// Bytes registered for a resource that a run read without rows are read by the next run,
+/// as bytes registered before the program are.
+#[test]
+fn a_resource_set_after_an_import_read_no_rows_is_read() {
+    const SOURCE: &str = r#"@import p from csv { resource: "p.csv" } .
+@output p ."#;
+
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", Vec::<u8>::new())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(SOURCE))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(rows(&mut engine, "p").is_empty());
+
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the program takes the bytes");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "p"), ["1"]);
+}
+
+/// The warnings of linking the program stay when a read import reads its resource again.
+#[test]
+fn the_warnings_of_linking_outlast_a_resource_read_again() {
+    let reported =
+        |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
+    let source = "@use promises {} as g .\n\
+                  @import p from csv { resource: \"p.csv\", format: (int) } .\n\
+                  answer(?x) :- g::real(?x) .\n\
+                  q(?x) :- p(?x) .\n";
+
+    let mut engine = Engine::new();
+    engine
+        .set_module("promises", "@output real, ghost . real(1) .")
+        .expect("the engine has no program");
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+
+    engine
+        .set_resource("p.csv", b"2\n".to_vec())
+        .expect("the program takes the bytes");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2"]);
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+}

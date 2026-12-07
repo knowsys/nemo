@@ -18,6 +18,17 @@ use crate::{
     model::Program,
 };
 
+/// What a check validates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum Checked {
+    /// The program that the check was given,
+    /// with the values set for its parameters and the rows given to its inputs.
+    Program,
+    /// A `@module` block of it, checked as a program of its own,
+    /// to which neither those values nor those rows belong.
+    Block,
+}
+
 impl Engine {
     /// Registers a program text and checks it without setting it.
     ///
@@ -48,12 +59,12 @@ impl Engine {
     /// Fails for a problem that ends the check early, such as a program that does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
-        program: Program,
+        program: &Program,
         reached: &mut HashSet<Vec<String>>,
     ) -> Result<InferredTypes, Diagnostic> {
         tracing::debug!(statements = program.statements.len(), "checking a program");
-        let linked = self.link_reaching(program, reached)?;
-        self.check_linked(linked)
+        let linked = self.link_reaching(program.clone(), reached)?;
+        self.check_linked(linked, program, Checked::Program)
     }
 
     /// Checks each `@module` block of a program that is not in `covered`,
@@ -104,7 +115,7 @@ impl Engine {
 
             let checked = self
                 .link_block(program, &unreached[index], &mut HashSet::new())
-                .and_then(|linked| self.check_linked(linked));
+                .and_then(|linked| self.check_linked(linked, program, Checked::Block));
             if let Err(problem) = checked {
                 self.reports.add(problem, &self.sources);
             }
@@ -113,13 +124,24 @@ impl Engine {
 
     /// Validates a linked program in stores apart from the engine's,
     /// with every problem reported, and returns the types that the type analysis inferred.
-    fn check_linked(&mut self, linked: Program) -> Result<InferredTypes, Diagnostic> {
+    ///
+    /// `given` is the program that the check was given, which `linked` is or is a block of.
+    fn check_linked(
+        &mut self,
+        mut linked: Program,
+        given: &Program,
+        checked: Checked,
+    ) -> Result<InferredTypes, Diagnostic> {
+        if checked == Checked::Program {
+            self.supply_parameters(&mut linked, false)?;
+        }
         let pipeline = self.write(LoadKind::Load, linked)?;
 
         // The sources that only earlier calls needed go, now that this call's program is written.
-        self.sweep_sources(&pipeline, &[]);
+        // Those of the given program stay for the checks of its blocks.
+        self.sweep_sources(&pipeline, std::slice::from_ref(given));
 
-        let (compiled, tables) = self.check_written(&pipeline)?;
+        let (compiled, tables) = self.check_written(&pipeline, checked)?;
 
         let program = WrittenProgram::new(&pipeline);
         let texts = pipeline

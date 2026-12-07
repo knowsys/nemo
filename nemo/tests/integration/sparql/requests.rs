@@ -813,3 +813,156 @@ desc(?c) :- anc(?p), triple(?c, <urn:parent>, ?p) .
         "the rewritten rule ran: {expected:?}"
     );
 }
+
+/// The ancestor program whose bound import warns under `on_error: warn`, and its endpoint,
+/// which fails each request that asks for `urn:b`.
+fn warning_ancestors(engine: &mut Engine) -> (Responder, nemo::model::Program) {
+    let endpoint = Responder::failing_endpoint(|text| {
+        if values_blocks(text)
+            .concat()
+            .iter()
+            .any(|iri| iri == "urn:b")
+        {
+            return Err(Failure::response(503, "Service Unavailable"));
+        }
+
+        let mut body = String::from("?c\t?p\n");
+        for iri in values_blocks(text).into_iter().flatten() {
+            if let Some(parent) = parent_of(&iri) {
+                body.push_str(&format!("<{iri}>\t<{parent}>\n"));
+            }
+        }
+
+        Ok(body)
+    });
+    let program = parse_into(
+        engine,
+        &ANCESTORS.replace(
+            "endpoint: <http://example.org/sparql>,",
+            "endpoint: <http://example.org/sparql>, on_error: warn,",
+        ),
+    );
+    (endpoint, program)
+}
+
+/// Returns the number of warnings about failed requests among the engine's reports.
+fn failed_request_warnings(engine: &Engine) -> usize {
+    engine
+        .reports()
+        .iter()
+        .filter(|report| report.code() == codes::REQUESTS_FAILED)
+        .count()
+}
+
+/// A change of a setting that keeps the rows that the fetches of a bound import gave
+/// keeps the warning about their failed requests.
+#[test]
+fn a_setting_keeps_the_warning_of_the_fetches_whose_rows_it_keeps() {
+    let mut engine = Engine::new();
+    let (endpoint, program) = warning_ancestors(&mut engine);
+    endpoint
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(failed_request_warnings(&engine), 1);
+
+    let stages = engine.stages().clone();
+    engine
+        .set_stages(stages)
+        .expect("the program takes the stages");
+    assert_eq!(engine.rows("anc").expect("derived").len(), 2);
+    assert_eq!(failed_request_warnings(&engine), 1);
+
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(endpoint.queries().len(), 2, "nothing is fetched again");
+    assert_eq!(failed_request_warnings(&engine), 1);
+}
+
+/// The warning about the failed requests of a bound import goes with the rows that its
+/// fetches gave, when a run drops them to fetch again.
+#[test]
+fn the_warning_of_fetches_goes_with_their_rows() {
+    let mut engine = Engine::new();
+    let (endpoint, program) = warning_ancestors(&mut engine);
+    endpoint
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(failed_request_warnings(&engine), 1);
+
+    // The ancestors start at `urn:c`, whose requests succeed:
+    // the run drops the rows that the import fetched for `urn:a` and `urn:b`.
+    let program = parse_into(
+        &mut engine,
+        &ANCESTORS
+            .replace(
+                "endpoint: <http://example.org/sparql>,",
+                "endpoint: <http://example.org/sparql>, on_error: warn,",
+            )
+            .replace("anc(<urn:a>) .", "anc(<urn:c>) ."),
+    );
+    endpoint
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(engine.rows("anc").expect("derived").len(), 2);
+    assert_eq!(
+        failed_request_warnings(&engine),
+        0,
+        "{:?}",
+        engine.reports()
+    );
+}
+
+/// The warning about the failed requests of a bound import goes when a replacement rebuilds
+/// the import's predicate, with the rows that its fetches gave.
+#[test]
+fn the_warning_of_fetches_goes_with_a_rebuilt_import() {
+    let mut engine = Engine::new();
+    let (endpoint, program) = warning_ancestors(&mut engine);
+    endpoint
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(failed_request_warnings(&engine), 1);
+
+    // The import's query changes, so the replacement rebuilds `parent`.
+    let program = parse_into(
+        &mut engine,
+        &ANCESTORS
+            .replace(
+                "endpoint: <http://example.org/sparql>,",
+                "endpoint: <http://example.org/sparql>, on_error: warn,",
+            )
+            .replace("?c <urn:parent> ?p }", "?c <urn:parent> ?p . }"),
+    );
+    endpoint
+        .serve(&mut engine, |engine| engine.set_program(program))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(
+        failed_request_warnings(&engine),
+        0,
+        "{:?}",
+        engine.reports()
+    );
+
+    endpoint
+        .serve(&mut engine, Engine::reason)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(
+        failed_request_warnings(&engine),
+        1,
+        "{:?}",
+        engine.reports()
+    );
+}

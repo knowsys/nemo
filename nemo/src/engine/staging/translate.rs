@@ -22,6 +22,7 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
+        check::Checked,
         compile::{
             compiled::CompiledProgram,
             translation::{
@@ -333,6 +334,7 @@ impl Engine {
     pub(in crate::engine) fn check_written(
         &mut self,
         pipeline: &Pipeline,
+        checked: Checked,
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
         // The rows given through `add_rows` are those that wait for a program,
         // or those that the engine's program holds.
@@ -340,7 +342,9 @@ impl Engine {
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, mut setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
-        if let Some(held) = &held {
+        if checked == Checked::Block {
+            setup.imported = &[];
+        } else if let Some(held) = &held {
             setup.imported = held;
         }
         let mut validator = Validator::new(stores, setup, TranslationState::default(), Vec::new());

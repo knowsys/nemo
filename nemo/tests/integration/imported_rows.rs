@@ -491,3 +491,27 @@ fn a_check_takes_in_the_given_rows() {
     );
     assert!(found(&mut engine, "@input p . @declare p(int) . q(?x) :- p(?x) .").is_empty());
 }
+
+/// The rows given through `add_rows` belong to the program,
+/// and are no problem of a block that no `@use` reaches.
+#[test]
+fn the_given_rows_are_no_problem_of_a_block() {
+    let mut engine = Engine::new();
+    engine
+        .add_rows("p", [integers(&[1])])
+        .expect("the rows are kept for the program");
+    let report = engine.check_program(parse(
+        "@input p .
+         q(?x) :- p(?x) .
+         @output q .
+         @module m {
+             @output r .
+             r(1) .
+         }",
+    ));
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+}

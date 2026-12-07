@@ -49,8 +49,11 @@ use nemo_physical::{
 /// ```
 #[derive(Debug, Clone)]
 pub struct PredicateCursor {
-    /// The table read.
-    pub(crate) table: TableId,
+    /// The predicate read, by resolved name.
+    pub(crate) predicate: String,
+    /// The table read, or `None` for a predicate whose number of arguments only its imports
+    /// give, which has no table until a run reads a row of them.
+    pub(crate) table: Option<TableId>,
     /// The revision range, fixed when the cursor is opened.
     pub(crate) range: Range<Revision>,
     /// The number of columns per row.

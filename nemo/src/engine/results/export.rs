@@ -431,9 +431,9 @@ impl Engine {
 
         let cursor = self.cursor(&spec.predicate)?;
         let limit = spec.limit.unwrap_or(u64::MAX);
-        if cursor.remaining() == 0 || limit == 0 {
+        let Some(table) = cursor.table.filter(|_| cursor.remaining() > 0 && limit > 0) else {
             return Ok(());
-        }
+        };
 
         if let Some(problem) = spec.arity_problem(cursor.arity) {
             return Err(problem.diagnostic());
@@ -442,14 +442,14 @@ impl Engine {
         let order = ColumnOrder::identity(cursor.arity);
         self.stores
             .manager
-            .ensure_order(cursor.table, cursor.range.clone(), &order);
+            .ensure_order(table, cursor.range.clone(), &order);
 
         let mut row: Vec<ValueRef<'_>> = Vec::with_capacity(cursor.arity);
         let mut written = 0;
         let mut failure = None;
         self.stores
             .manager
-            .for_each_row_from(cursor.table, cursor.range, &order, 0, |values| {
+            .for_each_row_from(table, cursor.range, &order, 0, |values| {
                 row.clear();
                 row.extend(
                     values
