@@ -79,7 +79,7 @@ diagnostic_kinds! {
             => CURSOR_INVALIDATED = 6205, error,
                "the cursor's predicate changed after the cursor was opened",
                explain "A result cursor was used after the facts of its predicate changed, \
-                        so its remaining rows can no longer be delivered consistently.",
+                        so the rows it has not returned yet may have changed.",
                hint "open a new cursor to read the current rows";
         Cancelled
             => CANCELLED = 6301, error,

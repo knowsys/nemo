@@ -37,6 +37,7 @@ use nemo_io::{
     load::{Loaded, Resource, RowCounts},
     selection::RowCondition,
     selection::RowSelection,
+    value_format::ValueFormat,
 };
 use nemo_physical::{diagnostics::Diagnostic, function::Outcome, management::TableId, value::Type};
 
@@ -647,24 +648,30 @@ impl<'a> Validator<'a> {
             {
                 if !column_type.is_subset(declared, &self.state.referenced_types) {
                     let kind = TypeSyntax::of(column_type).to_string();
+                    let declared_syntax = TypeSyntax::of(declared).to_string();
 
-                    // Only a DSV format can read a column in a chosen format.
-                    let hint = if import.format.is_dsv() {
-                        String::from(
-                            "read the column in the format named like its declared type, or \
-                             import into an undeclared predicate and narrow its values with a rule",
+                    // Only a DSV format can read a column in a chosen format,
+                    // and only some types have a format of their name.
+                    let elsewhere = "import into a predicate without a declaration and copy the \
+                                     values you need with a rule";
+                    let hint = if !import.format.is_dsv() {
+                        format!("declare the argument as {kind}, or {elsewhere}")
+                    } else if ValueFormat::from_name(&declared_syntax).is_some() {
+                        format!(
+                            "give the column the format `{declared_syntax}` with the `format` \
+                             option, or {elsewhere}"
                         )
                     } else {
                         format!(
-                            "declare the argument as {kind}, or import into an undeclared \
-                             predicate and narrow its values with a rule"
+                            "give the column a format that reads only values of the declared \
+                             type, or {elsewhere}"
                         )
                     };
                     return Err(TypeError::ImportOutsideDeclaration {
                         kind,
                         predicate: predicate.to_owned(),
                         column: column + 1,
-                        declared: TypeSyntax::of(declared).to_string(),
+                        declared: declared_syntax,
                     }
                     .at(import.span)
                     .with_hint(hint)

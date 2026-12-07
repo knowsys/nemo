@@ -992,7 +992,7 @@ fn never_firing_rules_are_labeled_at_their_cause() {
     );
     assert_eq!(
         label("p(1) .\nr(?x) :- p(?x), q(_) ."),
-        "`q` is always empty"
+        "`q` never has facts"
     );
 
     // The values a dead pattern would extract are not reported again.

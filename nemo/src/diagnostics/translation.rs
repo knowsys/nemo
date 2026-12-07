@@ -39,8 +39,8 @@ diagnostic_kinds! {
         ArityMismatch { name: String, arity: Count, registered: Count }
             => ARITY_MISMATCH = 2005, error,
                "`{name}` has {arity} argument{arity:#} here, but {registered} elsewhere",
-               explain "A predicate is used with two different numbers of arguments. Each \
-                        predicate name has a single arity.",
+               explain "A predicate is used with two different numbers of arguments. A \
+                        predicate has the same number of arguments everywhere.",
                hint "if these are different predicates, rename one of them";
         UnsafeVariable { role: String, variable: String }
             => UNSAFE_VARIABLE = 2101, error,
@@ -52,10 +52,9 @@ diagnostic_kinds! {
                         breaks this is called unsafe.";
         UnboundAcrossNegations { variable: String }
             => UNBOUND_ACROSS_NEGATIONS = 2102, error,
-               "unbound variable `?{variable}` occurs in more than one negated atom",
-               explain "A variable that the positive body does not bind may occur in only \
-                        one negated atom, where it is local to that negation. This one \
-                        occurs in several.";
+               "`?{variable}` occurs only in negated atoms, and in more than one of them",
+               explain "A variable that occurs only in negated atoms may occur in just one of \
+                        them, where it stands for any value. This one occurs in several.";
         AnonymousAsValue
             => ANONYMOUS_AS_VALUE = 2103, error,
                "`_` cannot be used here, since it stands for no particular value",
@@ -65,18 +64,17 @@ diagnostic_kinds! {
                         directive option.";
         NotGround
             => NOT_GROUND = 2104, error,
-               "a variable cannot occur here, where a ground term is needed",
-               explain "A variable appears where only a ground term, a term without \
-                        variables, is allowed: in a fact, a parameter value, or a guard of a \
-                        directive, which assigns a variable after the directive's options.";
+               "a variable cannot occur here",
+               explain "A variable appears where only a term without variables is allowed: in \
+                        a fact, in the value of a parameter, or in an assignment after the \
+                        options of a directive.";
         Unstratified
             => UNSTRATIFIED = 2105, error, "the program is not stratified",
                explain "A predicate depends on itself through negation or aggregation, so \
                         whether one of its facts holds would depend on the absence of facts \
-                        that depend on it, or on an aggregate over them. Nemo negates or \
-                        aggregates only predicates that do not depend on that negation or \
-                        aggregation.",
-               note "a predicate is negated or aggregated within its own recursion";
+                        that depend on it, or on an aggregate over them. A rule may negate \
+                        or aggregate only predicates that do not depend on what the rule \
+                        derives.";
         AggregateOutsideHead
             => AGGREGATE_OUTSIDE_HEAD = 2201, error,
                "aggregates are only allowed in rule heads",
@@ -100,21 +98,21 @@ diagnostic_kinds! {
                "`?{variable}` is aggregated, but also occurs outside the aggregate",
                explain "A variable that is aggregated also appears outside the aggregate in \
                         the same head, as a plain term or in an expression around the \
-                        aggregate. There it would group the values that the aggregate \
-                        combines.";
+                        aggregate. A variable outside the aggregate makes one group per value \
+                        of the variable, so the aggregate would only ever combine that single \
+                        value.";
         ScopeVariableKind
             => SCOPE_VARIABLE_KIND = 2205, error,
                "only variables like `?x` can follow `per`",
-               explain "The `per` scope of an aggregate lists something other than a \
-                        universal variable, such as a parameter `$k` or an existential \
-                        variable `!z`.";
+               explain "An aggregate lists something other than a variable like `?x` after \
+                        `per`, such as a parameter `$k` or an existential variable `!z`.";
         LegacyScopeList
             => LEGACY_SCOPE_LIST = 2206, warning,
                "these variables follow a comma instead of `per`",
-               explain "An aggregate lists its scope variables after a comma, the old \
-                        spelling that the `per` keyword replaced. Both mean the same: one \
-                        contribution per distinct combination of the aggregated value and \
-                        the listed variables.",
+               explain "An aggregate lists variables after a comma, the old spelling that \
+                        the `per` keyword replaced. Both mean the same: a value is counted \
+                        once for every different combination of values of the listed \
+                        variables.",
                hint "write `#sum(?v per ?w)` instead of `#sum(?v, ?w)`";
         ArgumentCount { operator: String, expected: String, found: usize }
             => ARGUMENT_COUNT = 2301, error,
@@ -288,13 +286,13 @@ diagnostic_kinds! {
                         `ignore_headers`, `quoting`, `http_headers`, or `on_error`.";
         GuardBoundTwice { name: String }
             => GUARD_BOUND_TWICE = 5011, error, "`?{name}` is assigned twice after the options",
-               explain "The guards of a directive, the assignments after its options, assign \
-                        the same variable twice.";
+               explain "The assignments after the options of a directive assign the same \
+                        variable twice.";
         GuardUnbound { name: String }
             => GUARD_UNBOUND = 5012, error,
                "`?{name}` has no value: nothing after the options assigns it",
-               explain "A directive option uses a variable that no guard of the directive \
-                        assigns. Guards are the assignments after the options, as in \
+               explain "A directive option uses a variable that nothing after the options \
+                        assigns, as `?f` is assigned in \
                         `@import p from csv { resource: ?f }, ?f = \"p.csv\" .`";
         ColumnFormatNotName
             => COLUMN_FORMAT_NOT_NAME = 5101, error,
@@ -303,7 +301,7 @@ diagnostic_kinds! {
                         column formats. A column format is named like the type of its \
                         values, such as `int`, `string` or `iri`, or it is `any`, `nemo`, \
                         `text` or `skip`. A `?` after a name, as in `int?`, makes the column \
-                        admit a missing value.";
+                        allow a missing value.";
         ColumnFormatCount { format: String, columns: Count, found: Count }
             => COLUMN_FORMAT_COUNT = 5102, error,
                "`format` lists {found} column format{found:#}, but a `{format}` source has \
@@ -328,10 +326,10 @@ diagnostic_kinds! {
             => JSON_TEXT_FORMAT = 5115, error,
                "column format `{format}` cannot be used in JSON",
                explain "The `nemo` format reads and writes a value as text in Nemo's \
-                        syntax. JSON has no cells of text: each value is a string, a \
-                        number, a boolean, an array or an object, and says itself what it \
-                        is.",
-               hint "use `any`, which takes each value as JSON writes it";
+                        syntax. A JSON value is not text to read this way: it already is a \
+                        string, a number, a boolean, an array or an object.",
+               hint "use `any`, which reads each value as the string, number or other value \
+                     it is in JSON";
         ColumnNameCount { names: Count, columns: Count }
             => COLUMN_NAME_COUNT = 5105, error,
                "`columns` has {names} name{names:#} for {columns} column{columns:#}",
@@ -383,8 +381,8 @@ diagnostic_kinds! {
                "a `{format}` import cannot have atoms in its `where` clause, only conditions",
                explain "An import of a format other than `sparql` has atoms in its `where` \
                         clause. Only a SPARQL endpoint can be asked for the rows that match \
-                        given bindings. Conditions over the import's columns are allowed \
-                        for every format.";
+                        given values. Conditions over the import's columns are allowed for \
+                        every format.";
         BindingVariableUnknown { variable: String }
             => BINDING_VARIABLE_UNKNOWN = 5202, error,
                "`?{variable}` is not a column of the import",
@@ -409,14 +407,15 @@ diagnostic_kinds! {
                "a query using `{reason}` cannot be combined with atoms in the `where` clause",
                explain "The query of an import with atoms in its `where` clause uses \
                         `LIMIT`, `OFFSET`, `SAMPLE`, or a nondeterministic function such as \
-                        `RAND()`. These apply to the whole result, so a request restricted \
-                        to some bindings would not return the matching part of it.",
+                        `RAND()`. These apply to the whole result, so a request for only \
+                        some values would not return the matching part of it.",
                hint "remove the atoms from the `where` clause to fetch the whole result once, \
                      or remove the construct from the query";
         PageNotACount { value: String }
             => PAGE_NOT_A_COUNT = 5206, error, "`{value}` is not a valid page size",
                explain "The `page` option is not a positive integer.",
-               hint "give `page` a positive integer, the number of bindings sent per request";
+               hint "give `page` a positive integer, the number of value combinations sent \
+                     per request";
         ConditionOnSkippedColumn { variable: String }
             => CONDITION_ON_SKIPPED_COLUMN = 5207, error,
                "`?{variable}` names a skipped column, which no condition can read",
@@ -444,15 +443,14 @@ diagnostic_kinds! {
                hint "bind the variable in a pattern of the query, or check its spelling";
         BlankNodeBindings { count: Count, resource: String }
             => BLANK_NODE_BINDINGS = 5307, warning,
-               "`{resource}` was not asked about {count} binding{count:#} that contain a \
-                blank node",
-               explain "An import that asks its endpoint only about some bindings sends \
-                        them to it as terms. A blank node the endpoint returned earlier has \
-                        no term a SPARQL query can name, so the bindings holding one are \
-                        left out, and what the endpoint holds for them is never fetched. \
-                        This happens when rules follow blank nodes, as along an RDF list, \
-                        through a SPARQL import that Nemo restricted to the values the rules \
-                        ask for.",
+               "`{resource}` was not asked about {count} combination{count:#} of values with \
+                a blank node",
+               explain "Nemo asked a SPARQL endpoint only for the results that match certain \
+                        values, either because the import has atoms in its `where` clause or \
+                        because the rules need only these. A blank node has no name that a \
+                        query could use to ask for it, so values with a blank node were not \
+                        sent, and the endpoint's results for them are missing. This happens \
+                        when rules follow blank nodes, as along an RDF list.",
                note "no query can ask for a blank node",
                hint "fetch the data these rules follow with one query that walks the blank \
                      nodes itself, as with a property path";
@@ -464,11 +462,11 @@ diagnostic_kinds! {
                         without the import's data.";
         RequestsFailed { failed: Count, sent: Count, resource: String, unasked: Count }
             => REQUESTS_FAILED = 5404, warning,
-               "{failed} of {sent} request{sent:#} to `{resource}` failed, so {unasked} \
-                binding{unasked:#} of the `where` clause got no answer",
+               "{failed} of {sent} request{sent:#} to `{resource}` failed, so the `where` \
+                clause got no answer for {unasked} combination{unasked:#} of values",
                explain "Requests of an import marked `on_error: warn` failed. The \
-                        responses to the other requests are kept, but the bindings sent \
-                        with the failed requests are not asked again, so the import is \
+                        responses to the other requests are kept, but the values sent with \
+                        the failed requests are not asked again, so the import is \
                         incomplete.";
         OnErrorNotRemote
             => ON_ERROR_NOT_REMOTE = 5405, error,
@@ -503,7 +501,7 @@ diagnostic_kinds! {
             => MISSING_VALUE_ROWS = 5510, warning,
                "skipped {count} row{count:#} with a missing value in `{resource}`",
                explain "An import skipped rows that have no value in a column whose format \
-                        does not admit a missing value, such as an empty cell in an `int` \
+                        does not allow a missing value, such as an empty cell in an `int` \
                         column. A `?` after the column's format, as in `int?`, reads a \
                         missing value as a null and keeps the row.";
         ExportDropped { dropped: Count, predicate: String }

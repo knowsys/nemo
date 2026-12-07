@@ -103,8 +103,8 @@ diagnostic_kinds! {
                         `#count()` may be empty.";
         ScopeWithoutValue { kind: String }
             => SCOPE_WITHOUT_VALUE = 1303, error, "`{kind}` needs a value before `per`",
-               explain "An aggregate has a `per` scope but no aggregated term. Only \
-                        `#count` can be scoped without one.",
+               explain "An aggregate has variables after `per` but no aggregated term. Only \
+                        `#count` can do without one.",
                hint "write the aggregated term before `per`";
         UnknownDirective { name: String }
             => UNKNOWN_DIRECTIVE = 1401, error, "unknown directive `@{name}`",

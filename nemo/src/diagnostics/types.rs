@@ -7,22 +7,22 @@ diagnostic_kinds! {
     ///
     /// It is a rule that can never fire, a test against a type name that is always true,
     /// a value outside the type that `@declare` or `@parameter` declares for it,
-    /// a value that cannot be shown to fit that type, or two type names that meet.
+    /// a value that may be outside that type, or a value used under two type names.
     pub enum TypeError {
         NeverFires
             => NEVER_FIRES = 2501, warning, "this rule can never fire",
-               explain "No facts can satisfy the body of the rule, or none yield a value its \
-                        head aggregates. This follows from the types of values its \
-                        predicates can hold, or from a condition without variables that is \
-                        undefined, for example because it divides by zero. The \
-                        labels and notes show what rules out every match.";
+               explain "The body of the rule can never match, or its head sums or averages \
+                        values that are never numbers. Nemo tells this from the types of the \
+                        values that the rule's predicates can have, or from a condition \
+                        without variables that is undefined, for example because it divides \
+                        by zero. The labels and notes say what keeps the rule from matching.";
         ConditionAlwaysTrue
             => CONDITION_ALWAYS_TRUE = 2502, warning, "this condition is always true",
                explain "A condition tests a value against a type name with `isType`, and \
                         every value that the rule reads passes. A type name is not part of \
                         a value, so the test checks only the type that the name stands \
                         for: with `@type city = iri`, `isType(?x, city)` is true for every \
-                        iri. A value that has another type name keeps it.";
+                        iri, whether it is meant as a city or not.";
         DeclaredArity { name: String, declared: Count, arity: Count }
             => DECLARED_ARITY = 3201, error,
                "`{name}` is declared with {declared} argument{declared:#}, but used with \
@@ -33,23 +33,24 @@ diagnostic_kinds! {
             => FACT_OUTSIDE_DECLARATION = 3202, error,
                "argument {column} of `{name}` is declared as {declared}, but this value has \
                 type {value}",
-               explain "A fact writes a value that the declaration of its predicate \
-                        excludes.";
+               explain "A fact has a value of a type that the declaration of its predicate \
+                        does not allow for that argument.";
         RuleWritesOutside { written: String, name: String, declared: String }
             => RULE_WRITES_OUTSIDE = 3203, error,
                "this rule derives values of type {written} for an argument of `{name}` that \
                 is declared as {declared}",
-               explain "A rule derives values that the declaration of an argument \
-                        excludes.";
+               explain "A rule derives values of a type that the declaration of the argument \
+                        does not allow.";
         RuleMayWriteOutside { written: String, name: String, declared: String }
             => RULE_MAY_WRITE_OUTSIDE = 3204, error,
                "this rule may derive values of type {written} for an argument of `{name}` \
                 that is declared as {declared}",
-               explain "A rule derives values that cannot be shown to fit the declaration \
-                        of an argument. Every value of a declared argument must provably \
-                        fit, so a value read from an argument of a wider type needs a \
-                        condition that keeps only values of the declared type, or a \
-                        conversion into it.";
+               explain "A rule may derive values of a type that the declaration of the \
+                        argument does not allow. Nemo accepts a rule only if every value it \
+                        derives for a declared argument is sure to have the declared type. \
+                        If the values come from an argument that also has values of other \
+                        types, add a condition that keeps only the declared type, or convert \
+                        the values.";
         ImportOutsideDeclaration {
             kind: String,
             predicate: String,
@@ -58,40 +59,38 @@ diagnostic_kinds! {
         } => IMPORT_OUTSIDE_DECLARATION = 3205, error,
                "this import reads values of type {kind} for argument {column} of \
                 `{predicate}`, which is declared as {declared}",
-               explain "An import's format reads values that the declaration of an argument \
-                        does not contain. The format is the type of what an import reads, \
-                        and imported values are not checked against the declaration, so a \
-                        declared argument needs a format that reads only values of its \
-                        declared type. Formats that read terms, such as RDF, JSON or SPARQL \
-                        results, read values of several types into each column.";
+               explain "An import may read values of a type that the declaration of the \
+                        argument does not allow. Imported values are not checked against the \
+                        declaration one by one, so the import must read the column in a \
+                        format that only gives values of the declared type. RDF, JSON and \
+                        SPARQL imports read values of several types in each column.";
         ExistingValuesExcluded { name: String, column: usize, stored: String }
             => EXISTING_VALUES_EXCLUDED = 3206, error,
                "argument {column} of `{name}` already has values of type {stored}, which this \
                 declaration does not allow",
-               explain "A declaration arrived after facts that its predicate already has, \
-                        and it excludes some of them.",
+               explain "A predicate was declared after it already had facts, and some of \
+                        them have values of a type that the declaration does not allow.",
                hint "declare the predicate before it has facts, or replace the program";
         ParameterOutsideType { name: String, declared: String, supplied: String }
             => PARAMETER_OUTSIDE_TYPE = 3207, error,
                "parameter `${name}` is declared as {declared}, but its value has type \
                 {supplied}",
-               explain "The value of a typed parameter lies outside its declared type.";
-        TypeNamesMeet { variable: String, left: String, right: String }
-            => TYPE_NAMES_MEET = 3208, error,
-               "{variable} has values of type `{left}` and values of type `{right}` in this \
-                rule",
-               explain "A rule uses one value under two type names of which neither fits \
-                        the other: a variable in two atoms, or the two sides of a \
-                        comparison. A type name says what a value is meant as, so the rule \
-                        mixes two meanings.",
-               hint "write `asType(…, <type>)` around the variable at one of the places if \
-                     the values are meant to meet";
+               explain "A parameter has a value of a type other than the one it is declared \
+                        with.";
+        TypeNameClash { variable: String, left: String, right: String }
+            => TYPE_NAME_CLASH = 3208, error,
+               "{variable} is used as a `{left}` and as a `{right}` in this rule",
+               explain "A rule uses the same value as two different things: a variable \
+                        occurs in two atoms whose arguments have different type names, or a \
+                        comparison has a different type name on each side. A type name says \
+                        what a value stands for, such as a person or a city, so a value that \
+                        is both is usually a mistake.";
         CastNotShown { value: String, target: String }
             => CAST_NOT_SHOWN = 3209, error,
-               "`asType` is given values of type {value}, which are not shown to be of type \
-                {target}",
-               explain "`asType` is given a value that cannot be shown to lie in its type. \
-                        `asType` tests nothing and only gives a value another type name, so \
-                        the value must be known to be of the type apart from its type name.";
+               "`asType` is given values of type {value}, which may not be of type {target}",
+               explain "`asType` only gives a value another type name. It does not check the \
+                        value, so Nemo accepts it only where every value is sure to be of the \
+                        type that the name stands for: with `@type city = iri`, \
+                        `asType(?x, city)` needs every value of `?x` to be an iri.";
     }
 }

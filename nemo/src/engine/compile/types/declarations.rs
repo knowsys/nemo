@@ -112,13 +112,17 @@ impl WriteContext<'_> {
 
         // Values under a type name that does not fit the declared one are refused,
         // whatever the values are, and no condition makes them fit.
-        let value = origin
-            .and_then(|origin| self.source.names.get(origin)?.as_deref())
-            .map_or_else(|| String::from("…"), |name| format!("?{name}"));
-        let renaming = format!(
-            "write `asType({value}, {declared_syntax})` if the value is meant as a value of \
-             the declared type"
-        );
+        let name_of_value = origin.and_then(|origin| self.source.names.get(origin)?.as_deref());
+        let renaming = match name_of_value {
+            Some(value) => format!(
+                "if `?{value}` is meant to be a `{declared_syntax}` here, write \
+                 `asType(?{value}, {declared_syntax})`"
+            ),
+            None => format!(
+                "if the value is meant to be a `{declared_syntax}` here, write \
+                 `asType(…, {declared_syntax})`"
+            ),
+        };
         if column.intersect(written).name_clash().is_some() {
             return TypeError::RuleWritesOutside {
                 written: written_syntax,

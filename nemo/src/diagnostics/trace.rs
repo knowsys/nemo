@@ -59,7 +59,7 @@ diagnostic_kinds! {
                explain "A query expands a node through an import with a `where` clause. \
                         The facts of such an import were returned by the endpoint, not \
                         derived by a rule.",
-               hint "trace a fetched fact to see which bindings it was fetched with";
+               hint "trace a fetched fact to see which values it was fetched for";
         NegatedExpansion
             => NEGATED_EXPANSION = 7107, error,
                "the node of a negated atom has no derivation to expand",

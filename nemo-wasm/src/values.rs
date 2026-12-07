@@ -178,7 +178,7 @@ pub(crate) fn to_value(any: &JsValue) -> Result<DataValue, JsValue> {
             .as_string()
             .ok_or_else(|| conversion_error("a BigInt"))?;
         return DataValue::decimal_from_lexical(&lexical)
-            .ok_or_else(|| conversion_error("an unrepresentable BigInt"));
+            .ok_or_else(|| conversion_error("a BigInt that is too large"));
     }
     if let Ok(elements) = any.clone().dyn_into::<Array>() {
         let elements: Vec<DataValue> = elements
@@ -195,7 +195,7 @@ pub(crate) fn to_value(any: &JsValue) -> Result<DataValue, JsValue> {
 
 /// Converts a plain tagged object according to its `kind`.
 ///
-/// A null does not convert, since no term denotes it.
+/// A null does not convert, since a null cannot be written as a term.
 fn tagged_to_value(any: &JsValue) -> Result<DataValue, JsValue> {
     let kind = Reflect::get(any, &JsValue::from_str("kind"))?;
     let Some(kind) = kind.as_string() else {
@@ -230,7 +230,7 @@ fn tagged_to_value(any: &JsValue) -> Result<DataValue, JsValue> {
             let lexical = field(any, "lexical")?;
             let datatype = field(any, "datatype")?;
             DataValue::typed_literal(&datatype, &lexical)
-                .ok_or_else(|| conversion_error(&format!("the `{datatype}` lexical `{lexical}`")))
+                .ok_or_else(|| conversion_error(&format!("the `{datatype}` literal `{lexical}`")))
         }
         "tuple" => labeled_tuple_to_value(any),
         "map" => map_to_value(any),
@@ -257,7 +257,7 @@ fn lexical_value(
     convert: impl FnOnce(&str) -> Option<DataValue>,
 ) -> Result<DataValue, JsValue> {
     let lexical = field(any, "lexical")?;
-    convert(&lexical).ok_or_else(|| conversion_error(&format!("the {what} lexical `{lexical}`")))
+    convert(&lexical).ok_or_else(|| conversion_error(&format!("the {what} `{lexical}`")))
 }
 
 /// Converts a tagged labeled tuple.

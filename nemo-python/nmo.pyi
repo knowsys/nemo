@@ -81,7 +81,8 @@ class Float:
 class Null:
     """A null: a value that an existential rule invented, or a blank node read from RDF.
 
-    It can be read from the engine but not passed to it, since no term denotes it.
+    It can be read from the engine but not passed to it,
+    since a null cannot be written as a term.
     Passing one to the engine raises `ValueError`.
     """
 

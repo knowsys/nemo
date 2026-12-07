@@ -61,8 +61,8 @@ diagnostic_kinds! {
                         appended an error message, typically a timeout, or the response \
                         ends partway through a row.\n\n\
                         The rows before are not the complete result, so none of them are \
-                        kept. For an import with a `where` clause, even the response to the \
-                        request for a single binding of the clause was cut off.",
+                        kept. For an import with a `where` clause, even the response to a \
+                        request for a single combination of values was cut off.",
                hint "narrow the query";
         Unfetchable { url: String, reason: String }
             => UNFETCHABLE = 5401, error, "could not fetch `{url}`: {reason}",
@@ -76,7 +76,7 @@ diagnostic_kinds! {
                         part of the resource, for example because it stopped at its time \
                         limit or at the most rows it returns.\n\n\
                         Nothing of the response is kept. For an import with a `where` \
-                        clause, even the request for a single binding of the clause was \
+                        clause, even a request for a single combination of values was \
                         answered only in part.",
                hint "try again, or ask the server for less at once; for a SPARQL import, \
                      narrow the query or give it a `where` clause";

@@ -1,5 +1,5 @@
 //! Type names: `@type name = …` gives a name to a set of values,
-//! and the analysis reports two type names that meet in one place.
+//! and the analysis reports a value that a rule uses under two type names.
 
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::diagnostics::{Diagnostic, Label};
@@ -52,12 +52,12 @@ fn a_declared_column_gives_its_type_name() {
 /// A join of a `person` column with a `city` column is an error that names both,
 /// also where an undeclared predicate carries one of them.
 #[test]
-fn two_type_names_meeting_in_a_join_is_an_error() {
+fn a_value_under_two_type_names_is_an_error() {
     let problem = refused(&format!(
         "{PEOPLE}
         odd(?x) :- livesIn(?x, ?where), mayor(?x, ?who) ."
     ));
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
     assert_eq!(problem.field("left"), Some("person"));
     assert_eq!(problem.field("right"), Some("city"));
     assert_eq!(
@@ -67,6 +67,13 @@ fn two_type_names_meeting_in_a_join_is_an_error() {
             "`?x` is argument 1 of `mayor`, which has values of type city"
         ]
     );
+    assert_eq!(
+        problem.hints(),
+        [
+            "if `?x` is meant to be both, write `asType(?x, city)` where the rule uses it as \
+          a `city`"
+        ]
+    );
 
     // The type name travels through a predicate without a declaration.
     let problem = refused(&format!(
@@ -74,14 +81,52 @@ fn two_type_names_meeting_in_a_join_is_an_error() {
         resident(?who) :- livesIn(?who, ?where) .
         odd(?x) :- resident(?x), mayor(?x, ?who) ."
     ));
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
 
-    // A comparison meets like a join.
-    let problem = refused(&format!(
+    // The hint's rule is accepted.
+    let engine = run(&format!(
+        "{PEOPLE}
+        odd(?x) :- livesIn(?x, ?where), mayor(asType(?x, city), ?who) ."
+    ));
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+}
+
+/// A comparison of a `person` with a `city` is one error, which names the other variable,
+/// and so is a variable that one atom has in a `person` and in a `city` argument.
+#[test]
+fn a_comparison_of_two_type_names_is_reported_once() {
+    let problems = check(&format!(
         "{PEOPLE}
         odd(?x) :- livesIn(?x, ?where), mayor(?y, ?who), ?x = ?y ."
     ));
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    let [problem] = &problems[..] else {
+        panic!("{problems:?}");
+    };
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
+    assert_eq!(problem.field("variable"), Some("`?x`"));
+    assert_eq!(
+        problem.notes(),
+        [
+            "`?x` is argument 1 of `livesIn`, which has values of type person",
+            "`?x` is compared with `?y`, which has values of type city"
+        ]
+    );
+
+    let problems = check(&format!(
+        "{PEOPLE}
+        odd(?x) :- livesIn(?x, ?x) ."
+    ));
+    let [problem] = &problems[..] else {
+        panic!("{problems:?}");
+    };
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
+    assert_eq!(
+        problem.notes(),
+        [
+            "`?x` is argument 1 of `livesIn`, which has values of type person",
+            "`?x` is argument 2 of `livesIn`, which has values of type city"
+        ]
+    );
 }
 
 /// A value under one type name is refused in a column declared with another.
@@ -130,12 +175,12 @@ fn the_alternatives_of_a_definition_fit_its_type_name() {
     ));
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
 
-    // A city and a village do not meet.
+    // Nothing is both a city and a village.
     let problem = refused(&format!(
         "{places}
         both(?x) :- cities(?x), villages(?x) ."
     ));
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
 }
 
 /// A declaration without a type name keeps the type names of what is written into the
@@ -167,7 +212,7 @@ fn a_plain_declaration_keeps_the_type_names_written_into_it() {
         "{angles}
         odd(?x) :- a(?x), radians(?x) ."
     ));
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
     assert_eq!(problem.field("left"), Some("angle | degree"));
     assert_eq!(problem.field("right"), Some("radian"));
 
@@ -412,7 +457,7 @@ fn a_test_does_not_replace_a_type_name() {
     assert_eq!(count(&mut engine, "cities"), 2);
 }
 
-/// Two atoms whose type names meet are an error, and a test of their variable is not
+/// A variable in two atoms with different type names is an error, and a test of it is not
 /// reported beside it.
 #[test]
 fn a_test_of_a_variable_with_two_type_names_is_not_reported() {
@@ -423,7 +468,7 @@ fn a_test_of_a_variable_with_two_type_names_is_not_reported() {
     let [problem] = &problems[..] else {
         panic!("{problems:?}");
     };
-    assert_eq!(problem.code(), codes::TYPE_NAMES_MEET, "{problem:?}");
+    assert_eq!(problem.code(), codes::TYPE_NAME_CLASH, "{problem:?}");
 }
 
 /// Type names over one base type: a `place` is a `city` or a `village`.
@@ -460,7 +505,7 @@ fn a_test_that_only_a_type_name_could_fail_is_a_warning() {
         assert_eq!(text_at(&source, label), "isType(?x, city)");
         assert_eq!(
             label.message,
-            "every value of `?x` has type iri, and the test checks nothing else"
+            "every value of `?x` has type iri, which is all that `isType` checks here"
         );
         // The argument that the variable is read from is told only if it has another type.
         assert_eq!(report.notes().len(), origins + 1, "{report:?}");

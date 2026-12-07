@@ -199,7 +199,8 @@ impl std::fmt::Display for Float32 {
 
 /// A null: a value that an existential rule invented, or a blank node read from RDF.
 ///
-/// It can be read from the engine but not passed to it, since no term denotes it.
+/// It can be read from the engine but not passed to it,
+/// since a null cannot be written as a term.
 /// Passing one to the engine raises `ValueError`.
 #[pyclass(frozen, eq, hash, str, module = "nmo")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -598,7 +599,7 @@ pub(crate) fn to_value(any: &Bound<'_, PyAny>) -> PyResult<DataValue> {
 /// Converts an instance of one of the module's wrapper classes,
 /// or returns `None` for any other value.
 ///
-/// A [Null] raises `ValueError`, since no term denotes it.
+/// A [Null] raises `ValueError`, since a null cannot be written as a term.
 fn wrapper_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
     if let Ok(iri) = any.cast::<Iri>() {
         return Ok(Some(DataValue::iri(iri.get().value.as_str())));
@@ -633,7 +634,7 @@ fn wrapper_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
     }
     if any.cast::<Null>().is_ok() {
         return Err(value_error(
-            "nulls cannot be passed to the engine, since no term denotes them",
+            "nulls cannot be passed to the engine, since a null cannot be written as a term",
         ));
     }
     Ok(None)
@@ -657,7 +658,7 @@ fn builtin_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
         let lexical = any.str()?.to_string();
         return DataValue::decimal_from_lexical(&lexical)
             .map(Some)
-            .ok_or_else(|| value_error(format!("`{lexical}` is not a representable integer")));
+            .ok_or_else(|| value_error(format!("the integer `{lexical}` is too large")));
     }
     if let Ok(value) = any.cast_exact::<PyString>() {
         return Ok(Some(DataValue::string(value.extract::<String>()?.as_str())));
@@ -678,7 +679,9 @@ fn standard_to_value(any: &Bound<'_, PyAny>) -> PyResult<Option<DataValue>> {
         let lexical: String = any.call_method1("__format__", ("f",))?.extract()?;
         return DataValue::decimal_from_lexical(&lexical)
             .map(Some)
-            .ok_or_else(|| value_error(format!("`{lexical}` is not a representable decimal")));
+            .ok_or_else(|| {
+                value_error(format!("`{lexical}` is not a decimal that Nemo can keep"))
+            });
     }
     if any.is_instance(stdlib_type(py, &DATETIME, "datetime", "datetime")?.as_any())? {
         let lexical: String = any.call_method0("isoformat")?.extract()?;

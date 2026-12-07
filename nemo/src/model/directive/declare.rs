@@ -216,7 +216,7 @@ impl Display for ColumnDeclaration {
 /// It gives a type name to the values of a type expression.
 /// Only the type analysis reads the type name: no value changes,
 /// a value without a type name may stand where the type name is expected,
-/// and two different type names that meet in one place are an error.
+/// and a value that a rule uses under two different type names is an error.
 #[derive(Debug, Clone)]
 pub struct TypeDirective {
     /// The type name that the directive defines.

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::Inferred,
+    function::{Inferred, Outcome},
     management::TableId,
     value::{DomainSet, LabelBound, ReferencedTypes, Type, TypeName},
 };
@@ -82,13 +82,13 @@ pub(super) fn never_fires_warning(
                 .enumerate()
                 .filter(|(_, column)| column.is_empty())
                 .map(|(variable, _)| {
-                    Proof::at(
-                        None,
-                        format!(
-                            "no value of {} satisfies the rule's {narrowing}",
-                            variable_name(source, variable)
-                        ),
-                    )
+                    let text = match source_name(source, variable) {
+                        Some(name) => {
+                            format!("no value of {name} satisfies the rule's {narrowing}")
+                        }
+                        None => format!("nothing satisfies the rule's {narrowing}"),
+                    };
+                    Proof::at(None, text)
                 }),
         );
     }
@@ -285,14 +285,14 @@ fn filter_proof(
         ),
         FilterOrigin::Repeated(_) => String::from("this repeated variable never matches"),
         FilterOrigin::Expression(_) if is_false => {
-            String::from("this argument never equals a value at its position")
+            String::from("no fact has the value of this expression as this argument")
         }
         FilterOrigin::Expression(_) => String::from("this argument is always undefined"),
         FilterOrigin::Condition(_) => match failure {
             FilterFailure::False => String::from("this condition is always false"),
             FilterFailure::Fails => String::from("this condition is never true"),
             FilterFailure::Never(result) => format!(
-                "this condition is always of type {}, which is never true",
+                "the value of this condition has type {}, which is never true",
                 TypeSyntax::within(result, context.referenced)
             ),
         },
@@ -333,13 +333,7 @@ fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usi
             let column = &context.types[&atom.table][position];
             let predicate = context.table_names[&atom.table].predicate;
             if column.is_empty() {
-                let text = match &name {
-                    Some(name) => {
-                        format!("{name} is read from `{predicate}`, which is always empty")
-                    }
-                    None => format!("`{predicate}` is always empty"),
-                };
-                return Proof::at(None, text);
+                return Proof::at(None, format!("`{predicate}` never has facts"));
             }
 
             let narrowed = running.intersect(column);
@@ -383,34 +377,147 @@ fn source_name(source: RuleSourceInfo<'_>, variable: usize) -> Option<String> {
         .map(|name| format!("`?{name}`"))
 }
 
-/// Returns the error for each rule column in which two type names meet of which neither fits
-/// the other, with a note for each body atom that the column is read from.
+/// Returns the error for each rule column that the rule uses under two type names of which
+/// neither contains the other.
 ///
-/// `columns` contains the types of the rule's columns.
+/// The error has a note for each body atom that the column is read from,
+/// and for each column of the other type name that a condition compares it with.
+/// Two columns that clash only because a condition compares them are reported once,
+/// at the first of them.
+///
+/// `joined` contains the types of the rule's columns before its conditions narrow them,
+/// and `columns` contains the narrowed types.
 pub(super) fn type_name_clashes(
     rule: &CompiledRule,
     context: &ProofContext<'_>,
+    joined: &[Type],
     columns: &[Type],
 ) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
+    // The filters whose comparison the error of an earlier column tells.
+    let mut told: Vec<usize> = Vec::new();
     for (column, datatype) in columns.iter().enumerate() {
         let Some(clash) = datatype.name_clash() else {
             continue;
         };
 
-        let mut problem = TypeError::TypeNamesMeet {
-            variable: variable_name(context.source, column),
+        let compared = if joined[column].name_clash().is_none() {
+            comparisons(rule, context, joined, column)
+        } else {
+            Vec::new()
+        };
+        if !compared.is_empty() && compared.iter().all(|found| told.contains(&found.filter)) {
+            continue;
+        }
+        told.extend(compared.iter().map(|found| found.filter));
+
+        let variable = variable_name(context.source, column);
+        let right = spelled(clash.right.iter());
+        let mut problem = TypeError::TypeNameClash {
+            variable: variable.clone(),
             left: spelled(clash.left.iter()),
-            right: spelled(clash.right.iter()),
+            right: right.clone(),
         }
         .at(context.source.span);
-        for origin in origins(rule, context, column) {
+        for origin in origins(rule, context, column, &variable) {
             problem = problem.with_note(origin.note);
+        }
+        for found in &compared {
+            let other = source_name(context.source, found.other);
+            match (rule.filters[found.filter].origin, other) {
+                (FilterOrigin::Condition(_), Some(other)) => {
+                    problem = problem.with_note(format!(
+                        "{variable} is compared with {other}, which has values of type {}",
+                        TypeSyntax::within(&joined[found.other], context.referenced)
+                    ));
+                }
+                // The other column is the same variable, written again in the atom.
+                (FilterOrigin::Repeated(_), None) => {
+                    for origin in origins(rule, context, found.other, &variable) {
+                        problem = problem.with_note(origin.note);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // A clash inside a tuple or a map is not one that `asType` on the variable removes.
+        if datatype.without_type_names().name_clash().as_ref() != Some(&clash) {
+            let name = context.source.names.get(column).and_then(Option::as_deref);
+            problem = problem.with_hint(match name {
+                Some(name) => format!(
+                    "if `?{name}` is meant to be both, write `asType(?{name}, {right})` where \
+                     the rule uses it as a `{right}`"
+                ),
+                None => format!(
+                    "if the value is meant to be both, write `asType(…, {right})` where the \
+                     rule uses it as a `{right}`"
+                ),
+            });
         }
         problems.push(problem);
     }
 
     problems
+}
+
+/// A filter that gives a rule column the type name of another column that it reads.
+struct Comparison {
+    /// The index of the filter among the rule's filters.
+    filter: usize,
+    /// The other column.
+    other: usize,
+}
+
+/// Returns the filters that give a rule column a second type name, each with the column
+/// that the type name comes from.
+///
+/// Such a filter is a condition that compares the column with a variable of another type
+/// name, or the equality of a variable that an atom repeats in an argument of another type
+/// name.
+///
+/// `joined` contains the types of the rule's columns before its conditions narrow them.
+fn comparisons(
+    rule: &CompiledRule,
+    context: &ProofContext<'_>,
+    joined: &[Type],
+    column: usize,
+) -> Vec<Comparison> {
+    let referenced = context.referenced;
+    let mut found = Vec::new();
+    for (index, filter) in rule.filters.iter().enumerate() {
+        let Some(input) = filter.inputs.iter().position(|&input| input == column) else {
+            continue;
+        };
+
+        let narrowed =
+            filter
+                .program
+                .narrow(&read(joined, &filter.inputs), referenced, &Outcome::Holds);
+        if joined[column]
+            .intersect_within(&narrowed[input], referenced)
+            .name_clash()
+            .is_none()
+        {
+            continue;
+        }
+
+        for &other in &filter.inputs {
+            if other != column
+                && joined[column]
+                    .intersect(&joined[other])
+                    .name_clash()
+                    .is_some()
+            {
+                found.push(Comparison {
+                    filter: index,
+                    other,
+                });
+            }
+        }
+    }
+
+    found
 }
 
 /// Returns the warning for each condition of a rule that is always true and tests a value
@@ -419,8 +526,8 @@ pub(super) fn type_name_clashes(
 /// `tests` contains the `isType` tests of the rule's conditions on the columns as they are
 /// before the conditions narrow them, which is how `joined` has them,
 /// and `columns` contains the narrowed types.
-/// A test of a column in which two type names meet is not reported, since the rule has an
-/// error there.
+/// A test of a column that the rule uses under two clashing type names is not reported,
+/// since the rule has an error there.
 pub(super) fn passing_type_tests(
     rule: &CompiledRule,
     context: &ProofContext<'_>,
@@ -463,7 +570,7 @@ pub(super) fn passing_type_tests(
         let label = if known {
             format!("{values} has type {stated}")
         } else {
-            format!("{values} has type {stated}, and the test checks nothing else")
+            format!("{values} has type {stated}, which is all that `isType` checks here")
         };
 
         let mut warning = TypeError::ConditionAlwaysTrue.diagnostic();
@@ -475,7 +582,14 @@ pub(super) fn passing_type_tests(
         // type than the label states.
         let origins = test
             .column
-            .map(|column| origins(rule, context, column))
+            .map(|column| {
+                origins(
+                    rule,
+                    context,
+                    column,
+                    &variable_name(context.source, column),
+                )
+            })
             .unwrap_or_default();
         if origins.iter().any(|origin| origin.datatype != stated) {
             for origin in origins {
@@ -484,15 +598,12 @@ pub(super) fn passing_type_tests(
         }
         if !known {
             let tested = spelled(test.given_names());
-            let read = match &variable {
-                Some(name) => format!("also read {name}"),
-                None => String::from("read them"),
-            };
+            let value = variable.as_deref().unwrap_or("the value");
             warning = warning
                 .with_note(type_name_note(test, referenced))
                 .with_hint(format!(
-                    "to keep only the values that are a `{tested}`, {read} from a predicate \
-                     that is declared with `{tested}`"
+                    "to keep only the values that are a `{tested}`, add an atom for {value} \
+                     whose predicate is declared with `{tested}`"
                 ))
                 .with_hint(format!(
                     "to give {values} the type name `{tested}`, write `{}` where the rule \
@@ -506,8 +617,7 @@ pub(super) fn passing_type_tests(
     warnings
 }
 
-/// Returns the type names of one side of a place where type names meet, as messages write
-/// them.
+/// Returns the type names of one side of a clash of type names, as messages write them.
 fn spelled<'a>(names: impl IntoIterator<Item = &'a TypeName>) -> String {
     let names: Vec<&str> = names.into_iter().map(TypeName::as_str).collect();
     names.join(" | ")
@@ -522,7 +632,14 @@ struct Origin {
 }
 
 /// Returns the arguments of the body atoms that a rule column is read from, in body order.
-fn origins(rule: &CompiledRule, context: &ProofContext<'_>, column: usize) -> Vec<Origin> {
+///
+/// The notes call the column `name`.
+fn origins(
+    rule: &CompiledRule,
+    context: &ProofContext<'_>,
+    column: usize,
+    name: &str,
+) -> Vec<Origin> {
     let mut origins = Vec::new();
     for atom in &rule.body {
         for (position, _) in atom
@@ -535,8 +652,7 @@ fn origins(rule: &CompiledRule, context: &ProofContext<'_>, column: usize) -> Ve
                 TypeSyntax::within(&context.types[&atom.table][position], context.referenced)
                     .to_string();
             let note = format!(
-                "{} is argument {} of `{}`, which has values of type {datatype}",
-                variable_name(context.source, column),
+                "{name} is argument {} of `{}`, which has values of type {datatype}",
                 position + 1,
                 context.table_names[&atom.table].predicate,
             );
@@ -589,17 +705,16 @@ pub(super) fn unshown_casts(
             cast_not_shown(&cast, context.referenced)
                 .at(span.or(context.source.span))
                 .with_hint(format!(
-                    "add the condition `isType(…, {target})` on the value, which keeps the \
-                     values of the type"
+                    "add a condition that keeps only these values, as `isType(…, {target})`"
                 ))
         })
         .collect()
 }
 
 /// Returns how messages name a rule column:
-/// by its written name, or as a shared value if it has none.
+/// by its written name, or as a value if it has none.
 pub(super) fn variable_name(source: RuleSourceInfo<'_>, variable: usize) -> String {
-    source_name(source, variable).unwrap_or_else(|| String::from("a shared value"))
+    source_name(source, variable).unwrap_or_else(|| String::from("a value"))
 }
 
 /// Returns a hint if a type conflict involves a labeled tuple whose label differs from a

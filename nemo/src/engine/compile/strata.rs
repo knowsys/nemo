@@ -54,13 +54,13 @@ pub(crate) fn stratify(
                         .is_some_and(|producers| producers.contains(&producer))
                 });
                 let label = if negates {
-                    "this rule negates a predicate of its own recursion"
+                    "this rule negates a predicate that depends on what the rule derives"
                 } else {
-                    "this rule aggregates over its own recursion"
+                    "this rule aggregates facts that depend on what the rule derives"
                 };
                 return Err(match sources[consumer].span {
                     Some(span) => diagnostic.with_label(span, label),
-                    None => diagnostic,
+                    None => diagnostic.with_note(label.replacen("this rule", "a rule", 1)),
                 });
             }
         }

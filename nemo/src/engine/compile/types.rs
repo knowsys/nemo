@@ -309,7 +309,7 @@ pub(crate) fn analyze(
                 Some(warning) => found.push(warning),
                 None => {
                     let tests = condition_tests(rule, &joined, referenced);
-                    found.extend(type_name_clashes(rule, &context, &columns));
+                    found.extend(type_name_clashes(rule, &context, &joined, &columns));
                     found.extend(passing_type_tests(
                         rule, &context, &joined, &columns, &tests,
                     ));

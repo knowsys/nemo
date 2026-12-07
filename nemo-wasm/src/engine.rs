@@ -183,8 +183,8 @@ fn selection_of(predicates: &JsValue) -> Result<PredicateSelection, JsValue> {
         "extensional" => Ok(PredicateSelection::Extensional),
         "all" => Ok(PredicateSelection::All),
         _ => Err(js_sys::Error::new(&format!(
-            "`{role}` is not a role, which is `intensional`, `extensional` or `all`; \
-             give predicate names in an array, as [\"{role}\"]"
+            "`{role}` is not a role (`intensional`, `extensional` or `all`); to name a \
+             predicate, pass an array, as [\"{role}\"]"
         ))
         .into()),
     }

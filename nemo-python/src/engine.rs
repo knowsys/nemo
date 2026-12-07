@@ -353,8 +353,8 @@ impl Engine {
                 "all" => PredicateSelection::All,
                 _ => {
                     return Err(value_error(format!(
-                        "`{role}` is not a role, which is `intensional`, `extensional` or `all`; \
-                         give predicate names in a list, as [\"{role}\"]"
+                        "`{role}` is not a role (`intensional`, `extensional` or `all`); to \
+                         name a predicate, pass a list, as [\"{role}\"]"
                     )));
                 }
             },
