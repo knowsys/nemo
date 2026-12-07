@@ -838,8 +838,9 @@ impl Engine {
     /// checks them.
     /// A parameter without a value, which `set_program` refuses, stands for any value of its
     /// declared type, as an `@input` predicate stands for any rows its declaration allows.
-    /// The check also checks each `@module` block that no `@use` reaches,
-    /// as a program of its own.
+    /// The check also checks each `@module` block that no `@use` reaches as a program of its
+    /// own, and does the same for the blocks that the program uses if the program does not
+    /// link.
     ///
     /// Unlike `set_program`, a check does not stop at the first problem.
     /// It reports every problem it found, warnings included,

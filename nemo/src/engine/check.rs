@@ -55,7 +55,9 @@ impl Engine {
     /// from the engine's, with every problem reported.
     ///
     /// Returns the types that the validation's type analysis inferred,
-    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
+    /// and adds to `reached` the paths of the program's blocks that the check covers:
+    /// those that a `@use` copies, or, if the program does not link,
+    /// those of the copies that the failure lies in.
     /// Fails for a problem that ends the check early, such as a program that does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
@@ -73,6 +75,7 @@ impl Engine {
     /// and adds the problems that each check finds to the reports.
     ///
     /// A block that another of these blocks uses is checked in that block's copy of it,
+    /// unless that block's link fails after the copy is complete,
     /// so that each block is checked once.
     /// Of blocks that only use each other, the first in the program is checked.
     pub(in crate::engine) fn check_blocks(
@@ -86,7 +89,8 @@ impl Engine {
             .filter(|path| !covered.contains(path))
             .collect();
 
-        // What each block reaches, found by linking it alone, without keeping its reports.
+        // What each block's check covers, found by linking it alone, without keeping its
+        // reports.
         let reaches: Vec<HashSet<Vec<String>>> = unreached
             .iter()
             .map(|path| {

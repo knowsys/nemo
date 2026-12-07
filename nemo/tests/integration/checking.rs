@@ -403,6 +403,24 @@ fn a_check_finds_the_problems_of_every_block_once() {
     );
 }
 
+/// A block that the program uses is checked on its own if the program does not link,
+/// as a block that no `@use` reaches is.
+#[test]
+fn a_block_that_a_program_that_does_not_link_uses_is_checked() {
+    let problems = found("@module m { @output q . q(?x) :- r(?x) . } @use m . @use absent .");
+    assert!(problems.contains(&codes::NO_SUCH_MODULE), "{problems:?}");
+    assert!(problems.contains(&codes::NEVER_FIRES), "{problems:?}");
+}
+
+/// A block that only a block that does not link uses is checked on its own.
+#[test]
+fn a_block_that_a_block_that_does_not_link_uses_is_checked() {
+    let problems =
+        found("@module m { @output q . q(?x) :- r(?x) . } @module user { @use m . @use absent . }");
+    assert!(problems.contains(&codes::NO_SUCH_MODULE), "{problems:?}");
+    assert!(problems.contains(&codes::NEVER_FIRES), "{problems:?}");
+}
+
 /// A block that no `@use` reaches is checked in its own scope:
 /// with the declarations around it that it does not replace,
 /// with its `@use`s finding modules from the block outwards,

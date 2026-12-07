@@ -411,7 +411,8 @@ class Engine:
 
         No data is read and nothing is stored.
         The rows given through `add_rows` are checked as `set_program` checks them.
-        Each `@module` block that no `@use` reaches is checked too, as a program of its own.
+        Each `@module` block that no `@use` reaches is checked too, as a program of its own,
+        and so is each block that the program uses if the program does not link.
         Every problem, warnings included, is returned rather than raised.
         """
         ...

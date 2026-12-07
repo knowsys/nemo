@@ -671,7 +671,8 @@ impl NemoEngine {
     ///
     /// No data is read and nothing is stored.
     /// The rows given through `addRows` are checked as `setProgram` checks them.
-    /// Each `@module` block that no `@use` reaches is checked too, as a program of its own.
+    /// Each `@module` block that no `@use` reaches is checked too, as a program of its own,
+    /// and so is each block that the program uses if the program does not link.
     /// Every problem, warnings included, is returned rather than thrown.
     #[wasm_bindgen(js_name = "checkProgram")]
     pub fn check_program(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {

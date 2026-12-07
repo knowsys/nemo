@@ -120,8 +120,8 @@ impl Engine {
     }
 
     /// Links a program as [link_program](Self::link_program) does,
-    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
-    /// also if linking fails.
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
+    /// If linking fails, it adds those of the copies that the failure lies in.
     pub(in crate::engine) fn link_reaching(
         &mut self,
         program: Program,
@@ -135,8 +135,8 @@ impl Engine {
     }
 
     /// Links the `@module` block at `path` in a program as a program of its own,
-    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
-    /// also if linking fails.
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
+    /// If linking fails, it adds those of the copies that the failure lies in.
     ///
     /// The block's names are resolved in its scope, with the declarations around it,
     /// and its `@use`s find their modules from the block outwards, as in a copy of the block.
@@ -170,6 +170,7 @@ impl Engine {
             warned: HashSet::new(),
             count: 0,
             reached,
+            finished: HashSet::new(),
         }
     }
 }
@@ -271,6 +272,8 @@ struct Linker<'a> {
     count: usize,
     /// The paths of the program's blocks that a `@use` copied so far.
     reached: &'a mut HashSet<Vec<String>>,
+    /// The paths of the program's blocks whose copies are complete.
+    finished: HashSet<Vec<String>>,
 }
 
 /// A module as the chain of instantiations knows it: the canonical path of its file,
@@ -289,7 +292,24 @@ impl Linker<'_> {
 
     /// Links a program (see [link_program](Engine::link_program)),
     /// whose `@use`s are written in the program's block at `path`.
+    ///
+    /// If linking fails, the blocks whose copies are complete leave `reached`,
+    /// since no check of the linked program covers them.
     fn link(mut self, program: Program, path: &[String]) -> Result<Program, Diagnostic> {
+        let linked = self.link_statements(program, path);
+        if linked.is_err() {
+            let finished = std::mem::take(&mut self.finished);
+            self.reached.retain(|block| !finished.contains(block));
+        }
+        linked
+    }
+
+    /// Links a program, as [link](Self::link) describes.
+    fn link_statements(
+        &mut self,
+        program: Program,
+        path: &[String],
+    ) -> Result<Program, Diagnostic> {
         // A program without a `@use` instantiates nothing. A qualified name
         // in it belongs to no instantiation, and translation reports it.
         let is_use =
@@ -549,8 +569,9 @@ impl Linker<'_> {
         chain: &mut Vec<ModuleKey>,
     ) -> Result<(Vec<Statement>, InstanceInterface), Diagnostic> {
         let definition = self.find(directive, context, program)?;
-        if definition.file.is_none() {
-            self.reached.insert(definition.blocks.clone());
+        let block = definition.file.is_none().then(|| definition.blocks.clone());
+        if let Some(block) = &block {
+            self.reached.insert(block.clone());
         }
         let key = self.key(&definition, program);
         self.enter(directive, &key, chain)?;
@@ -581,6 +602,9 @@ impl Linker<'_> {
             && let Some(warning) = module.unwritten_names(directive, &public)
         {
             self.reports.add(warning, self.sources);
+        }
+        if let Some(block) = block {
+            self.finished.insert(block);
         }
 
         Ok((
