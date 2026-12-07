@@ -194,6 +194,17 @@ def test_registered_resources_shadow_the_filesystem():
     assert engine.row_count("q") == 3
 
 
+def test_timings_count_the_time_of_reading_the_imports():
+    engine = nmo.Engine()
+    engine.set_resource("data.csv", "a,1\nb,2\n")
+    engine.set_program(
+        nmo.Program.parse('@import p from csv { resource: "data.csv" } . @output p .')
+    )
+    assert engine.timings()["read"] == 0
+    engine.reason()
+    assert engine.timings()["read"] > 0
+
+
 CLOSURE = """
     @input edge .
     @output reach .

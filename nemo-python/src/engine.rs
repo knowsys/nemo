@@ -757,12 +757,14 @@ impl Engine {
 
     /// Returns the wall-clock time that reasoning spent in each of its phases, in nanoseconds.
     ///
-    /// The keys are `apply`, the time of applying the rules, `store`, the time of adding the
-    /// derived facts to their predicates, and `consolidate`, the time of merging a predicate's
-    /// facts between rounds of rule applications.
+    /// The keys are `read`, the time of reading the imports, `apply`, the time of applying the
+    /// rules, `store`, the time of adding the derived facts to their predicates, and
+    /// `consolidate`, the time of merging a predicate's facts between rounds of rule
+    /// applications.
     fn timings(&self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
         let timings = self.lock()?.engine.timings();
         Ok(std::collections::HashMap::from([
+            ("read", timings.read),
             ("apply", timings.apply),
             ("store", timings.store),
             ("consolidate", timings.consolidate),
