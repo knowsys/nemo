@@ -14,7 +14,7 @@ matching, indentation and snippets. With the language server, it also provides:
 | Highlight | the occurrences of the predicate under the cursor |
 | Outline | the statements of the file |
 | Rename | a predicate, everywhere it occurs |
-| Completion | predicates, builtins, directives after `@`, variables after `?`, aggregates after `#` |
+| Completion | what fits where the cursor is, also in a statement still being written: predicates with their arguments, variables, parameters, builtins, directives, and an import's or export's formats and options |
 | Format | canonical spacing in statements, keeping comments and blank lines |
 
 ## Language server

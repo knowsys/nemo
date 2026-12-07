@@ -281,6 +281,19 @@ impl Document {
         self.labels.get(&key(module, name))
     }
 
+    /// Returns the names of the value labels that the `@type`s of a module declare,
+    /// in alphabetical order.
+    pub(crate) fn labels_in(&self, module: &[String]) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .labels
+            .keys()
+            .filter(|(within, _)| within == module)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     /// Returns the comment blocks directly above the statements that derive a predicate
     /// written inside the given `@module` blocks, in source order, without repeats.
     pub(crate) fn comments(&self, module: &[String], name: &str) -> &[String] {
@@ -468,7 +481,7 @@ fn documentation(
 
 /// Calls `visit` with each statement of a program other than a `@module` block,
 /// and with the names of the blocks around it, outermost first.
-fn each_statement<'p>(
+pub(crate) fn each_statement<'p>(
     statements: &'p [Statement],
     visit: &mut impl FnMut(&'p Statement, &[String]),
 ) {

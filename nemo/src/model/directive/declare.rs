@@ -48,11 +48,14 @@ pub enum BaseType {
     Map,
 }
 
-/// Implements [BaseType::name] and [BaseType::from_name] from one table of names,
-/// so that the two cannot disagree.
+/// Implements [BaseType::ALL], [BaseType::name] and [BaseType::from_name] from one table of
+/// names, so that the three cannot disagree.
 macro_rules! base_type_names {
     ($($variant:ident => $name:literal,)+) => {
         impl BaseType {
+            /// Every base type.
+            pub const ALL: [Self; [$($name),+].len()] = [$(BaseType::$variant,)+];
+
             /// Returns the type's name in declarations.
             pub fn name(&self) -> &'static str {
                 match self {

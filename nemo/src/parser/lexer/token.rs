@@ -3,8 +3,11 @@
 use crate::model::{Span, VariableKind};
 
 /// The kinds of tokens.
+///
+/// More kinds may be added as the language grows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::parser) enum TokenKind {
+#[non_exhaustive]
+pub enum TokenKind {
     /// A bare name like `parent`, or the local name after the colon of a prefixed name.
     Ident,
     /// A variable, including the marker that gives its kind, like `?x`.
@@ -86,7 +89,9 @@ pub(in crate::parser) enum TokenKind {
     /// A `?` directly after a name, which marks a column format that admits a missing value,
     /// as in `int?`.
     MissingMarker,
-    /// A text that the lexer rejected and reported a diagnostic for.
+    /// A text that the lexer rejected, such as a `?` without a name.
+    ///
+    /// Parsing the text reports what is wrong with it.
     Error,
     /// The end of the input.
     End,
@@ -126,7 +131,7 @@ impl TokenKind {
 
 /// One part of a format string.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::parser) enum FStringPart {
+pub enum FStringPart {
     /// Literal text, with escapes decoded.
     Text(String),
     /// The span of an embedded expression, without its braces.
@@ -135,9 +140,9 @@ pub(in crate::parser) enum FStringPart {
 
 /// One token of the source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::parser) struct Token {
+pub struct Token {
     /// The token's kind.
-    pub(in crate::parser) kind: TokenKind,
+    pub kind: TokenKind,
     /// The token's location in the source text.
-    pub(in crate::parser) span: Span,
+    pub span: Span,
 }

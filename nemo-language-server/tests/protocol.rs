@@ -26,8 +26,13 @@ struct Session {
 }
 
 impl Session {
-    /// Starts the server and initializes it.
+    /// Starts the server and initializes it, for a client without capabilities.
     fn start() -> Self {
+        Self::start_with(json!({}))
+    }
+
+    /// Starts the server and initializes it, for a client with the given capabilities.
+    fn start_with(client: Value) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_nemo-language-server"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -45,7 +50,7 @@ impl Session {
 
         let response = session.request(
             "initialize",
-            json!({ "capabilities": {}, "processId": Value::Null }),
+            json!({ "capabilities": client, "processId": Value::Null }),
         );
         let capabilities = &response["result"]["capabilities"];
         for advertised in [
@@ -458,6 +463,16 @@ fn an_edit_sent_as_a_range_does_not_replace_the_document() {
     session.finish();
 }
 
+/// The completion item with a label.
+fn item<'a>(response: &'a Value, label: &str) -> &'a Value {
+    response["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("completion returns a list: {response}"))
+        .iter()
+        .find(|item| item["label"] == label)
+        .unwrap_or_else(|| panic!("`{label}` is offered: {response}"))
+}
+
 #[test]
 fn completion_offers_what_fits_where_the_cursor_is() {
     let mut session = Session::start();
@@ -468,18 +483,24 @@ reach(?x, ?y) :- edge(?x, ?y) .
 ",
     );
 
-    // In ordinary term position: the file's predicates and the builtins.
-    let response = session.complete(URI, 1, 0);
-    let labels = labels(&response);
-    assert!(labels.contains(&"edge".to_string()), "{labels:?}");
-    assert!(labels.contains(&"reach".to_string()), "{labels:?}");
+    // At the start of a statement: the file's predicates and the directives.
+    let start = labels(&session.complete(URI, 1, 0));
+    assert!(start.contains(&"edge".to_string()), "{start:?}");
+    assert!(start.contains(&"reach".to_string()), "{start:?}");
+    assert!(start.contains(&"@import".to_string()), "{start:?}");
+    assert!(!start.contains(&"CONCAT".to_string()), "{start:?}");
+
+    // In an argument: the rule's variables and the builtins.
+    let argument = labels(&session.complete(URI, 1, 22));
+    assert!(argument.contains(&"?x".to_string()), "{argument:?}");
     assert!(
-        labels.contains(&"CONCAT".to_string()),
-        "the builtins: {labels:?}"
+        argument.contains(&"CONCAT".to_string()),
+        "the builtins: {argument:?}"
     );
     // A builtin with two spellings is offered once, as it is printed.
-    assert!(labels.contains(&"isInteger".to_string()), "{labels:?}");
-    assert!(!labels.contains(&"ISINTEGER".to_string()), "{labels:?}");
+    assert!(argument.contains(&"isInteger".to_string()), "{argument:?}");
+    assert!(!argument.contains(&"ISINTEGER".to_string()), "{argument:?}");
+    assert!(!argument.contains(&"edge".to_string()), "{argument:?}");
 
     session.finish();
 }
@@ -495,7 +516,8 @@ reach(?x, ?y) :- edge(?x, ?y) .
     );
 
     // After `@`, directives and nothing else.
-    let directives = labels(&session.complete(URI, 0, 1));
+    let response = session.complete(URI, 0, 1);
+    let directives = labels(&response);
     assert!(
         directives.contains(&"@import".to_string()),
         "{directives:?}"
@@ -504,6 +526,10 @@ reach(?x, ?y) :- edge(?x, ?y) .
         !directives.iter().any(|label| label == "CONCAT"),
         "a directive is not a builtin: {directives:?}"
     );
+    // The item replaces the `@` too, which the editor would otherwise keep beside it.
+    let range = &item(&response, "@import")["textEdit"]["range"];
+    assert_eq!(range["start"]["character"], 0, "{range}");
+    assert_eq!(range["end"]["character"], 1, "{range}");
 
     // After `?`, the variables of the rule the cursor is in.
     let variables = labels(&session.complete(URI, 1, 7));
@@ -514,6 +540,30 @@ reach(?x, ?y) :- edge(?x, ?y) .
         "a variable is not a predicate: {variables:?}"
     );
 
+    session.finish();
+}
+
+#[test]
+fn snippets_are_offered_only_to_clients_that_take_them() {
+    // The cursor is after the space that ends the second line.
+    let source = "edge(1, 2) .\np(?x) :- \n";
+
+    let mut session = Session::start();
+    session.open(URI, source);
+    let response = session.complete(URI, 1, 9);
+    let edge = item(&response, "edge");
+    assert_eq!(edge["textEdit"]["newText"], "edge", "{edge}");
+    assert_eq!(edge["insertTextFormat"], 1, "plain text: {edge}");
+    session.finish();
+
+    let mut session = Session::start_with(json!({
+        "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } }
+    }));
+    session.open(URI, source);
+    let response = session.complete(URI, 1, 9);
+    let edge = item(&response, "edge");
+    assert_eq!(edge["textEdit"]["newText"], "edge(${1}, ${2})", "{edge}");
+    assert_eq!(edge["insertTextFormat"], 2, "a snippet: {edge}");
     session.finish();
 }
 

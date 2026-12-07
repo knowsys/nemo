@@ -10,6 +10,9 @@
 //! parse one component, which must span the whole input, and fail at its first problem.
 //! Each label of a diagnostic that a `parse` function returns has its location:
 //! the line and column at which its span starts in the input, without the name of a source.
+//!
+//! [tokenize] splits a text into its tokens, whether or not it parses,
+//! and [DIRECTIVE_NAMES] lists the names that may follow `@`.
 
 // A hand-written lexer first turns the whole input into a buffer of tokens.
 // Every byte of the input other than whitespace and comments belongs to a token,
@@ -31,11 +34,42 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{Atom, Fact, ModuleName, Program, Rule, SourceId, Statement, Term},
-    parser::{
-        cursor::{Parser, excerpt},
-        lexer::TokenKind,
-    },
+    parser::cursor::{Parser, excerpt},
 };
+
+pub use self::lexer::{FStringPart, Token, TokenKind};
+
+/// The names that may follow `@`: those of the directives, and `module`, which opens a
+/// `@module` block.
+pub const DIRECTIVE_NAMES: [&str; 13] = [
+    "base",
+    "prefix",
+    "import",
+    "export",
+    "input",
+    "output",
+    "declare",
+    "type",
+    "parameter",
+    "use",
+    "module",
+    "define",
+    "extern",
+];
+
+/// Splits a source text into tokens.
+///
+/// A text that does not parse has tokens too,
+/// so a tool can find the words around a position in a text that is still being written.
+/// Whitespace and comments have no tokens.
+/// A part that is not a token, such as a `?` without a name, becomes an
+/// [Error](TokenKind::Error) token, and [Program::parse] reports what is wrong with it.
+/// The tokens end with an [End](TokenKind::End) token,
+/// which is the only token of a text too large to parse.
+/// The spans have the source id 0, as those of [Program::parse] do.
+pub fn tokenize(source: &str) -> Vec<Token> {
+    lexer::tokenize(source, SourceId::new(0)).0
+}
 
 impl Program {
     /// Parses a whole source text into a program, and returns it with the diagnostics.

@@ -842,7 +842,32 @@ fn unknown_directives_are_diagnosed_with_hints() {
         diagnostics[0]
     );
     assert_eq!(diagnostics[0].field("name"), Some("baseerror"));
-    assert!(!diagnostics[0].hints().is_empty());
+    // The hint is written out by hand, and names the listed directives, no more and no fewer.
+    let hint = diagnostics[0].hints().join("\n");
+    let mut named: Vec<&str> = hint
+        .split("`@")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('`'))
+        .map(|(name, _)| name)
+        .collect();
+    named.sort_unstable();
+    let mut listed = DIRECTIVE_NAMES;
+    listed.sort_unstable();
+    assert_eq!(named, listed, "{hint}");
+}
+
+/// Every name in the list of directives is one that the parser knows.
+#[test]
+fn listed_directives_are_known() {
+    for name in DIRECTIVE_NAMES {
+        let (_, diagnostics) = Program::parse(&format!("@{name} ."));
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code() != codes::UNKNOWN_DIRECTIVE),
+            "`@{name}`: {diagnostics:?}"
+        );
+    }
 }
 
 /// A string literal decodes its escapes,

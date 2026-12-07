@@ -15,7 +15,7 @@ use crate::{
         InputDirective, OutputDirective, ParameterDirective, PrefixDirective, TypeDirective,
         UseDirective, Variable, VariableKind,
     },
-    parser::{cursor::Parser, lexer::TokenKind},
+    parser::{DIRECTIVE_NAMES, cursor::Parser, lexer::TokenKind},
 };
 
 impl Parser<'_> {
@@ -23,7 +23,16 @@ impl Parser<'_> {
     pub(super) fn directive(&mut self) -> Result<Directive, Diagnostic> {
         let start = self.peek_span();
         let token = self.expect(&TokenKind::At, "a directive")?;
-        let mut directive = match self.marked_text(&token) {
+        let name = self.marked_text(&token);
+        // Only a listed name is a directive, so a directive cannot be missing from the list
+        // that editors offer.
+        if !DIRECTIVE_NAMES.contains(&name) {
+            return Err(ParseError::UnknownDirective {
+                name: name.to_owned(),
+            }
+            .at(Some(token.span)));
+        }
+        let mut directive = match name {
             "base" => Directive::Base(self.base_directive()?),
             "prefix" => Directive::Prefix(self.prefix_directive()?),
             "import" => Directive::Import(self.import_directive()?),

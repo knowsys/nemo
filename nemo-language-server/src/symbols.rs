@@ -1,15 +1,15 @@
 //! The index of the names in a program, by position.
 //!
 //! The index records the occurrences of predicates, the other names that hovers describe,
-//! the outline of the statements, and the variables of each rule.
+//! and the outline of the statements.
 //! A predicate belongs to the module it is written in: the file,
 //! or the `@module` block around it, so a lookup by name is a lookup within one module.
 //! Every navigation request, such as what is under the cursor, where a predicate is derived,
 //! or what a file contains, is a lookup in this index, which is built once per parse.
 
 use nemo::model::{
-    AggregateKind, Directive, Identifier, Literal, Operation, Operator, Program, Rule, Span,
-    Statement, Term, TermKind, Variable, Walk,
+    AggregateKind, Directive, Identifier, Literal, Operation, Operator, Program, Span, Statement,
+    Term, TermKind, Variable,
 };
 
 /// Whether an occurrence of a predicate derives it or reads it.
@@ -115,17 +115,6 @@ pub(crate) enum Kind {
     Module,
 }
 
-/// A rule and the variables it names, which completion offers inside the rule.
-///
-/// A variable means nothing outside its rule.
-#[derive(Debug, Clone)]
-pub(crate) struct Scope {
-    /// The rule's span.
-    pub span: Span,
-    /// The variables it names, as they are written, without repeats.
-    pub variables: Vec<String>,
-}
-
 /// The index of the names in one parsed program.
 #[derive(Debug, Default)]
 pub(crate) struct Symbols {
@@ -133,8 +122,6 @@ pub(crate) struct Symbols {
     occurrences: Vec<Occurrence>,
     /// The outline entries of the statements, in source order.
     outline: Vec<Entry>,
-    /// The rules, with the variables each names.
-    scopes: Vec<Scope>,
     /// The variables, builtins, aggregates and labels the statements mention, in source order.
     mentions: Vec<Mentioned>,
     /// The predicates an `@output` or an `@export` names, as they are written,
@@ -229,17 +216,33 @@ impl Symbols {
         &self.outline
     }
 
-    /// Returns the scope of the rule that contains a byte offset, if there is one.
-    pub(crate) fn scope(&self, offset: u32) -> Option<&Scope> {
-        self.scopes
-            .iter()
-            .find(|scope| scope.span.start <= offset && offset < scope.span.end)
+    /// Returns whether a byte offset is inside a statement that parsed,
+    /// not counting the `@module` blocks around statements.
+    pub(crate) fn parsed_at(&self, offset: u32) -> bool {
+        fn inside(entries: &[Entry], offset: u32) -> bool {
+            entries.iter().any(|entry| match entry.kind {
+                Kind::Module => inside(&entry.children, offset),
+                _ => entry.span.start <= offset && offset < entry.span.end,
+            })
+        }
+        inside(&self.outline, offset)
     }
 
-    /// Returns every predicate that a module names, in source order and without repeats,
-    /// each with the first arity stated for it, if there is one.
-    pub(crate) fn predicates(&self, module: &[String]) -> Vec<(&str, Option<usize>)> {
-        let mut seen: Vec<(&str, Option<usize>)> = Vec::new();
+    /// Returns the names of the `@module` blocks directly inside a module,
+    /// in source order.
+    pub(crate) fn blocks_in<'a>(&'a self, module: &'a [String]) -> impl Iterator<Item = &'a str> {
+        self.blocks
+            .iter()
+            .filter_map(move |(path, _)| match path.split_last() {
+                Some((name, outer)) if outer == module => Some(name.as_str()),
+                _ => None,
+            })
+    }
+
+    /// Returns every predicate that a module names, in source order and without repeats:
+    /// its first occurrence, with the first arity stated for it, if there is one.
+    pub(crate) fn predicates(&self, module: &[String]) -> Vec<(&Occurrence, Option<usize>)> {
+        let mut seen: Vec<(&Occurrence, Option<usize>)> = Vec::new();
         for occurrence in self
             .occurrences
             .iter()
@@ -247,10 +250,10 @@ impl Symbols {
         {
             match seen
                 .iter_mut()
-                .find(|(name, _)| *name == occurrence.name.as_str())
+                .find(|(first, _)| first.name == occurrence.name)
             {
                 Some((_, arity)) => *arity = arity.or(occurrence.arity),
-                None => seen.push((occurrence.name.as_str(), occurrence.arity)),
+                None => seen.push((occurrence, occurrence.arity)),
             }
         }
         seen
@@ -307,12 +310,6 @@ impl Symbols {
                     .map(|head| head.predicate.to_string())
                     .collect();
                 self.entry(derived.join(", "), None, Kind::Rule, rule.span);
-                if let Some(span) = rule.span {
-                    self.scopes.push(Scope {
-                        span,
-                        variables: variables(rule),
-                    });
-                }
             }
             Statement::Directive(directive) => self.directive(directive, text),
             Statement::Module(block) => {
@@ -630,20 +627,6 @@ fn operator_at(text: &str, span: Span, operation: &Operation) -> Option<Span> {
     })
 }
 
-/// Returns the variables a rule names, as they are written, in the order they
-/// first appear.
-fn variables(rule: &Rule) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for variable in rule.variables() {
-        let written = variable.to_string();
-        // The anonymous variable `_` is not offered.
-        if written != "_" && !found.contains(&written) {
-            found.push(written);
-        }
-    }
-    found
-}
-
 /// Returns several names as one outline label.
 fn names(identifiers: &[Identifier]) -> String {
     identifiers
@@ -662,6 +645,15 @@ mod tests {
         let (program, diagnostics) = Program::parse(source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         Symbols::of(&program, source)
+    }
+
+    /// Returns the names and arities of the predicates of a module.
+    fn predicates<'a>(symbols: &'a Symbols, module: &[String]) -> Vec<(&'a str, Option<usize>)> {
+        symbols
+            .predicates(module)
+            .into_iter()
+            .map(|(occurrence, arity)| (occurrence.name.as_str(), arity))
+            .collect()
     }
 
     /// Returns the occurrence at the first character of `needle` in `source`.
@@ -745,7 +737,7 @@ mod tests {
         );
         assert_eq!(symbols.occurrences("p", &[]).count(), 4);
         // The fact is the first statement that states the arity.
-        assert_eq!(symbols.predicates(&[]), vec![("p", Some(1))]);
+        assert_eq!(predicates(&symbols, &[]), vec![("p", Some(1))]);
     }
 
     /// A fact's occurrence ends with its atom, before the terminator.
@@ -871,7 +863,7 @@ mod tests {
         );
         assert_eq!(at(&symbols, source, "edge(?x").module, tc);
         assert_eq!(
-            symbols.predicates(&tc),
+            predicates(&symbols, &tc),
             vec![("edge", Some(2)), ("reach", Some(2))]
         );
 

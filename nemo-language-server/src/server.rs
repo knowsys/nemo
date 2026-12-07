@@ -5,9 +5,14 @@
 //! so this module can be replaced to use another protocol framework without losing any
 //! of that.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use nemo::model::{AggregateKind, Operator};
 use nemo_physical::diagnostics::{Diagnostic as Report, Severity};
 use tokio::sync::RwLock;
 use tower_lsp_server::{
@@ -15,21 +20,22 @@ use tower_lsp_server::{
     jsonrpc::{self, Result},
     ls_types::{
         CompletionItem, CompletionItemKind, CompletionOptions, CompletionParams,
-        CompletionResponse, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
-        DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-        DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind,
-        DocumentHighlightParams, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
-        GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-        HoverProviderCapability, InitializeParams, InitializeResult, InlayHint, InlayHintKind,
-        InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, MessageType,
-        NumberOrString, OneOf, Position, PrepareRenameResponse, Range, ReferenceParams,
-        RenameOptions, RenameParams, ServerCapabilities, ServerInfo, SymbolKind,
-        TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit,
-        Uri, WorkspaceEdit,
+        CompletionResponse, CompletionTextEdit, Diagnostic, DiagnosticRelatedInformation,
+        DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+        DidOpenTextDocumentParams, DocumentFormattingParams, DocumentHighlight,
+        DocumentHighlightKind, DocumentHighlightParams, DocumentSymbol, DocumentSymbolParams,
+        DocumentSymbolResponse, Documentation, GotoDefinitionParams, GotoDefinitionResponse, Hover,
+        HoverContents, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
+        InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams, InsertTextFormat, Location,
+        MarkupContent, MarkupKind, MessageType, NumberOrString, OneOf, Position,
+        PrepareRenameResponse, Range, ReferenceParams, RenameOptions, RenameParams,
+        ServerCapabilities, ServerInfo, SymbolKind, TextDocumentPositionParams,
+        TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     },
 };
 
 use crate::{
+    completion::{self, Category, Insert, Suggestion},
     document::Document,
     hover,
     symbols::{Entry, Kind, Use},
@@ -43,6 +49,9 @@ pub struct Server {
     client: Client,
     /// The open documents.
     workspace: Arc<RwLock<Workspace>>,
+    /// Whether the client accepts completions that are snippets, as it says when it
+    /// initializes.
+    snippets: AtomicBool,
 }
 
 impl Server {
@@ -51,6 +60,7 @@ impl Server {
         Self {
             client,
             workspace: Arc::new(RwLock::new(Workspace::new())),
+            snippets: AtomicBool::new(false),
         }
     }
 
@@ -75,7 +85,15 @@ impl Server {
 }
 
 impl LanguageServer for Server {
-    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let snippets = params
+            .capabilities
+            .text_document
+            .and_then(|document| document.completion)
+            .and_then(|completion| completion.completion_item)
+            .and_then(|item| item.snippet_support)
+            .unwrap_or(false);
+        self.snippets.store(snippets, Ordering::Relaxed);
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 // With full sync, each edit sends the whole text. Parsing the whole text on
@@ -248,69 +266,22 @@ impl LanguageServer for Server {
             return Ok(None);
         };
         let offset = document.offset(position.position.line, position.position.character);
-        let prefix = document.prefix(offset);
-
-        // The marker that a word starts with decides what the word can be.
-        // For example, a word that starts with `$` can only be a parameter.
-        let items: Vec<CompletionItem> = match prefix.chars().next() {
-            Some('@') => DIRECTIVES
-                .iter()
-                .map(|name| item(format!("@{name}"), CompletionItemKind::KEYWORD, None))
-                .collect(),
-            Some(marker @ ('?' | '!' | '$')) => document
-                .symbols()
-                .scope(offset)
-                .map(|scope| scope.variables.clone())
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|variable| variable.starts_with(marker))
-                .map(|variable| item(variable, CompletionItemKind::VARIABLE, None))
-                .collect(),
-            Some('#') => AggregateKind::ALL
-                .iter()
-                .map(|kind| {
-                    item(
-                        format!("#{}", kind.name()),
-                        CompletionItemKind::FUNCTION,
-                        Some(String::from("aggregate")),
-                    )
-                })
-                .collect(),
-            _ => {
-                let symbols = document.symbols();
-                let mut items: Vec<CompletionItem> = symbols
-                    .predicates(symbols.module_at(offset))
-                    .into_iter()
-                    .map(|(name, arity)| {
-                        item(
-                            name.to_owned(),
-                            CompletionItemKind::FUNCTION,
-                            arity.map(|arity| format!("{arity} argument{}", plural(arity))),
-                        )
-                    })
-                    .collect();
-                // A builtin named in camel case is offered by that name,
-                // and not again in upper case.
-                items.extend(
-                    Operator::NAMES
-                        .iter()
-                        .filter(|name| {
-                            Operator::from_name(name).is_some_and(|operator| {
-                                operator.name() == **name
-                                    || !operator.name().eq_ignore_ascii_case(name)
-                            })
-                        })
-                        .map(|name| {
-                            item(
-                                (*name).to_owned(),
-                                CompletionItemKind::FUNCTION,
-                                Some(String::from("builtin")),
-                            )
-                        }),
-                );
-                items
-            }
-        };
+        let completion =
+            completion::complete(document, offset, self.snippets.load(Ordering::Relaxed));
+        // Each suggestion replaces the typed word, with the marker it starts with,
+        // which the editor's own idea of a word may leave out.
+        let (start, end) = completion.replaced;
+        let (start_line, start_character) = document.position(start);
+        let (end_line, end_character) = document.position(end);
+        let replaced = Range::new(
+            Position::new(start_line, start_character),
+            Position::new(end_line, end_character),
+        );
+        let items = completion
+            .suggestions
+            .into_iter()
+            .map(|suggestion| item(suggestion, replaced))
+            .collect();
         Ok(Some(CompletionResponse::Array(items)))
     }
 
@@ -452,28 +423,39 @@ impl LanguageServer for Server {
     }
 }
 
-/// The names of the directives, which completion offers after `@`.
-const DIRECTIVES: &[&str] = &[
-    "base",
-    "declare",
-    "define",
-    "export",
-    "extern",
-    "import",
-    "input",
-    "output",
-    "parameter",
-    "prefix",
-    "type",
-    "use",
-];
-
-/// Returns a completion item with `label`, `kind` and `detail`.
-fn item(label: String, kind: CompletionItemKind, detail: Option<String>) -> CompletionItem {
+/// Returns a suggestion as a completion item that replaces the range `replaced`.
+fn item(suggestion: Suggestion, replaced: Range) -> CompletionItem {
+    let (new_text, format) = match suggestion.insert {
+        Insert::Text(text) => (text, InsertTextFormat::PLAIN_TEXT),
+        Insert::Snippet(text) => (text, InsertTextFormat::SNIPPET),
+    };
     CompletionItem {
-        label,
-        kind: Some(kind),
-        detail,
+        kind: Some(match suggestion.category {
+            Category::Predicate => CompletionItemKind::STRUCT,
+            Category::Variable => CompletionItemKind::VARIABLE,
+            Category::Parameter => CompletionItemKind::CONSTANT,
+            Category::Function => CompletionItemKind::FUNCTION,
+            Category::Keyword => CompletionItemKind::KEYWORD,
+            Category::Format => CompletionItemKind::ENUM_MEMBER,
+            Category::OptionName => CompletionItemKind::PROPERTY,
+            Category::Type => CompletionItemKind::TYPE_PARAMETER,
+            Category::Module => CompletionItemKind::MODULE,
+        }),
+        detail: suggestion.detail,
+        documentation: suggestion.documentation.map(|value| {
+            Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            })
+        }),
+        // The editor sorts by this text, so the rank orders the kinds of suggestions.
+        sort_text: Some(format!("{}{}", suggestion.rank, suggestion.label)),
+        insert_text_format: Some(format),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+            range: replaced,
+            new_text,
+        })),
+        label: suggestion.label,
         ..CompletionItem::default()
     }
 }
@@ -583,9 +565,4 @@ fn message(report: &Report) -> String {
         message.push_str(&format!("\nhelp: {hint}"));
     }
     message
-}
-
-/// Returns the plural `s` of a count, or nothing.
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }

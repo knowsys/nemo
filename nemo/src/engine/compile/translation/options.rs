@@ -126,21 +126,9 @@ pub(super) fn distinct_options(options: &[DirectiveOption]) -> Result<(), Diagno
 /// Returns whether a directive in `format` accepts the option `name`,
 /// a directive that imports if `reading` is set and one that exports otherwise.
 fn accepts(format: FileFormat, name: &str, reading: bool) -> bool {
-    let shared = format.options(reading);
-    match name {
-        "resource" => format != FileFormat::Sparql,
-        "base" => shared.base,
-        "compression" => shared.compression,
-        "http_headers" | "on_error" => shared.http_headers,
-        "limit" => shared.limit,
-        "format" => shared.format,
-        "columns" => shared.columns,
-        "path" => shared.path,
-        "delimiter" => format == FileFormat::Dsv,
-        "quoting" | "ignore_headers" => format.is_dsv() && reading,
-        "endpoint" | "query" | "page" => format == FileFormat::Sparql,
-        _ => false,
-    }
+    format
+        .option_names(reading)
+        .any(|accepted| accepted == name)
 }
 
 /// Fails for an option that a directive in `format` does not accept,

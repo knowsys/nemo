@@ -7,12 +7,13 @@
 //! - hover, highlights, completion, inlay hints, rename and formatting.
 //!
 //! [Server] implements the protocol.
-//! Its responses come from the `workspace`, `document`, `symbols`, `hover` and `format`
-//! modules, which know nothing about the protocol and can be tested without it.
+//! Its responses come from the `workspace`, `document`, `symbols`, `hover`, `completion` and
+//! `format` modules, which know nothing about the protocol and can be tested without it.
 //! The binary serves one session over standard input and output.
 //! In a browser, which has no process with standard streams, the [service] is driven
 //! through the page's messages.
 
+mod completion;
 mod document;
 mod format;
 mod hover;

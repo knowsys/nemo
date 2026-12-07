@@ -72,6 +72,28 @@ pub struct AcceptedOptions {
     pub path: bool,
 }
 
+/// The names of the options that an import or an export may give,
+/// in the order in which [FileFormat::option_names] returns them.
+///
+/// A format accepts no option that is missing here.
+const OPTION_NAMES: [&str; 15] = [
+    "resource",
+    "endpoint",
+    "query",
+    "format",
+    "columns",
+    "path",
+    "delimiter",
+    "quoting",
+    "ignore_headers",
+    "base",
+    "limit",
+    "page",
+    "compression",
+    "http_headers",
+    "on_error",
+];
+
 /// The name of a format, and its conventional file extension and media type if it has them.
 #[derive(Debug, Clone, Copy)]
 struct Entry {
@@ -85,9 +107,7 @@ struct Entry {
 
 impl FileFormat {
     /// Every format that has a name, including the generic RDF format.
-    ///
-    /// The lookups by name and by extension search this list.
-    const ALL: [FileFormat; 13] = [
+    pub const ALL: [FileFormat; 13] = [
         FileFormat::Csv,
         FileFormat::Tsv,
         FileFormat::Dsv,
@@ -298,6 +318,34 @@ impl FileFormat {
             },
         }
     }
+
+    /// Returns the names of the options that the format accepts,
+    /// in an import if `reading` is true and in an export otherwise.
+    pub fn option_names(self, reading: bool) -> impl Iterator<Item = &'static str> {
+        OPTION_NAMES
+            .into_iter()
+            .filter(move |name| self.accepts(name, reading))
+    }
+
+    /// Returns whether the format accepts `name`, one of the [OPTION_NAMES],
+    /// in an import if `reading` is true and in an export otherwise.
+    fn accepts(self, name: &str, reading: bool) -> bool {
+        let shared = self.options(reading);
+        match name {
+            "resource" => self != FileFormat::Sparql,
+            "base" => shared.base,
+            "compression" => shared.compression,
+            "http_headers" | "on_error" => shared.http_headers,
+            "limit" => shared.limit,
+            "format" => shared.format,
+            "columns" => shared.columns,
+            "path" => shared.path,
+            "delimiter" => self == FileFormat::Dsv,
+            "quoting" | "ignore_headers" => self.is_dsv() && reading,
+            "endpoint" | "query" | "page" => self == FileFormat::Sparql,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for FileFormat {
@@ -369,6 +417,19 @@ mod tests {
         }
 
         assert_eq!(FileFormat::from_name("xml"), None);
+    }
+
+    /// Every listed option is accepted by some format, so none is misspelled.
+    #[test]
+    fn listed_options_are_accepted() {
+        for name in OPTION_NAMES {
+            let accepted = FileFormat::ALL.into_iter().any(|format| {
+                [true, false]
+                    .into_iter()
+                    .any(|reading| format.option_names(reading).any(|option| option == name))
+            });
+            assert!(accepted, "`{name}`");
+        }
     }
 
     /// The extension of a resource's name gives its format, ignoring a compression suffix and a

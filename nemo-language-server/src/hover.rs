@@ -27,41 +27,52 @@ pub(crate) fn describe(document: &Document, offset: u32) -> Option<(String, Span
 
 /// Returns the hover text of a predicate: its signature, where its facts come from,
 /// and its documentation.
+fn predicate(document: &Document, occurrence: &Occurrence) -> String {
+    format!(
+        "{}\n\n{}",
+        code(&signature(document, occurrence)),
+        about(document, &occurrence.name, &occurrence.module)
+    )
+}
+
+/// Returns the signature of a predicate.
 ///
 /// The signature of a declared predicate is its declaration.
 /// Any other predicate's signature lists the argument types that the check inferred,
-/// if they are known.
-fn predicate(document: &Document, occurrence: &Occurrence) -> String {
+/// and is only its name if they are not known.
+pub(crate) fn signature(document: &Document, occurrence: &Occurrence) -> String {
     let name = &occurrence.name;
     let module = occurrence.module.as_slice();
-    let documentation = document.documentation(module, name);
+    if let Some(documentation) = document.documentation(module, name) {
+        return documentation.signature.clone();
+    }
     // The check knows the types of a block's predicates only under the names of the copies
     // that `@use`s make, so a predicate inside a block shows none.
     let inferred = match module {
         [] => document.types().predicate(&occurrence.identifier),
         _ => None,
     };
-    let signature = match documentation {
-        Some(documentation) => documentation.signature.clone(),
-        None => match inferred {
-            Some(types) => {
-                let columns: Vec<String> = types
-                    .iter()
-                    .map(|datatype| TypeSyntax::of(datatype).to_string())
-                    .collect();
-                format!("{name}({})", columns.join(", "))
-            }
-            None => name.clone(),
-        },
-    };
-    let mut text = format!(
-        "{}\n\n{}",
-        code(&signature),
-        sources(document, name, module)
-    );
+    match inferred {
+        Some(types) => {
+            let columns: Vec<String> = types
+                .iter()
+                .map(|datatype| TypeSyntax::of(datatype).to_string())
+                .collect();
+            format!("{name}({})", columns.join(", "))
+        }
+        None => name.clone(),
+    }
+}
+
+/// Returns where a predicate of a module comes from, and its documentation, in Markdown.
+pub(crate) fn about(document: &Document, name: &str, module: &[String]) -> String {
+    let mut text = sources(document, name, module);
     // The comment above the declaration documents the predicate.
     // Without one, the comments above the statements that derive it do.
-    let comments = match documentation.and_then(|documentation| documentation.comment.as_ref()) {
+    let comment = document
+        .documentation(module, name)
+        .and_then(|documentation| documentation.comment.as_ref());
+    let comments = match comment {
         Some(comment) => std::slice::from_ref(comment),
         None => document.comments(module, name),
     };
@@ -151,7 +162,7 @@ fn mention(document: &Document, mention: &Mention, module: &[String]) -> Option<
 }
 
 /// Returns the hover text of a builtin or an aggregate: its signatures, and what it computes.
-fn builtin(documentation: &BuiltinDocumentation) -> String {
+pub(crate) fn builtin(documentation: &BuiltinDocumentation) -> String {
     format!(
         "{}\n\n{}",
         code(&documentation.signatures.join("\n")),

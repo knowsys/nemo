@@ -4,7 +4,7 @@ mod literal;
 mod number;
 mod token;
 
-pub(super) use self::token::{FStringPart, Token, TokenKind};
+pub use self::token::{FStringPart, Token, TokenKind};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
