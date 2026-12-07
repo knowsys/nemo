@@ -706,6 +706,21 @@ impl Engine {
             .collect())
     }
 
+    /// Returns the number of evaluation errors of all rule applications, by kind,
+    /// such as `{"division by zero": 1}`. Kinds without errors are left out.
+    ///
+    /// An *evaluation error* is an operation whose result has no value,
+    /// such as a division by zero. The fact that needs the value is not inferred.
+    fn evaluation_error_counts(&self) -> PyResult<std::collections::HashMap<String, u64>> {
+        Ok(self
+            .lock()?
+            .engine
+            .evaluation_error_counts()
+            .iter()
+            .map(|(kind, count)| (kind.to_string(), count))
+            .collect())
+    }
+
     /// Returns the number of facts that the program was given: the facts that it states,
     /// the rows that its imports read, and the rows added through `add_rows`.
     #[getter]

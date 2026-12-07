@@ -403,6 +403,16 @@ def test_a_new_program_retracts_statements():
     assert engine.row_count("ancestor") == 2
 
 
+def test_evaluation_errors_are_counted_by_kind():
+    engine = nmo.Engine()
+    engine.set_program(
+        nmo.Program.parse("p(1, 0) . p(4, 2) . q(?z) :- p(?x, ?y), ?z = ?x / ?y .")
+    )
+    engine.reason()
+    assert engine.evaluation_error_counts() == {"division by zero": 1}
+    assert reasoned().evaluation_error_counts() == {}
+
+
 def test_discarded_derived_facts_are_derived_again():
     engine = reasoned()
     inputs, derived = engine.input_fact_count, engine.derived_fact_count

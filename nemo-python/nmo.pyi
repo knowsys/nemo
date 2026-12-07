@@ -546,6 +546,14 @@ class Engine:
         such as the warnings about the program and its imports.
         """
         ...
+    def evaluation_error_counts(self) -> dict[str, int]:
+        """Returns the number of evaluation errors of all rule applications, by kind,
+        such as `{"division by zero": 1}`. Kinds without errors are left out.
+
+        An *evaluation error* is an operation whose result has no value,
+        such as a division by zero. The fact that needs the value is not inferred.
+        """
+        ...
     @property
     def input_fact_count(self) -> int:
         """Returns the number of facts that the program was given: the facts that it states,
