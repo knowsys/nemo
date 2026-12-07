@@ -58,7 +58,7 @@ pub(super) fn numeric_division_integer64(
 ///
 /// Doesn't return a value if the operation results in an value outside the 64-bit integer range.
 pub(super) fn numeric_absolute_integer64(parameter: i64) -> Option<AnyDataValue> {
-    Some(AnyDataValue::new_integer_from_i64(parameter.abs()))
+    Some(AnyDataValue::new_integer_from_i64(parameter.checked_abs()?))
 }
 
 /// Negation of a 64-bit integer
@@ -107,19 +107,17 @@ pub(super) fn numeric_power_integer64(base: i64, exponent: i64) -> Option<AnyDat
 /// Remainder operation
 ///
 /// Returns the remainder of the (truncated) division `parameter_first / parameter.second`.
-/// The value of the result has always the same sign as `paramter_second`.
+/// The value of the result has always the same sign as `parameter_first`.
 ///
 /// Returns `None` if `parameter_second` is zero.
 pub(super) fn numeric_remainder_integer64(
     parameter_first: i64,
     parameter_second: i64,
 ) -> Option<AnyDataValue> {
-    if parameter_second == 0 {
-        return None;
-    }
-
+    // `checked_rem` covers both a zero divisor and `i64::MIN % -1`,
+    // which would otherwise overflow and panic.
     Some(AnyDataValue::new_integer_from_i64(
-        parameter_first % parameter_second,
+        parameter_first.checked_rem(parameter_second)?,
     ))
 }
 
@@ -173,9 +171,10 @@ pub(super) fn numeric_greaterthaneq_integer64(
 
 /// Bitwise and operation for 64-bit integers
 ///
-/// Returns the maximum 64-bit integer value if no parameters are given.
+/// Returns -1 (all bits set) if no parameters are given.
 pub(super) fn numeric_bitwise_and(parameters: &[i64]) -> Option<AnyDataValue> {
-    let mut result = i64::MAX;
+    // Start with all bits set (i.e. -1), so that the sign bit is kept as well.
+    let mut result: i64 = !0;
 
     for parameter in parameters {
         result = result.bitand(parameter);
@@ -210,50 +209,61 @@ pub(super) fn numeric_bitwise_xor(parameters: &[i64]) -> Option<AnyDataValue> {
     Some(AnyDataValue::new_integer_from_i64(result))
 }
 
-/// Left shift of 64-bit integer 'value' by 'base'-bits
+/// Convert a shift amount into a value usable with `checked_shl`/`checked_shr`.
 ///
-/// Return 'None' if base is negative
-pub(super) fn numeric_bitwise_shl(value: i64, base: i64) -> Option<AnyDataValue> {
+/// Returns `None` if the amount is negative.
+/// Amounts that do not fit into an `u32` are clamped to `u32::MAX`,
+/// which shifts out every bit just like any amount of at least 64.
+fn shift_amount(base: i64) -> Option<u32> {
     if base < 0 {
         return None;
     }
 
-    Some(AnyDataValue::new_integer_from_i64(value << base))
+    Some(u32::try_from(base).unwrap_or(u32::MAX))
+}
+
+/// Left shift of 64-bit integer 'value' by 'base'-bits
+///
+/// Shifting by 64 or more bits results in 0.
+///
+/// Return 'None' if base is negative
+pub(super) fn numeric_bitwise_shl(value: i64, base: i64) -> Option<AnyDataValue> {
+    let amount = shift_amount(base)?;
+    let result = value.checked_shl(amount).unwrap_or(0);
+
+    Some(AnyDataValue::new_integer_from_i64(result))
 }
 
 /// Right shift of 64-bit integer 'value' by 'base'-bits
 ///
 /// Arithmetic right shift preserves the sign-bit of the binary representation
 ///
+/// Shifting by 64 or more bits results in -1 for negative values and 0 otherwise.
+///
 /// Return 'None' if base is negative
 pub(super) fn numeric_bitwise_shr(value: i64, base: i64) -> Option<AnyDataValue> {
-    if base < 0 {
-        return None;
-    }
+    let amount = shift_amount(base)?;
+    let result = value
+        .checked_shr(amount)
+        .unwrap_or(if value < 0 { -1 } else { 0 });
 
-    Some(AnyDataValue::new_integer_from_i64(value >> base))
+    Some(AnyDataValue::new_integer_from_i64(result))
 }
 
 /// Right shift of 64-bit integer 'value' by 'base'-bits
 ///
 /// Logical right shift does not preserve the sign-bit of the binary representation
 ///
+/// Shifting by 64 or more bits results in 0.
+///
 /// Return 'None' if base is negative
 pub(super) fn numeric_bitwise_shru(value: i64, base: i64) -> Option<AnyDataValue> {
-    if base < 0 {
-        return None;
-    }
+    let amount = shift_amount(base)?;
 
-    // Apply arithmetic right shift, if value is positive
-    let result: i64 = if value > 0 {
-        value >> base
-    } else {
-        // Convert value in unsigned to do an unsigned right shift
-        let unsigned_value = u64::from_ne_bytes(value.to_ne_bytes());
-        let unsigned_result = unsigned_value >> base;
-
-        i64::from_ne_bytes(unsigned_result.to_ne_bytes())
-    };
+    // Reinterpret the bits as unsigned, so that zeros are shifted in.
+    let unsigned_value = u64::from_ne_bytes(value.to_ne_bytes());
+    let unsigned_result = unsigned_value.checked_shr(amount).unwrap_or(0);
+    let result = i64::from_ne_bytes(unsigned_result.to_ne_bytes());
 
     Some(AnyDataValue::new_integer_from_i64(result))
 }
@@ -304,4 +314,69 @@ pub(super) fn numeric_maximum_integer64(parameters: &[i64]) -> Option<AnyDataVal
         .iter()
         .max()
         .map(|&max| AnyDataValue::new_integer_from_i64(max))
+}
+
+#[cfg(test)]
+mod test {
+    use crate::datavalues::AnyDataValue;
+
+    use super::{
+        numeric_absolute_integer64, numeric_bitwise_and, numeric_bitwise_shl, numeric_bitwise_shr,
+        numeric_bitwise_shru, numeric_remainder_integer64,
+    };
+
+    fn int(value: i64) -> Option<AnyDataValue> {
+        Some(AnyDataValue::new_integer_from_i64(value))
+    }
+
+    #[test]
+    fn bitwise_and_keeps_sign_bit() {
+        assert_eq!(numeric_bitwise_and(&[-1, -1]), int(-1));
+        assert_eq!(numeric_bitwise_and(&[-8, -3]), int(-8));
+        assert_eq!(numeric_bitwise_and(&[-1]), int(-1));
+        assert_eq!(numeric_bitwise_and(&[i64::MIN, -1]), int(i64::MIN));
+        assert_eq!(numeric_bitwise_and(&[5, 3]), int(1));
+        assert_eq!(numeric_bitwise_and(&[-2, 7]), int(6));
+    }
+
+    #[test]
+    fn shifts_by_64_or_more_bits() {
+        for amount in [64, 65, 127, 128, i64::from(u32::MAX) + 1, i64::MAX] {
+            assert_eq!(numeric_bitwise_shl(1, amount), int(0));
+            assert_eq!(numeric_bitwise_shl(-1, amount), int(0));
+            assert_eq!(numeric_bitwise_shr(8, amount), int(0));
+            assert_eq!(numeric_bitwise_shr(-8, amount), int(-1));
+            assert_eq!(numeric_bitwise_shru(8, amount), int(0));
+            assert_eq!(numeric_bitwise_shru(-8, amount), int(0));
+        }
+    }
+
+    #[test]
+    fn shifts_within_range() {
+        assert_eq!(numeric_bitwise_shl(7, 1), int(14));
+        assert_eq!(numeric_bitwise_shl(1, 63), int(i64::MIN));
+        assert_eq!(numeric_bitwise_shr(-2, 1), int(-1));
+        assert_eq!(numeric_bitwise_shr(i64::MIN, 63), int(-1));
+        assert_eq!(numeric_bitwise_shru(-2, 1), int(i64::MAX));
+        assert_eq!(numeric_bitwise_shru(-1, 63), int(1));
+        assert_eq!(numeric_bitwise_shru(-8, 0), int(-8));
+        assert_eq!(numeric_bitwise_shl(1, -1), None);
+        assert_eq!(numeric_bitwise_shr(1, -1), None);
+        assert_eq!(numeric_bitwise_shru(1, -1), None);
+    }
+
+    #[test]
+    fn remainder_overflow() {
+        assert_eq!(numeric_remainder_integer64(i64::MIN, -1), None);
+        assert_eq!(numeric_remainder_integer64(5, 0), None);
+        assert_eq!(numeric_remainder_integer64(-7, 3), int(-1));
+        assert_eq!(numeric_remainder_integer64(7, -3), int(1));
+    }
+
+    #[test]
+    fn absolute_overflow() {
+        assert_eq!(numeric_absolute_integer64(i64::MIN), None);
+        assert_eq!(numeric_absolute_integer64(i64::MIN + 1), int(i64::MAX));
+        assert_eq!(numeric_absolute_integer64(-5), int(5));
+    }
 }
