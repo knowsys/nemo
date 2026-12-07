@@ -1,6 +1,9 @@
 //! Reading delimiter-separated values.
 
-use std::io::Read;
+use std::{
+    collections::VecDeque,
+    io::{self, Read},
+};
 
 use csv::ReaderBuilder;
 
@@ -162,13 +165,13 @@ impl DsvReader {
 
     /// Returns a reader of the records of a resource,
     /// which leaves out the first record if `skip_first` is true.
-    fn csv_reader<R: Read>(&self, source: R, skip_first: bool) -> csv::Reader<R> {
+    fn csv_reader<R: Read>(&self, source: R, skip_first: bool) -> csv::Reader<LineBreaks<R>> {
         ReaderBuilder::new()
             .delimiter(self.options.delimiter)
             .has_headers(skip_first)
             .quoting(self.options.quoting)
             .flexible(true)
-            .from_reader(source)
+            .from_reader(LineBreaks::new(source))
     }
 
     /// Passes every record of a resource to `visit`, with its line number,
@@ -177,7 +180,7 @@ impl DsvReader {
     /// Returns the number of lines consumed.
     /// Fails for a record that cannot be read, such as one with broken quoting or invalid UTF-8.
     fn records(
-        mut reader: csv::Reader<impl Read>,
+        mut reader: csv::Reader<LineBreaks<impl Read>>,
         mut visit: impl FnMut(&csv::StringRecord, u64) -> bool,
     ) -> Result<u64, Diagnostic> {
         // One record is reused, so that a row needs no allocation.
@@ -186,7 +189,9 @@ impl DsvReader {
             .read_record(&mut record)
             .map_err(IoError::input_unreadable)?
         {
-            let line = record.position().map_or(0, |position| position.line());
+            let line = record.position().map_or(0, |position| {
+                reader.get_mut().line_of_record_at(position.byte())
+            });
             if !visit(&record, line) {
                 break;
             }
@@ -230,5 +235,69 @@ impl Reader for DsvReader {
         tracing::debug!(rows = loaded.rows.len(), counts = ?loaded.counts, "read a delimited source");
 
         Ok(loaded)
+    }
+}
+
+/// A source that notes where its line breaks are, so that the line of a record is known.
+///
+/// The CSV parser takes a record's position before it skips the line breaks that end the lines
+/// before the record: the line feed of a `\r\n` and any empty lines.
+/// So the line that the parser gives a record can come before the line of its first cell.
+pub(crate) struct LineBreaks<R> {
+    /// The source.
+    source: R,
+    /// The number of bytes read from the source.
+    read: u64,
+    /// The position and byte of each carriage return and line feed read and not yet passed.
+    pending: VecDeque<(u64, u8)>,
+    /// The line at the position passed last, from 1.
+    line: u64,
+}
+
+impl<R> LineBreaks<R> {
+    /// Creates a source that notes the line breaks of `source`.
+    fn new(source: R) -> Self {
+        Self {
+            source,
+            read: 0,
+            pending: VecDeque::new(),
+            line: 1,
+        }
+    }
+
+    /// Returns the line of the first cell of a record whose position is `start`,
+    /// which is at or past every record's position before.
+    fn line_of_record_at(&mut self, start: u64) -> u64 {
+        while let Some(&(position, byte)) = self.pending.front()
+            && position < start
+        {
+            self.line += u64::from(byte == b'\n');
+            self.pending.pop_front();
+        }
+
+        // The line breaks right at the record's position come before its first cell.
+        let mut next = start;
+        while let Some(&(position, byte)) = self.pending.front()
+            && position == next
+        {
+            self.line += u64::from(byte == b'\n');
+            self.pending.pop_front();
+            next += 1;
+        }
+
+        self.line
+    }
+}
+
+impl<R: Read> Read for LineBreaks<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.source.read(buffer)?;
+        for position in memchr::memchr2_iter(b'\r', b'\n', &buffer[..count]) {
+            self.pending
+                .push_back((self.read + position as u64, buffer[position]));
+        }
+        self.read += count as u64;
+
+        Ok(count)
     }
 }

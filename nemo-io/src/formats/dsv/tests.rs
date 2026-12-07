@@ -189,6 +189,22 @@ fn read_csv(formats: &[&str], input: &str) -> (Vec<Vec<DataValue>>, RowCounts) {
     (loaded.decoded(&dictionary), loaded.counts)
 }
 
+/// A malformed row is reported at the line of its first cell,
+/// after lines that end in `\r\n`, after empty lines, and after a cell with a line break.
+#[test]
+fn a_malformed_row_is_reported_at_its_own_line() {
+    for (input, line) in [
+        ("a,1\nb,x\n", 2),
+        ("a,1\r\nb,2\r\nc,x\r\n", 3),
+        ("a,1\n\n\nb,x\n", 4),
+        ("a,1\r\n\r\n\r\nb,x\r\n", 4),
+        ("\"a\r\nb\",1\r\nc,x\r\n", 3),
+    ] {
+        let (_, counts) = read_csv(&["string", "int"], input);
+        assert_eq!(counts.first_malformed, Some(line), "{input:?}");
+    }
+}
+
 /// An empty cell is a missing value.
 /// A column with the marker reads it as a null of its own,
 /// and in any other column its row is dropped and counted apart from the malformed rows,
