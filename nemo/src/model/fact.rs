@@ -7,7 +7,7 @@ use crate::model::{Identifier, Span, Term, span_ignoring_eq, term::fmt_labeled};
 /// A fact, which states that a predicate holds for ground terms, such as `parent(alice, bob) .`.
 ///
 /// The type does not ensure that the terms are ground.
-/// An [Engine](crate::engine::Engine) checks that when it loads the program.
+/// An [Engine](crate::engine::Engine) checks that when the program is set.
 #[derive(Debug, Clone)]
 pub struct Fact {
     /// The predicate.

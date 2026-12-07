@@ -16,17 +16,14 @@ use crate::{
 };
 
 impl Engine {
-    /// Opens a cursor over a predicate's stored rows, for [read_chunk](Self::read_chunk) to read.
-    ///
-    /// A predicate whose number of arguments only its imports give has no rows
-    /// until a run reads a row of them.
+    /// Opens a cursor over a predicate's rows, for [read_chunk](Self::read_chunk) to read.
     ///
     /// # Errors
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate the program does not
     /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
-    /// [kept in full](Self::keep_predicates), naming what is left out.
+    /// [kept in full](crate::engine#outputs), naming what is left out.
     pub fn cursor(&self, predicate: &str) -> Result<PredicateCursor, Diagnostic> {
         if self.is_unsized(predicate) {
             return Ok(PredicateCursor {

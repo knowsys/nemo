@@ -20,9 +20,7 @@ pub struct TableEntry {
     ///
     /// It is absent if the engine does not store the fact as the program gives it:
     /// - for a fact matched at an import's endpoint, such as a SPARQL endpoint;
-    /// - for a fact of a predicate that is not
-    ///   [kept in full](crate::engine::Engine::keep_predicates),
-    ///   whose load or rules leave out columns, rows or facts.
+    /// - for a fact of a predicate that is not [kept in full](crate::engine#outputs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_id: Option<usize>,
     /// The fact's terms, in term syntax.

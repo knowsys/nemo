@@ -148,14 +148,11 @@ impl Engine {
         }
     }
 
-    /// Returns the program's outputs.
+    /// Returns the program's [outputs](crate::engine#outputs).
     ///
     /// They are the predicates that the program declares `@output` or exports,
     /// in declaration order.
-    /// If it declares neither, they are its intensional predicates, sorted by name:
-    /// those that its rules and facts give facts (see [PredicateRole]).
-    /// An output is [kept in full](Self::keep_predicates),
-    /// so [rows](Self::rows) and [row_count](Self::row_count) deliver all of its facts.
+    /// If it declares neither, they are the predicates that have rules or facts, sorted by name.
     /// Returns none before [set_program](Self::set_program).
     pub fn outputs(&self) -> Vec<String> {
         match &self.loaded {

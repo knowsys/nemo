@@ -28,7 +28,7 @@ Run an example with `cargo run -p nemo --example <name>`.
 | `modules` | use one module twice over different data |
 | `parameters` | set the parameters of a program |
 | `remote` | fetch remote imports through `set_client`, or through `start_reason` and `resume` |
-| `cancel` | stop a run from another thread and continue it |
+| `cancel` | stop reasoning from another thread and continue it |
 | `cursor` | read a large predicate in bounded memory, and export into memory |
 
 Nemo is also available as the command-line tool `nmo` ([nemo-cli](../nemo-cli/README.md)), in

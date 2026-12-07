@@ -87,8 +87,7 @@ pub struct ProofNode {
 /// How a fact of a proof holds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Justification {
-    /// The fact belongs to the input:
-    /// it was loaded, or queried at an import's endpoint instead of stored.
+    /// The fact belongs to the input: the program states or imports it.
     Input,
     /// The fact follows from premises by an instance of a statement.
     Derived(RuleInstance),

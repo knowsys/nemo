@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Identifier;
 
 /// One node of a [TraceResponse](crate::trace::TraceResponse),
-/// which is a fact that was loaded or that a rule derived from premises.
+/// which is a fact that the program states or imports, or that a rule derived from premises.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceNode {
@@ -15,7 +15,7 @@ pub struct TraceNode {
     /// which is a variable or `_`.
     pub fact: String,
     /// How a rule derived the fact,
-    /// or `None` for a fact that was loaded or that an import's endpoint returned.
+    /// or `None` for a fact that the program states or imports.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub derivation: Option<Derivation>,
 }

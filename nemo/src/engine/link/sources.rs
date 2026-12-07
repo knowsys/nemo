@@ -38,27 +38,21 @@ impl ModuleSources {
 }
 
 impl Engine {
-    /// Registers a module text under the name that a `@use` in the program writes for it,
+    /// Registers a module text under the name that a `@use` writes for the module,
     /// such as `lib::tc`, or `shared::tc` for a module in the root `shared`.
     ///
     /// A `@use` of the module, in the program or in another module, reads this text
-    /// instead of the module's file.
+    /// and not the module's file.
     /// This serves modules that exist only in memory, such as an editor's unsaved buffer
     /// or a text in a browser.
     /// Registering a name again replaces its text.
-    /// If the engine has a program, the text [takes effect for it](crate::engine#settings)
-    /// at once.
     ///
     /// # Errors
     ///
     /// - Returns a parse error if `name` is not a module name,
     ///   and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
-    ///   data from the network.
     /// - Returns the first problem of the engine's program with the text,
     ///   such as a module that does not parse or does not offer a name that the program uses.
-    ///
-    /// A call that fails changes nothing.
     pub fn set_module(&mut self, name: &str, text: impl Into<String>) -> Result<(), Diagnostic> {
         let module = ModuleName::parse(name)?;
         let text: String = text.into();
@@ -93,19 +87,13 @@ impl Engine {
     /// The modules in a root name each other relative to their own directories,
     /// and cannot name modules outside the root with `super`.
     /// Declaring a name again replaces its directory.
-    /// If the engine has a program, the root [takes effect for it](crate::engine#settings)
-    /// at once.
     ///
     /// # Errors
     ///
     /// - Returns [NOT_A_ROOT_NAME](crate::codes::NOT_A_ROOT_NAME) if `name` is not a single
     ///   plain name, or is `super`.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) if a run is suspended for
-    ///   data from the network.
     /// - Returns the first problem of the engine's program with the root,
     ///   such as a module that cannot be read.
-    ///
-    /// A call that fails changes nothing.
     pub fn set_module_root(
         &mut self,
         name: &str,

@@ -185,7 +185,7 @@ impl RecoveryContext<'_> {
     /// `recovered` is the instance of a statement that the application wrote which the new
     /// instance stands for, and the new instance has its step, its aggregate summary and its
     /// nondeterminism.
-    /// It is `None` for a fact that a statement of the application loaded,
+    /// It is `None` for a fact that a statement of the application states or imports,
     /// and the new instance then has step 0.
     ///
     /// # Panics

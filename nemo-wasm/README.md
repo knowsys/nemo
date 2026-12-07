@@ -75,7 +75,7 @@ returns the requests the engine needs (`id`, `url`, `method`, `headers`, `accept
 `form`), or `null` when it is done. Pass the responses to `resume([{id, body}, …])`, and a failed
 one as `{id, status, message}`. `resume` returns the next requests, or `null`. A failure is final,
 so retry before passing it in. `pendingRequests()` lists the open requests, and
-`cancelSuspended()` abandons the run.
+`cancelSuspended()` gives up on them.
 
 A response that holds only part of the result must be passed as
 `{id, status, message, partial: true}`, without its body. The request then comes back as several

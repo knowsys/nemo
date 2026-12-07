@@ -7,8 +7,7 @@ use crate::model::{Identifier, Span, TypeExpression, fmt_list, span_ignoring_eq}
 /// A declaration of a function defined outside the program,
 /// such as `@extern geodistance(any, any) -> double .`.
 ///
-/// An [Engine](crate::engine::Engine) ignores the directive when it loads the program,
-/// and warns about it.
+/// An [Engine](crate::engine::Engine) ignores the directive and warns about it.
 #[derive(Debug, Clone)]
 pub struct ExternDirective {
     /// The declared name.

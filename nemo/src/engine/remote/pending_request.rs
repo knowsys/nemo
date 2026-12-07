@@ -1,10 +1,10 @@
-//! The requests that a suspended run needs responses to, as the engine lists them.
+//! The requests that suspended reasoning waits for, as the engine lists them.
 
 use std::fmt;
 
 use nemo_io::remote::Request;
 
-/// The id of a request that a suspended run needs a response to.
+/// The id of a request that suspended reasoning waits for.
 ///
 /// [resume](crate::engine::Engine::resume) accepts the response under this id.
 /// Ids are unique within an engine.
@@ -42,10 +42,10 @@ impl fmt::Display for RequestId {
     }
 }
 
-/// A request that a suspended run needs a response to.
+/// A request that suspended reasoning waits for.
 ///
-/// The example of [Progress](super::Progress) shows how a suspended run lists its requests
-/// and accepts their responses.
+/// The example of [Progress](super::Progress) shows how the requests are listed
+/// and how their responses are passed back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRequest {
     /// The id under which to pass the response to [resume](crate::engine::Engine::resume).

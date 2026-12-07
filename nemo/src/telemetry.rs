@@ -1,6 +1,6 @@
 //! Execution telemetry: the events that the engine emits, and the sinks that consume them.
 //!
-//! As it loads and reasons, the engine emits [EngineEvent]s into the [EventSink]
+//! As it reads imports and reasons, the engine emits [EngineEvent]s into the [EventSink]
 //! installed with [Engine::set_telemetry](crate::engine::Engine::set_telemetry).
 //! Nothing is emitted while no sink is installed.
 //! Two sinks are ready-made:

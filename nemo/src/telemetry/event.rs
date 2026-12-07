@@ -8,7 +8,7 @@ use nemo_physical::plan::{PhaseTimings, WorkCounts};
 /// The events have no timestamps, so a sink that needs them stamps the events as they arrive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineEvent {
-    /// An import finished loading.
+    /// An import was read.
     Imported {
         /// The resource that was read.
         resource: String,
@@ -60,7 +60,7 @@ pub enum EngineEvent {
         stratum: usize,
         /// The number of new rows that the iteration's applications derived.
         derived: u64,
-        /// The number of stored rows in total, including the loaded facts.
+        /// The number of stored rows in total, including the facts that no rule derived.
         total: u64,
         /// The bytes used by the stored tables and the dictionary.
         memory: u64,

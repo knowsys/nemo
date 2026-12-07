@@ -1,12 +1,11 @@
-//! How a call that starts or continues a run ends.
+//! How a call that starts or continues reasoning ends.
 
 use crate::engine::remote::PendingRequest;
 
-/// How a call that starts or continues a run, which may need data from the network, ended.
+/// How a call of [start_reason](crate::engine::Engine::start_reason) or
+/// [resume](crate::engine::Engine::resume) ended.
 ///
-/// Either the run is done, or it is suspended until the listed requests have responses.
-/// [start_reason](crate::engine::Engine::start_reason) returns it,
-/// and so does [resume](crate::engine::Engine::resume).
+/// Either reasoning is done, or it is suspended until the listed requests have responses.
 ///
 /// # Example
 ///
@@ -36,8 +35,8 @@ use crate::engine::remote::PendingRequest;
 #[must_use = "a suspended run continues only once `resume` has the responses to its requests"]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
-    /// The run completed.
+    /// Reasoning is done.
     Done,
-    /// The run is suspended until these requests have responses.
+    /// Reasoning is suspended until these requests have responses.
     Suspended(Vec<PendingRequest>),
 }

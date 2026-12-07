@@ -36,7 +36,7 @@ impl<'a> Proof<'a> {
     }
 
     /// Returns how a rule derived the fact,
-    /// or `None` for a fact that was loaded or that an import's endpoint returned.
+    /// or `None` for a fact that the program states or imports.
     pub fn derivation(&self) -> Option<&'a Derivation> {
         self.node().derivation.as_ref()
     }

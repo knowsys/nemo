@@ -1,11 +1,12 @@
 //! Tracing: the derivations of facts, and the format in which they are exchanged.
 //!
-//! A *derivation* explains a fact over the [written program](crate::engine):
-//! the program as the engine received it, with the copy of a module that each `@use` makes.
+//! A *derivation* explains a fact over the
+//! [written program](crate::engine#the-written-program):
+//! the program as the engine was given it, with the copy of a module that each `@use` makes.
 //! A derived fact comes with the rule instance that derives it,
 //! which consists of its rule, its variable assignment, and one premise per positive body
 //! literal.
-//! The facts at the bottom were loaded.
+//! The facts at the bottom are facts that the program states or imports.
 //! A derivation does not depend on how reasoning went:
 //! with its assignment substituted, each rule instance can be checked against the written rules.
 //!
@@ -110,7 +111,7 @@ mod tests {
         assert_eq!(back, response);
     }
 
-    /// A proof walks the graph from a requested fact to the loaded facts.
+    /// A proof walks the graph from a requested fact to the facts that no rule derived.
     #[test]
     fn proofs_walk_the_graph_like_a_tree() {
         let response = response();

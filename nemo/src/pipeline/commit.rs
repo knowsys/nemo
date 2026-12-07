@@ -140,7 +140,7 @@ fn stable_hash(text: &str) -> u32 {
 /// let mut engine = Engine::new();
 /// let mut stages = engine.stages().clone();
 /// stages.push(SplitBodies);
-/// engine.set_stages(stages);
+/// engine.set_stages(stages)?;
 /// let (program, _) = Program::parse(
 ///     "e(1, 2) . e(2, 3) . f(3) . p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
 /// );

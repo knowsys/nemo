@@ -18,7 +18,7 @@
 //! for.
 //!
 //! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages)
-//! over every program that it loads, extends or replaces.
+//! over every program that it is given.
 
 mod commit;
 mod proof;

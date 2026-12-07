@@ -1,18 +1,18 @@
-//! Remote data: the requests of a run that needs data from the network,
-//! the client that sends them, and the run suspended until their responses arrive.
+//! Data from the network: the requests that reasoning needs answered,
+//! the client that sends them, and reasoning that is suspended until the responses arrive.
 //!
-//! A run needs data from the network at two points:
-//! - before it applies any rule, for the remote imports that no run has read yet;
-//! - at the rule application of an import with a `where` clause, for its fetches.
+//! Reasoning needs data from the network for a remote import,
+//! and for an import with a `where` clause, which fetches while the rules are applied.
 //!
 //! [reason](Engine::reason) sends the requests through the engine's [Client]
 //! (see [set_client](Engine::set_client)), waits for the responses, and continues.
 //! [start_reason](Engine::start_reason) sends nothing.
 //! It returns [Progress::Suspended] with the requests, each under a [RequestId],
-//! and the run is then *suspended*.
-//! [resume](Engine::resume) accepts the responses under these ids and continues the run.
-//! Until the run is completed or [cancelled](Engine::cancel_suspended),
-//! the methods that would change the program or the stored data are refused.
+//! and reasoning is then *suspended*.
+//! [resume](Engine::resume) accepts the responses under these ids and continues.
+//! [cancel_suspended](Engine::cancel_suspended) ends the suspension without them.
+//! While reasoning is suspended, the methods that change the program, its facts or a
+//! setting return [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED).
 //!
 //! The types of a request and its outcome are re-exported here:
 //! the [Request] itself, its [Response], the [Failure] that prevents one,

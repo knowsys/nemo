@@ -739,17 +739,15 @@ impl Engine {
         predicates
     }
 
-    /// Registers `text` under `name` for this call, parses it,
-    /// and passes the parsed program to `call`.
+    /// Registers `text` under `name`, parses it, and passes the parsed program to `call`.
     ///
-    /// The source is dropped once nothing points into it (see [sources](Self::sources)).
-    /// `call` is a program method, such as [set_program](Self::set_program), or another
-    /// function that accepts a program;
+    /// `call` is a method that takes a program, such as [set_program](Self::set_program),
+    /// or any other function that takes one.
     /// [set_program_text](Self::set_program_text) and
     /// [extend_program_text](Self::extend_program_text) are this method with
     /// [set_program](Self::set_program) and [extend_program](Self::extend_program).
-    /// If parsing reports an error, the text is rejected with everything parsing reported.
-    /// Warnings alone do not stop it.
+    /// A text with a parse error is not passed on. Warnings alone do not stop it.
+    /// The engine drops the source once nothing points into it (see [sources](Self::sources)).
     ///
     /// # Errors
     ///

@@ -10,8 +10,8 @@ use crate::pipeline::{Commit, ProofDag, RecoveryContext};
 /// A stage names the stages that must have run before it.
 /// The pipeline checks this as it runs,
 /// so a stage list in the wrong order panics at the first stage whose required stage is missing.
-/// What a stage writes stays in the language of a loaded program,
-/// so it contains no `@use` directive and no module-qualified name, which only linking resolves.
+/// What a stage writes contains no `@use` directive and no module-qualified name,
+/// since the engine resolves these before the stages run.
 /// A stage reads a program that passed its validation, and writes one that passes it too:
 /// it reports no problem and does not fail.
 ///
