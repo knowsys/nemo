@@ -206,6 +206,7 @@ impl<'a> Run<'a> {
         let Some(program) = self.program(&mut engine, &mut times)? else {
             return Ok(ExitCode::FAILURE);
         };
+        let declared = declared_outputs(&program);
         self.set(
             &mut engine,
             program,
@@ -222,7 +223,7 @@ impl<'a> Run<'a> {
         // so the exports and traced facts of those predicates are settled now.
         engine.check_traceable(&traced.facts)?;
         let specifications = self.exports(&engine, level)?;
-        self.write(&mut engine, &specifications, &mut times)?;
+        self.write(&mut engine, &specifications, &declared, &mut times)?;
 
         // The summary describes the run up to here.
         // A trace answers a question about the results, so it is shown below the summary,
@@ -443,24 +444,28 @@ impl<'a> Run<'a> {
         reasoned
     }
 
-    /// Writes the results, either printed to standard output or exported as `specifications`
-    /// say.
+    /// Writes the results: the exports that `specifications` describe,
+    /// and then, if the run prints, the printed facts.
+    ///
+    /// `declared` are the predicates that the program declares `@output`,
+    /// which a print in [Mode::Keep](crate::arguments::Mode::Keep) selects.
     fn write(
         &self,
         engine: &mut Engine,
         specifications: &[ExportSpec],
+        declared: &[String],
         times: &mut Times,
     ) -> Result<(), Diagnostic> {
         let start = Instant::now();
-        let written = match self.arguments.printing() {
-            Some(mode) => self.print(engine, mode),
-            None => {
-                if specifications.iter().any(ExportSpec::is_stdout) {
-                    self.begin(Part::Results);
-                }
-                engine.export_only(&self.arguments.export_dir, specifications)
-            }
-        };
+        if specifications.iter().any(ExportSpec::is_stdout) {
+            self.begin(Part::Results);
+        }
+        let written = engine
+            .export_only(&self.arguments.export_dir, specifications)
+            .and_then(|()| match self.arguments.printing() {
+                Some(mode) => self.print(engine, mode, declared),
+                None => Ok(()),
+            });
         times.export = start.elapsed();
         times.total = times.started.elapsed();
         self.reports(engine);
@@ -518,6 +523,28 @@ impl<'a> Run<'a> {
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Returns the predicates that the `@output` directives of a program declare,
+/// by resolved name, each once, in declaration order.
+///
+/// These are the program's own, since the `@output` directives of a module offer its
+/// predicates to the program that uses it, and linking removes them.
+fn declared_outputs(program: &Program) -> Vec<String> {
+    let mut declared: Vec<String> = Vec::new();
+    for statement in &program.statements {
+        let Statement::Directive(Directive::Output(output)) = statement else {
+            continue;
+        };
+        for predicate in &output.predicates {
+            if let Some(name) = program.resolve(predicate)
+                && !declared.contains(&name)
+            {
+                declared.push(name);
+            }
+        }
+    }
+    declared
 }
 
 /// Returns a warning for each `@input` of a linked program, which only the program's own file

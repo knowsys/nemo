@@ -30,7 +30,7 @@ results, traces, and the `--report json` document.
 | option | |
 |---|---|
 | `-e, --export <MODE>` | which predicates to write: `keep` (the program's `@export`s, the default), `idb` (predicates that rules or facts define), `edb` (predicates that get their facts from imports or `@input`), `all`, `none` |
-| `-P, --print[=<MODE>]` | print the results as facts instead of writing files; `-P=idb`, `-P=edb` and `-P=all` select as for `--export` |
+| `-P, --print[=<MODE>]` | print the results as facts: the `@output` predicates, else the exports, else what rules or facts define; `-P=idb`, `-P=edb` and `-P=all` select as for `--export`. Files are written as `--export` says, also when printing (`-e none -P` only prints) |
 | `-D, --export-dir <DIR>` | the directory for exports (default `results`) |
 | `-o, --overwrite` | replace existing export and trace files |
 | `-g, --gzip` | compress every export with gzip |

@@ -28,13 +28,12 @@ pub struct Arguments {
     #[arg(short, long, value_enum, default_value_t = Mode::Keep, value_name = "MODE")]
     pub export: Mode,
 
-    /// Print the results to standard output as facts, instead of
-    /// writing export files. `-P=idb`, `-P=edb` or `-P=all` selects the
-    /// predicates by role. Without a mode, or with `keep`, it prints what
-    /// `--export` selects, and with the default `--export keep` the
-    /// outputs: the `@output` predicates and the exports, or, if the
-    /// program declares neither, every predicate that its rules or facts
-    /// define.
+    /// Print the results to standard output as facts. Without a mode, or
+    /// with `keep`, it prints the `@output` predicates, or, if the program
+    /// declares none, its exports, or, if it has neither, every predicate
+    /// that its rules or facts define. `-P=idb`, `-P=edb` or `-P=all`
+    /// selects the predicates by role. The files that `--export` selects
+    /// are written as well, so `-e none -P` only prints.
     #[arg(
         short = 'P',
         long,
@@ -216,7 +215,8 @@ impl Arguments {
 /// Which predicates a run writes out or prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
-    /// What the program declares, or, when printing, what `--export` selects.
+    /// What the program declares: its exports for `--export`, its outputs
+    /// for `--print`.
     Keep,
     /// Every intensional predicate (those that rules and facts give
     /// facts).

@@ -43,7 +43,7 @@ fn a_run_writes_what_the_program_exports() {
     );
 
     // A run that writes no file names no directory:
-    // it exports nothing, prints its results, or exports to standard output alone.
+    // it exports nothing, or exports to standard output alone.
     write(
         &directory,
         "piped.rls",
@@ -51,7 +51,6 @@ fn a_run_writes_what_the_program_exports() {
     );
     for arguments in [
         &["program.rls", "-D", "out", "-e", "none"][..],
-        &["program.rls", "-D", "out", "-P"],
         &["piped.rls", "-D", "out"],
     ] {
         let outcome = run(&directory, arguments);

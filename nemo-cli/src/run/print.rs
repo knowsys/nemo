@@ -16,25 +16,22 @@ impl Run<'_> {
     /// so that the printed text parses back as a program.
     ///
     /// `mode` selects the predicates by role, except for [Mode::Keep],
-    /// with which the export mode selects them as it does for files.
-    /// If the export mode is [Mode::Keep] too, the program's [outputs](Engine::outputs)
-    /// are printed as well, since a program whose results are printed declares the
-    /// predicates it is about with `@output` rather than with exports.
-    pub(super) fn print(&self, engine: &mut Engine, mode: Mode) -> Result<(), Diagnostic> {
-        let selection = Selection::of(match mode {
-            Mode::Keep => self.arguments.export,
-            mode => mode,
-        });
-        // The outputs come first, then the selected predicates, each predicate once.
-        let mut predicates: Vec<String> = match selection {
-            Selection::Declared => engine.outputs(),
-            _ => Vec::new(),
+    /// which selects the predicates that the program declares `@output`, given as `declared`.
+    /// If there are none, it selects the program's [outputs](Engine::outputs) instead:
+    /// its exports, or, if it has none, the predicates that its rules or facts define.
+    /// A program whose results are printed declares the predicates it is about with `@output`,
+    /// while its exports may be files that serve another purpose.
+    pub(super) fn print(
+        &self,
+        engine: &mut Engine,
+        mode: Mode,
+        declared: &[String],
+    ) -> Result<(), Diagnostic> {
+        let predicates = match mode {
+            Mode::Keep if declared.is_empty() => engine.outputs(),
+            Mode::Keep => declared.to_vec(),
+            mode => Selection::of(mode).reaches(engine),
         };
-        for predicate in selection.reaches(engine) {
-            if !predicates.contains(&predicate) {
-                predicates.push(predicate);
-            }
-        }
 
         let stdout = std::io::stdout().lock();
         let mut out = BufWriter::new(stdout);

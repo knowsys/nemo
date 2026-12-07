@@ -28,17 +28,12 @@ impl Run<'_> {
     /// It is called before reasoning, so that the run fails before the work,
     /// and after it, when the predicates whose number of arguments only their imports give
     /// have their columns.
-    /// A run that prints its results has no exports.
     pub(super) fn exports(
         &self,
         engine: &Engine,
         level: Report,
     ) -> Result<Vec<ExportSpec>, Diagnostic> {
-        let specifications = if self.arguments.printing().is_some() {
-            Vec::new()
-        } else {
-            self.specifications(engine)
-        };
+        let specifications = self.specifications(engine);
         if level == Report::Json
             && let Some(specification) = specifications
                 .iter()

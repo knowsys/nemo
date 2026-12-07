@@ -1,7 +1,8 @@
-//! Printing: facts in term syntax on the standard output instead of files, selected by what
-//! feeds the predicates, and ended quietly when the reader closes the pipe.
+//! Printing: facts in term syntax on the standard output, selected by the `@output` directives
+//! or by what feeds the predicates, apart from the exports, and ended quietly when the reader
+//! closes the pipe.
 
-use std::{path::Path, process::Stdio};
+use std::{fs, path::Path, process::Stdio};
 
 use crate::common::{Outcome, command, run, workspace, write, write_roles};
 
@@ -82,7 +83,7 @@ fn facts_printed_under_a_base_trace_as_printed() {
 }
 
 #[test]
-fn printing_writes_the_facts_to_standard_output_and_no_files() {
+fn printing_writes_the_facts_to_standard_output() {
     let directory = workspace("print");
     write(
         &directory,
@@ -93,14 +94,12 @@ fn printing_writes_the_facts_to_standard_output_and_no_files() {
          @output reach .\n",
     );
 
-    let outcome = run(&directory, &["program.rls", "--print", "-D", "out"]);
+    let outcome = run(&directory, &["program.rls", "--print"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     let mut facts: Vec<&str> = outcome.stdout.lines().collect();
     facts.sort_unstable();
     assert_eq!(facts, ["reach(1, 2) .", "reach(1, 3) .", "reach(2, 3) ."]);
-    // Printing replaces the files, and the summary keeps to the error
-    // stream, since stdout stays the data's.
-    assert!(!directory.join("out").exists());
+    // The summary keeps to the error stream, since stdout stays the data's.
     assert!(
         outcome.stderr.contains("derived 3 facts"),
         "{}",
@@ -109,19 +108,77 @@ fn printing_writes_the_facts_to_standard_output_and_no_files() {
 }
 
 #[test]
-fn printing_all_includes_what_the_program_loaded() {
-    let directory = workspace("print-all");
+fn printing_and_exporting_select_their_predicates_independently() {
+    let directory = workspace("print-export");
     write(
         &directory,
         "program.rls",
-        "edge(1, 2) .\nreach(?x, ?y) :- edge(?x, ?y) .\n",
+        "@prefix ex: <http://example.org/> .\n\
+         p(1) .\n\
+         ex:q(?x) :- p(?x) .\n\
+         r(?x) :- p(?x) .\n\
+         @output ex:q .\n\
+         @export r to csv {} .\n",
     );
+    let exported = |folder: &str, predicate: &str| {
+        fs::read_to_string(directory.join(folder).join(format!("{predicate}.csv")))
+            .unwrap_or_else(|_| panic!("`{predicate}` is exported to `{folder}`"))
+    };
 
-    let outcome = run(&directory, &["program.rls", "-P", "-e", "all"]);
+    // A bare `--print` prints the `@output` predicates alone,
+    // and the exports are written as without it.
+    let outcome = run(&directory, &["program.rls", "-D", "keep", "-P"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "<http://example.org/q>(1) .\n");
+    assert_eq!(exported("keep", "r"), "1\n");
+
+    // `--export` selects the files and leaves the printed facts alone.
+    let outcome = run(
+        &directory,
+        &["program.rls", "-D", "none", "-e", "none", "-P"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "<http://example.org/q>(1) .\n");
+    assert!(!directory.join("none").exists());
+    let outcome = run(&directory, &["program.rls", "-D", "all", "-e", "all", "-P"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "<http://example.org/q>(1) .\n");
+    assert_eq!(exported("all", "p"), "1\n");
+
+    // Without an `@output`, the exports are printed, and not the other predicates that rules
+    // define.
+    write(
+        &directory,
+        "exports.rls",
+        "p(1) .\nq(?x) :- p(?x) .\nr(?x) :- p(?x) .\n@export r to csv {} .\n",
+    );
+    let outcome = run(&directory, &["exports.rls", "-e", "none", "-P"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "r(1) .\n");
+}
+
+#[test]
+fn printing_all_includes_what_the_program_loaded() {
+    let directory = workspace("print-all");
+    write_roles(&directory, "@output reach .\n");
+
+    let outcome = run(&directory, &["program.rls", "-P=all"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     let mut facts: Vec<&str> = outcome.stdout.lines().collect();
     facts.sort_unstable();
-    assert_eq!(facts, ["edge(1, 2) .", "reach(1, 2) ."]);
+    assert_eq!(
+        facts,
+        [
+            "both(0) .",
+            "both(1) .",
+            "both(2) .",
+            "edge(1, 2) .",
+            "edge(2, 3) .",
+            "reach(1, 2) .",
+            "reach(1, 3) .",
+            "reach(2, 3) .",
+        ]
+    );
 }
 
 #[test]
