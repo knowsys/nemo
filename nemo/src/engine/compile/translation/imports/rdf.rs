@@ -131,12 +131,11 @@ impl Validator<'_> {
 }
 
 impl InputReader<'_> {
-    /// Returns the label scope of a resource's blank nodes in this translation,
-    /// and opens it on first use.
+    /// Returns the label scope of a resource's blank nodes, and opens it on first use.
     ///
-    /// Every import of the resource in one translation reads the same document,
-    /// so the imports agree on its blank nodes.
-    /// The next translation reads the resource again, which may have changed in between.
+    /// The imports of the resource that the reader reads share the scope,
+    /// and so do those that earlier readers [gave](Self::with_documents) theirs to,
+    /// so the imports agree on the document's blank nodes.
     fn document_scope(&mut self, resource: &str) -> LabelScope {
         if let Some(scope) = self.documents.get(resource) {
             return *scope;

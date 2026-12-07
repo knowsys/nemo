@@ -19,6 +19,7 @@ use std::{
 
 use nemo_physical::{
     diagnostics::Diagnostic,
+    dictionary::LabelScope,
     management::{Revision, TableId},
     stopwatch::Stopwatch,
     trie::RowBuffer,
@@ -193,6 +194,7 @@ impl Engine {
         mut reading: SuspendedRead,
     ) -> Result<Option<SuspendedRead>, Diagnostic> {
         if self.unread.imports.is_empty() {
+            self.keep_documents(HashMap::new());
             return Ok(None);
         }
 
@@ -226,6 +228,7 @@ impl Engine {
     /// and stores what was read.
     fn read_fetched(&mut self, reading: SuspendedRead) -> Result<(), Diagnostic> {
         let unread = std::mem::take(&mut self.unread);
+        let documents = std::mem::take(&mut self.documents);
         let cancel = self.settings.cancel.clone();
 
         // The reader resolves an unsized import against the engine's translation state,
@@ -234,12 +237,28 @@ impl Engine {
         let purpose = ValidationPurpose::Load { stages: &[] };
         let (stores, setup, reading_setup) = self.translation_parts(purpose);
         let validator = Validator::new(stores, setup, state, Vec::new());
-        let mut reader = InputReader::new(validator, reading_setup, reading.fetched);
+        let mut reader =
+            InputReader::new(validator, reading_setup, reading.fetched).with_documents(documents);
         let read = reader.read_unread(&unread.imports, &unread.exports, &|| cancel.is_cancelled());
+        let documents = reader.take_documents();
         let (state, _) = reader.finish();
         self.translation = state;
 
-        self.store_read(unread, read)
+        let stored = self.store_read(unread, read);
+        self.keep_documents(documents);
+        stored
+    }
+
+    /// Keeps the label scopes of the documents read so far while imports of the program are
+    /// unread, so that a later run reads them with the same blank nodes,
+    /// and closes the scopes once none is.
+    fn keep_documents(&mut self, documents: HashMap<String, LabelScope>) {
+        self.documents.extend(documents);
+        if self.unread.imports.is_empty() {
+            for (_, scope) in self.documents.drain() {
+                self.stores.dictionary.close_label_scope(scope);
+            }
+        }
     }
 
     /// Stores the rows of the imports that were read whole, in one revision,

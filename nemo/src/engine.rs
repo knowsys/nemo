@@ -76,13 +76,14 @@ pub use results::{
 pub use sources::RegisteredSource;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Location, Span},
+    dictionary::LabelScope,
     function::EvaluationContext,
     management::Revision,
     value::{DataValue, ErrorCounts, IriRef, Type, ValueRef},
@@ -156,6 +157,12 @@ pub struct Engine {
     unread: UnreadImports,
     /// The imports of the program that a run read, whose rows are stored.
     read_imports: Vec<ReadImport>,
+    /// The label scopes of the blank nodes of the RDF documents that runs read, by resource,
+    /// kept while imports of the program are unread.
+    ///
+    /// So an import that a later run reads agrees on the blank nodes of its document with the
+    /// imports of the document read before.
+    documents: HashMap<String, LabelScope>,
     /// The translation state kept between translations.
     ///
     /// An extension, and the rows added through [add_rows](Self::add_rows) after the
@@ -201,6 +208,7 @@ impl Engine {
             loaded: None,
             unread: UnreadImports::default(),
             read_imports: Vec::new(),
+            documents: HashMap::new(),
             translation: TranslationState::default(),
             run: RunState::default(),
             settings: Settings::default(),

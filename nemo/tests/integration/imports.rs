@@ -1083,3 +1083,48 @@ fn the_column_format_term_is_pointed_to_any() {
         );
     }
 }
+
+/// The imports of one document agree on its blank nodes, also when a failed run read only the
+/// first of them.
+#[test]
+fn imports_of_one_document_agree_on_its_blank_nodes_across_a_failed_run() {
+    const SOURCE: &str = r#"@import a from ntriples { resource: "g.nt" } .
+@import x from ntriples { resource: "x.nt" } .
+@import b from ntriples { resource: "g.nt" } .
+same(?s) :- a(?s, ?p, ?o), b(?s, ?p, ?o) .
+@output same, x ."#;
+    const GRAPH: &[u8] = b"_:n <http://x/p> <http://x/o> .\n";
+
+    let mut before = Engine::new();
+    before
+        .set_resource("g.nt", GRAPH.to_vec())
+        .expect("the engine has no program");
+    before
+        .set_resource("x.nt", Vec::<u8>::new())
+        .expect("the engine has no program");
+    before
+        .set_program(parse(SOURCE))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(count(&mut before, "same"), 1);
+
+    let mut engine = Engine::new();
+    engine
+        .set_resource("g.nt", GRAPH.to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(SOURCE))
+        .expect("the program is set");
+    engine
+        .reason()
+        .expect_err("x.nt is neither registered nor a file");
+    engine
+        .set_resource("x.nt", Vec::<u8>::new())
+        .expect("no run is suspended");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        count(&mut engine, "same"),
+        count(&mut before, "same"),
+        "`a` and `b` read the same blank node"
+    );
+}

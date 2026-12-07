@@ -75,7 +75,8 @@ pub(crate) struct InputReader<'a> {
     /// Per resource that an RDF import reads, the label scope of its blank nodes.
     ///
     /// So the imports of one resource agree on its blank nodes.
-    /// The scopes close when the reader [finishes](Self::finish).
+    /// The scopes that are not [taken](Self::take_documents) close when the reader
+    /// [finishes](Self::finish).
     pub(super) documents: HashMap<String, LabelScope>,
 }
 
@@ -96,6 +97,18 @@ impl<'a> InputReader<'a> {
             standard_input: None,
             documents: HashMap::new(),
         }
+    }
+
+    /// Gives the reader the label scopes of the documents that earlier readers read,
+    /// so the imports that it reads agree with theirs on the blank nodes of each document.
+    pub(crate) fn with_documents(mut self, documents: HashMap<String, LabelScope>) -> Self {
+        self.documents = documents;
+        self
+    }
+
+    /// Takes the label scopes of the documents read, which stay open.
+    pub(crate) fn take_documents(&mut self) -> HashMap<String, LabelScope> {
+        std::mem::take(&mut self.documents)
     }
 
     /// Checks and encodes the rows given through [add_rows](crate::engine::Engine::add_rows)
