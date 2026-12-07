@@ -433,13 +433,12 @@ class Engine:
         """
         ...
     def cancel(self) -> None:
-        """Cancels the method that is running in another thread.
+        """Cancels `reason()` while it runs in another thread.
 
-        Reasoning stops between rule applications,
-        and a method that waits for data from the network stops waiting.
-        The cancelled method then raises `DiagnosticsError`.
-        In the thread that runs the method, Ctrl-C cancels it instead.
-        A cancellation before a method starts has no effect.
+        It stops between imports, between rule applications, or while it waits for data from
+        the network, and raises `DiagnosticsError`.
+        In the thread that runs `reason()`, Ctrl-C cancels it instead.
+        A cancellation before `reason()` starts has no effect.
         """
         ...
     def cancel_suspended(self) -> bool:

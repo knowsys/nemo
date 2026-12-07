@@ -561,26 +561,23 @@ def test_ctrl_c_interrupts_a_call_while_it_waits():
         httpd.shutdown()
 
 
-def test_a_short_call_returns_at_once():
+def test_a_short_run_returns_at_once():
     import statistics
     import time
 
-    # A call that does little returns as soon as it is done,
-    # although calls poll for Ctrl-C every 50 ms while they run.
+    # A run that does little returns as soon as it is done,
+    # although `reason` polls for Ctrl-C every 50 ms while it runs.
     # The bound is half the polling interval, which leaves room for a debug build or a busy
     # machine.
     bound = 0.025
     program = nmo.Program.parse("p(1) . q(?x) :- p(?x) .")
-    sets, runs = [], []
+    runs = []
     for _ in range(20):
         engine = nmo.Engine()
-        start = time.perf_counter()
         engine.set_program(program)
-        middle = time.perf_counter()
+        start = time.perf_counter()
         engine.reason()
-        sets.append(middle - start)
-        runs.append(time.perf_counter() - middle)
-    assert statistics.median(sets) < bound
+        runs.append(time.perf_counter() - start)
     assert statistics.median(runs) < bound
 
 
