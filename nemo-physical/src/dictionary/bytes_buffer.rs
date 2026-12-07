@@ -297,7 +297,9 @@ pub(crate) struct BytesRef<B: GlobalBytesBuffer> {
     /// This limits the maximal buffer size to 1TB of string data, and the maximal length
     /// of a single string to 16M bytes.
     reference: [u8; 8],
-    _phantom: PhantomData<B>,
+    /// Marker that prevents references from being sent over thread boundaries,
+    /// since every thread uses its own buffers
+    _phantom: PhantomData<(B, *const u8)>,
 }
 
 impl<B: GlobalBytesBuffer> BytesRef<B> {
@@ -400,14 +402,19 @@ impl<B: GlobalBytesBuffer> Clone for BytesRef<B> {
 /// All declarations are at the place where the macro is invoked and
 /// are private to the crate, which is the widest visibility intended
 /// for the unsafe code involved.
+/// Every thread uses its own instance of the buffer.
 macro_rules! declare_bytes_buffer {
     ($buf_name:ident, $buf_name_upper:ident) => {
-        pub(crate) static mut $buf_name_upper: BytesBuffer = BytesBuffer::new();
+        thread_local! {
+            /// Thread-local instance of the [BytesBuffer]
+            pub(crate) static $buf_name_upper: &'static std::cell::UnsafeCell<BytesBuffer> =
+                Box::leak(Box::new(std::cell::UnsafeCell::new(BytesBuffer::new())));
+        }
         #[derive(Debug)]
         pub(crate) struct $buf_name;
         unsafe impl GlobalBytesBuffer for $buf_name {
             unsafe fn get() -> *mut BytesBuffer {
-                std::ptr::addr_of_mut!($buf_name_upper)
+                $buf_name_upper.with(|buffer| buffer.get())
             }
         }
     };
