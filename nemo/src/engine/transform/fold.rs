@@ -10,8 +10,9 @@
 //! A rule whose body has nothing but conditions that hold stays as it is,
 //! since a rule without a body is written as a fact.
 //! A condition that calls a nondeterministic function, such as `RAND()`, has a value of its own
-//! in each row, and a condition with a blank node needs the null that the program created for
-//! it, so neither is evaluated here.
+//! in each row, a condition with a blank node needs the null that the program created for
+//! it, and one with a type needs the program's `@type` definitions,
+//! so none of these is evaluated here.
 //!
 //! The stage runs before the registered stages, which then decide without the rules that never
 //! fire, so that such a rule reads no import.
@@ -26,14 +27,16 @@ use std::collections::HashMap;
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::EvaluationContext,
-    value::{DataValue, LabelTypes},
+    function::{EvaluationContext, TestedType},
+    value::{DataValue, ReferencedTypes},
 };
 
 use crate::{
     analysis::{self, TermResolver, is_volatile},
     diagnostics::TranslationError,
-    model::{Identifier, Literal, Operation, Span, Statement, Term, TermKind, Walk},
+    model::{
+        Identifier, Literal, Operation, Span, Statement, Term, TermKind, TypeExpression, Walk,
+    },
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
@@ -41,7 +44,7 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct FoldConstants {
     /// The types that the program's `@type` definitions declare, by resolved label.
-    label_types: LabelTypes,
+    referenced_types: ReferencedTypes,
     /// The context in which the conditions are evaluated, which gives functions such as `NOW()`
     /// their values.
     context: EvaluationContext,
@@ -53,9 +56,9 @@ impl FoldConstants {
 
     /// Creates the stage, which evaluates conditions with the types that a program's `@type`
     /// definitions declare, in `context`.
-    pub(crate) fn new(label_types: LabelTypes, context: EvaluationContext) -> Self {
+    pub(crate) fn new(referenced_types: ReferencedTypes, context: EvaluationContext) -> Self {
         Self {
-            label_types,
+            referenced_types,
             context,
         }
     }
@@ -78,7 +81,7 @@ struct Constants<'a, 'c> {
 }
 
 /// Gives a condition's terms the names of the program's scope and its `@type` definitions.
-/// The stage evaluates no condition with a parameter or a blank node.
+/// The stage evaluates no condition with a parameter, a blank node or a type.
 impl TermResolver for Constants<'_, '_> {
     fn resolve(&self, identifier: &Identifier, _span: Option<Span>) -> Result<String, Diagnostic> {
         self.commit.resolve(identifier)
@@ -92,8 +95,16 @@ impl TermResolver for Constants<'_, '_> {
         unreachable!("the stage evaluates no condition with a blank node")
     }
 
-    fn label_types(&self) -> &LabelTypes {
-        &self.stage.label_types
+    fn referenced_types(&self) -> &ReferencedTypes {
+        &self.stage.referenced_types
+    }
+
+    fn tested_type(
+        &self,
+        _expression: &TypeExpression,
+        _span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic> {
+        unreachable!("the stage evaluates no condition with a type")
     }
 
     fn context(&self) -> EvaluationContext {
@@ -102,7 +113,7 @@ impl TermResolver for Constants<'_, '_> {
 }
 
 /// Returns whether a condition holds,
-/// or `None` if it has a variable, a parameter or a blank node,
+/// or `None` if it has a variable, a parameter, a blank node or a type,
 /// or calls a nondeterministic function.
 ///
 /// A condition holds if it evaluates to a value whose effective boolean value is true.
@@ -112,8 +123,12 @@ fn holds(constants: &Constants<'_, '_>, operation: &Operation) -> Option<bool> {
         kind: TermKind::Operation(operation.clone()),
         span: operation.span,
     };
-    let open =
-        term.any_term(|term| matches!(term.kind, TermKind::Variable(_) | TermKind::BlankNode(_)));
+    let open = term.any_term(|term| {
+        matches!(
+            term.kind,
+            TermKind::Variable(_) | TermKind::BlankNode(_) | TermKind::Type(_)
+        )
+    });
     if open || is_volatile(&term) {
         return None;
     }
@@ -206,7 +221,7 @@ mod tests {
         let mut pipeline = Pipeline::new(program);
         let mut stages = Stages::new();
         stages.push(FoldConstants::new(
-            LabelTypes::default(),
+            ReferencedTypes::default(),
             EvaluationContext::now(),
         ));
         let revision = pipeline.apply(&stages);

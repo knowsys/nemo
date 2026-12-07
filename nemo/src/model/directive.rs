@@ -45,8 +45,7 @@ pub enum Directive {
     Input(InputDirective),
     /// `@declare p(…) .`, which declares the column types of a predicate.
     Declare(DeclareDirective),
-    /// `@type point(double, double) .`, which declares the element types of every `point(…)`
-    /// value.
+    /// `@type point = (double, double) .`, which gives a type name to the values of a type.
     Type(TypeDirective),
     /// `@parameter $x: string = "a" .`, which declares a global parameter,
     /// with an optional type and an optional default value.

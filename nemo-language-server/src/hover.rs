@@ -1,12 +1,9 @@
 //! The hover text of the name under the cursor.
 //!
 //! It shows a predicate's signature and where its facts come from, a variable's type,
-//! what a builtin or an aggregate computes, and a value label's declaration.
+//! and what a builtin or an aggregate computes.
 
-use nemo::{
-    model::{BuiltinDocumentation, Span, VariableKind},
-    values::TypeSyntax,
-};
+use nemo::model::{BuiltinDocumentation, Span, VariableKind};
 
 use crate::{
     document::Document,
@@ -18,8 +15,7 @@ use crate::{
 pub(crate) fn describe(document: &Document, offset: u32) -> Option<(String, Span)> {
     let symbols = document.symbols();
     if let Some(mentioned) = symbols.mention_at(offset) {
-        let module = symbols.module_at(offset);
-        return mention(document, &mentioned.mention, module).map(|text| (text, mentioned.span));
+        return mention(document, &mentioned.mention).map(|text| (text, mentioned.span));
     }
     let occurrence = symbols.at(offset)?;
     Some((predicate(document, occurrence), occurrence.span))
@@ -56,7 +52,7 @@ pub(crate) fn signature(document: &Document, occurrence: &Occurrence) -> String 
         Some(types) => {
             let columns: Vec<String> = types
                 .iter()
-                .map(|datatype| TypeSyntax::of(datatype).to_string())
+                .map(|datatype| document.types().type_syntax(datatype).to_string())
                 .collect();
             format!("{name}({})", columns.join(", "))
         }
@@ -125,14 +121,12 @@ fn sources(document: &Document, name: &str, module: &[String]) -> String {
     text
 }
 
-/// Returns the hover text of a variable, a builtin, an aggregate or a value label,
+/// Returns the hover text of a variable, a builtin or an aggregate,
 /// or `None` if there is nothing to say about it.
 ///
 /// There is nothing to say, for example, about a variable whose type is not known,
-/// about a parameter, or about a value label that no `@type` declares.
-///
-/// `module` names the `@module` blocks around the mention, whose `@type`s declare its labels.
-fn mention(document: &Document, mention: &Mention, module: &[String]) -> Option<String> {
+/// or about a parameter.
+fn mention(document: &Document, mention: &Mention) -> Option<String> {
     match mention {
         Mention::Variable(variable, rule) => {
             let datatype = match variable.kind {
@@ -141,7 +135,7 @@ fn mention(document: &Document, mention: &Mention, module: &[String]) -> Option<
                 VariableKind::Universal => {
                     let rule = document.slice(*rule);
                     let datatype = document.types().variable(rule, &variable.name)?;
-                    TypeSyntax::of(datatype).to_string()
+                    document.types().type_syntax(datatype).to_string()
                 }
                 VariableKind::Global | VariableKind::Anonymous => return None,
             };
@@ -149,15 +143,6 @@ fn mention(document: &Document, mention: &Mention, module: &[String]) -> Option<
         }
         Mention::Builtin(operator) => Some(builtin(&operator.documentation())),
         Mention::Aggregate(kind) => Some(builtin(&kind.documentation())),
-        Mention::Label(label) => {
-            let documentation = document.label(module, label)?;
-            let mut text = code(&documentation.signature);
-            if let Some(comment) = &documentation.comment {
-                text.push_str("\n\n");
-                text.push_str(comment);
-            }
-            Some(text)
-        }
     }
 }
 

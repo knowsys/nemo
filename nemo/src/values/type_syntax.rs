@@ -5,7 +5,8 @@
 use std::fmt::{self, Display, Formatter};
 
 use nemo_physical::value::{
-    DomainSet, LabelBound, MapShape, Shape, TupleShape, Type, ValueDomain, ValueRef,
+    DomainSet, LabelBound, MapShape, Reference, ReferencedTypes, TupleShape, Type, TypeName,
+    ValueDomain, ValueRef,
 };
 
 use crate::model::BaseType;
@@ -13,34 +14,111 @@ use crate::model::BaseType;
 /// A [Type], displayed in the type syntax of Nemo declarations.
 ///
 /// The display is for reading.
-/// It does not always parse back as a declaration: `other literal`, `no value`, and the keys of
-/// a map shape have no declaration syntax.
+/// It does not always parse back as a declaration: `other literal`, `no value`, the keys of
+/// a map shape and the equations of a type that contains itself have no declaration syntax.
 ///
 /// - A type is written as its domains, separated by `|`.
 /// - A tuple or map domain with known shapes is written as those shapes,
 ///   in place of the word `tuple` or `map`.
-///   The shape of a label whose type a `@type` declares is written as the label.
+/// - Values with a type name are written as that type name.
 /// - All four numeric domains together are written as `number`.
 /// - Integers are a subset of the decimals,
 ///   so the integer and the decimal domain together are written as `decimal`.
 /// - All three duration domains together are written as `duration`.
 /// - The type of every value is written as `any`, and the empty type as `no value`.
+/// - A type that contains itself is written with a letter for each such type,
+///   and an equation for each letter: `T where T = nil() | cons(int, T)`.
+///   Only a display [within](Self::within) what the type refers to has the equations.
 #[derive(Debug, Clone, Copy)]
-pub struct TypeSyntax<'a>(&'a Type);
+pub struct TypeSyntax<'a> {
+    /// The type.
+    datatype: &'a Type,
+    /// What the type refers to, if it is known.
+    types: Option<&'a ReferencedTypes>,
+}
 
 impl<'a> TypeSyntax<'a> {
     /// Returns the display of the given type in declaration syntax.
     pub fn of(datatype: &'a Type) -> Self {
-        Self(datatype)
+        Self {
+            datatype,
+            types: None,
+        }
+    }
+
+    /// Returns the display of the given type in declaration syntax,
+    /// with an equation for each type that it refers to in `types`.
+    pub fn within(datatype: &'a Type, types: &'a ReferencedTypes) -> Self {
+        Self {
+            datatype,
+            types: Some(types),
+        }
     }
 }
 
 impl Display for TypeSyntax<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let datatype = self.0;
-        let domains = datatype.domains();
-        if datatype.tuple_shapes().is_none() && datatype.map_shapes().is_none() {
-            return fmt_domains(f, domains);
+        let mut writer = Writer {
+            types: self.types,
+            letters: Vec::new(),
+        };
+        writer.write(f, self.datatype, None)?;
+
+        // Writing an equation can add letters, whose equations follow.
+        let mut written = 0;
+        while let Some(reference) = writer.letters.get(written).cloned() {
+            let joint = if written == 0 { "where" } else { "and" };
+            write!(f, " {joint} {} = ", Letter(written))?;
+            match self.types.and_then(|types| types.referenced(&reference)) {
+                Some(referenced) => writer.write(f, referenced, Some(&reference))?,
+                None => f.write_str(BaseType::Any.name())?,
+            }
+            written += 1;
+        }
+
+        Ok(())
+    }
+}
+
+/// The letter of the equation at an index: `T` to `Z`, then `T1` to `Z1`, and so on.
+struct Letter(usize);
+
+impl Display for Letter {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        const LETTERS: [char; 7] = ['T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+        write!(f, "{}", LETTERS[self.0 % LETTERS.len()])?;
+        match self.0 / LETTERS.len() {
+            0 => Ok(()),
+            round => write!(f, "{round}"),
+        }
+    }
+}
+
+/// Writes one type and its equations.
+struct Writer<'a> {
+    /// What the type refers to, if it is known.
+    types: Option<&'a ReferencedTypes>,
+    /// The table columns that the written text refers to by a letter, in the order of their
+    /// letters.
+    letters: Vec<Reference>,
+}
+
+impl Writer<'_> {
+    /// Writes a type.
+    ///
+    /// `defined` is the table column whose equation the type is the right side of.
+    /// Any other type that equals the type of a table column it refers to is written as that
+    /// column's letter.
+    fn write(
+        &mut self,
+        f: &mut Formatter<'_>,
+        datatype: &Type,
+        defined: Option<&Reference>,
+    ) -> fmt::Result {
+        if defined.is_none()
+            && let Some(column) = self.same_column(datatype)
+        {
+            return write!(f, "{}", self.letter(&column));
         }
 
         let mut first = true;
@@ -51,22 +129,49 @@ impl Display for TypeSyntax<'_> {
             first = false;
             Ok(())
         };
-        let plain = domains
-            .without(ValueDomain::Tuple)
-            .without(ValueDomain::Map);
+
+        // The values with a type name are written as the type name alone.
+        let mut named = DomainSet::EMPTY;
+        let mut names: Vec<&TypeName> = Vec::new();
+        for (domain, of_domain) in datatype.type_names() {
+            named = named.with(domain);
+            for name in of_domain {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        for name in names {
+            separate(f)?;
+            f.write_str(name.as_str())?;
+        }
+
+        let mut domains = datatype.domains();
+        for domain in ValueDomain::ALL {
+            if named.contains(domain) {
+                domains = domains.without(domain);
+            }
+        }
+        // Without shapes, the structured domains are written with the others,
+        // so that every domain together is written as `any`.
+        let shaped = datatype.tuple_shapes().is_some() || datatype.map_shapes().is_some();
+        let plain = if shaped {
+            domains
+                .without(ValueDomain::Tuple)
+                .without(ValueDomain::Map)
+        } else {
+            domains
+        };
         if !plain.is_empty() {
             separate(f)?;
             fmt_domains(f, plain)?;
         }
-        if domains.contains(ValueDomain::Tuple) {
+        if shaped && domains.contains(ValueDomain::Tuple) {
             match datatype.tuple_shapes() {
                 Some(shapes) => {
                     for shape in shapes {
                         separate(f)?;
-                        match shape {
-                            Shape::Structural(shape) => fmt_tuple(f, shape)?,
-                            Shape::Declared(label) => f.write_str(label)?,
-                        }
+                        self.write_tuple(f, shape)?;
                     }
                 }
                 None => {
@@ -75,15 +180,12 @@ impl Display for TypeSyntax<'_> {
                 }
             }
         }
-        if domains.contains(ValueDomain::Map) {
+        if shaped && domains.contains(ValueDomain::Map) {
             match datatype.map_shapes() {
                 Some(shapes) => {
                     for shape in shapes {
                         separate(f)?;
-                        match shape {
-                            Shape::Structural(shape) => fmt_map(f, shape)?,
-                            Shape::Declared(label) => f.write_str(label)?,
-                        }
+                        self.write_map(f, shape)?;
                     }
                 }
                 None => {
@@ -93,8 +195,160 @@ impl Display for TypeSyntax<'_> {
             }
         }
 
+        for reference in self.kept_references(datatype.references(), defined) {
+            separate(f)?;
+            match reference {
+                Reference::Named(name) => f.write_str(name.as_str())?,
+                column @ Reference::Column(..) => write!(f, "{}", self.letter(column))?,
+            }
+        }
+
+        if first {
+            f.write_str("no value")?;
+        }
+
         Ok(())
     }
+
+    /// Returns the letter of a table column, a new one if the column has none yet.
+    fn letter(&mut self, column: &Reference) -> Letter {
+        let index = match self.letters.iter().position(|known| known == column) {
+            Some(index) => index,
+            None => {
+                self.letters.push(column.clone());
+                self.letters.len() - 1
+            }
+        };
+
+        Letter(index)
+    }
+
+    /// Returns a table column that the type refers to, directly or through other columns,
+    /// and whose type is the same as the type.
+    fn same_column(&self, datatype: &Type) -> Option<Reference> {
+        let types = self.types?;
+        if !datatype.references().is_empty() {
+            return None;
+        }
+
+        let mut reached: Vec<&Reference> = Vec::new();
+        let mut pending: Vec<&Type> = vec![datatype];
+        while let Some(reading) = pending.pop() {
+            for reference in reading.references() {
+                if matches!(reference, Reference::Column(..)) && !reached.contains(&reference) {
+                    reached.push(reference);
+                    pending.extend(types.referenced(reference));
+                }
+            }
+            pending.extend(components(reading));
+        }
+
+        // A column with a letter goes first, so that one type is written as one letter.
+        reached.sort_by_key(|reference| {
+            self.letters
+                .iter()
+                .position(|known| known == *reference)
+                .unwrap_or(usize::MAX)
+        });
+        reached
+            .into_iter()
+            .find(|reference| types.referenced(reference) == Some(datatype))
+            .cloned()
+    }
+
+    /// Returns the references of a type without each one whose values another one contains.
+    ///
+    /// Of two references that contain each other, the one that `defined` gives stays,
+    /// or else the first.
+    fn kept_references<'r>(
+        &self,
+        references: &'r [Reference],
+        defined: Option<&Reference>,
+    ) -> Vec<&'r Reference> {
+        let Some(types) = self.types else {
+            return references.iter().collect();
+        };
+        let contains = |outer: &Reference, inner: &Reference| {
+            Type::reference(inner.clone()).is_subset(&Type::reference(outer.clone()), types)
+        };
+
+        references
+            .iter()
+            .enumerate()
+            .filter(|&(index, reference)| {
+                !references.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index
+                        && contains(other, reference)
+                        && (!contains(reference, other)
+                            || Some(other) == defined
+                            || (Some(reference) != defined && other_index < index))
+                })
+            })
+            .map(|(_, reference)| reference)
+            .collect()
+    }
+
+    /// Writes a tuple shape as `label(t1, t2)`.
+    ///
+    /// A single element is written in parentheses alone, as in `(int)`,
+    /// since a type in parentheses is a tuple type in a declaration.
+    fn write_tuple(&mut self, f: &mut Formatter<'_>, shape: &TupleShape) -> fmt::Result {
+        fmt_label(f, &shape.label)?;
+        f.write_str("(")?;
+        for (index, element) in shape.elements.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+
+            self.write(f, element, None)?;
+        }
+
+        f.write_str(")")
+    }
+
+    /// Writes a map shape as `label{key: t, ...}`.
+    ///
+    /// Keys are written briefly, to be read in messages rather than parsed back:
+    /// - an IRI without angle brackets,
+    /// - a string in quotes,
+    /// - an integer as a number,
+    /// - any other key as its domain.
+    fn write_map(&mut self, f: &mut Formatter<'_>, shape: &MapShape) -> fmt::Result {
+        fmt_label(f, &shape.label)?;
+        f.write_str("{")?;
+        for (index, (key, value)) in shape.pairs().iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+
+            match key.as_ref() {
+                ValueRef::Iri(iri) => write!(f, "{iri}")?,
+                ValueRef::String(text) => write!(f, "{text:?}")?,
+                ValueRef::Number(number) if number.is_integral() => write!(f, "{number}")?,
+                other => fmt_domains(f, DomainSet::of(other.domain()))?,
+            }
+
+            f.write_str(": ")?;
+            self.write(f, value, None)?;
+        }
+
+        f.write_str("}")
+    }
+}
+
+/// Returns the types of the components of the shapes of a type.
+fn components(datatype: &Type) -> impl Iterator<Item = &Type> {
+    let elements = datatype
+        .tuple_shapes()
+        .into_iter()
+        .flatten()
+        .flat_map(|shape| shape.elements.iter());
+    let values = datatype
+        .map_shapes()
+        .into_iter()
+        .flatten()
+        .flat_map(|shape| shape.pairs().iter().map(|(_, value)| value));
+    elements.chain(values)
 }
 
 /// Returns the word that a domain is written as.
@@ -175,52 +429,6 @@ fn fmt_label(f: &mut Formatter<'_>, label: &LabelBound) -> fmt::Result {
     }
 
     Ok(())
-}
-
-/// Writes a tuple shape as `label(t1, t2)`.
-///
-/// A single element is written in parentheses alone, as in `(int)`,
-/// since a type in parentheses is a tuple type in a declaration.
-fn fmt_tuple(f: &mut Formatter<'_>, shape: &TupleShape) -> fmt::Result {
-    fmt_label(f, &shape.label)?;
-    f.write_str("(")?;
-    for (index, element) in shape.elements.iter().enumerate() {
-        if index > 0 {
-            f.write_str(", ")?;
-        }
-
-        TypeSyntax(element).fmt(f)?;
-    }
-
-    f.write_str(")")
-}
-
-/// Writes a map shape as `label{key: t, ...}`.
-///
-/// Keys are written briefly, to be read in messages rather than parsed back:
-/// - an IRI without angle brackets,
-/// - a string in quotes,
-/// - an integer as a number,
-/// - any other key as its domain.
-fn fmt_map(f: &mut Formatter<'_>, shape: &MapShape) -> fmt::Result {
-    fmt_label(f, &shape.label)?;
-    f.write_str("{")?;
-    for (index, (key, value)) in shape.pairs().iter().enumerate() {
-        if index > 0 {
-            f.write_str(", ")?;
-        }
-
-        match key.as_ref() {
-            ValueRef::Iri(iri) => write!(f, "{iri}")?,
-            ValueRef::String(text) => write!(f, "{text:?}")?,
-            ValueRef::Number(number) if number.is_integral() => write!(f, "{number}")?,
-            other => fmt_domains(f, DomainSet::of(other.domain()))?,
-        }
-
-        write!(f, ": {}", TypeSyntax(value))?;
-    }
-
-    f.write_str("}")
 }
 
 #[cfg(test)]

@@ -6,11 +6,10 @@ use nemo_physical::{
     management::TableId,
     storage::StorageValue,
     trie::RowBuffer,
-    value::{DomainSet, Type, ValueDomain, ValueRef},
+    value::{Type, ValueDomain, ValueRef},
 };
 
 use crate::{
-    analysis::check_value_types,
     diagnostics::{AboutPredicate, TranslationError, TypeError},
     engine::{compile::translation::Validator, compile::types},
     model::{Fact, Span},
@@ -46,32 +45,13 @@ impl<'a> Validator<'a> {
         Ok(())
     }
 
-    /// Checks a value of a fact or of an imported row at its kept column:
-    /// its structures against the `@type` of their labels,
-    /// and the value against the column's declaration.
-    pub(super) fn check_value(
-        &self,
-        name: &str,
-        position: usize,
-        value: ValueRef<'_>,
-        span: Option<Span>,
-    ) -> Result<(), Diagnostic> {
-        check_value_types(&self.state.label_types, value, span)?;
-        self.check_fact_declaration(name, position, value, span)
-    }
-
     /// Returns whether [check_value](Self::check_value) accepts every value of a column's type,
     /// so that a block of rows need not check the column value by value.
     ///
-    /// Only structures are checked against a `@type`,
-    /// and a declaration admits every value of a type within it.
+    /// A declaration admits every value of a type within it.
     pub(super) fn accepts_column(&self, name: &str, position: usize, column_type: &Type) -> bool {
-        !column_type
-            .domains()
-            .intersects(DomainSet::TUPLE | DomainSet::MAP)
-            && self
-                .column_declaration(name, position)
-                .is_none_or(|declared| column_type.is_subset(declared, &self.state.label_types))
+        self.column_declaration(name, position)
+            .is_none_or(|declared| column_type.is_subset(declared, &self.state.referenced_types))
     }
 
     /// Returns the type that a predicate's declaration gives its kept column at `position`,
@@ -83,12 +63,12 @@ impl<'a> Validator<'a> {
             .and_then(|declaration| declaration.types.get(position))
     }
 
-    /// Checks a fact's value against the declared type of its kept column,
-    /// through every level of its structure.
+    /// Checks a value of a fact or of an imported row against the declared type of its kept
+    /// column, through every level of its structure.
     ///
     /// A value of a type that the declaration excludes is an error before anything runs.
     /// A tuple of the wrong shape is excluded like a string in an integer column.
-    fn check_fact_declaration(
+    pub(super) fn check_value(
         &self,
         name: &str,
         position: usize,
@@ -98,7 +78,7 @@ impl<'a> Validator<'a> {
         let Some(declared) = self.column_declaration(name, position) else {
             return Ok(());
         };
-        if declared.admits(value, &self.state.label_types) {
+        if declared.admits(value, &self.state.referenced_types) {
             return Ok(());
         }
 

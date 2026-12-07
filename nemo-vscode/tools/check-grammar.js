@@ -276,10 +276,11 @@ const CASES = [
     ],
   },
   {
-    name: "a type declaration names its type",
-    source: "@type point(x: double, y: double) .",
+    name: "a type definition names its type",
+    source: "@type shape = circle(double) | square(double) .",
     expect: [
-      { text: "point", scope: "entity.name.type" },
+      { text: "shape", scope: "entity.name.type" },
+      { text: "=", scope: "keyword.operator" },
       { text: "double", scope: "support.type" },
     ],
   },

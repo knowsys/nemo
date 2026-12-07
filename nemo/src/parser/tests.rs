@@ -94,11 +94,11 @@ const ROUND_TRIPS: &[&str] = &[
     "q(?x) :- p(?x, {(ex:): 1, (\"5\"^^meters): b, (?x + a): b, c: (?x < 2), d: -1}) .",
     "@declare p(_(int, int), kinds: tuple, opts: map) .",
     "@declare q(point{ x: int }, _{ y: int }) .",
-    "@type point(double, double) .",
-    "@type config{ host: string, port: int } .",
+    "@type point = point(double, double) .",
+    "@type config = config{ host: string, port: int } .",
     "@declare city(location: point, name: string) .",
     "@declare owner(iri | null, number, int | (int, int) | point) .",
-    "@type tree(int, tree | leaf) .",
+    "@type tree = leaf() | node(int, tree, tree) .",
     "m(config{port: 80}) .",
     "q(?v) :- p(config{port: ?v}) .",
 ];
@@ -340,6 +340,22 @@ fn a_use_names_its_module_rather_than_a_path() {
         diagnostics[0].field("expected"),
         Some("the module's name, as `lib::tc` for `lib/tc.rls`")
     );
+}
+
+/// A `@type` gives a name to a type expression, and a type expression alone is an error.
+#[test]
+fn a_type_directive_names_its_type() {
+    let (_, diagnostics) = Program::parse("@type point(int, int) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code(), codes::EXPECTED);
+    assert_eq!(
+        diagnostics[0].field("expected"),
+        Some("`=` after the type name")
+    );
+
+    let (_, diagnostics) = Program::parse("@type (int, int) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].field("expected"), Some("a type name"));
 }
 
 /// A byte order mark at the start of a source text is skipped.

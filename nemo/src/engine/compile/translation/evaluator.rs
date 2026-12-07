@@ -3,8 +3,8 @@
 use nemo_physical::{
     diagnostics::Diagnostic,
     dictionary::{Dictionary, LabelScope},
-    function::EvaluationContext,
-    value::{DataValue, LabelTypes},
+    function::{EvaluationContext, TestedType},
+    value::{DataValue, ReferencedTypes},
 };
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
         compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
         sources::Sources,
     },
-    model::{Fact, Identifier, Span, Term},
+    model::{Fact, Identifier, Span, Term, TypeExpression},
 };
 
 /// Evaluates terms as a translation of the loaded program evaluates them,
@@ -97,8 +97,16 @@ impl TermResolver for TermEvaluator<'_> {
         DataValue::null(id)
     }
 
-    fn label_types(&self) -> &LabelTypes {
-        &self.state.label_types
+    fn referenced_types(&self) -> &ReferencedTypes {
+        &self.state.referenced_types
+    }
+
+    fn tested_type(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic> {
+        self.state.tested_type(expression, span)
     }
 
     fn context(&self) -> EvaluationContext {

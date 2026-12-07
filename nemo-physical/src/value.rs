@@ -58,4 +58,7 @@ pub use read::ReadValue;
 pub use reference::ValueRef;
 pub use structure::{MapRef, MapValue, TupleRef, TupleValue};
 pub use temporal::{Date, DateTime, Duration, Time, TimezoneOffset};
-pub use typing::{DomainSet, LabelBound, LabelTypes, MapShape, Shape, TupleShape, Type};
+pub use typing::{
+    DomainSet, LabelBound, MapShape, NameClash, Reference, ReferencedTypes, TupleShape, Type,
+    TypeName,
+};

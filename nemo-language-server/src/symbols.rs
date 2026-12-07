@@ -69,8 +69,6 @@ pub(crate) enum Mention {
     Builtin(Operator),
     /// An aggregate, written as its name.
     Aggregate(AggregateKind),
-    /// The label of a tuple or a map value, as it is written.
-    Label(String),
 }
 
 /// A mention and the span of its name.
@@ -389,8 +387,8 @@ impl Symbols {
                 );
                 declare.predicate.to_string()
             }
-            // A `@type` declaration names a value label, not a predicate.
-            Directive::Type(declaration) => declaration.definition.to_string(),
+            // A `@type` names a type, not a predicate.
+            Directive::Type(definition) => definition.name.to_string(),
             // An `@input` is where the predicate's rows come from, as an import is.
             Directive::Input(input) => {
                 self.record(
@@ -446,8 +444,7 @@ impl Symbols {
         });
     }
 
-    /// Records the mentions in a term and its subterms: variables, builtins, aggregates and
-    /// labels.
+    /// Records the mentions in a term and its subterms: variables, builtins and aggregates.
     ///
     /// `rule` is the span of the rule that contains the term.
     /// Variables are recorded only inside a rule.
@@ -466,15 +463,6 @@ impl Symbols {
                 let name = format!("#{}", aggregate.kind.name());
                 if let Some(span) = term.span.and_then(|span| name_at(text, span, &name)) {
                     self.mention(Mention::Aggregate(aggregate.kind), span);
-                }
-            }
-            TermKind::Function { name, .. }
-            | TermKind::Map {
-                label: Some(name), ..
-            } => {
-                let written = name.to_string();
-                if let Some(span) = term.span.and_then(|span| name_at(text, span, &written)) {
-                    self.mention(Mention::Label(written), span);
                 }
             }
             _ => {}
@@ -782,7 +770,7 @@ mod tests {
 
     /// A builtin is found by any of its names or by its infix symbol, an aggregate by its name,
     /// and a variable by its own span.
-    /// A name in another case than a builtin's is a label.
+    /// A name in another case than a builtin's is no builtin.
     #[test]
     fn builtins_are_found_by_their_name_or_their_symbol() {
         let source =
@@ -805,9 +793,11 @@ mod tests {
             mentioned("ISINTEGER"),
             (Mention::Builtin(Operator::IsInteger), "ISINTEGER")
         );
-        assert_eq!(
-            mentioned("strlen"),
-            (Mention::Label(String::from("strlen")), "strlen")
+        let lowercase = source.find("strlen").expect("the source holds it");
+        assert!(
+            symbols
+                .mention_at(u32::try_from(lowercase).expect("the source is small"))
+                .is_none()
         );
         assert_eq!(mentioned("+"), (Mention::Builtin(Operator::Add), "+"));
         assert_eq!(mentioned("= "), (Mention::Builtin(Operator::Equal), "="));

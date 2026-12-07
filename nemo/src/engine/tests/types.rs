@@ -4,9 +4,7 @@
 use super::*;
 use nemo_physical::value::{Type, ValueDomain};
 #[cfg(debug_assertions)]
-use nemo_physical::{storage::StorageValue, trie::RowBuffer};
-#[cfg(debug_assertions)]
-use std::collections::HashMap;
+use nemo_physical::{storage::StorageValue, trie::RowBuffer, value::ReferencedTypes};
 
 /// Debug builds check every stored block against the inferred column types,
 /// so a value outside them, which would be a bug in the analysis, panics.
@@ -16,7 +14,10 @@ use std::collections::HashMap;
 fn a_stored_value_outside_the_inferred_types_panics_in_debug_builds() {
     let engine = run("p(1) .");
     let &Registered { table, .. } = engine.stores.predicates.get("p").expect("registered");
-    let types = HashMap::from([(table, vec![Type::of(ValueDomain::String)])]);
+    let mut types = ReferencedTypes::default();
+    types
+        .columns_mut()
+        .insert(table, vec![Type::of(ValueDomain::String)]);
     let mut rows = RowBuffer::new(1);
     let one = DataValue::integer(1);
     rows.push_row(&[StorageValue::from_value(one.as_ref()).expect("inline")]);
@@ -39,7 +40,8 @@ fn a_derived_value_outside_the_inferred_types_panics_in_debug_builds() {
     let loaded = engine.loaded.as_mut().expect("a program is loaded");
     Arc::get_mut(&mut loaded.compiled)
         .expect("no run holds the program")
-        .column_types
+        .types
+        .columns_mut()
         .insert(table, vec![Type::of(ValueDomain::String)]);
 
     let _ = engine.reason();

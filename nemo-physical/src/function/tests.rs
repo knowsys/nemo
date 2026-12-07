@@ -5,7 +5,8 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::{
     testing::assert_panics,
     value::{
-        DataValue, DecimalRef, EvaluationError, LabelTypes, NumberRef, ValueRef, number::decimal,
+        DataValue, DecimalRef, EvaluationError, NumberRef, ReferencedTypes, ValueRef,
+        number::decimal,
     },
 };
 
@@ -296,7 +297,7 @@ fn accessor_inference_follows_the_operand_types() {
             vec![],
             2,
         )
-        .infer(&[structure, key], &LabelTypes::NONE)
+        .infer(&[structure, key], &ReferencedTypes::NONE)
     };
     let tuple = Type::of(ValueDomain::Tuple);
     let string = Type::of(ValueDomain::String);
@@ -315,7 +316,7 @@ fn accessor_inference_follows_the_operand_types() {
         vec![int(1)],
         1,
     )
-    .infer(std::slice::from_ref(&pair), &LabelTypes::NONE);
+    .infer(std::slice::from_ref(&pair), &ReferencedTypes::NONE);
     assert_eq!(projected.into_bound(), string);
     // A key that is not exact gives the union of the types of the elements.
     assert_eq!(
@@ -328,7 +329,7 @@ fn accessor_inference_follows_the_operand_types() {
     let length = program(vec![OpCode::Input(0), OpCode::Length], vec![], 1);
     assert!(
         length
-            .infer(std::slice::from_ref(&string), &LabelTypes::NONE)
+            .infer(std::slice::from_ref(&string), &ReferencedTypes::NONE)
             .bound()
             .is_empty()
     );
@@ -336,14 +337,14 @@ fn accessor_inference_follows_the_operand_types() {
         length
             .infer(
                 &[Type::of_domains(DomainSet::STRUCTURED)],
-                &LabelTypes::NONE
+                &ReferencedTypes::NONE
             )
             .into_bound(),
         integer
     );
     assert_eq!(
         length
-            .infer(std::slice::from_ref(&pair), &LabelTypes::NONE)
+            .infer(std::slice::from_ref(&pair), &ReferencedTypes::NONE)
             .exact()
             .cloned(),
         Some(int(2))
@@ -358,7 +359,7 @@ fn accessor_inference_follows_the_operand_types() {
         vec![int(3)],
         1,
     )
-    .infer(std::slice::from_ref(&pair), &LabelTypes::NONE);
+    .infer(std::slice::from_ref(&pair), &ReferencedTypes::NONE);
     assert_eq!(dead.exact().cloned(), Some(DataValue::boolean(false)));
 
     // The conjunction with a domain test that holds is exactly false too.
@@ -375,7 +376,7 @@ fn accessor_inference_follows_the_operand_types() {
         vec![int(3)],
         1,
     )
-    .infer(&[pair], &LabelTypes::NONE);
+    .infer(&[pair], &ReferencedTypes::NONE);
     assert_eq!(guard.exact().cloned(), Some(DataValue::boolean(false)));
 }
 
@@ -391,7 +392,7 @@ fn domain_tests_are_exact_where_the_kinds_decide() {
     );
     let exact = |kinds: DomainSet| {
         is_numeric
-            .infer(&[Type::of_domains(kinds)], &LabelTypes::NONE)
+            .infer(&[Type::of_domains(kinds)], &ReferencedTypes::NONE)
             .exact()
             .cloned()
     };
@@ -411,7 +412,7 @@ fn a_holding_condition_narrows_its_inputs() {
     let holds = |operations: Vec<OpCode>, constants: Vec<DataValue>, inputs: &[Type]| {
         program(operations, constants, inputs.len()).narrow(
             inputs,
-            &LabelTypes::NONE,
+            &ReferencedTypes::NONE,
             &Outcome::Holds,
         )
     };
@@ -486,7 +487,7 @@ fn an_evaluation_narrows_its_inputs_to_the_result() {
     );
     let narrowed = add.narrow(
         &[Type::ANY],
-        &LabelTypes::NONE,
+        &ReferencedTypes::NONE,
         &Outcome::Within(Type::of_domains(DomainSet::INTEGER)),
     );
     assert_eq!(narrowed[0].domains(), DomainSet::EXACT);
@@ -495,7 +496,7 @@ fn an_evaluation_narrows_its_inputs_to_the_result() {
 /// A required label or length narrows a structure to the shapes that have it.
 #[test]
 fn structure_reads_narrow_by_label_and_length() {
-    use crate::value::{DomainSet, LabelBound, Shape, TupleShape, Type, ValueDomain};
+    use crate::value::{DomainSet, LabelBound, TupleShape, Type, ValueDomain};
 
     let labeled = |label: &str, arity: usize| {
         Type::tuple(TupleShape {
@@ -515,14 +516,8 @@ fn structure_reads_narrow_by_label_and_length() {
     );
     // Of the shapes, the one with the label stays.
     let either = labeled("point", 2).union(&labeled("size", 2));
-    let narrowed = label_is.narrow(&[either], &LabelTypes::NONE, &Outcome::Holds);
+    let narrowed = label_is.narrow(&[either], &ReferencedTypes::NONE, &Outcome::Holds);
     assert_eq!(narrowed[0], labeled("point", 2));
-
-    // A label with a declared type gives that type, even to an input that may be any value.
-    let mut labels = LabelTypes::default();
-    labels.declare("point", labeled("point", 2));
-    let narrowed = label_is.narrow(&[Type::ANY], &labels, &Outcome::Holds);
-    assert_eq!(narrowed[0], Type::declared("point", ValueDomain::Tuple));
 
     // A length gives tuples without shapes a shape of that arity.
     let length_is = program(
@@ -537,10 +532,10 @@ fn structure_reads_narrow_by_label_and_length() {
     );
     let narrowed = length_is.narrow(
         &[Type::of(ValueDomain::Tuple)],
-        &LabelTypes::NONE,
+        &ReferencedTypes::NONE,
         &Outcome::Holds,
     );
-    let Some([Shape::Structural(shape)]) = narrowed[0].tuple_shapes() else {
+    let Some([shape]) = narrowed[0].tuple_shapes() else {
         panic!("one shape: {narrowed:?}");
     };
     assert_eq!(shape.elements.len(), 2);
@@ -570,7 +565,7 @@ fn extrema_are_numeric() {
     let string = Type::of(ValueDomain::String);
     assert!(
         maximum
-            .infer(&[string.clone(), string], &LabelTypes::NONE)
+            .infer(&[string.clone(), string], &ReferencedTypes::NONE)
             .bound()
             .is_empty()
     );
@@ -578,7 +573,7 @@ fn extrema_are_numeric() {
     let decimal = Type::of(ValueDomain::Decimal);
     assert_eq!(
         maximum
-            .infer(&[integer, decimal], &LabelTypes::NONE)
+            .infer(&[integer, decimal], &ReferencedTypes::NONE)
             .domains(),
         DomainSet::EXACT
     );
@@ -626,7 +621,7 @@ fn extrema_promote_to_the_smallest_common_type() {
         program(vec![OpCode::Input(0), OpCode::Input(1), maximum], vec![], 2)
             .infer(
                 &[Type::of_domains(left), Type::of_domains(right)],
-                &LabelTypes::NONE,
+                &ReferencedTypes::NONE,
             )
             .domains()
     };
@@ -1004,7 +999,7 @@ fn big_constants_fold() {
         vec![big("123456789012345678901"), int(1)],
         0,
     );
-    let inferred = program.infer(&[], &LabelTypes::NONE);
+    let inferred = program.infer(&[], &ReferencedTypes::NONE);
     assert_eq!(
         inferred.exact().cloned(),
         Some(big("123456789012345678902"))
@@ -1143,7 +1138,7 @@ fn temporal_arithmetic_evaluates_and_infers_its_kinds() {
             vec![],
             2,
         )
-        .infer(&[Type::of(left), Type::of(right)], &LabelTypes::NONE)
+        .infer(&[Type::of(left), Type::of(right)], &ReferencedTypes::NONE)
         .domains()
     };
     assert_eq!(
@@ -1352,7 +1347,7 @@ fn string_pairs_infer_as_the_evaluator_takes_them() {
             vec![],
             2,
         )
-        .infer(&[Type::of(left), Type::of(right)], &LabelTypes::NONE)
+        .infer(&[Type::of(left), Type::of(right)], &ReferencedTypes::NONE)
         .domains()
     };
     let (plain, tagged) = (ValueDomain::String, ValueDomain::LanguageString);

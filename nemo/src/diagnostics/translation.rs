@@ -162,6 +162,16 @@ diagnostic_kinds! {
                explain "A labeled tuple inside a term was written with named fields. The \
                         fields of a tuple are given by position. Only atoms of declared \
                         predicates take named arguments.";
+        TypeAsValue
+            => TYPE_AS_VALUE = 2311, error,
+               "a type cannot be used as a value",
+               explain "A type stands where a term is expected. A type is written only as \
+                        the second argument of `isType` and `asType`.";
+        TypeExpected { operator: String }
+            => TYPE_EXPECTED = 2312, error,
+               "`{operator}` takes a type as its second argument",
+               explain "The second argument of `isType` or `asType` is a term. Both take a \
+                        type there, written as in a declaration.";
         DuplicateParameter { name: String }
             => DUPLICATE_PARAMETER = 2401, error, "parameter `${name}` is declared twice",
                explain "Two `@parameter` directives declare the same parameter.";
@@ -203,29 +213,21 @@ diagnostic_kinds! {
         UnknownType { name: String }
             => UNKNOWN_TYPE = 3101, error, "cannot find type `{name}`",
                explain "A type expression names a type that is neither a base type nor \
-                        declared by a `@type` directive.";
-        TypeNotConstructor
-            => TYPE_NOT_CONSTRUCTOR = 3102, error,
-               "`@type` must declare a labeled tuple or a labeled map",
-               explain "A `@type` directive declares something other than a labeled tuple \
-                        or map. Type declarations describe the values built with a label, \
-                        so they cannot rename other types.";
-        TypeUnnamed
-            => TYPE_UNNAMED = 3103, error, "`@type` must name the label it declares",
-               explain "A `@type` directive declares a tuple or map without a label.";
-        TypeLabelIsBaseType { name: String }
-            => TYPE_LABEL_IS_BASE_TYPE = 3104, error,
-               "`{name}` is a base type and cannot be declared with `@type`",
-               explain "A `@type` directive uses the name of a base type as its label.";
-        TypeLabelIsBuiltin { name: String }
-            => TYPE_LABEL_IS_BUILTIN = 3105, error,
-               "`{name}` is a builtin and cannot be used as a label",
-               explain "A `@type` directive uses the name of a builtin as its label. A \
-                        builtin name always calls the builtin, so no value can carry it as \
-                        a label.";
+                        defined by a `@type` directive.";
+        TypeNameIsBaseType { name: String }
+            => TYPE_NAME_IS_BASE_TYPE = 3104, error,
+               "`{name}` is a base type and cannot be defined with `@type`",
+               explain "A `@type` directive defines the name of a base type.";
         DuplicateType { name: String }
-            => DUPLICATE_TYPE = 3106, error, "type `{name}` is declared twice",
-               explain "Two `@type` directives declare the same name.";
+            => DUPLICATE_TYPE = 3106, error, "type `{name}` is defined twice",
+               explain "Two `@type` directives give the same type name different definitions.";
+        TypeContainsItself { name: String }
+            => TYPE_CONTAINS_ITSELF = 3107, error,
+               "type `{name}` contains itself outside a tuple or a map",
+               explain "A `@type` definition names itself as one of its alternatives, \
+                        directly or through other type names. A type may contain itself \
+                        only as a component of a tuple or a map, as in \
+                        `@type list = nil() | cons(int, list) .`.";
         QualifiedWithoutModules { module: String, name: String }
             => QUALIFIED_WITHOUT_MODULES = 4206, error,
                "`{module}::{name}` refers to a module, but the program uses no modules",

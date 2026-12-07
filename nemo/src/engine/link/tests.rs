@@ -1189,7 +1189,7 @@ fn an_instance_keeps_the_keywords_of_its_import_options() {
 fn an_instance_resolves_the_type_of_a_parameter() {
     let module = "@base <http://example.org/module/> .
 @output out .
-@type point(int, int) .
+@type point = point(int, int) .
 @parameter $p: point = point(1, 2) .
 out($p) .
 ";
@@ -1207,7 +1207,7 @@ out($p) .
 fn an_instance_resolves_the_field_names_of_a_map_type() {
     let module = "@base <http://example.org/module/> .
 @output out .
-@type conf{ host: string } .
+@type conf = conf{ host: string } .
 @declare out(conf) .
 out(conf{host: \"a\"}) .
 ";

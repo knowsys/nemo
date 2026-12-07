@@ -210,8 +210,8 @@ impl Engine {
         // that they have in the engine's program.
         let mut pipeline = Pipeline::new(Program::new(statements));
         let parameters = self.translation.globals.clone();
-        let label_types = self.translation.label_types.clone();
-        let stages = self.stages_with(&parameters, label_types, &pipeline);
+        let referenced_types = self.translation.referenced_types.clone();
+        let stages = self.stages_with(&parameters, referenced_types, &pipeline);
         pipeline.apply(&stages);
 
         // The query program's statements have the spans of the written statements that they
@@ -286,7 +286,7 @@ impl Engine {
             let Some(registered) = self.stores.predicates.get(predicate) else {
                 continue;
             };
-            let Some(inferred) = loaded.compiled.column_types.get(&registered.table) else {
+            let Some(inferred) = loaded.compiled.types.columns_of(registered.table) else {
                 continue;
             };
 

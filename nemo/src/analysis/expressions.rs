@@ -8,20 +8,20 @@ use std::collections::{BTreeSet, HashMap};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::{EvaluationContext, OpCode, StackProgram},
-    value::{DataValue, DomainSet, LabelTypes, MapValue, TupleValue, ValueDomain},
+    function::{EvaluationContext, OpCode, StackProgram, TestedType, UnprovedCast},
+    value::{DataValue, DomainSet, MapValue, ReferencedTypes, TupleValue, ValueDomain},
 };
 
 use crate::{
-    analysis::{check_map_construction, check_tuple_construction, check_value_types},
-    diagnostics::TranslationError,
+    diagnostics::{TranslationError, TypeError},
     model::{
-        Aggregate, Identifier, Operation, Operator, Span, Term, TermKind, Variable, VariableKind,
-        Walk,
+        Aggregate, Identifier, Operation, Operator, Span, Term, TermKind, TypeExpression, Variable,
+        VariableKind, Walk,
     },
+    values::TypeSyntax,
 };
 
-use self::BuiltinForm::{Counted, Fixed, Folded, Optional};
+use self::BuiltinForm::{Counted, Fixed, Folded, Optional, Typed};
 
 /// A rule column, which is a variable or, for a variable that an assignment binds,
 /// the assignment's computed column.
@@ -74,7 +74,17 @@ pub(crate) trait TermResolver {
     fn blank_node(&self, label: &str) -> DataValue;
 
     /// Returns the types that the `@type` definitions declare, by resolved label.
-    fn label_types(&self) -> &LabelTypes;
+    fn referenced_types(&self) -> &ReferencedTypes;
+
+    /// Returns the type that a type expression in a term describes,
+    /// with the definitions of the type names in it.
+    ///
+    /// Fails for a type name that no `@type` defines, with a diagnostic at `span`.
+    fn tested_type(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic>;
 
     /// Returns the context in which ground expressions are evaluated,
     /// which gives functions such as `NOW()` their values.
@@ -182,6 +192,13 @@ pub(crate) fn evaluate(resolver: &dyn TermResolver, term: &Term) -> Result<DataV
             let mut builder = StackProgramBuilder::default();
             builder.operation(resolver, VariableScope::Ground, operation)?;
             let program = builder.finish(term.span)?;
+            if let Some(cast) = program
+                .unproved_casts(&[], resolver.referenced_types())
+                .first()
+            {
+                return Err(cast_not_shown(cast, resolver.referenced_types()).at(term.span));
+            }
+
             let mut stack = Vec::with_capacity(program.stack_bound());
             match program
                 .evaluate(resolver.context(), &mut stack, &[])
@@ -200,6 +217,15 @@ pub(crate) fn evaluate(resolver: &dyn TermResolver, term: &Term) -> Result<DataV
         TermKind::Aggregate(aggregate) => {
             Err(TranslationError::AggregateOutsideHead.at(aggregate.span))
         }
+        TermKind::Type(_) => Err(TranslationError::TypeAsValue.at(term.span)),
+    }
+}
+
+/// Returns the problem of an `asType` call whose value is not shown to lie in its type.
+pub(crate) fn cast_not_shown(cast: &UnprovedCast, referenced: &ReferencedTypes) -> TypeError {
+    TypeError::CastNotShown {
+        value: TypeSyntax::within(&cast.value, referenced).to_string(),
+        target: TypeSyntax::within(&cast.target, referenced).to_string(),
     }
 }
 
@@ -310,6 +336,8 @@ enum BuiltinForm {
     /// At least the given number of arguments,
     /// with an instruction that contains the number of arguments.
     Counted(usize, fn(u16) -> OpCode),
+    /// A value and a type, with an instruction that contains the index of the type.
+    Typed(fn(u16) -> OpCode),
 }
 
 /// Returns how a builtin accepts its arguments.
@@ -427,6 +455,8 @@ fn builtin_form(operator: Operator) -> BuiltinForm {
         Operator::HasKey => Fixed(2, &[OpCode::HasKey]),
         Operator::IsTuple => Fixed(1, const { &[in_domain(ValueDomain::Tuple)] }),
         Operator::IsMap => Fixed(1, const { &[in_domain(ValueDomain::Map)] }),
+        Operator::IsType => Typed(OpCode::InType),
+        Operator::AsType => Typed(OpCode::AsType),
         Operator::StrJoin => Fixed(2, &[OpCode::JoinStrings]),
         Operator::StrSplit => Fixed(2, &[OpCode::SplitString]),
         Operator::BitAnd => Counted(1, OpCode::BitAnd),
@@ -468,6 +498,8 @@ pub(crate) struct StackProgramBuilder {
     pub(crate) constants: Vec<DataValue>,
     /// The columns that feed the program, in input order.
     pub(crate) inputs: Vec<VariableId>,
+    /// The types that the instructions refer to.
+    types: Vec<TestedType>,
     /// Whether the constants or the inputs outgrew what an instruction addresses.
     ///
     /// [finish](Self::finish) then returns an error for the expression.
@@ -614,7 +646,6 @@ impl StackProgramBuilder {
         term: &Term,
     ) -> Result<(), Diagnostic> {
         if let Ok(Some(value)) = constant_value(resolver, term) {
-            check_value_types(resolver.label_types(), value.as_ref(), term.span)?;
             self.push(value);
             return Ok(());
         }
@@ -639,7 +670,6 @@ impl StackProgramBuilder {
                 // A function term is a labeled tuple, and its label is
                 // pushed before its elements.
                 let label = resolver.resolve(name, term.span)?;
-                check_tuple_construction(resolver, &label, arguments, term.span)?;
                 self.push(DataValue::iri(label));
                 for argument in arguments {
                     self.term(resolver, scope, argument)?;
@@ -656,7 +686,6 @@ impl StackProgramBuilder {
                 // A labeled map's label is pushed before its entries.
                 if let Some(name) = label {
                     let label = resolver.resolve(name, term.span)?;
-                    check_map_construction(resolver, &label, pairs, term.span)?;
                     self.push(DataValue::iri(label));
                 }
 
@@ -748,6 +777,33 @@ impl StackProgramBuilder {
                 self.arguments(resolver, scope, arguments)?;
                 self.operations.push(make(count));
             }
+            Typed(make) => {
+                let [value, datatype] = arguments.as_slice() else {
+                    return Err(argument_count(
+                        operator,
+                        "a value and a type",
+                        arguments.len(),
+                        span,
+                    ));
+                };
+                let TermKind::Type(expression) = &datatype.kind else {
+                    return Err(TranslationError::TypeExpected {
+                        operator: operator.name().to_owned(),
+                    }
+                    .at(datatype.span.or(span)));
+                };
+
+                self.term(resolver, scope, value)?;
+                let tested = resolver.tested_type(expression, datatype.span.or(span))?;
+                let index = u16::try_from(self.types.len()).map_err(|_| {
+                    TranslationError::ExpressionTooLarge {
+                        limit: StackProgram::OPERAND_LIMIT,
+                    }
+                    .at(span)
+                })?;
+                self.types.push(tested);
+                self.operations.push(make(index));
+            }
         }
 
         Ok(())
@@ -779,6 +835,11 @@ impl StackProgramBuilder {
         }
 
         let arity = self.inputs.len();
-        Ok(StackProgram::new(self.operations, self.constants, arity))
+        Ok(StackProgram::with_types(
+            self.operations,
+            self.constants,
+            self.types,
+            arity,
+        ))
     }
 }

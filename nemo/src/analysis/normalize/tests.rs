@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use nemo_physical::{
     diagnostics::Diagnostic,
-    function::EvaluationContext,
-    value::{DataValue, LabelTypes, Type},
+    function::{EvaluationContext, TestedType},
+    value::{DataValue, ReferencedTypes, Type},
 };
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     },
     codes,
     diagnostics::TranslationError,
-    model::{Identifier, Span, Statement},
+    model::{Identifier, Span, Statement, TypeExpression},
     testing::parse,
 };
 
@@ -27,7 +27,7 @@ struct WrittenTerms {
     /// The values of the parameters, by name.
     parameters: HashMap<String, DataValue>,
     /// No `@type` definitions.
-    label_types: LabelTypes,
+    referenced_types: ReferencedTypes,
 }
 
 impl TermResolver for WrittenTerms {
@@ -48,8 +48,16 @@ impl TermResolver for WrittenTerms {
         DataValue::null(0)
     }
 
-    fn label_types(&self) -> &LabelTypes {
-        &self.label_types
+    fn referenced_types(&self) -> &ReferencedTypes {
+        &self.referenced_types
+    }
+
+    fn tested_type(
+        &self,
+        _expression: &TypeExpression,
+        _span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic> {
+        unreachable!("the test programs have no type in a term")
     }
 
     fn context(&self) -> EvaluationContext {
@@ -68,7 +76,7 @@ fn normalized_with(
     let terms = WrittenTerms {
         scope: NameScope::of(&program.statements),
         parameters,
-        label_types: LabelTypes::default(),
+        referenced_types: ReferencedTypes::default(),
     };
     let no_text = |_: Span| None;
     let context = NormalizationContext {
@@ -174,7 +182,7 @@ fn a_pattern_is_destructured() {
     let terms = WrittenTerms {
         scope: NameScope::default(),
         parameters: HashMap::new(),
-        label_types: LabelTypes::default(),
+        referenced_types: ReferencedTypes::default(),
     };
     let no_text = |_: Span| None;
     let declarations = HashMap::new();

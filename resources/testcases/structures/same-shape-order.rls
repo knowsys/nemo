@@ -3,8 +3,6 @@
 % do not compare: such a comparison fails, so `q` only relates the two
 % points.
 
-@type angle(decimal) .
-
 turn(angle(0.5)) .
 turn(angle(1.5)) .
 turn(angle(1.0)) .

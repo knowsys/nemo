@@ -22,7 +22,7 @@ use nemo_physical::{
     management::{ColumnOrder, MergePolicy, Revision, TableId},
     stopwatch::Stopwatch,
     trie::Trie,
-    value::Type,
+    value::ReferencedTypes,
 };
 
 use crate::{
@@ -557,11 +557,7 @@ impl Engine {
         from: usize,
         mut suspended: Option<Box<PendingFetch>>,
     ) -> Result<(usize, IterationOutcome), Diagnostic> {
-        let CompiledProgram {
-            rules,
-            column_types,
-            ..
-        } = program;
+        let CompiledProgram { rules, types, .. } = program;
 
         let mut stored = 0usize;
         for (position, &index) in active.iter().enumerate().skip(from) {
@@ -570,7 +566,7 @@ impl Engine {
             }
 
             let rule = &rules[index];
-            match self.apply_and_store(rule, index, column_types, suspended.take())? {
+            match self.apply_and_store(rule, index, types, suspended.take())? {
                 StoreOutcome::Stored(rows) => stored += rows,
                 StoreOutcome::Suspended(fetch) => {
                     let outcome = IterationOutcome::Suspended {
@@ -607,12 +603,12 @@ impl Engine {
     /// A suspended application does not advance the step.
     /// A body without new rows since the rule's last application derives nothing,
     /// so the rule's delta window advances without building a plan.
-    /// `column_types` are the program's inferred column types, by table.
+    /// `types` contains the program's inferred column types.
     fn apply_and_store(
         &mut self,
         rule: &CompiledRule,
         index: usize,
-        column_types: &HashMap<TableId, Vec<Type>>,
+        types: &ReferencedTypes,
         suspended: Option<Box<PendingFetch>>,
     ) -> Result<StoreOutcome, Diagnostic> {
         if suspended.is_none() && !self.has_fresh_input(rule, index) {
@@ -657,7 +653,7 @@ impl Engine {
 
         let per_table = group_per_table(outputs);
         let begun = Stopwatch::start();
-        let stored = self.store_grouped(step, per_table, applied, column_types);
+        let stored = self.store_grouped(step, per_table, applied, types);
         let storing = begun.nanos();
         self.run.timings.store += storing;
         if stored > 0 {
@@ -694,13 +690,13 @@ impl Engine {
     ///
     /// `applied` is the time the application took, in nanoseconds.
     /// A table that gains rows is charged this time, plus the time spent storing into it.
-    /// A debug build checks the rows against `column_types`, the inferred types by table.
+    /// A debug build checks the rows against the inferred column types in `types`.
     fn store_grouped(
         &mut self,
         step: u64,
         per_table: HashMap<TableId, Vec<Trie>>,
         applied: u64,
-        column_types: &HashMap<TableId, Vec<Type>>,
+        types: &ReferencedTypes,
     ) -> usize {
         let mut stored = 0;
         for (table, mut tries) in per_table {
@@ -709,7 +705,7 @@ impl Engine {
                 1 => tries.pop().expect("one trie"),
                 _ => Trie::merge(&tries.iter().collect::<Vec<_>>()),
             };
-            self.assert_stored_trie(column_types, table, &trie);
+            self.assert_stored_trie(types, table, &trie);
 
             let arity = trie.arity();
             let added = self.stores.manager.add_trie(

@@ -247,6 +247,10 @@ pub enum Operator {
     IsTuple,
     /// Whether the argument is a map.
     IsMap,
+    /// Whether the first argument is a value of the type that the second argument writes.
+    IsType,
+    /// The first argument, with the type name of the type that the second argument writes.
+    AsType,
     /// A tuple of strings joined by a separator.
     StrJoin,
     /// A string split at a separator into a tuple of strings.
@@ -457,6 +461,8 @@ operator_names! {
     HasKey => "HASKEY",
     IsTuple => "isTuple" as "ISTUPLE",
     IsMap => "isMap" as "ISMAP",
+    IsType => "isType" as "ISTYPE",
+    AsType => "asType" as "ASTYPE",
     StrJoin => "STRJOIN",
     StrSplit => "STRSPLIT",
 }

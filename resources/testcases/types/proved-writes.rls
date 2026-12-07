@@ -1,9 +1,9 @@
 % Every value a rule writes into a declared column must provably fit
 % the declaration. A condition narrows the values a rule reads, a
-% conversion yields values of its type, and a label narrows a value to
-% the type its `@type` declares.
+% conversion yields values of its type, and `isType` narrows a value to
+% a type name.
 
-@type point(int, int) .
+@type point = point(int, int) .
 
 @declare years(who: iri, years: int) .
 @declare counts(who: iri, count: int) .
@@ -19,4 +19,4 @@ attr(bob, home, "nowhere") .
 
 years(?who, ?years) :- attr(?who, age, ?years), ISINTEGER(?years) .
 counts(?who, INT(?count)) :- attr(?who, visits, ?count) .
-located(?who, ?at) :- attr(?who, home, ?at), LABEL(?at) = point .
+located(?who, ?at) :- attr(?who, home, ?at), isType(?at, point) .

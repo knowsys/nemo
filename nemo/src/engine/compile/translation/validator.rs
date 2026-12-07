@@ -6,10 +6,10 @@ use std::{collections::HashMap, fmt::Display, sync::Arc};
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
     dictionary::{Dictionary, LabelScope},
-    function::{EvaluationContext, StackProgram},
+    function::{EvaluationContext, StackProgram, TestedType},
     management::{TableId, TableManager},
     trie::RowBuffer,
-    value::{DataValue, LabelTypes, Type, ValueRef},
+    value::{DataValue, ReferencedTypes, Type, ValueRef},
 };
 
 use crate::{
@@ -39,7 +39,9 @@ use crate::{
         stores::Registered,
         written::WrittenProgram,
     },
-    model::{Directive, Fact, Identifier, Operation, Rule, Span, Statement, Term, Walk},
+    model::{
+        Directive, Fact, Identifier, Operation, Rule, Span, Statement, Term, TypeExpression, Walk,
+    },
     pipeline::{Pipeline, RevisionId, StatementId},
 };
 
@@ -463,16 +465,12 @@ impl<'a> Validator<'a> {
         // A second loop translates every definition once, so a bad field
         // is reported at its own directive however the definitions are
         // ordered.
+        self.create_type_names();
         for &statement in statements {
-            if let Statement::Directive(Directive::Type(directive)) = statement {
-                match self.definition_type(&directive.definition, directive.span) {
-                    Ok(declared) => {
-                        if let Some(label) = self.defined_label(directive) {
-                            self.state.label_types.declare(&label, declared);
-                        }
-                    }
-                    Err(problem) => self.report_or_fail(problem)?,
-                }
+            if let Statement::Directive(Directive::Type(directive)) = statement
+                && let Err(problem) = self.define_type_name(directive)
+            {
+                self.report_or_fail(problem)?;
             }
         }
 
@@ -620,7 +618,7 @@ impl<'a> Validator<'a> {
             .previous_types
             .map(|previous| self.previous_by_table(previous));
         let types::Analysis {
-            column_types,
+            types,
             rule_columns,
             findings,
         } = types::analyze(
@@ -667,7 +665,7 @@ impl<'a> Validator<'a> {
                 .iter()
                 .map(|export| export.spec.clone())
                 .collect(),
-            column_types,
+            types,
             rule_columns,
         })
     }
@@ -679,7 +677,7 @@ impl<'a> Validator<'a> {
             seeds: &self.state.seeds,
             declared: types::Declared {
                 predicates: &self.state.declarations,
-                labels: &self.state.label_types,
+                referenced: &self.state.referenced_types,
             },
             open: &self.state.open,
             previous: self.previous_types.as_ref(),
@@ -934,8 +932,16 @@ impl TermResolver for Validator<'_> {
         DataValue::null(id)
     }
 
-    fn label_types(&self) -> &LabelTypes {
-        &self.state.label_types
+    fn referenced_types(&self) -> &ReferencedTypes {
+        &self.state.referenced_types
+    }
+
+    fn tested_type(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic> {
+        self.state.tested_type(expression, span)
     }
 
     fn context(&self) -> EvaluationContext {

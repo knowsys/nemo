@@ -1,8 +1,8 @@
-% User-defined types: constructors checked against their contracts,
-% composed, and matched in bodies.
+% Type names of labeled tuples: used in another definition and in a
+% declaration, and matched in bodies.
 
-@type point(int, int) .
-@type segment(point, point) .
+@type point = point(int, int) .
+@type segment = segment(point, point) .
 
 @declare road(span: segment, name: string) .
 

@@ -60,9 +60,9 @@ impl Engine {
             return Ok(());
         };
 
-        // The rows are checked as facts of the program are (declarations, the element types
-        // that `@type` declares, encoding), against the kept translation state,
-        // which registers the predicate if it has no table yet.
+        // The rows are checked as facts of the program are (declarations, encoding),
+        // against the kept translation state, which registers the predicate if it has no
+        // table yet.
         // A refused call leaves the seeds and the registered predicates as they were.
         let seeds_before = known.and_then(|table| self.translation.seeds.get(&table).cloned());
         let state = std::mem::take(&mut self.translation);
@@ -88,7 +88,7 @@ impl Engine {
             }
         };
         if let Some(loaded) = &self.loaded {
-            self.assert_stored_types(&loaded.compiled.column_types, table, &rows);
+            self.assert_stored_types(&loaded.compiled.types, table, &rows);
         }
 
         let revision = Revision(self.run.step);

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::TableId,
-    value::{DataValue, LabelTypes, Type},
+    value::{DataValue, ReferencedTypes, Type, TypeName},
 };
 
 use crate::{
@@ -41,10 +41,12 @@ pub(crate) struct TranslationState {
     pub(crate) globals: HashMap<String, DataValue>,
     /// The declared column types, by resolved predicate name.
     pub(crate) declarations: HashMap<String, PredicateDeclaration>,
-    /// The `@type` definitions, by resolved label.
+    /// The `@type` definitions, by type name.
     pub(crate) type_definitions: HashMap<String, TypeExpression>,
-    /// The types that the `@type` definitions declare, by resolved label.
-    pub(crate) label_types: LabelTypes,
+    /// The type names, each with the type names that it fits, by type name.
+    pub(crate) type_names: HashMap<String, TypeName>,
+    /// The types of the type names.
+    pub(crate) referenced_types: ReferencedTypes,
     /// Per table, the initial column types from the facts and import formats.
     pub(crate) seeds: HashMap<TableId, Vec<Type>>,
     /// The imported predicates whose column types are not known before loading,
@@ -68,7 +70,8 @@ impl TranslationState {
         self.scope = NameScope::default();
         self.declarations.clear();
         self.type_definitions.clear();
-        self.label_types = LabelTypes::default();
+        self.type_names.clear();
+        self.referenced_types = ReferencedTypes::default();
         self.inputs.clear();
     }
 

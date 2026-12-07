@@ -244,21 +244,6 @@ fn conditions_narrow_what_a_rule_writes() {
     );
 }
 
-/// A `@type` cannot define a label named like a base type.
-#[test]
-fn base_type_names_cannot_be_declared_with_type() {
-    let (program, _) = Program::parse("@type langstring(int) .");
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("base-type names are reserved");
-    assert_eq!(
-        problem.code(),
-        codes::TYPE_LABEL_IS_BASE_TYPE,
-        "{problem:?}"
-    );
-    assert_eq!(problem.field("name"), Some("langstring"));
-}
-
 /// A join of columns whose types share no value is reported as never firing,
 /// and the rule still runs.
 #[test]
@@ -464,184 +449,112 @@ fn bare_structure_types_declare_the_kind() {
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
-/// A `@type` checks every ground construction of its label, anywhere in a value.
+/// A fact is checked against a type name where its column is declared with it,
+/// anywhere in a value.
+/// A value in a column without a declaration is not checked, whatever its label.
 #[test]
-fn a_type_declaration_checks_ground_constructions() {
+fn a_type_name_checks_the_facts_of_a_declared_column() {
+    let angles = "
+        @type angle = angle(decimal) .
+        @declare a(angle) .
+        @declare nested((angle, int)) .
+    ";
+
     // `angle(decimal)` accepts decimals, and integers, which are decimals too.
-    let mut engine = run("
-        @type angle(decimal) .
+    let mut engine = run(&format!(
+        "{angles}
         a(angle(1.5)) . a(angle(2)) .
-        nested((angle(0.5), 1)) .
-    ");
+        nested((angle(0.5), 1)) ."
+    ));
     assert_eq!(count(&mut engine, "a"), 2);
     for bad in [
-        "@type angle(decimal) . a(angle(\"x\")) .",
-        "@type angle(decimal) . a(angle(1.5, 2.5)) .",
-        "@type angle(decimal) . nested((angle(\"x\"), 1)) .",
+        "a(angle(\"x\")) .",
+        "a(angle(1.5, 2.5)) .",
+        "a(1.5) .",
+        "nested((angle(\"x\"), 1)) .",
     ] {
-        let (program, _) = Program::parse(bad);
         let problem = Engine::new()
-            .set_program(program)
+            .set_program(parse(&format!("{angles} {bad}")))
             .expect_err("the value is outside the declared type");
         assert_eq!(
             problem.code(),
-            codes::VALUE_OUTSIDE_TYPE,
-            "{bad}: {problem:?}"
-        );
-    }
-}
-
-/// A `@type` checks what a rule's construction of its label fixes,
-/// the arity and the ground parts, before anything runs, each with an error of its own.
-#[test]
-fn a_type_declaration_checks_rule_constructions() {
-    for (bad, code) in [
-        (
-            "@type point(int, int) . n(1) . q(point(?x, ?x, ?x)) :- n(?x) .",
-            codes::CONSTRUCTION_SIZE,
-        ),
-        (
-            "@type point(int, int) . n(1) . q(point(?x, \"a\")) :- n(?x) .",
-            codes::TUPLE_FIELD_OUTSIDE_TYPE,
-        ),
-        (
-            "@type config{ port: int } . n(1) . q(config{host: ?x}) :- n(?x) .",
-            codes::UNKNOWN_FIELD,
-        ),
-    ] {
-        let (program, _) = Program::parse(bad);
-        let problem = Engine::new()
-            .set_program(program)
-            .expect_err("the value is outside the declared type");
-        assert_eq!(problem.code(), code, "{bad}: {problem:?}");
-    }
-
-    // A conforming construction runs.
-    let mut engine = run("
-        @type point(int, int) .
-        n(1) . n(2) .
-        q(point(?x, 0)) :- n(?x) .
-    ");
-    assert_eq!(count(&mut engine, "q"), 2);
-}
-
-/// A `@type` checks the values that a rule's variables put into a construction of its label,
-/// and accepts the construction only if they provably fit.
-#[test]
-fn a_type_declaration_checks_what_variables_build() {
-    // The values a variable can hold flow into the fields it builds, so a
-    // construction that no value can fit is an error, though `q` declares nothing.
-    for bad in [
-        "@type angle(decimal) . p(\"x\") . q(angle(?v)) :- p(?v) .",
-        "@type angle(decimal) . p(\"x\") . q((angle(?v), 1)) :- p(?v) .",
-        "@type config{ port: int } . p(\"x\") . q(config{port: ?v}) :- p(?v) .",
-    ] {
-        let (program, _) = Program::parse(bad);
-        let problem = Engine::new()
-            .set_program(program)
-            .expect_err("the built value is outside the declared type");
-        assert_eq!(
-            problem.code(),
-            codes::RULE_BUILDS_OUTSIDE_TYPE,
+            codes::FACT_OUTSIDE_DECLARATION,
             "{bad}: {problem:?}"
         );
     }
 
-    // Into a declared column, the declaration of the column reports it.
-    let (program, _) = Program::parse(
-        "@type angle(decimal) . @declare q(angle) . p(\"x\") . q(angle(?v)) :- p(?v) .",
-    );
+    let mut engine = run(&format!("{angles} free(angle(\"x\")) ."));
+    assert_eq!(count(&mut engine, "free"), 1);
+}
+
+/// A rule's construction is checked against a type name where the head's column is declared
+/// with it: values that cannot fit and values that are not shown to fit are errors,
+/// and a condition establishes the type.
+#[test]
+fn a_construction_written_into_a_type_name_must_be_shown_to_fit() {
+    let angles = "@type angle = angle(decimal) . @declare q(angle) .";
+
     let problem = Engine::new()
-        .set_program(program)
+        .set_program(parse(&format!(
+            "{angles} p(\"x\") . q(angle(?v)) :- p(?v) ."
+        )))
         .expect_err("the column excludes the built value");
     assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
 
-    // Values that may not fit are an error too, since every construction must provably fit.
     let problem = Engine::new()
-        .set_program(parse(
-            "@type angle(decimal) . p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v) .",
-        ))
+        .set_program(parse(&format!(
+            "{angles} p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v) ."
+        )))
         .expect_err("the built value is not shown to fit");
-    assert_eq!(
-        problem.code(),
-        codes::RULE_MAY_BUILD_OUTSIDE_TYPE,
+    assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
+    assert!(
+        problem
+            .notes()
+            .iter()
+            .any(|note| note
+                == "`?v` is argument 1 of `p`, which has values of type string | decimal"),
+        "{problem:?}"
+    );
+    assert!(
+        problem
+            .hints()
+            .iter()
+            .any(|hint| hint == "add a condition such as `ISDECIMAL(?v)`"),
         "{problem:?}"
     );
 
-    // A condition establishes the type.
-    let mut engine = run("
-        @type angle(decimal) .
-        p(1.5) . p(\"x\") .
-        q(angle(?v)) :- p(?v), ISDECIMAL(?v) .
-    ");
+    let mut engine = run(&format!(
+        "{angles} p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v), ISDECIMAL(?v) ."
+    ));
     assert_eq!(count(&mut engine, "q"), 1);
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 }
 
-/// A label declared with `@type` is a type, which other declarations can use,
-/// and which a bare value of its content does not fit.
+/// A definition can use the type names of other definitions,
+/// and a value is checked through them.
 #[test]
-fn a_declared_label_is_a_type() {
-    // The name can be used in type expressions, including later `@type`
-    // declarations, and is checked at depth like any declared type.
-    let mut engine = run("
-        @type point(int, int) .
-        @type segment(point, point) .
+fn a_definition_uses_other_type_names() {
+    let roads = "
+        @type point = point(int, int) .
+        @type segment = segment(point, point) .
         @declare road(span: segment, name: string) .
-        road(segment(point(1, 2), point(3, 4)), \"a\") .
-    ");
+    ";
+    let mut engine = run(&format!(
+        "{roads} road(segment(point(1, 2), point(3, 4)), \"a\") ."
+    ));
     assert_eq!(count(&mut engine, "road"), 1);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
 
-    // A bare decimal is not an angle, since the wrapper is distinct.
-    let (program, _) = Program::parse("@type angle(decimal) . @declare a(turn: angle) . a(1.5) .");
     let problem = Engine::new()
-        .set_program(program)
-        .expect_err("the wrapper is not its content");
+        .set_program(parse(&format!(
+            "{roads} road(segment(point(\"a\", 1), point(1, 2)), \"a\") ."
+        )))
+        .expect_err("the first point contains a string");
     assert_eq!(
         problem.code(),
         codes::FACT_OUTSIDE_DECLARATION,
         "{problem:?}"
     );
-}
-
-/// A recursive `@type` is checked by its label, so a value built by recursion fits at any
-/// length, and a fact is checked through every level.
-#[test]
-fn a_recursive_type_is_checked_by_its_label() {
-    // A value of the wrong kind is not a tree.
-    let problem = Engine::new()
-        .set_program(parse(
-            "@type tree(int, tree, tree) . @declare t(root: tree) . t(5) .",
-        ))
-        .expect_err("an integer is not a tree");
-    assert_eq!(
-        problem.code(),
-        codes::FACT_OUTSIDE_DECLARATION,
-        "{problem:?}"
-    );
-
-    // A list built by recursion fits by its label, at any length.
-    let lists = "
-        @type list(int, list | nil) .
-        @type nil() .
-        @declare l(list | nil) .
-        item(1) . item(2) .
-        l(nil()) .
-        l(list(?x, ?t)) :- item(?x), l(?t) .
-    ";
-    let mut engine = Engine::new();
-    engine.set_program(parse(lists)).expect("the program loads");
-    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
-    let types = engine.column_types("l").expect("registered");
-    assert_eq!(TypeSyntax::of(&types[0]).to_string(), "list | nil");
-
-    // A fact is checked through every level, past any depth.
-    let deep = "@type list(int, list | nil) . @type nil() .
-        l(list(1, list(2, list(3, list(4, list(\"x\", nil())))))) .";
-    let problem = Engine::new()
-        .set_program(parse(deep))
-        .expect_err("the fifth element is a string");
-    assert_eq!(problem.code(), codes::VALUE_OUTSIDE_TYPE, "{problem:?}");
 }
 
 /// A rule that may write a value outside its head's declaration is an error,
@@ -679,52 +592,6 @@ fn a_write_not_shown_to_fit_is_an_error() {
     ");
     assert_eq!(count(&mut engine, "q"), 1);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
-
-    // A value of a declared label narrows by its label.
-    let problem = Engine::new()
-        .set_program(parse(
-            "@type point(int, int) . @declare at(point) .
-             p(point(1, 2)) . p(1) . at(?x) :- p(?x) .",
-        ))
-        .expect_err("`p` may hold an integer");
-    assert!(
-        problem
-            .hints()
-            .iter()
-            .any(|hint| hint == "add a condition such as `LABEL(?x) = point`"),
-        "{problem:?}"
-    );
-}
-
-/// The error for a construction that may not fit its `@type` notes where its fields' values
-/// come from, and hints at a condition that would make it fit.
-#[test]
-fn a_construction_not_shown_to_fit_says_where_its_fields_come_from() {
-    let problem = Engine::new()
-        .set_program(parse(
-            "@type angle(decimal) . p(1.5) . p(\"x\") . q(angle(?v)) :- p(?v) .",
-        ))
-        .expect_err("the built value is not shown to fit");
-    assert_eq!(
-        problem.code(),
-        codes::RULE_MAY_BUILD_OUTSIDE_TYPE,
-        "{problem:?}"
-    );
-    assert!(
-        problem
-            .notes()
-            .iter()
-            .any(|note| note
-                == "`?v` is argument 1 of `p`, which has values of type string | decimal"),
-        "{problem:?}"
-    );
-    assert!(
-        problem
-            .hints()
-            .iter()
-            .any(|hint| hint == "add a condition such as `ISDECIMAL(?v)`"),
-        "{problem:?}"
-    );
 }
 
 /// The error for a computed head value that may not fit its declaration notes where the
@@ -775,17 +642,27 @@ fn a_union_is_established_by_tests_combined() {
     );
 }
 
-/// A pattern whose arity differs from its label's `@type` never matches,
-/// and its rule is reported as never firing.
+/// A pattern is matched against the definition of a type name, also where the type name is a
+/// part of another definition: one that fits extracts the declared element types,
+/// and one of another arity never matches.
 #[test]
-fn a_pattern_against_a_declared_label_is_proved_dead_by_its_declaration() {
-    // The column contains points, which the label's declaration gives two
-    // fields, so a pattern of three never matches.
-    let engine = run("
-        @type point(int, int) .
-        p(point(1, 2)) .
-        q(?x) :- p(point(?x, ?y, ?z)) .
-    ");
+fn a_pattern_reads_the_definition_of_a_type_name() {
+    let roads = "
+        @type point = point(int, int) .
+        @type segment = segment(point, point) .
+        @declare road(segment) .
+        road(segment(point(1, 2), point(3, 4))) .
+    ";
+    let engine = run(&format!(
+        "{roads} q(?x) :- road(segment(point(?x, ?y), ?end)) ."
+    ));
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    let types = engine.column_types("q").expect("registered");
+    assert_eq!(TypeSyntax::of(&types[0]).to_string(), "int");
+
+    let engine = run(&format!(
+        "{roads} q(?x) :- road(segment(point(?x, ?y, ?z), ?end)) ."
+    ));
     let [warning] = engine.reports() else {
         panic!("expected the one warning: {:?}", engine.reports());
     };
@@ -814,26 +691,6 @@ fn arithmetic_and_aggregates_keep_their_types() {
         .set_program(parse("@declare half(int) . n(1) . half(?x / 2) :- n(?x) ."))
         .expect_err("a quotient may be a decimal");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
-}
-
-/// A declaration that writes out the type of a label declared with `@type`, instead of
-/// naming the label, is an error with a hint to name it.
-#[test]
-fn a_declared_label_is_named_rather_than_written_out() {
-    let problem = Engine::new()
-        .set_program(parse(
-            "@type point(int, int) . @declare at(point(int, int)) .",
-        ))
-        .expect_err("`point` has a `@type`");
-    assert_eq!(
-        problem.code(),
-        codes::DECLARED_LABEL_WRITTEN_OUT,
-        "{problem:?}"
-    );
-    assert!(
-        problem.hints().iter().any(|hint| hint == "write `point`"),
-        "{problem:?}"
-    );
 }
 
 /// The columns of an `@input` are analyzed as holding any value that its declaration allows,
@@ -883,31 +740,14 @@ fn an_extension_that_breaks_a_declaration_is_refused() {
     assert_eq!(count(&mut engine, "q"), 1);
 }
 
-/// A `@type` named like a base type or a builtin, an unnamed `@type`, a second `@type` of a
-/// label, and an unknown type in a declaration are errors.
+/// A name in a declaration that is neither a base type nor a type name is an error.
 #[test]
-fn type_declaration_names_are_checked() {
-    for (bad, expected) in [
-        ("@type int(string) .", codes::TYPE_LABEL_IS_BASE_TYPE),
-        ("@type STRLEN(string) .", codes::TYPE_LABEL_IS_BUILTIN),
-        ("@type isInteger(string) .", codes::TYPE_LABEL_IS_BUILTIN),
-        ("@type _(int) .", codes::TYPE_UNNAMED),
-        ("@type (int, int) .", codes::TYPE_UNNAMED),
-        (
-            "@type point(int) . @type point(int, int) .",
-            codes::DUPLICATE_TYPE,
-        ),
-        ("@declare p(location: whatever) .", codes::UNKNOWN_TYPE),
-    ] {
-        let program = parse(bad);
-        let problem = Engine::new().set_program(program).expect_err(bad);
-        assert_eq!(problem.code(), expected, "{bad}: {problem:?}");
-    }
-
-    // A name in another case than a builtin's is free for a label.
-    Engine::new()
-        .set_program(parse("@type strlen(string) ."))
-        .expect("`strlen` is not a builtin");
+fn an_unknown_type_in_a_declaration_is_an_error() {
+    let problem = Engine::new()
+        .set_program(parse("@declare p(location: whatever) ."))
+        .expect_err("no `@type` defines `whatever`");
+    assert_eq!(problem.code(), codes::UNKNOWN_TYPE, "{problem:?}");
+    assert_eq!(problem.field("name"), Some("whatever"));
 }
 
 /// A rule that writes a tuple of the wrong arity into a declared column is an error.
@@ -1102,14 +942,10 @@ fn origin_notes_name_the_written_column_of_a_pruned_import() {
 fn a_write_that_cannot_fit_names_its_origin_without_a_hint() {
     let problem = Engine::new()
         .set_program(parse(
-            "@type point(int, int) .\np(\"a\") .\nq(point(?x, 1)) :- p(?x) .",
+            "@declare q(point(int, int)) .\np(\"a\") .\nq(point(?x, 1)) :- p(?x) .",
         ))
         .expect_err("a string never fits an int field");
-    assert_eq!(
-        problem.code(),
-        codes::RULE_BUILDS_OUTSIDE_TYPE,
-        "{problem:?}"
-    );
+    assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
     assert!(
         problem
             .notes()
@@ -1170,19 +1006,6 @@ fn never_firing_rules_are_labeled_at_their_cause() {
         "this pattern never matches a value of type int"
     );
     assert!(warning.notes().is_empty(), "{warning:?}");
-}
-
-/// A value outside its label's type is reported at the innermost label it violates.
-#[test]
-fn the_innermost_violated_label_is_reported() {
-    let problem = Engine::new()
-        .set_program(parse(
-            "@type point(int, int) .\n@type segment(point, point) .\n\
-             p(segment(point(\"a\", 1), point(1, 2))) .",
-        ))
-        .expect_err("the first point holds a string");
-    assert_eq!(problem.code(), codes::VALUE_OUTSIDE_TYPE, "{problem:?}");
-    assert_eq!(problem.field("label"), Some("point"));
 }
 
 /// A replacement that gives facts to a predicate that the engine's program left open,

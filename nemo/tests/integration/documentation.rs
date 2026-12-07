@@ -24,7 +24,8 @@ struct Signature {
 /// Parses a signature: `NAME(x: t, …) -> r`, `#name(x: t) -> r`, `#map(key: value) -> map`,
 /// or `t op t -> r`.
 ///
-/// A trailing `…` repeats the argument before it once.
+/// A trailing `…` repeats the argument before it once,
+/// and a parameter written as `type` takes a type, for which the call has `any`.
 fn signature(written: &str) -> Signature {
     let (call, result) = written
         .split_once(" -> ")
@@ -64,7 +65,14 @@ fn signature(written: &str) -> Signature {
     }
 
     let mut arguments: Vec<String> = Vec::new();
+    let mut passed: Vec<String> = Vec::new();
     for part in inside.split(", ").filter(|part| !part.is_empty()) {
+        // A parameter that is a type takes the type of every value.
+        if part == "type" {
+            passed.push(String::from("any"));
+            continue;
+        }
+
         if part == "…" {
             let repeated = arguments.last().expect("`…` repeats an argument").clone();
             arguments.push(repeated);
@@ -74,14 +82,11 @@ fn signature(written: &str) -> Signature {
                 .unwrap_or_else(|| panic!("`{part}` of `{written}` names its type"));
             arguments.push(datatype.to_owned());
         }
+        passed.push(format!("?a{}", arguments.len() - 1));
     }
 
-    let variables: Vec<String> = (0..arguments.len())
-        .map(|index| format!("?a{index}"))
-        .collect();
-
     Signature {
-        call: format!("{name}({})", variables.join(", ")),
+        call: format!("{name}({})", passed.join(", ")),
         arguments,
         result,
     }

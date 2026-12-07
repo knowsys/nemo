@@ -1,7 +1,7 @@
 % A scalar wrapper is a type of its own over a base value: an angle is
 % not the decimal it wraps.
 
-@type angle(decimal) .
+@type angle = angle(decimal) .
 
 @declare rotation(by: angle) .
 

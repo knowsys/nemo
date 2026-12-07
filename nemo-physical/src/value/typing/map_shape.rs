@@ -4,10 +4,13 @@ use std::cmp::Ordering;
 
 use crate::value::{
     DataValue, ValueDomain, ValueRef,
-    typing::{LabelBound, LabelTypes, Shape, Type, shape::StructuralShape},
+    typing::{
+        LabelBound, ReferencedTypes, Type,
+        shape::{Assumed, Component, Shape},
+    },
 };
 
-/// A written-out shape of maps: a bound on their label, and a value type for each of their keys.
+/// A shape of maps: a bound on their label, and a value type for each of their keys.
 ///
 /// The maps of the shape have exactly the keys of the shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,15 +54,11 @@ impl MapShape {
     }
 }
 
-impl StructuralShape for MapShape {
+impl Shape for MapShape {
     const DOMAIN: ValueDomain = ValueDomain::Map;
 
     fn label(&self) -> &LabelBound {
         &self.label
-    }
-
-    fn of_type(datatype: &Type) -> Option<&[Shape<Self>]> {
-        datatype.map_shapes()
     }
 
     fn cmp_outline(&self, other: &Self) -> Ordering {
@@ -81,7 +80,7 @@ impl StructuralShape for MapShape {
         }
     }
 
-    fn intersect(&self, other: &Self) -> Option<Self> {
+    fn intersect(&self, other: &Self, component: Component<'_>) -> Option<Self> {
         if !self.same_keys(other) {
             return None;
         }
@@ -89,7 +88,7 @@ impl StructuralShape for MapShape {
         let label = self.label.intersect(&other.label)?;
         let mut pairs = Vec::with_capacity(self.pairs.len());
         for ((key, left), (_, right)) in self.pairs.iter().zip(&other.pairs) {
-            let value = left.intersect(right);
+            let value = component(left, right);
             if value.is_empty() {
                 return None;
             }
@@ -99,20 +98,29 @@ impl StructuralShape for MapShape {
         Some(Self { label, pairs })
     }
 
-    fn components_within(&self, other: &Self, labels: &LabelTypes) -> bool {
+    fn components_within(
+        &self,
+        other: &Self,
+        referenced: &ReferencedTypes,
+        assumed: &mut Assumed,
+    ) -> bool {
         self.pairs
             .iter()
             .zip(&other.pairs)
-            .all(|((_, inner), (_, outer))| inner.is_subset(outer, labels))
+            .all(|((_, inner), (_, outer))| inner.is_within(outer, referenced, assumed))
     }
 
-    fn unfolded(&self, labels: &LabelTypes, depth: usize) -> Self {
+    fn components(&self) -> impl Iterator<Item = &Type> {
+        self.pairs.iter().map(|(_, value)| value)
+    }
+
+    fn with_components(&self, change: impl Fn(&Type) -> Type) -> Self {
         Self {
             label: self.label.clone(),
             pairs: self
                 .pairs
                 .iter()
-                .map(|(key, value)| (key.clone(), value.unfolded(labels, depth)))
+                .map(|(key, value)| (key.clone(), change(value)))
                 .collect(),
         }
     }

@@ -57,6 +57,26 @@ impl Parser<'_> {
             return Ok(self.spanned(start, TermKind::Constant(identifier)));
         }
 
+        // The second argument of these builtins is a type.
+        if let Identifier::Bare(name) = &identifier
+            && let Some(operator @ (Operator::IsType | Operator::AsType)) =
+                Operator::from_name(name)
+        {
+            return self.nested(|parser| {
+                let value = parser.term()?;
+                parser.expect(&TokenKind::Comma, "`,` before the type")?;
+                let written = parser.peek_span();
+                let datatype = TermKind::Type(parser.type_expression()?);
+                let datatype = parser.spanned(written, datatype);
+                parser.expect(&TokenKind::ParenClose, "`)` closing the call")?;
+                Ok(Term::from(Operation {
+                    operator,
+                    arguments: vec![value, datatype],
+                    span: Some(parser.span_from(start)),
+                }))
+            });
+        }
+
         let (arguments, labels) = self.argument_list()?;
 
         // A bare name of a builtin makes a call of the builtin.

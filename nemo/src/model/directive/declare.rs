@@ -1,5 +1,5 @@
-//! Type declarations, for the columns of predicates and the elements of labeled tuples
-//! and maps, and the type expressions that they contain.
+//! Type definitions, the declarations of the columns of predicates,
+//! and the type expressions that they contain.
 
 use std::fmt::{self, Display, Formatter};
 
@@ -129,7 +129,7 @@ impl TypeLabel {
 pub enum TypeExpression {
     /// A base type like `string`.
     Base(BaseType),
-    /// A type that a `@type` directive declares, referred to by its label.
+    /// A type that a `@type` directive defines, referred to by its type name.
     Named(Identifier),
     /// A tuple type like `(string, int)`, `point(double, double)` or `_(int, int)`.
     Tuple {
@@ -211,23 +211,27 @@ impl Display for ColumnDeclaration {
     }
 }
 
-/// A type declaration, such as `@type point(double, double) .`.
+/// A type definition, such as `@type list = nil() | cons(int, list) .`.
 ///
-/// It declares the element types of every `point(…)` value,
-/// and makes `point` usable as a type.
+/// It gives a type name to the values of a type expression.
+/// Only the type analysis reads the type name: no value changes,
+/// a value without a type name may stand where the type name is expected,
+/// and two different type names that meet in one place are an error.
 #[derive(Debug, Clone)]
 pub struct TypeDirective {
-    /// The declared type, which is a tuple or map type labeled with the declared name.
+    /// The type name that the directive defines.
+    pub name: Identifier,
+    /// The type expression of the defined type.
     pub definition: TypeExpression,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
 }
 
-span_ignoring_eq!(TypeDirective: definition);
+span_ignoring_eq!(TypeDirective: name, definition);
 
 impl Display for TypeDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "@type {} .", self.definition)
+        write!(f, "@type {} = {} .", self.name, self.definition)
     }
 }
 

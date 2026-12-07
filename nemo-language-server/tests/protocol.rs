@@ -336,22 +336,6 @@ fn hovering_a_builtin_shows_how_to_call_it() {
 }
 
 #[test]
-fn hovering_a_declared_label_shows_its_declaration() {
-    let mut session = Session::start();
-    session.open(
-        URI,
-        "% An angle in degrees.\n@type angle(decimal) .\nspin(angle(1.5)) .\n",
-    );
-    // Line 2, character 6: inside `angle`.
-    let text = hovered(&mut session, 2, 6);
-    assert_eq!(
-        text,
-        "```nemo\n@type angle(decimal)\n```\n\nAn angle in degrees."
-    );
-    session.finish();
-}
-
-#[test]
 fn going_to_a_predicates_definition_lands_where_it_is_derived() {
     let mut session = Session::start();
     session.open(URI, PROGRAM);

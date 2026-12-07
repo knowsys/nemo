@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    diagnostics::ModuleError,
+    diagnostics::{ModuleError, TranslationError},
     engine::link::module::holds_blocks,
     model::{Identifier, Span, UseDirective},
 };
@@ -84,15 +84,37 @@ impl InstancesByAlias {
         .at(span))
     }
 
-    /// Returns what an `alias::name` reference stands for,
-    /// without following the qualified name an input may be bound to.
-    fn lookup(
+    /// Resolves an `alias::name` reference to a type name of a module.
+    ///
+    /// Every type name that the module defines can be referred to,
+    /// whatever the module offers with `@output`.
+    pub(super) fn resolve_type(
         &self,
         module: &str,
         name: &str,
         span: Option<Span>,
     ) -> Result<Identifier, Diagnostic> {
-        let Some(instance) = self.by_alias.get(module) else {
+        let instance = self.instance(module, span)?;
+        let Some(resolved) = instance.types.get(name) else {
+            let mut known: Vec<&str> = instance.types.keys().map(String::as_str).collect();
+            known.sort_unstable();
+            let mut problem = TranslationError::UnknownType {
+                name: format!("{module}::{name}"),
+            }
+            .at(span);
+            if !known.is_empty() {
+                problem = problem.with_note(format!("`{module}` defines: {}", known.join(", ")));
+            }
+
+            return Err(problem);
+        };
+
+        Ok(resolved.clone())
+    }
+
+    /// Returns the instantiation with the given alias.
+    fn instance(&self, module: &str, span: Option<Span>) -> Result<&InstanceInterface, Diagnostic> {
+        self.by_alias.get(module).ok_or_else(|| {
             let mut known: Vec<&str> = self.aliases().collect();
             known.sort_unstable();
             let mut problem = ModuleError::UnknownModule {
@@ -104,8 +126,19 @@ impl InstancesByAlias {
                     problem.with_note(format!("the aliases in use are: {}", known.join(", ")));
             }
 
-            return Err(problem);
-        };
+            problem
+        })
+    }
+
+    /// Returns what an `alias::name` reference stands for,
+    /// without following the qualified name an input may be bound to.
+    fn lookup(
+        &self,
+        module: &str,
+        name: &str,
+        span: Option<Span>,
+    ) -> Result<Identifier, Diagnostic> {
+        let instance = self.instance(module, span)?;
         let Some(resolved) = instance.public.get(name) else {
             let mut known: Vec<&str> = instance.public.keys().map(String::as_str).collect();
             known.sort_unstable();
@@ -136,6 +169,9 @@ pub(super) struct InstanceInterface {
     /// A name of the module's own maps to what the instantiation renamed it to.
     /// An input maps to the predicate it was bound to, which belongs to the using program.
     pub(super) public: HashMap<String, Identifier>,
+    /// The type names that the module defines, by the unqualified name a reference uses,
+    /// each mapped to the type name in the linked program.
+    pub(super) types: HashMap<String, Identifier>,
     /// The names of the `@module` blocks directly inside the module,
     /// which a note names when the module offers nothing.
     pub(super) blocks: Vec<String>,

@@ -143,6 +143,10 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "ISTUPLE",
     "isMap",
     "ISMAP",
+    "isType",
+    "ISTYPE",
+    "asType",
+    "ASTYPE",
     "STRJOIN",
     "STRSPLIT",
 ];

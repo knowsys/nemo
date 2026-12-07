@@ -1,5 +1,4 @@
-//! The proofs that a rule's writes fit what the program declares:
-//! the `@declare` of the columns they go into, and the `@type` of the labels they build.
+//! The proofs that a rule's writes fit the `@declare` of the columns they go into.
 
 use std::collections::HashMap;
 
@@ -7,11 +6,10 @@ use nemo_physical::{
     diagnostics::Diagnostic,
     function::Outcome,
     management::TableId,
-    value::{DomainSet, LabelBound, LabelTypes, MapShape, Shape, TupleShape, Type, ValueDomain},
+    value::{DomainSet, ReferencedTypes, Type, ValueDomain},
 };
 
 use crate::{
-    codes,
     diagnostics::{AboutPredicate, TypeError},
     engine::compile::{
         compiled::CompiledRule,
@@ -21,55 +19,60 @@ use crate::{
             proofs::{builtin_hint, variable_name},
         },
     },
-    model::{Identifier, Span},
     values::TypeSyntax,
 };
 
 /// Adds to `problems` an error for each write of a rule that may fire
 /// whose values are not shown to fit a declaration.
 ///
-/// These are values outside the `@declare` of the column they go into,
-/// and labeled values outside the `@type` of their label.
+/// These are values outside the `@declare` of the column they go into.
 /// A write that shares no value with the declaration violates it outright,
 /// and a write that shares some values is not shown to fit.
 /// The error says where the values come from.
-/// `columns` contains the types of the rule's columns, and `types` those of the tables.
+/// `columns` contains the types of the rule's columns,
+/// and `referenced` what the types refer to, with the types of the table columns.
 pub(super) fn declaration_violations(
     rule: &CompiledRule,
     source: RuleSourceInfo<'_>,
     columns: &[Type],
     inputs: &AnalysisInputs<'_>,
-    types: &HashMap<TableId, Vec<Type>>,
+    referenced: &ReferencedTypes,
     table_names: &TableNames<'_>,
     problems: &mut Vec<Diagnostic>,
 ) {
     let declared = &inputs.declared;
-    let labels = declared.labels;
     let context = WriteContext {
         rule,
         source,
         columns,
         inputs,
-        types,
+        referenced,
+        types: referenced
+            .columns()
+            .expect("the analysis keeps the column types in the table"),
         table_names,
     };
-    each_write(rule, columns, labels, |table, position, written, origin| {
-        if written.is_empty() {
-            return;
-        }
+    each_write(
+        rule,
+        columns,
+        referenced,
+        |table, position, written, origin| {
+            if written.is_empty() {
+                return;
+            }
 
-        let name = table_names[&table].predicate;
-        let column = declared
-            .predicates
-            .get(name)
-            .and_then(|declaration| declaration.types.get(position));
-        match column {
-            Some(column) if !written.is_subset(column, labels) => {
+            let name = table_names[&table].predicate;
+            let column = declared
+                .predicates
+                .get(name)
+                .and_then(|declaration| declaration.types.get(position));
+            if let Some(column) = column
+                && !written.is_subset(column, referenced)
+            {
                 problems.push(context.outside_declaration(name, written, column, origin));
             }
-            _ => problems.extend(context.outside_label_types(written, origin)),
-        }
-    });
+        },
+    );
 }
 
 /// What the explanation of a rule's write needs:
@@ -83,6 +86,8 @@ struct WriteContext<'a> {
     columns: &'a [Type],
     /// What the analysis reads besides the rules.
     inputs: &'a AnalysisInputs<'a>,
+    /// What the types refer to.
+    referenced: &'a ReferencedTypes,
     /// The inferred column types per table.
     types: &'a HashMap<TableId, Vec<Type>>,
     /// The name and the arity of each table.
@@ -101,10 +106,46 @@ impl WriteContext<'_> {
         column: &Type,
         origin: Option<usize>,
     ) -> Diagnostic {
-        let labels = self.inputs.declared.labels;
-        let written_syntax = TypeSyntax::of(written).to_string();
-        let declared_syntax = TypeSyntax::of(column).to_string();
-        if written.intersects(&column.unfolded(labels, Type::DEPTH)) {
+        let referenced = self.referenced;
+        let written_syntax = TypeSyntax::within(written, referenced).to_string();
+        let declared_syntax = TypeSyntax::within(column, referenced).to_string();
+
+        // Values under a type name that does not fit the declared one are refused,
+        // whatever the values are, and no condition makes them fit.
+        let value = origin
+            .and_then(|origin| self.source.names.get(origin)?.as_deref())
+            .map_or_else(|| String::from("…"), |name| format!("?{name}"));
+        let renaming = format!(
+            "write `asType({value}, {declared_syntax})` if the value is meant as a value of \
+             the declared type"
+        );
+        if column.intersect(written).name_clash().is_some() {
+            return TypeError::RuleWritesOutside {
+                written: written_syntax,
+                name: name.to_owned(),
+                declared: declared_syntax,
+            }
+            .at(self.source.span)
+            .with_predicate(name)
+            .with_hint(renaming);
+        }
+        if written.without_type_names().is_subset(column, referenced) {
+            // Some of the values are under a type name that does not fit the declared one.
+            let problem = TypeError::RuleMayWriteOutside {
+                written: written_syntax,
+                name: name.to_owned(),
+                declared: declared_syntax,
+            }
+            .at(self.source.span)
+            .with_predicate(name)
+            .with_hint(renaming);
+            return match origin {
+                Some(origin) => self.explain_column(problem, origin, column, false),
+                None => problem,
+            };
+        }
+
+        if written.intersects(column) {
             let problem = TypeError::RuleMayWriteOutside {
                 written: written_syntax,
                 name: name.to_owned(),
@@ -143,27 +184,6 @@ impl WriteContext<'_> {
         problem
     }
 
-    /// Returns the error for a write of `written` that builds labeled values outside the types
-    /// of their labels, if it does.
-    ///
-    /// `origin` is the rule column that the write takes its values from, if there is one.
-    fn outside_label_types(&self, written: &Type, origin: Option<usize>) -> Option<Diagnostic> {
-        let labels = self.inputs.declared.labels;
-        let problem = construction_problem(written, labels, self.source.span)?;
-
-        // The labeled values must fit their labels' types, so the required type is the
-        // written type with every such label taken as its type.
-        // A construction outside its label's type gets no hint,
-        // since no condition makes it fit.
-        let hinting = problem.code() != codes::RULE_BUILDS_OUTSIDE_TYPE;
-        Some(match origin {
-            Some(origin) => {
-                self.explain_column(problem, origin, &nominal(written, labels), hinting)
-            }
-            None => problem,
-        })
-    }
-
     /// Adds to a problem where the values of rule column `column` come from that `required`
     /// does not contain, and a hint at a condition that establishes the type.
     ///
@@ -185,14 +205,19 @@ impl WriteContext<'_> {
         hinting: bool,
     ) -> Diagnostic {
         let rule = self.rule;
-        let labels = self.inputs.declared.labels;
+        let referenced = self.referenced;
         if column < rule.variables {
             if let Some(note) = self.origin_note(column, required) {
                 problem = problem.with_note(note);
             }
             if hinting
-                && let Some(hint) =
-                    establishing_hint(self.source, column, &self.columns[column], required)
+                && let Some(hint) = establishing_hint(
+                    self.source,
+                    column,
+                    &self.columns[column],
+                    required,
+                    referenced,
+                )
             {
                 problem = problem.with_hint(hint);
             }
@@ -208,7 +233,7 @@ impl WriteContext<'_> {
         let open = vec![Type::ANY; held.len()];
         let needed = computed
             .program
-            .narrow(&open, labels, &Outcome::Within(required.clone()));
+            .narrow(&open, referenced, &Outcome::Within(required.clone()));
         let narrowed: Vec<Type> = held
             .iter()
             .zip(&needed)
@@ -217,9 +242,9 @@ impl WriteContext<'_> {
         let fits = |inputs: &[Type]| {
             computed
                 .program
-                .infer(inputs, labels)
+                .infer(inputs, referenced)
                 .bound()
-                .is_subset(required, labels)
+                .is_subset(required, referenced)
         };
         let sufficient = fits(&narrowed);
         if !sufficient {
@@ -228,7 +253,7 @@ impl WriteContext<'_> {
             for (position, &input) in computed.inputs.iter().enumerate() {
                 for (domains, ..) in &ESTABLISHING {
                     let tested = narrowed[position].intersect(&Type::of_domains(*domains));
-                    if tested.is_empty() || narrowed[position].is_subset(&tested, labels) {
+                    if tested.is_empty() || narrowed[position].is_subset(&tested, referenced) {
                         continue;
                     }
 
@@ -243,7 +268,7 @@ impl WriteContext<'_> {
         }
 
         for ((&input, held), needed) in computed.inputs.iter().zip(&held).zip(&needed) {
-            if !held.is_subset(needed, labels) {
+            if !held.is_subset(needed, referenced) {
                 problem = self.explain_column(problem, input, needed, hinting && sufficient);
             }
         }
@@ -264,11 +289,11 @@ impl WriteContext<'_> {
             rule,
             source,
             inputs,
+            referenced,
             types,
             table_names,
             ..
         } = *self;
-        let labels = inputs.declared.labels;
         if column >= rule.variables {
             return None;
         }
@@ -280,7 +305,7 @@ impl WriteContext<'_> {
                 .filter(|&(_, &variable)| variable == column)
                 .find_map(|(position, _)| {
                     let held = &types[&atom.table][position];
-                    if held.is_subset(declared, labels) {
+                    if held.is_subset(declared, referenced) {
                         return None;
                     }
 
@@ -290,17 +315,17 @@ impl WriteContext<'_> {
                         variable_name(source, column),
                         position + 1,
                         table.predicate,
-                        TypeSyntax::of(held)
+                        TypeSyntax::within(held, referenced)
                     );
                     let before = inputs
                         .previous
                         .and_then(|previous| previous.get(&atom.table))
                         .and_then(|previous| previous.get(position))
-                        .filter(|before| before.is_subset(declared, labels));
+                        .filter(|before| before.is_subset(declared, referenced));
                     if let Some(before) = before {
                         note.push_str(&format!(
                             ", and had values of type {} before this change",
-                            TypeSyntax::of(before)
+                            TypeSyntax::within(before, referenced)
                         ));
                     }
 
@@ -347,7 +372,7 @@ const ESTABLISHING: [(DomainSet, &str, Option<&str>); 18] = [
 /// - the first test of [ESTABLISHING] whose domains lie between the two;
 /// - tests combined with `OR` that cover what the variable can hold of the type.
 ///
-/// A label with a declared type is tested by its label.
+/// A type with tuples or maps is tested by `isType`, unless it takes equations to write.
 /// `held` is the type of the variable at rule column `column`.
 /// Returns `None` for a variable without a written name,
 /// and for a required type that no condition establishes.
@@ -356,26 +381,13 @@ fn establishing_hint(
     column: usize,
     held: &Type,
     required: &Type,
+    referenced: &ReferencedTypes,
 ) -> Option<String> {
     let name = source.names.get(column)?.as_deref()?;
-    let label = match (required.tuple_shapes(), required.map_shapes()) {
-        (Some([Shape::Declared(label)]), None) if required.domains() == DomainSet::TUPLE => {
-            Some(label)
-        }
-        (None, Some([Shape::Declared(label)])) if required.domains() == DomainSet::MAP => {
-            Some(label)
-        }
-        _ => None,
-    };
-    if let Some(label) = label {
-        // The label is written as a term: an IRI that is not a bare name in brackets.
-        let label = Identifier::Bare(label.to_string());
-        return Some(format!(
-            "add a condition such as `LABEL(?{name}) = {label}`"
-        ));
-    }
     if required.tuple_shapes().is_some() || required.map_shapes().is_some() {
-        return None;
+        let written = TypeSyntax::within(required, referenced).to_string();
+        return (!written.contains(" where "))
+            .then(|| format!("add a condition such as `isType(?{name}, {written})`"));
     }
 
     let allowed = required.domains();
@@ -407,143 +419,6 @@ fn establishing_hint(
 
     (tests.len() > 1 && kept.is_subset(covered))
         .then(|| format!("add a condition such as `OR({})`", tests.join(", ")))
-}
-
-/// Returns the error, at `span`, for the first labeled structure that a type describes
-/// and that is not shown to fit the `@type` of its label, or `None` if every one fits.
-///
-/// Every written-out shape with a label that has a `@type` is checked against that type,
-/// and the check goes on into the fields of every written-out shape.
-/// A shape that cannot meet its label's type violates it outright,
-/// and a shape that can meet it is not shown to fit.
-fn construction_problem(
-    written: &Type,
-    labels: &LabelTypes,
-    span: Option<Span>,
-) -> Option<Diagnostic> {
-    let check = |label: &LabelBound, built: Type| -> Option<Diagnostic> {
-        let LabelBound::Exactly(Some(label)) = label else {
-            return None;
-        };
-        let declared = labels.get(label)?;
-        if built.is_subset(declared, labels) {
-            return None;
-        }
-        let label = label.to_string();
-        let declared = TypeSyntax::of(declared).to_string();
-        let built_syntax = TypeSyntax::of(&built).to_string();
-        let unfolded = labels.get(&label)?.unfolded(labels, Type::DEPTH);
-        Some(if built.intersects(&unfolded) {
-            TypeError::RuleMayBuildOutsideType {
-                label,
-                declared,
-                built: built_syntax,
-            }
-            .at(span)
-        } else {
-            TypeError::RuleBuildsOutsideType {
-                label,
-                declared,
-                built: built_syntax,
-            }
-            .at(span)
-        })
-    };
-    for shape in written.tuple_shapes().unwrap_or_default() {
-        let Shape::Structural(shape) = shape else {
-            continue;
-        };
-
-        let found = check(&shape.label, Type::tuple(shape.clone())).or_else(|| {
-            shape
-                .elements
-                .iter()
-                .find_map(|element| construction_problem(element, labels, span))
-        });
-        if found.is_some() {
-            return found;
-        }
-    }
-
-    for shape in written.map_shapes().unwrap_or_default() {
-        let Shape::Structural(shape) = shape else {
-            continue;
-        };
-
-        let found = check(&shape.label, Type::map(shape.clone())).or_else(|| {
-            shape
-                .pairs()
-                .iter()
-                .find_map(|(_, value)| construction_problem(value, labels, span))
-        });
-        if found.is_some() {
-            return found;
-        }
-    }
-
-    None
-}
-
-/// Returns a type in which every written-out shape with a label that has a `@type`
-/// is replaced by that label's type, in nested shapes too.
-///
-/// A construction of such a label that is not shown to fit its `@type` is an error,
-/// so in a program that runs, the values with the label are exactly those of its type.
-/// The replacement keeps the types of recursive constructions finite.
-pub(super) fn nominal(written: &Type, labels: &LabelTypes) -> Type {
-    let domains = written.domains();
-    let mut result = Type::of_domains(domains & DomainSet::STRUCTURED.complement());
-    if domains.contains(ValueDomain::Tuple) {
-        result = result.union(&match written.tuple_shapes() {
-            None => Type::of(ValueDomain::Tuple),
-            Some(shapes) => shapes.iter().fold(Type::EMPTY, |sum, shape| {
-                sum.union(&match shape {
-                    Shape::Structural(shape) => match &shape.label {
-                        LabelBound::Exactly(Some(label)) if labels.tuple_shape(label).is_some() => {
-                            Type::declared(label, ValueDomain::Tuple)
-                        }
-                        _ => Type::tuple(TupleShape {
-                            label: shape.label.clone(),
-                            elements: shape
-                                .elements
-                                .iter()
-                                .map(|element| nominal(element, labels))
-                                .collect(),
-                        }),
-                    },
-                    Shape::Declared(label) => Type::declared(label, ValueDomain::Tuple),
-                })
-            }),
-        });
-    }
-    if domains.contains(ValueDomain::Map) {
-        result = result.union(&match written.map_shapes() {
-            None => Type::of(ValueDomain::Map),
-            Some(shapes) => shapes.iter().fold(Type::EMPTY, |sum, shape| {
-                sum.union(&match shape {
-                    Shape::Structural(shape) => match &shape.label {
-                        LabelBound::Exactly(Some(label)) if labels.map_shape(label).is_some() => {
-                            Type::declared(label, ValueDomain::Map)
-                        }
-                        _ => Type::map(
-                            MapShape::new(
-                                shape.label.clone(),
-                                shape
-                                    .pairs()
-                                    .iter()
-                                    .map(|(key, value)| (key.clone(), nominal(value, labels)))
-                                    .collect(),
-                            )
-                            .expect("the shape holds each key once"),
-                        ),
-                    },
-                    Shape::Declared(label) => Type::declared(label, ValueDomain::Map),
-                })
-            }),
-        });
-    }
-
-    result
 }
 
 #[cfg(test)]

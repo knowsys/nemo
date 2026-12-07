@@ -16,7 +16,7 @@ use nemo_physical::{
     dictionary::Dictionary,
     management::{TableId, TableManager},
     trie::RowBuffer,
-    value::{DataValue, ErrorCounts, LabelTypes, Type},
+    value::{DataValue, ErrorCounts, ReferencedTypes, Type},
 };
 
 use crate::{
@@ -294,7 +294,7 @@ impl Engine {
         &mut self,
         pipeline: &Pipeline,
         kind: LoadKind,
-    ) -> Result<(HashMap<String, DataValue>, LabelTypes), Diagnostic> {
+    ) -> Result<(HashMap<String, DataValue>, ReferencedTypes), Diagnostic> {
         let mut state = TranslationState::default();
         if kind == LoadKind::Extend {
             state.globals = self.translation.globals.clone();
@@ -308,7 +308,7 @@ impl Engine {
         validator.validate(pipeline, pipeline.written())?;
 
         let (state, _) = validator.finish();
-        Ok((state.globals, state.label_types))
+        Ok((state.globals, state.referenced_types))
     }
 
     /// Returns the column types with which the engine's program was analyzed, by predicate,
@@ -320,8 +320,8 @@ impl Engine {
             .predicates
             .iter()
             .filter_map(|(name, registered)| {
-                let types = loaded.compiled.column_types.get(&registered.table)?;
-                Some((name.clone(), types.clone()))
+                let types = loaded.compiled.types.columns_of(registered.table)?;
+                Some((name.clone(), types.to_vec()))
             })
             .collect();
         Some(types)

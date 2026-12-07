@@ -10,6 +10,8 @@ mod value;
 
 pub use self::{context::EvaluationContext, value::StackValue};
 
+use std::sync::Arc;
+
 use crate::{
     function::{
         IdentityCondition, IntegerProgram, OpCode, Outcome,
@@ -20,7 +22,7 @@ use crate::{
             temporal::{self, Component},
         },
     },
-    value::{DataValue, EvaluationError, LabelTypes, Type, ValueRef},
+    value::{DataValue, EvaluationError, ReferencedTypes, Type, ValueRef},
 };
 
 /// A compiled expression, a flat sequence of [instructions](OpCode) that work on a stack of values.
@@ -34,10 +36,64 @@ pub struct StackProgram {
     operations: Vec<OpCode>,
     /// The constants that the [Constant](OpCode::Constant) instructions refer to.
     constants: Vec<DataValue>,
+    /// The types that the [InType](OpCode::InType) and [AsType](OpCode::AsType) instructions
+    /// refer to.
+    types: Vec<TestedType>,
     /// The number of inputs that the program reads from a row.
     inputs: usize,
     /// The largest stack depth that an evaluation reaches.
     stack_bound: usize,
+}
+
+/// A type that a program tests values against, with the definitions that the type refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestedType {
+    /// The type.
+    datatype: Type,
+    /// What the references in the type stand for.
+    definitions: Arc<ReferencedTypes>,
+}
+
+impl TestedType {
+    /// Creates a type to test against, whose references stand for what `definitions` says.
+    pub fn new(datatype: Type, definitions: Arc<ReferencedTypes>) -> Self {
+        Self {
+            datatype,
+            definitions,
+        }
+    }
+
+    /// Returns the type.
+    pub fn datatype(&self) -> &Type {
+        &self.datatype
+    }
+
+    /// Returns whether a value lies in the type, at every level.
+    pub fn admits(&self, value: ValueRef<'_>) -> bool {
+        self.datatype.admits(value, &self.definitions)
+    }
+}
+
+/// A value that an [AsType](OpCode::AsType) instruction takes as a value of a type,
+/// and that is not shown to lie in that type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnprovedCast {
+    /// The type of the value.
+    pub value: Type,
+    /// The type that the value is taken as.
+    pub target: Type,
+}
+
+/// A value that an [InType](OpCode::InType) instruction tests against a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeTest {
+    /// The index of the input that is tested, if the instruction tests an input as the row
+    /// has it.
+    pub input: Option<usize>,
+    /// The type of the tested value.
+    pub value: Type,
+    /// The type that the value is tested against.
+    pub tested: Type,
 }
 
 impl StackProgram {
@@ -54,6 +110,22 @@ impl StackProgram {
     /// if the instructions do not leave exactly one result,
     /// or if they refer to a constant or an input that does not exist.
     pub fn new(operations: Vec<OpCode>, constants: Vec<DataValue>, inputs: usize) -> Self {
+        Self::with_types(operations, constants, Vec::new(), inputs)
+    }
+
+    /// Creates a program as [new](Self::new) does, with the types that its
+    /// [InType](OpCode::InType) and [AsType](OpCode::AsType) instructions refer to.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [new](Self::new) does, and if an instruction refers to a type that does not
+    /// exist.
+    pub fn with_types(
+        operations: Vec<OpCode>,
+        constants: Vec<DataValue>,
+        types: Vec<TestedType>,
+        inputs: usize,
+    ) -> Self {
         let mut depth = 0usize;
         let mut stack_bound = 0;
         for &operation in &operations {
@@ -65,6 +137,10 @@ impl StackProgram {
                 OpCode::Input(index) => assert!(
                     usize::from(index) < inputs,
                     "a stack program references an input beyond its arity"
+                ),
+                OpCode::InType(index) | OpCode::AsType(index) => assert!(
+                    usize::from(index) < types.len(),
+                    "a stack program references a type it does not have"
                 ),
                 _ => {}
             }
@@ -79,6 +155,7 @@ impl StackProgram {
         Self {
             operations,
             constants,
+            types,
             inputs,
             stack_bound,
         }
@@ -136,7 +213,7 @@ impl StackProgram {
         // and the helpers (`unary`, `binary`, `fold`, ...) pop the operands and push the result.
         for &operation in &self.operations {
             #[cfg(debug_assertions)]
-            let promise = infer::Promise::of(operation, stack);
+            let promise = infer::Promise::of(operation, stack, &self.types);
 
             match operation {
                 OpCode::Constant(index) => stack.push(self.constant(index)),
@@ -182,6 +259,11 @@ impl StackProgram {
                 OpCode::InDomains(domains) => {
                     unary(stack, |value| generic::in_domains(value, domains))
                 }
+                OpCode::InType(index) => {
+                    let tested = &self.types[usize::from(index)];
+                    unary(stack, |value| tested.admits(value).into());
+                }
+                OpCode::AsType(_) => {}
                 OpCode::Datatype => unary(stack, generic::datatype),
                 OpCode::TermSyntax => unary(stack, generic::term_syntax),
                 OpCode::Lexical => unary(stack, generic::lexical),
@@ -294,14 +376,25 @@ impl StackProgram {
     /// and returns what is known of the result of a successful evaluation.
     ///
     /// `inputs` gives the [Type] of each input, and an input beyond the slice may have any value.
-    /// `labels` gives the types declared for the labels that these types refer to.
+    /// `referenced` gives what the references of these types stand for.
     ///
     /// The result is the exact value if the constants and the input types determine it,
     /// and a bound otherwise.
     /// It over-approximates what [evaluate](Self::evaluate) can produce,
     /// so an empty bound proves that the program fails on every row,
     /// and an exact `false` proves that no row satisfies it as a condition.
-    pub fn infer(&self, inputs: &[Type], labels: &LabelTypes) -> Inferred {
+    pub fn infer(&self, inputs: &[Type], referenced: &ReferencedTypes) -> Inferred {
+        let inputs: Vec<Inferred> = inputs.iter().cloned().map(Inferred::Bound).collect();
+        self.infer_from(&inputs, referenced)
+    }
+
+    /// Evaluates the program on what is known of its inputs,
+    /// and returns what is known of the result of a successful evaluation.
+    ///
+    /// This is [infer](Self::infer) for inputs of which more than a type can be known:
+    /// an exact value, or a [reference](Inferred::Referenced),
+    /// which a structure built from the input refers to.
+    pub fn infer_from(&self, inputs: &[Inferred], referenced: &ReferencedTypes) -> Inferred {
         let mut stack: Vec<Inferred> = Vec::with_capacity(self.stack_bound);
 
         for &operation in &self.operations {
@@ -309,13 +402,14 @@ impl StackProgram {
                 OpCode::Constant(index) => {
                     Inferred::Exact(self.constants[usize::from(index)].clone())
                 }
-                OpCode::Input(index) => {
-                    Inferred::Bound(inputs.get(usize::from(index)).cloned().unwrap_or(Type::ANY))
-                }
+                OpCode::Input(index) => inputs
+                    .get(usize::from(index))
+                    .cloned()
+                    .unwrap_or(Inferred::Bound(Type::ANY)),
                 other => {
                     // The program is validated, so the stack has the operands.
                     let arguments = stack.split_off(stack.len() - other.pops());
-                    infer::transfer(other, &arguments, labels)
+                    infer::transfer(other, &arguments, referenced, &self.types)
                 }
             };
             stack.push(result);
@@ -324,16 +418,119 @@ impl StackProgram {
         stack.pop().expect("a validated program leaves one result")
     }
 
+    /// Returns the values that the program's [AsType](OpCode::AsType) instructions take as
+    /// values of a type without their types showing that they lie in it.
+    ///
+    /// `inputs` and `referenced` are as for [infer](Self::infer).
+    /// The type names of a value play no role, since the instruction is what replaces them.
+    pub fn unproved_casts(
+        &self,
+        inputs: &[Type],
+        referenced: &ReferencedTypes,
+    ) -> Vec<UnprovedCast> {
+        let mut unproved = Vec::new();
+        self.each_typed_operand(inputs, referenced, |operation, operand, _| {
+            if let OpCode::AsType(index) = operation {
+                let value = operand.bound();
+                let target = self.types[usize::from(index)].datatype();
+                if !value.is_subset_without_type_names(target, referenced) {
+                    unproved.push(UnprovedCast {
+                        value: value.without_type_names(),
+                        target: target.clone(),
+                    });
+                }
+            }
+        });
+
+        unproved
+    }
+
+    /// Returns the values that the program's [InType](OpCode::InType) instructions test,
+    /// in the order of the instructions.
+    ///
+    /// `inputs` and `referenced` are as for [infer](Self::infer).
+    pub fn type_tests(&self, inputs: &[Type], referenced: &ReferencedTypes) -> Vec<TypeTest> {
+        let mut tests = Vec::new();
+        self.each_typed_operand(inputs, referenced, |operation, operand, input| {
+            if let OpCode::InType(index) = operation {
+                tests.push(TypeTest {
+                    input,
+                    value: operand.bound().into_owned(),
+                    tested: self.types[usize::from(index)].datatype().clone(),
+                });
+            }
+        });
+
+        tests
+    }
+
+    /// Calls `visit` for each [InType](OpCode::InType) and [AsType](OpCode::AsType)
+    /// instruction, in the order of the program, with what the types of the inputs tell of
+    /// its operand, and with the index of the input that the operand is, if it is an input
+    /// as the row has it.
+    fn each_typed_operand(
+        &self,
+        inputs: &[Type],
+        referenced: &ReferencedTypes,
+        mut visit: impl FnMut(OpCode, &Inferred, Option<usize>),
+    ) {
+        let typed = |operation: &OpCode| matches!(operation, OpCode::InType(_) | OpCode::AsType(_));
+        if !self.operations.iter().any(typed) {
+            return;
+        }
+
+        // What is known of each value on the stack, and the input that the value is.
+        let mut stack: Vec<Inferred> = Vec::with_capacity(self.stack_bound);
+        let mut read: Vec<Option<usize>> = Vec::with_capacity(self.stack_bound);
+        for &operation in &self.operations {
+            let (result, input) = match operation {
+                OpCode::Constant(index) => (
+                    Inferred::Exact(self.constants[usize::from(index)].clone()),
+                    None,
+                ),
+                OpCode::Input(index) => {
+                    let input = usize::from(index);
+                    let held = inputs.get(input).cloned().unwrap_or(Type::ANY);
+                    (Inferred::Bound(held), Some(input))
+                }
+                other => {
+                    let arguments = stack.split_off(stack.len() - other.pops());
+                    let operands = read.split_off(read.len() - other.pops());
+                    if typed(&other) {
+                        visit(other, &arguments[0], operands[0]);
+                    }
+
+                    let result = infer::transfer(other, &arguments, referenced, &self.types);
+                    (result, None)
+                }
+            };
+            stack.push(result);
+            read.push(input);
+        }
+    }
+
     /// Returns the types of the inputs narrowed to the values for which the program can yield
     /// `outcome`.
     ///
-    /// `inputs` and `labels` are as for [infer](Self::infer),
+    /// `inputs` and `referenced` are as for [infer](Self::infer),
     /// and the result has one type for each type in `inputs`.
     ///
     /// The result over-approximates like the one of [infer](Self::infer),
     /// so an input narrowed to the empty type proves that no row yields the outcome.
-    pub fn narrow(&self, inputs: &[Type], labels: &LabelTypes, outcome: &Outcome) -> Vec<Type> {
-        narrow::narrow(&self.operations, &self.constants, inputs, labels, outcome)
+    pub fn narrow(
+        &self,
+        inputs: &[Type],
+        referenced: &ReferencedTypes,
+        outcome: &Outcome,
+    ) -> Vec<Type> {
+        narrow::narrow(
+            &self.operations,
+            &self.constants,
+            &self.types,
+            inputs,
+            referenced,
+            outcome,
+        )
     }
 
     /// Compiles the [integer form](IntegerProgram) of this program.

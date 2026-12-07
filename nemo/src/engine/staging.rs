@@ -34,7 +34,7 @@ use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
     management::{ColumnOrder, Revision, TableId},
     trie::RowBuffer,
-    value::{DataValue, LabelTypes},
+    value::{DataValue, ReferencedTypes},
 };
 
 pub(in crate::engine) use self::query::{
@@ -349,8 +349,8 @@ impl Engine {
         reports: ReportMark,
     ) -> Result<StagedLoad, Diagnostic> {
         let staged = written.and_then(|mut pipeline| {
-            let (parameters, label_types) = self.validate_written(&pipeline, kind)?;
-            let stages = self.stages_with(&parameters, label_types, &pipeline);
+            let (parameters, referenced_types) = self.validate_written(&pipeline, kind)?;
+            let stages = self.stages_with(&parameters, referenced_types, &pipeline);
             pipeline.apply(&stages);
             Ok((pipeline, parameters))
         });
@@ -374,10 +374,10 @@ impl Engine {
     pub(in crate::engine) fn stages_with(
         &mut self,
         parameters: &HashMap<String, DataValue>,
-        label_types: LabelTypes,
+        referenced_types: ReferencedTypes,
         pipeline: &Pipeline,
     ) -> Stages {
-        let folding = FoldConstants::new(label_types, self.context);
+        let folding = FoldConstants::new(referenced_types, self.context);
         let statements = pipeline
             .statements(pipeline.written())
             .map(|(_, statement)| statement);
@@ -520,7 +520,7 @@ impl Engine {
         rows: impl IntoIterator<Item = (&'r TableId, &'r RowBuffer)>,
     ) {
         for (&table, rows) in rows {
-            self.assert_stored_types(&compiled.column_types, table, rows);
+            self.assert_stored_types(&compiled.types, table, rows);
         }
     }
 

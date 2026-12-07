@@ -39,6 +39,10 @@ pub(crate) enum IdentifierRole {
     /// A name that is matched by its spelling, like the `csv` of an import,
     /// and that is not in the program's namespace.
     Reserved,
+    /// A type name: the name that a `@type` defines, or a name used as a type.
+    ///
+    /// In the labeled form of `@type`, a name used as a type is a label.
+    TypeName,
 }
 
 /// Decides what each name that a walk visits becomes.
@@ -298,6 +302,7 @@ fn term(term: &mut Term, rename: &mut impl IdentifierRenaming) -> Result<(), Dia
                 *label = renamed;
             }
         }
+        TermKind::Type(written) => datatype(written, rename)?,
         TermKind::String(_)
         | TermKind::LanguageString { .. }
         | TermKind::Boolean(_)
@@ -429,12 +434,14 @@ fn directive(
                 self::column(column, rename)?;
             }
         }
-        // The label of the declared type and every name inside it are values,
-        // which `datatype` renames.
         Directive::Type(TypeDirective {
+            name,
             definition,
-            span: _,
-        }) => datatype(definition, rename)?,
+            span,
+        }) => {
+            set(name, rename, IdentifierRole::TypeName, *span)?;
+            datatype(definition, rename)?;
+        }
         Directive::Input(InputDirective {
             predicate,
             columns,
@@ -536,11 +543,10 @@ fn option(
     }
 }
 
-/// Renames the names inside a type expression,
-/// which are the names of declared types, the labels of tuple and map types,
-/// and the names of the fields of map types.
-///
-/// All of them are [values](IdentifierRole::Value).
+/// Renames the names inside a type expression:
+/// the names of declared types, which are [type names](IdentifierRole::TypeName),
+/// and the labels of tuple and map types and the names of the fields of map types,
+/// which are [values](IdentifierRole::Value).
 fn datatype(
     datatype: &mut TypeExpression,
     rename: &mut impl IdentifierRenaming,
@@ -548,7 +554,7 @@ fn datatype(
     match datatype {
         TypeExpression::Base(_) => {}
         TypeExpression::Named(name) => {
-            set(name, rename, IdentifierRole::Value, None)?;
+            set(name, rename, IdentifierRole::TypeName, None)?;
         }
         TypeExpression::Tuple { label, fields } => {
             type_label(label, rename)?;

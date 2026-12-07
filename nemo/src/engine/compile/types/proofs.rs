@@ -1,4 +1,4 @@
-//! The proofs that a rule can never fire,
+//! The proofs that a rule can never fire, the reports on the type names in a rule,
 //! and the hints for a label or a predicate whose name is close to a builtin's.
 
 use std::collections::HashMap;
@@ -7,14 +7,18 @@ use nemo_physical::{
     diagnostics::Diagnostic,
     function::Inferred,
     management::TableId,
-    value::{DomainSet, LabelBound, LabelTypes, Shape, Type},
+    value::{DomainSet, LabelBound, ReferencedTypes, Type, TypeName},
 };
 
 use crate::{
+    analysis::cast_not_shown,
     diagnostics::TypeError,
     engine::compile::{
         compiled::{CompiledRule, FilterOrigin, RuleFilter, VariableId},
-        types::{RuleSourceInfo, TableNames},
+        types::{
+            RuleSourceInfo, TableNames,
+            columns::{ConditionTest, condition_tests, read, unproved_casts},
+        },
     },
     model::{AggregateKind, Operator, Span},
     values::TypeSyntax,
@@ -47,8 +51,8 @@ pub(super) struct ProofContext<'a> {
     pub(super) types: &'a HashMap<TableId, Vec<Type>>,
     /// The name and the arity of each table.
     pub(super) table_names: &'a TableNames<'a>,
-    /// The type that each `@type` declares for its label.
-    pub(super) labels: &'a LabelTypes,
+    /// What the types refer to.
+    pub(super) referenced: &'a ReferencedTypes,
 }
 
 /// Returns the warning for a rule that provably never fires, with its proofs as labels and
@@ -128,6 +132,8 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
         }
     }
 
+    let tests = condition_tests(rule, columns, context.referenced);
+
     // The columns that a pattern that never matches tests.
     // What is extracted from them follows from the pattern, and is not reported again.
     let mut dead_patterns: Vec<VariableId> = Vec::new();
@@ -144,13 +150,13 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
 
         // An exact result decides the condition outright, which is how
         // a pattern's guard against a known shape is proven never to hold.
-        let failure = match filter.program.infer(&inputs, context.labels) {
+        let failure = match filter.program.infer(&inputs, context.referenced) {
             Inferred::Exact(exact) => match exact.as_ref().effective_boolean_value() {
                 Ok(true) => continue,
                 Ok(false) => FilterFailure::False,
                 Err(_) => FilterFailure::Fails,
             },
-            Inferred::Bound(result) => {
+            Inferred::Bound(result) | Inferred::Referenced(result, _) => {
                 if result.domains().intersects(DomainSet::TRUTHY) {
                     continue;
                 }
@@ -166,6 +172,20 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
         }
 
         proofs.push(filter_proof(rule, context, filter, &inputs, &failure));
+
+        // A condition can fail every row because a test in it passes every value,
+        // which a test against a type name does where the name suggests otherwise.
+        for test in &tests {
+            if std::ptr::eq(test.condition, filter)
+                && test.always_passes(context.referenced)
+                && !test.is_known(context.referenced)
+            {
+                let note = type_name_note(test, context.referenced);
+                if proofs.iter().all(|proof| proof.text != note) {
+                    proofs.push(Proof::at(None, note));
+                }
+            }
+        }
     }
 
     for (index, computed) in rule.computed.iter().enumerate() {
@@ -203,7 +223,7 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
                     None,
                     format!(
                         "the aggregated values have type {}, never numbers or durations",
-                        TypeSyntax::of(&columns[input])
+                        TypeSyntax::within(&columns[input], context.referenced)
                     ),
                 ));
             }
@@ -239,7 +259,7 @@ fn filter_proof(
         // A shape test reads only the value it tests.
         FilterOrigin::Pattern(_) if is_false && inputs.len() == 1 => format!(
             "this pattern never matches a value of type {}",
-            TypeSyntax::of(&inputs[0])
+            TypeSyntax::within(&inputs[0], context.referenced)
         ),
         FilterOrigin::Pattern(_) => String::from("this pattern never matches"),
         FilterOrigin::Constant(_) if is_false && inputs.len() == 1 => {
@@ -247,11 +267,11 @@ fn filter_proof(
                 Some((predicate, column)) => format!(
                     "argument {} of `{predicate}` has values of type {}, never this constant",
                     column + 1,
-                    TypeSyntax::of(&inputs[0])
+                    TypeSyntax::within(&inputs[0], context.referenced)
                 ),
                 None => format!(
                     "this argument has values of type {}, never this constant",
-                    TypeSyntax::of(&inputs[0])
+                    TypeSyntax::within(&inputs[0], context.referenced)
                 ),
             }
         }
@@ -260,8 +280,8 @@ fn filter_proof(
         FilterOrigin::Repeated(_) if is_false && inputs.len() == 2 => format!(
             "{} would have to be {} and {} at once",
             variable_name(context.source, filter.inputs[1]),
-            TypeSyntax::of(&inputs[1]),
-            TypeSyntax::of(&inputs[0])
+            TypeSyntax::within(&inputs[1], context.referenced),
+            TypeSyntax::within(&inputs[0], context.referenced)
         ),
         FilterOrigin::Repeated(_) => String::from("this repeated variable never matches"),
         FilterOrigin::Expression(_) if is_false => {
@@ -273,7 +293,7 @@ fn filter_proof(
             FilterFailure::Fails => String::from("this condition is never true"),
             FilterFailure::Never(result) => format!(
                 "this condition is always of type {}, which is never true",
-                TypeSyntax::of(result)
+                TypeSyntax::within(result, context.referenced)
             ),
         },
     };
@@ -329,8 +349,8 @@ fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usi
                     format!(
                         "{} would have to be {} and {} at once",
                         variable_name(source, variable),
-                        TypeSyntax::of(&running),
-                        TypeSyntax::of(column)
+                        TypeSyntax::within(&running, context.referenced),
+                        TypeSyntax::within(column, context.referenced)
                     ),
                 );
             }
@@ -361,6 +381,219 @@ fn source_name(source: RuleSourceInfo<'_>, variable: usize) -> Option<String> {
         .get(variable)
         .and_then(Option::as_deref)
         .map(|name| format!("`?{name}`"))
+}
+
+/// Returns the error for each rule column in which two type names meet of which neither fits
+/// the other, with a note for each body atom that the column is read from.
+///
+/// `columns` contains the types of the rule's columns.
+pub(super) fn type_name_clashes(
+    rule: &CompiledRule,
+    context: &ProofContext<'_>,
+    columns: &[Type],
+) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    for (column, datatype) in columns.iter().enumerate() {
+        let Some(clash) = datatype.name_clash() else {
+            continue;
+        };
+
+        let mut problem = TypeError::TypeNamesMeet {
+            variable: variable_name(context.source, column),
+            left: spelled(clash.left.iter()),
+            right: spelled(clash.right.iter()),
+        }
+        .at(context.source.span);
+        for origin in origins(rule, context, column) {
+            problem = problem.with_note(origin.note);
+        }
+        problems.push(problem);
+    }
+
+    problems
+}
+
+/// Returns the warning for each condition of a rule that is always true and tests a value
+/// against a type name with `isType`.
+///
+/// `tests` contains the `isType` tests of the rule's conditions on the columns as they are
+/// before the conditions narrow them, which is how `joined` has them,
+/// and `columns` contains the narrowed types.
+/// A test of a column in which two type names meet is not reported, since the rule has an
+/// error there.
+pub(super) fn passing_type_tests(
+    rule: &CompiledRule,
+    context: &ProofContext<'_>,
+    joined: &[Type],
+    columns: &[Type],
+    tests: &[ConditionTest<'_>],
+) -> Vec<Diagnostic> {
+    let referenced = context.referenced;
+    let mut warnings = Vec::new();
+    for tests in tests.chunk_by(|left, right| std::ptr::eq(left.condition, right.condition)) {
+        let condition = tests[0].condition;
+        let inputs = read(joined, &condition.inputs);
+        let holds = match condition.program.infer(&inputs, referenced) {
+            Inferred::Exact(exact) => exact.as_ref().effective_boolean_value() == Ok(true),
+            _ => false,
+        };
+        let test = tests.iter().find(|test| {
+            let clashes = test
+                .column
+                .is_some_and(|column| columns[column].name_clash().is_some());
+            test.always_passes(referenced) && !clashes
+        });
+        let Some(test) = test.filter(|_| holds) else {
+            continue;
+        };
+
+        let variable = test
+            .column
+            .and_then(|column| source_name(context.source, column));
+        let values = match &variable {
+            Some(name) => format!("every value of {name}"),
+            None => String::from("every tested value"),
+        };
+        let known = test.is_known(referenced);
+        let stated = if known {
+            TypeSyntax::within(&test.value, referenced).to_string()
+        } else {
+            TypeSyntax::within(&test.tested.without_type_names(), referenced).to_string()
+        };
+        let label = if known {
+            format!("{values} has type {stated}")
+        } else {
+            format!("{values} has type {stated}, and the test checks nothing else")
+        };
+
+        let mut warning = TypeError::ConditionAlwaysTrue.diagnostic();
+        warning = match condition.origin.span().or(context.source.span) {
+            Some(span) => warning.with_label(span, label),
+            None => warning.with_note(label),
+        };
+        // The arguments that the value is read from are told if one of them has another
+        // type than the label states.
+        let origins = test
+            .column
+            .map(|column| origins(rule, context, column))
+            .unwrap_or_default();
+        if origins.iter().any(|origin| origin.datatype != stated) {
+            for origin in origins {
+                warning = warning.with_note(origin.note);
+            }
+        }
+        if !known {
+            let tested = spelled(test.given_names());
+            let read = match &variable {
+                Some(name) => format!("also read {name}"),
+                None => String::from("read them"),
+            };
+            warning = warning
+                .with_note(type_name_note(test, referenced))
+                .with_hint(format!(
+                    "to keep only the values that are a `{tested}`, {read} from a predicate \
+                     that is declared with `{tested}`"
+                ))
+                .with_hint(format!(
+                    "to give {values} the type name `{tested}`, write `{}` where the rule \
+                     needs a `{tested}`",
+                    cast_text(context, test)
+                ));
+        }
+        warnings.push(warning);
+    }
+
+    warnings
+}
+
+/// Returns the type names of one side of a place where type names meet, as messages write
+/// them.
+fn spelled<'a>(names: impl IntoIterator<Item = &'a TypeName>) -> String {
+    let names: Vec<&str> = names.into_iter().map(TypeName::as_str).collect();
+    names.join(" | ")
+}
+
+/// An argument of a body atom that a rule column is read from.
+struct Origin {
+    /// The type of the argument, as messages write it.
+    datatype: String,
+    /// The note that says which argument it is and what type it has.
+    note: String,
+}
+
+/// Returns the arguments of the body atoms that a rule column is read from, in body order.
+fn origins(rule: &CompiledRule, context: &ProofContext<'_>, column: usize) -> Vec<Origin> {
+    let mut origins = Vec::new();
+    for atom in &rule.body {
+        for (position, _) in atom
+            .variables
+            .iter()
+            .enumerate()
+            .filter(|&(_, &variable)| variable == column)
+        {
+            let datatype =
+                TypeSyntax::within(&context.types[&atom.table][position], context.referenced)
+                    .to_string();
+            let note = format!(
+                "{} is argument {} of `{}`, which has values of type {datatype}",
+                variable_name(context.source, column),
+                position + 1,
+                context.table_names[&atom.table].predicate,
+            );
+            origins.push(Origin { datatype, note });
+        }
+    }
+
+    origins
+}
+
+/// Returns the note on why a test against a type name is true of a value that does not have
+/// the type name.
+fn type_name_note(test: &ConditionTest<'_>, referenced: &ReferencedTypes) -> String {
+    format!(
+        "a type name is not part of a value, so `isType` cannot tell a `{}` from another \
+         value of type {}",
+        spelled(test.given_names()),
+        TypeSyntax::within(&test.named_values(), referenced)
+    )
+}
+
+/// Returns the `asType` call that gives the tested value of a test the tested type,
+/// with `…` for a value that is not a variable.
+fn cast_text(context: &ProofContext<'_>, test: &ConditionTest<'_>) -> String {
+    let names = context.source.names;
+    let variable = test
+        .column
+        .and_then(|column| names.get(column)?.as_deref())
+        .map_or_else(|| String::from("…"), |name| format!("?{name}"));
+
+    format!(
+        "asType({variable}, {})",
+        TypeSyntax::within(&test.tested, context.referenced)
+    )
+}
+
+/// Returns the error for each `asType` call of a rule whose value is not shown to lie in its
+/// type, at the expression that calls it, or at the rule if that position is not known.
+///
+/// `columns` contains the types of the rule's columns.
+pub(super) fn unshown_casts(
+    rule: &CompiledRule,
+    context: &ProofContext<'_>,
+    columns: &[Type],
+) -> Vec<Diagnostic> {
+    unproved_casts(rule, columns, context.referenced)
+        .into_iter()
+        .map(|(cast, span)| {
+            let target = TypeSyntax::within(&cast.target, context.referenced);
+            cast_not_shown(&cast, context.referenced)
+                .at(span.or(context.source.span))
+                .with_hint(format!(
+                    "add the condition `isType(…, {target})` on the value, which keeps the \
+                     values of the type"
+                ))
+        })
+        .collect()
 }
 
 /// Returns how messages name a rule column:
@@ -421,12 +654,9 @@ fn tuple_label(written: &Type) -> Option<&str> {
     written
         .tuple_shapes()?
         .iter()
-        .find_map(|shape| match shape {
-            Shape::Structural(shape) => match &shape.label {
-                LabelBound::Exactly(Some(label)) => Some(&**label),
-                _ => shape.elements.iter().find_map(tuple_label),
-            },
-            Shape::Declared(label) => Some(&**label),
+        .find_map(|shape| match &shape.label {
+            LabelBound::Exactly(Some(label)) => Some(&**label),
+            _ => shape.elements.iter().find_map(tuple_label),
         })
 }
 

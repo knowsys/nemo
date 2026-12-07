@@ -58,18 +58,25 @@ fn imported_rows_are_refused_as_facts_are() {
     );
 }
 
-/// A structure in a row is checked against the `@type` of its label, as in a fact.
+/// A structure in a row is checked against the type name that its column is declared with,
+/// as in a fact.
 #[test]
-fn imported_structures_are_checked_against_their_types() {
+fn imported_structures_are_checked_against_their_type_names() {
     let mut engine = Engine::new();
     let point = TupleValue::labeled("point", [DataValue::integer(1), DataValue::string("a")]);
     engine
         .add_rows("p", [vec![DataValue::tuple(point)]])
         .expect("the rows are checked when a program loads");
     let refusal = engine
-        .set_program(parse("@input p . @type point(int, int) . q(?x) :- p(?x) ."))
-        .expect_err("the type of `point` refuses the row");
-    assert_eq!(refusal.code(), codes::VALUE_OUTSIDE_TYPE, "{refusal:?}");
+        .set_program(parse(
+            "@type point = point(int, int) . @input p(point) . q(?x) :- p(?x) .",
+        ))
+        .expect_err("the type of the column refuses the row");
+    assert_eq!(
+        refusal.code(),
+        codes::FACT_OUTSIDE_DECLARATION,
+        "{refusal:?}"
+    );
     assert!(
         refusal
             .notes()
@@ -204,23 +211,31 @@ fn imported_rows_without_values_hold_a_nullary_predicate() {
     assert_eq!(cells(&mut engine, "wait"), [["2"]]);
 }
 
-/// An `@input` that no rule reads gets its table with the first rows given after the load.
-/// A refused call leaves it without one,
-/// so that a later call may give it another number of columns.
+/// An `@input` that no rule reads gets its table with the first rows given after the load,
+/// and a call that its declaration refuses stores none of its rows.
 #[test]
 fn an_unread_input_takes_rows_after_the_load() {
     let mut engine = Engine::new();
     engine
-        .set_program(parse("@type point(int, int) . @input p ."))
+        .set_program(parse("@input p(int, int) ."))
         .expect("the program loads");
-    let point = TupleValue::labeled("point", [DataValue::integer(1), DataValue::string("a")]);
     let refusal = engine
-        .add_rows("p", [vec![DataValue::tuple(point)]])
-        .expect_err("the type of `point` refuses the row");
-    assert_eq!(refusal.code(), codes::VALUE_OUTSIDE_TYPE, "{refusal:?}");
+        .add_rows(
+            "p",
+            [
+                integers(&[3, 4]),
+                vec![DataValue::integer(5), DataValue::string("a")],
+            ],
+        )
+        .expect_err("the declaration refuses the second row");
+    assert_eq!(
+        refusal.code(),
+        codes::FACT_OUTSIDE_DECLARATION,
+        "{refusal:?}"
+    );
     engine
         .add_rows("p", [integers(&[1, 2])])
-        .expect("the refused row fixed nothing");
+        .expect("the declaration accepts the row");
     assert_eq!(cells(&mut engine, "p"), [["1", "2"]]);
 }
 

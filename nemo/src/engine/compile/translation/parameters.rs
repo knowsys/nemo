@@ -9,7 +9,7 @@ use nemo_physical::{
 };
 
 use crate::{
-    analysis::{check_value_types, terms::collect_globals},
+    analysis::terms::collect_globals,
     diagnostics::{TranslationError, TypeError},
     engine::compile::translation::Validator,
     model::{ParameterDirective, Span, Term, TermKind, VariableKind},
@@ -212,12 +212,6 @@ impl Validator<'_> {
         value: &Term,
     ) -> Result<DataValue, Diagnostic> {
         let grounded = self.evaluate(value)?;
-        check_value_types(
-            &self.state.label_types,
-            grounded.as_ref(),
-            value.span.or(parameter.span),
-        )?;
-
         // A typed parameter whose value is provably outside its declared type is an error.
         if let Some(datatype) = &parameter.datatype {
             let declared = match self.declared_type(datatype, parameter.span) {
@@ -227,7 +221,7 @@ impl Validator<'_> {
                     return Err(problem);
                 }
             };
-            if !declared.admits(grounded.as_ref(), &self.state.label_types) {
+            if !declared.admits(grounded.as_ref(), &self.state.referenced_types) {
                 let supplied = Type::of_value(grounded.as_ref());
                 return Err(TypeError::ParameterOutsideType {
                     name: parameter.variable.name.clone(),

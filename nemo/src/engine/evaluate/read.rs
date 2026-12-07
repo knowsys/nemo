@@ -292,7 +292,8 @@ impl Engine {
             .expect("nothing holds the program while a run reads its imports");
         for sized in kept {
             compiled
-                .column_types
+                .types
+                .columns_mut()
                 .insert(sized.table, sized.column_types);
         }
 
@@ -310,14 +311,14 @@ impl Engine {
                 }
             }
         }
-        let column_types = &self
+        let types = &self
             .loaded
             .as_ref()
             .expect("a run has a program")
             .compiled
-            .column_types;
+            .types;
         for (&table, rows) in &rows {
-            self.assert_stored_types(column_types, table, rows);
+            self.assert_stored_types(types, table, rows);
         }
 
         let grown = self.store_input(rows, Revision(self.run.step), ExtensionalOrigin::Load);

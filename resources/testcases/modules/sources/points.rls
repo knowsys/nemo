@@ -1,8 +1,9 @@
 % Points on the diagonal of the numbers given as input.
 
-@type point(int, int) .
+@type point = point(int, int) .
 
-@input e .
+@input e(int) .
 @output diagonal .
+@declare diagonal(point) .
 
 diagonal(point(?x, ?x)) :- e(?x) .

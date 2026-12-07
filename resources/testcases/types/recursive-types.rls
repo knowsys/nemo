@@ -1,10 +1,8 @@
-% A recursive `@type` is checked by its label: a value carrying the label
-% is checked where it is built, so a list built by recursion fits its
-% type at any length.
+% A `@type` can contain its own type name, and a list that rules build
+% by recursion fits it at any length.
 
-@type list(int, list | nil) .
-@type nil() .
-@declare countdown(from: int, items: list | nil) .
+@type list = nil() | list(int, list) .
+@declare countdown(from: int, items: list) .
 @declare heads(from: int, first: int) .
 
 next(4, 3) . next(3, 2) . next(2, 1) . next(1, 0) .

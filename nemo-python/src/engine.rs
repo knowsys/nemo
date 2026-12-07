@@ -18,7 +18,7 @@ use nemo::{
     diagnostics::render::SourceTexts,
     engine::{PredicateCursor, PredicateSelection},
     trace::TraceResponse,
-    values::{DataValue, TypeSyntax},
+    values::DataValue,
 };
 
 use crate::{
@@ -636,13 +636,18 @@ impl Engine {
     /// Returns the inferred types of a predicate's arguments, each written as in a type
     /// declaration, such as `int`.
     ///
+    /// A type that contains itself is written with an equation,
+    /// such as `T where T = nil() | cons(int, T)`.
+    ///
     /// Returns `None` for a predicate that the program never used,
     /// or that is not kept in full (see `keep_predicates`).
     fn column_types(&self, predicate: &str) -> PyResult<Option<Vec<String>>> {
-        Ok(self.lock()?.engine.column_types(predicate).map(|types| {
+        let inner = self.lock()?;
+        let engine = &inner.engine;
+        Ok(engine.column_types(predicate).map(|types| {
             types
                 .iter()
-                .map(|datatype| TypeSyntax::of(datatype).to_string())
+                .map(|datatype| engine.type_syntax(datatype).to_string())
                 .collect()
         }))
     }

@@ -169,6 +169,7 @@ impl Engine {
             reported: HashSet::new(),
             warned: HashSet::new(),
             count: 0,
+            type_scopes: HashMap::new(),
             reached,
             finished: HashSet::new(),
         }
@@ -270,6 +271,8 @@ struct Linker<'a> {
     warned: HashSet<ModuleKey>,
     /// How many instantiations have been expanded so far.
     count: usize,
+    /// The prefix of the type names of each module read so far, in the linked program.
+    type_scopes: HashMap<ModuleKey, String>,
     /// The paths of the program's blocks that a `@use` copied so far.
     reached: &'a mut HashSet<Vec<String>>,
     /// The paths of the program's blocks whose copies are complete.
@@ -398,9 +401,11 @@ impl Linker<'_> {
                                span: Option<Span>|
              -> Result<Option<Identifier>, Diagnostic> {
                 match identifier {
-                    Identifier::Qualified { module, name } => {
-                        instances.resolve(module, name, span).map(Some)
+                    Identifier::Qualified { module, name } => match role {
+                        IdentifierRole::TypeName => instances.resolve_type(module, name, span),
+                        _ => instances.resolve(module, name, span),
                     }
+                    .map(Some),
                     other => {
                         if written_here && role == IdentifierRole::Predicate {
                             forbid_owned_name(other, &scope, &aliases, span)?;
@@ -474,6 +479,29 @@ impl Linker<'_> {
         };
 
         (path, definition.blocks.clone())
+    }
+
+    /// Returns the prefix of the type names of the module `key` in the linked program.
+    ///
+    /// It is the module's name as the first `@use` that reaches the module writes it,
+    /// with a number after it if another module has that prefix.
+    /// The type names of a module are the same in all of its instances,
+    /// so the prefix names the module and no instance.
+    fn type_scope(&mut self, key: &ModuleKey, directive: &UseDirective) -> String {
+        if let Some(scope) = self.type_scopes.get(key) {
+            return scope.clone();
+        }
+
+        let name = directive.module.to_string();
+        let mut scope = format!("{name}{INSTANCE_SEPARATOR}");
+        let mut number = 1;
+        while self.type_scopes.values().any(|taken| *taken == scope) {
+            number += 1;
+            scope = format!("{name}'{number}{INSTANCE_SEPARATOR}");
+        }
+
+        self.type_scopes.insert(key.clone(), scope.clone());
+        scope
     }
 
     /// Counts one more instantiation, of the module `key` by the given `@use`.
@@ -582,8 +610,15 @@ impl Linker<'_> {
             None => self.read_program_block(&definition.blocks, written)?,
         };
 
-        let module =
-            InstantiatedModule::new(file, definition.blocks, module, directive, namespace)?;
+        let types = self.type_scope(&key, directive);
+        let module = InstantiatedModule::new(
+            file,
+            definition.blocks,
+            module,
+            directive,
+            namespace,
+            &types,
+        )?;
         let public = module.public()?;
 
         // A module's own `@use`s are resolved where it is defined, and
@@ -611,6 +646,7 @@ impl Linker<'_> {
             expanded,
             InstanceInterface {
                 public,
+                types: module.types.linked.clone(),
                 blocks: module.inner_blocks(),
                 module: directive.module.to_string(),
                 span: directive.span,

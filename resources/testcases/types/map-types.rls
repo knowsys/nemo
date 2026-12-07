@@ -1,6 +1,6 @@
 % A map type declares the keys and value types of its maps.
 
-@type config {host: string, port: int} .
+@type config = config{host: string, port: int} .
 
 @declare server(config) .
 

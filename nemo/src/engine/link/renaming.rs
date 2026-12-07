@@ -3,6 +3,7 @@
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
+    diagnostics::TranslationError,
     engine::link::{InstancesByAlias, InstantiatedModule, forbid_owned_name},
     model::{Identifier, IdentifierRenaming, IdentifierRole, Span},
 };
@@ -39,13 +40,26 @@ impl IdentifierRenaming for InstanceRenaming<'_> {
         span: Option<Span>,
     ) -> Result<Option<Identifier>, Diagnostic> {
         if let Identifier::Qualified { module, name } = identifier {
-            return self.nested.resolve(module, name, span).map(Some);
+            return match role {
+                IdentifierRole::TypeName => self.nested.resolve_type(module, name, span),
+                _ => self.nested.resolve(module, name, span),
+            }
+            .map(Some);
         }
 
         match role {
             // The engine matches these by their exact text, so they are not
             // names in the program's namespace and nothing rewrites them.
             IdentifierRole::Reserved => Ok(None),
+            // A type name belongs to the module that defines it, and is the same in all of
+            // the module's instances. A module sees no type name of the program around it.
+            IdentifierRole::TypeName => match self.module.types.get(identifier) {
+                Some(linked) => Ok(Some(linked.clone())),
+                None => Err(TranslationError::UnknownType {
+                    name: identifier.to_string(),
+                }
+                .at(span)),
+            },
             // A value means the same thing everywhere, so resolving it in
             // the module's own scope is all that an instantiation does to it.
             IdentifierRole::Value => Ok(Some(Identifier::Iri(

@@ -2,12 +2,13 @@
 
 use std::collections::HashMap;
 
-use nemo_physical::value::Type;
+use nemo_physical::value::{ReferencedTypes, Type};
 
 use crate::{
     analysis::NameScope,
     engine::{compile::compiled::CompiledProgram, stores::Registered},
     model::{Identifier, Span},
+    values::TypeSyntax,
 };
 
 use super::RuleTypes;
@@ -16,7 +17,7 @@ use super::RuleTypes;
 /// inferred: what each predicate's columns can hold,
 /// and what each rule's variables can hold once the rule's conditions narrowed them.
 ///
-/// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.
+/// [type_syntax](Self::type_syntax) writes a type in declaration syntax.
 #[derive(Debug, Clone)]
 pub struct InferredTypes {
     /// The scope that the program's names are resolved in.
@@ -25,6 +26,9 @@ pub struct InferredTypes {
     predicates: HashMap<String, Vec<Type>>,
     /// The variable types of the rules with a source position, in program order.
     rules: Vec<RuleTypes>,
+    /// What the types refer to: the column types of every predicate,
+    /// and the definitions of the program's type names.
+    referenced: ReferencedTypes,
 }
 
 impl InferredTypes {
@@ -44,8 +48,8 @@ impl InferredTypes {
         let predicates = written
             .filter_map(|name| {
                 let Registered { table, .. } = tables.get(name)?;
-                let types = compiled.column_types.get(table)?;
-                Some((name.to_owned(), types.clone()))
+                let types = compiled.types.columns_of(*table)?;
+                Some((name.to_owned(), types.to_vec()))
             })
             .collect();
 
@@ -53,6 +57,7 @@ impl InferredTypes {
             scope,
             predicates,
             rules: rule_types(compiled),
+            referenced: compiled.types.clone(),
         }
     }
 
@@ -69,6 +74,14 @@ impl InferredTypes {
     /// one entry per written rule that has a source position.
     pub fn rules(&self) -> &[RuleTypes] {
         &self.rules
+    }
+
+    /// Returns the display of one of these types in declaration syntax.
+    ///
+    /// A type that contains itself, such as the type of a list, is written with an equation:
+    /// `T where T = nil() | cons(int, T)`.
+    pub fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
+        TypeSyntax::within(datatype, &self.referenced)
     }
 }
 

@@ -56,6 +56,49 @@ pub(super) struct InstantiatedModule {
     /// The prefix of every name of the instantiation:
     /// the namespace of the using program or module, then the alias of the `@use`.
     pub(super) namespace: String,
+    /// The type names that the module defines.
+    pub(super) types: ModuleTypes,
+}
+
+/// The type names that a module defines with `@type name = …`.
+///
+/// A type name belongs to its module and depends on no input or parameter,
+/// so all instances of the module have the same type names.
+#[derive(Debug, Default)]
+pub(super) struct ModuleTypes {
+    /// The type names as the module writes them,
+    /// each mapped to the type name in the linked program.
+    pub(super) linked: HashMap<String, Identifier>,
+}
+
+impl ModuleTypes {
+    /// Collects the type names that the statements of a module define.
+    ///
+    /// `scope` is the prefix of the module's type names in the linked program.
+    fn of(statements: &[Statement], scope: &str) -> Self {
+        let linked = statements
+            .iter()
+            .filter_map(|statement| match statement {
+                Statement::Directive(Directive::Type(directive)) => match &directive.name {
+                    Identifier::Bare(name) => Some(name),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .map(|name| (name.clone(), Identifier::Iri(format!("{scope}{name}"))))
+            .collect();
+
+        Self { linked }
+    }
+
+    /// Returns the type name in the linked program that a name of the module stands for,
+    /// or `None` if the module defines no such type name.
+    pub(super) fn get(&self, written: &Identifier) -> Option<&Identifier> {
+        match written {
+            Identifier::Bare(name) => self.linked.get(name),
+            _ => None,
+        }
+    }
 }
 
 impl InstantiatedModule {
@@ -64,6 +107,7 @@ impl InstantiatedModule {
     ///
     /// `path` leads from the file's top level to the module's block,
     /// and `statements` and `scope` are the module's own.
+    /// `types` is the prefix of the module's type names in the linked program.
     /// Fails for a problem with the module's `@input` directives,
     /// or with the bindings of the `@use`.
     pub(super) fn new(
@@ -72,10 +116,12 @@ impl InstantiatedModule {
         (statements, scope): (Vec<Statement>, NameScope),
         directive: &UseDirective,
         namespace: &str,
+        types: &str,
     ) -> Result<Self, Diagnostic> {
         let inputs = inputs(&statements, &scope)?;
         let blocks = file.blocks.at(&path).map(Blocks::names);
         let bindings = bindings(directive, &inputs, &scope, blocks.into_iter().flatten())?;
+        let types = ModuleTypes::of(&statements, types);
 
         Ok(Self {
             file,
@@ -85,6 +131,7 @@ impl InstantiatedModule {
             inputs,
             bindings,
             namespace: format!("{namespace}{}{INSTANCE_SEPARATOR}", directive.alias),
+            types,
         })
     }
 

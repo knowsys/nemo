@@ -115,10 +115,14 @@ impl Parser<'_> {
         })
     }
 
-    /// Parses `@type`, which declares the element types of the structures with a label,
-    /// written as the type of those structures, as in `@type point(double, double) .`.
+    /// Parses `@type name = type`, which gives a type name to the values of a type,
+    /// as in `@type list = nil() | cons(int, list) .`.
     fn type_directive(&mut self) -> Result<TypeDirective, Diagnostic> {
+        let name = self.name("a type name")?;
+        self.expect(&TokenKind::Equal, "`=` after the type name")?;
+
         Ok(TypeDirective {
+            name: Identifier::bare(name),
             definition: self.type_expression()?,
             span: None,
         })

@@ -20,9 +20,7 @@ pub(crate) use self::{
     rule::CompiledRule,
 };
 
-use std::collections::HashMap;
-
-use nemo_physical::{management::TableId, value::Type};
+use nemo_physical::value::{ReferencedTypes, Type};
 
 use crate::{engine::ExportSpec, model::Span, pipeline::StatementId};
 
@@ -59,9 +57,10 @@ pub(crate) struct CompiledProgram {
     pub(crate) strata: Vec<Vec<usize>>,
     /// The resolved export directives, in program order.
     pub(crate) exports: Vec<ExportSpec>,
-    /// Per table, the types that each column can hold,
-    /// as the [type analysis](crate::engine::compile::types) inferred them.
-    pub(crate) column_types: HashMap<TableId, Vec<Type>>,
+    /// The types that each column of each table can hold,
+    /// as the [type analysis](crate::engine::compile::types) inferred them,
+    /// with what these types refer to.
+    pub(crate) types: ReferencedTypes,
     /// Per rule, the types that each rule column can hold once the rule's conditions have
     /// narrowed them, as the type analysis inferred them.
     pub(crate) rule_columns: Vec<Vec<Type>>,

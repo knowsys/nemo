@@ -32,43 +32,8 @@ pub(crate) fn stratify(
         return Ok(Vec::new());
     }
 
-    // The rules that derive each predicate,
-    // through ordinary heads, aggregate heads or existential insert atoms.
-    let mut derived_by: HashMap<TableId, Vec<usize>> = HashMap::new();
-    for (index, rule) in rules.iter().enumerate() {
-        for head in &rule.heads {
-            derived_by.entry(head.table).or_default().push(index);
-        }
-
-        if let Some(aggregate) = &rule.aggregate {
-            derived_by.entry(aggregate.table).or_default().push(index);
-        }
-        if let Some(existential) = &rule.existential {
-            for insert in &existential.inserts {
-                derived_by.entry(insert.table).or_default().push(index);
-            }
-        }
-    }
-
-    // The edges from each deriving rule to the reading rules, with whether they are negative.
-    // The predicates that an aggregate rule reads must be complete, like negated ones,
-    // so its positive dependencies count as negative.
-    let mut edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
-    for (consumer, rule) in rules.iter().enumerate() {
-        let aggregating = rule.aggregate.is_some();
-        for atom in &rule.body {
-            for &producer in derived_by.get(&atom.table).into_iter().flatten() {
-                edges[producer].push((consumer, aggregating));
-            }
-        }
-
-        for atom in &rule.negated {
-            for &producer in derived_by.get(&atom.table).into_iter().flatten() {
-                edges[producer].push((consumer, true));
-            }
-        }
-    }
-
+    let derived_by = derived_by(rules);
+    let edges = edges(rules, &derived_by);
     let components = condense(&edges);
 
     // A negative edge within one component negates or aggregates through recursion.
@@ -102,6 +67,93 @@ pub(crate) fn stratify(
     }
 
     Ok(components)
+}
+
+/// Returns the rules that derive each predicate,
+/// through ordinary heads, aggregate heads or existential insert atoms.
+fn derived_by(rules: &[CompiledRule]) -> HashMap<TableId, Vec<usize>> {
+    let mut derived_by: HashMap<TableId, Vec<usize>> = HashMap::new();
+    for (index, rule) in rules.iter().enumerate() {
+        for head in &rule.heads {
+            derived_by.entry(head.table).or_default().push(index);
+        }
+
+        if let Some(aggregate) = &rule.aggregate {
+            derived_by.entry(aggregate.table).or_default().push(index);
+        }
+        if let Some(existential) = &rule.existential {
+            for insert in &existential.inserts {
+                derived_by.entry(insert.table).or_default().push(index);
+            }
+        }
+    }
+
+    derived_by
+}
+
+/// Returns the edges from each deriving rule to the reading rules,
+/// with whether they are negative.
+///
+/// The predicates that an aggregate rule reads must be complete, like negated ones,
+/// so its positive dependencies count as negative.
+fn edges(
+    rules: &[CompiledRule],
+    derived_by: &HashMap<TableId, Vec<usize>>,
+) -> Vec<Vec<(usize, bool)>> {
+    let mut edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); rules.len()];
+    for (consumer, rule) in rules.iter().enumerate() {
+        let aggregating = rule.aggregate.is_some();
+        for atom in &rule.body {
+            for &producer in derived_by.get(&atom.table).into_iter().flatten() {
+                edges[producer].push((consumer, aggregating));
+            }
+        }
+
+        for atom in &rule.negated {
+            for &producer in derived_by.get(&atom.table).into_iter().flatten() {
+                edges[producer].push((consumer, true));
+            }
+        }
+    }
+
+    edges
+}
+
+/// Which predicates each rule reads within its own recursion.
+#[derive(Debug)]
+pub(crate) struct Recursion {
+    /// The rules that derive each predicate.
+    derived_by: HashMap<TableId, Vec<usize>>,
+    /// The strongly connected component of each rule in the dependency graph.
+    component_of: Vec<usize>,
+}
+
+impl Recursion {
+    /// Finds the recursions of the compiled rules.
+    pub(crate) fn of(rules: &[CompiledRule]) -> Self {
+        let derived_by = derived_by(rules);
+        let mut component_of = vec![0usize; rules.len()];
+        for (index, component) in tarjan(&edges(rules, &derived_by)).iter().enumerate() {
+            for &rule in component {
+                component_of[rule] = index;
+            }
+        }
+
+        Self {
+            derived_by,
+            component_of,
+        }
+    }
+
+    /// Returns whether what the rule derives can reach the predicate again:
+    /// whether a rule that derives the predicate depends on the rule at index `rule`.
+    pub(crate) fn reads_own(&self, rule: usize, predicate: TableId) -> bool {
+        self.derived_by
+            .get(&predicate)
+            .into_iter()
+            .flatten()
+            .any(|&producer| self.component_of[producer] == self.component_of[rule])
+    }
 }
 
 /// Returns the strongly connected components of the rule graph in dependency order,

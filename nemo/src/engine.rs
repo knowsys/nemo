@@ -147,6 +147,7 @@ use crate::{
             NodeResponse, TableEntriesForTreeNodesQuery, TreeForTableQuery, TreeForTableResponse,
         },
     },
+    values::TypeSyntax,
 };
 
 /// The reasoning engine over one program.
@@ -1014,16 +1015,22 @@ impl Engine {
     /// and maps.
     /// Returns `None` for a name the program never used,
     /// and for a predicate that is not [kept in full](Self::keep_predicates).
-    /// [TypeSyntax](crate::values::TypeSyntax) writes a type in declaration syntax.
+    /// [type_syntax](Self::type_syntax) writes a type in declaration syntax.
     pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
         let table = self.whole_predicate(predicate).ok()?.table;
 
-        self.loaded
-            .as_ref()?
-            .compiled
-            .column_types
-            .get(&table)
-            .map(Vec::as_slice)
+        self.loaded.as_ref()?.compiled.types.columns_of(table)
+    }
+
+    /// Returns the display of a type of the engine's program in declaration syntax.
+    ///
+    /// A type that contains itself, such as the type of a list, is written with an equation:
+    /// `T where T = nil() | cons(int, T)`.
+    pub fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
+        match &self.loaded {
+            Some(loaded) => TypeSyntax::within(datatype, &loaded.compiled.types),
+            None => TypeSyntax::of(datatype),
+        }
     }
 
     /// Returns the number of facts that the program was given: the facts that it states,

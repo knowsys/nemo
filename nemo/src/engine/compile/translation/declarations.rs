@@ -2,36 +2,73 @@
 //! the types that their type expressions describe,
 //! and the check of a declaration that arrives after data against what is stored.
 
+use std::{collections::HashMap, sync::Arc};
+
 use nemo_physical::{
     diagnostics::Diagnostic,
-    value::{DataValue, DomainSet, LabelBound, MapShape, TupleShape, Type, ValueDomain},
+    function::TestedType,
+    value::{
+        DataValue, DomainSet, LabelBound, MapShape, Reference, TupleShape, Type, TypeName,
+        ValueDomain,
+    },
 };
 
 use crate::{
     analysis::PredicateDeclaration,
     diagnostics::{ModuleError, TranslationError, TypeError},
-    engine::{compile::translation::Validator, stores::Registered},
+    engine::{
+        compile::translation::{TranslationState, Validator},
+        stores::Registered,
+    },
     model::{
-        BaseType, ColumnDeclaration, DeclareDirective, Identifier, InputDirective, Operator, Span,
+        BaseType, ColumnDeclaration, DeclareDirective, Identifier, InputDirective, Span,
         TypeDirective, TypeExpression, TypeLabel,
     },
     values::TypeSyntax,
 };
 
-impl Validator<'_> {
+/// Where a type expression stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// On its own, or as an alternative of a union that stands on its own.
+    Top,
+    /// As a component of a tuple or map type.
+    Component,
+}
+
+/// Returns the alternatives of a type expression: the members of a union, or the expression.
+fn alternatives(expression: &TypeExpression) -> &[TypeExpression] {
+    match expression {
+        TypeExpression::Union(members) => members,
+        other => std::slice::from_ref(other),
+    }
+}
+
+impl TranslationState {
     /// Returns the type that a type expression describes.
     ///
     /// Labels and map keys are resolved against the program's prefixes and base,
     /// like the values checked against them.
     /// A `decimal` column includes integers,
     /// since the canonical form of a decimal with an integer value is an integer.
-    /// A name that a `@type` declares stands for the values with that label,
-    /// so a recursive declaration needs no unfolding.
-    /// Writing out the shape of such a label is an error, since its name is the type.
-    pub(super) fn declared_type(
+    /// A type name stands for the values of its definition, under that type name.
+    pub(crate) fn declared_type(
         &self,
         expression: &TypeExpression,
         span: Option<Span>,
+    ) -> Result<Type, Diagnostic> {
+        self.typed(expression, span, Place::Top)
+    }
+
+    /// Returns the type that a type expression describes at the given place.
+    ///
+    /// As a component, a type name is a reference to its definition,
+    /// so that a definition can contain itself.
+    fn typed(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+        place: Place,
     ) -> Result<Type, Diagnostic> {
         Ok(match expression {
             TypeExpression::Base(BaseType::Any) => Type::ANY,
@@ -58,39 +95,29 @@ impl Validator<'_> {
             TypeExpression::Base(BaseType::Tuple) => Type::of(ValueDomain::Tuple),
             TypeExpression::Base(BaseType::Map) => Type::of(ValueDomain::Map),
             TypeExpression::Named(identifier) => {
-                let name = self.resolve(identifier, span)?;
-                let Some(definition) = self.state.type_definitions.get(&name) else {
+                let Some(name) = self.type_name(identifier, span)? else {
                     return Err(TranslationError::UnknownType {
                         name: identifier.to_string(),
                     }
                     .at(span));
                 };
 
-                let domain = match definition {
-                    TypeExpression::Map { .. } => ValueDomain::Map,
-                    _ => ValueDomain::Tuple,
-                };
-                Type::declared(&name, domain)
-            }
-            TypeExpression::Tuple { label, .. } | TypeExpression::Map { label, .. }
-                if self.is_declared_label(label, span)? =>
-            {
-                let TypeLabel::Named(name) = label else {
-                    unreachable!("only a named label has a `@type`")
-                };
-
-                return Err(TypeError::DeclaredLabelWrittenOut {
-                    name: name.to_string(),
+                match place {
+                    Place::Component => Type::reference(Reference::Named(name.clone())),
+                    // A definition that failed was reported, and excludes nothing.
+                    Place::Top => self
+                        .referenced_types
+                        .defined(name.as_str())
+                        .cloned()
+                        .unwrap_or(Type::ANY),
                 }
-                .at(span)
-                .with_hint(format!("write `{name}`")));
             }
             TypeExpression::Tuple { label, fields } => self.tuple_type(label, fields, span)?,
             TypeExpression::Map { label, fields } => self.map_type(label, fields, span)?,
             TypeExpression::Union(members) => {
                 let mut united = Type::EMPTY;
                 for member in members {
-                    united = united.union(&self.declared_type(member, span)?);
+                    united = united.union(&self.typed(member, span, place)?);
                 }
 
                 united
@@ -98,32 +125,27 @@ impl Validator<'_> {
         })
     }
 
-    /// Returns the type that a `@type` definition declares for its label,
-    /// which is its shape written out.
-    ///
-    /// A field whose type is another declared label refers to it by name.
-    pub(super) fn definition_type(
+    /// Returns the key of a type name: the name as it is written, if it is a bare name.
+    fn type_name_key(
         &self,
-        definition: &TypeExpression,
+        identifier: &Identifier,
         span: Option<Span>,
-    ) -> Result<Type, Diagnostic> {
-        match definition {
-            TypeExpression::Tuple { label, fields } => self.tuple_type(label, fields, span),
-            TypeExpression::Map { label, fields } => self.map_type(label, fields, span),
-            other => self.declared_type(other, span),
+    ) -> Result<String, Diagnostic> {
+        match identifier {
+            Identifier::Bare(name) => Ok(name.clone()),
+            other => self.resolve_at(other, span),
         }
     }
 
-    /// Returns whether a structured type's label has a `@type`.
-    fn is_declared_label(&self, label: &TypeLabel, span: Option<Span>) -> Result<bool, Diagnostic> {
-        let TypeLabel::Named(name) = label else {
-            return Ok(false);
-        };
-
-        Ok(self
-            .state
-            .type_definitions
-            .contains_key(&self.resolve(name, span)?))
+    /// Returns the type name that an identifier in a type expression refers to,
+    /// or `None` if no `@type` defines it.
+    fn type_name(
+        &self,
+        identifier: &Identifier,
+        span: Option<Span>,
+    ) -> Result<Option<&TypeName>, Diagnostic> {
+        let key = self.type_name_key(identifier, span)?;
+        Ok(self.type_names.get(&key))
     }
 
     /// Returns the type of the tuples of a written-out tuple type.
@@ -134,10 +156,10 @@ impl Validator<'_> {
         span: Option<Span>,
     ) -> Result<Type, Diagnostic> {
         Ok(Type::tuple(TupleShape {
-            label: self.declared_label(label, span)?,
+            label: self.label_bound(label, span)?,
             elements: fields
                 .iter()
-                .map(|field| self.declared_type(field, span))
+                .map(|field| self.typed(field, span, Place::Component))
                 .collect::<Result<_, _>>()?,
         }))
     }
@@ -153,11 +175,11 @@ impl Validator<'_> {
     ) -> Result<Type, Diagnostic> {
         let mut pairs = Vec::with_capacity(fields.len());
         for (key, field) in fields {
-            let key = DataValue::iri(self.resolve(key, span)?);
-            pairs.push((key, self.declared_type(field, span)?));
+            let key = DataValue::iri(self.resolve_at(key, span)?);
+            pairs.push((key, self.typed(field, span, Place::Component)?));
         }
 
-        let label = self.declared_label(label, span)?;
+        let label = self.label_bound(label, span)?;
         let Some(shape) = MapShape::new(label, pairs) else {
             let repeated = fields
                 .iter()
@@ -175,50 +197,157 @@ impl Validator<'_> {
         Ok(Type::map(shape))
     }
 
-    /// Returns the bound on the label that a declared structured type states.
-    fn declared_label(
-        &self,
-        label: &TypeLabel,
-        span: Option<Span>,
-    ) -> Result<LabelBound, Diagnostic> {
+    /// Returns the bound on the label that a tuple or map type states.
+    fn label_bound(&self, label: &TypeLabel, span: Option<Span>) -> Result<LabelBound, Diagnostic> {
         Ok(match label {
             TypeLabel::Unlabeled => LabelBound::Exactly(None),
             TypeLabel::Anonymous => LabelBound::Unknown,
-            TypeLabel::Named(name) => LabelBound::Exactly(Some(self.resolve(name, span)?.into())),
+            TypeLabel::Named(name) => {
+                LabelBound::Exactly(Some(self.resolve_at(name, span)?.into()))
+            }
         })
     }
 
-    /// Records a `@type` directive, which declares the element types of every value with its
-    /// label, and a name for type expressions.
+    /// Returns the type that a type expression in a term describes,
+    /// with the definitions that its type names refer to.
+    pub(crate) fn tested_type(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+    ) -> Result<TestedType, Diagnostic> {
+        let datatype = self.declared_type(expression, span)?;
+        Ok(TestedType::new(
+            datatype,
+            Arc::new(self.referenced_types.clone()),
+        ))
+    }
+}
+
+impl Validator<'_> {
+    /// Returns the type that a type expression describes,
+    /// as [TranslationState::declared_type] reads it.
+    pub(super) fn declared_type(
+        &self,
+        expression: &TypeExpression,
+        span: Option<Span>,
+    ) -> Result<Type, Diagnostic> {
+        self.state.declared_type(expression, span)
+    }
+
+    /// Creates the type names of the recorded `@type` definitions.
     ///
-    /// The definitions are validated once every `@type` directive is recorded,
-    /// so they may refer to each other in any order.
-    pub(super) fn type_directive(&mut self, directive: &TypeDirective) -> Result<(), Diagnostic> {
-        let label = match &directive.definition {
-            TypeExpression::Tuple { label, .. } | TypeExpression::Map { label, .. } => label,
-            _ => {
-                return Err(TranslationError::TypeNotConstructor.at(directive.span));
-            }
-        };
-        let TypeLabel::Named(identifier) = label else {
-            return Err(TranslationError::TypeUnnamed.at(directive.span));
-        };
-        if let Identifier::Bare(name) = identifier {
-            if BaseType::from_name(name).is_some() {
-                return Err(
-                    TranslationError::TypeLabelIsBaseType { name: name.clone() }.at(directive.span)
-                );
-            }
-            if Operator::from_name(name.as_str()).is_some() {
-                return Err(
-                    TranslationError::TypeLabelIsBuiltin { name: name.clone() }.at(directive.span)
-                );
+    /// A type name that is an alternative of another definition fits that definition's
+    /// type name, and every type name that it fits in turn.
+    pub(super) fn create_type_names(&mut self) {
+        let mut fitted: HashMap<String, Vec<&str>> = HashMap::new();
+        for (name, definition) in &self.state.type_definitions {
+            for alternative in alternatives(definition) {
+                if let Some(member) = self.alternative_type_name(alternative) {
+                    fitted.entry(member).or_default().push(name);
+                }
             }
         }
 
-        let name = self.resolve(identifier, directive.span)?;
-        match self.state.type_definitions.get(&name) {
-            // Every instance of a module declares the module's types again,
+        let mut type_names = HashMap::new();
+        for name in self.state.type_definitions.keys() {
+            let mut fits: Vec<&str> = Vec::new();
+            let mut pending = vec![name.as_str()];
+            while let Some(reached) = pending.pop() {
+                for &next in fitted.get(reached).into_iter().flatten() {
+                    if !fits.contains(&next) {
+                        fits.push(next);
+                        pending.push(next);
+                    }
+                }
+            }
+
+            let fits = fits.into_iter().map(Box::from);
+            type_names.insert(name.clone(), TypeName::new(name, fits));
+        }
+
+        self.state.type_names = type_names;
+    }
+
+    /// Returns the key of the type name that an alternative of a definition consists of,
+    /// or `None` if the alternative is anything else.
+    fn alternative_type_name(&self, alternative: &TypeExpression) -> Option<String> {
+        let TypeExpression::Named(identifier) = alternative else {
+            return None;
+        };
+
+        let key = self.state.type_name_key(identifier, None).ok()?;
+        self.state
+            .type_definitions
+            .contains_key(&key)
+            .then_some(key)
+    }
+
+    /// Defines the type of the type name that a `@type` directive gives,
+    /// and of every type name that is an alternative of its definition.
+    ///
+    /// Fails for a definition that contains itself outside a tuple or a map.
+    pub(super) fn define_type_name(&mut self, directive: &TypeDirective) -> Result<(), Diagnostic> {
+        let key = self.state.type_name_key(&directive.name, directive.span)?;
+        self.define_type_named(&key, directive.span, &mut Vec::new())
+            .map(|_| ())
+    }
+
+    /// Defines the type of a type name, if it is not defined yet, and returns it.
+    ///
+    /// `defining` contains the type names whose definitions have this one as an alternative.
+    fn define_type_named(
+        &mut self,
+        key: &str,
+        span: Option<Span>,
+        defining: &mut Vec<String>,
+    ) -> Result<Type, Diagnostic> {
+        if let Some(defined) = self.state.referenced_types.defined(key) {
+            return Ok(defined.clone());
+        }
+        if defining.iter().any(|name| name == key) {
+            return Err(TranslationError::TypeContainsItself {
+                name: key.to_owned(),
+            }
+            .at(span));
+        }
+
+        let definition = self.state.type_definitions[key].clone();
+        defining.push(key.to_owned());
+        let mut defined = Type::EMPTY;
+        for alternative in alternatives(&definition) {
+            let member = match self.alternative_type_name(alternative) {
+                Some(member) => self.define_type_named(&member, span, defining)?,
+                None => self.state.typed(alternative, span, Place::Top)?,
+            };
+            defined = defined.union(&member);
+        }
+        defining.pop();
+
+        let name = self.state.type_names[key].clone();
+        self.state.referenced_types.define(&name, defined);
+        Ok(self
+            .state
+            .referenced_types
+            .defined(key)
+            .expect("the type name was just defined")
+            .clone())
+    }
+
+    /// Records a `@type` directive: the definition of its type name.
+    ///
+    /// The definitions are validated once every `@type` directive is recorded,
+    /// so they may refer to each other in any order.
+    /// Fails for the name of a base type, and for a second definition that differs from the
+    /// first.
+    pub(super) fn type_directive(&mut self, directive: &TypeDirective) -> Result<(), Diagnostic> {
+        let identifier = &directive.name;
+        let key = self.state.type_name_key(identifier, directive.span)?;
+        if BaseType::from_name(&key).is_some() || key == "_" {
+            return Err(TranslationError::TypeNameIsBaseType { name: key }.at(directive.span));
+        }
+
+        match self.state.type_definitions.get(&key) {
+            // Every instance of a module defines the module's type names again,
             // with the same definitions.
             Some(definition) if *definition == directive.definition => Ok(()),
             Some(_) => Err(TranslationError::DuplicateType {
@@ -228,24 +357,9 @@ impl Validator<'_> {
             None => {
                 self.state
                     .type_definitions
-                    .insert(name, directive.definition.clone());
+                    .insert(key, directive.definition.clone());
                 Ok(())
             }
-        }
-    }
-
-    /// Returns the resolved label that a `@type` directive declares, if it names one.
-    pub(super) fn defined_label(&self, directive: &TypeDirective) -> Option<String> {
-        match &directive.definition {
-            TypeExpression::Tuple {
-                label: TypeLabel::Named(identifier),
-                ..
-            }
-            | TypeExpression::Map {
-                label: TypeLabel::Named(identifier),
-                ..
-            } => self.resolve(identifier, directive.span).ok(),
-            _ => None,
         }
     }
 
@@ -349,7 +463,7 @@ impl Validator<'_> {
         };
 
         for (column, (seed, declared)) in seeds.iter().zip(&declaration.types).enumerate() {
-            if !seed.is_subset(declared, &self.state.label_types) {
+            if !seed.is_subset(declared, &self.state.referenced_types) {
                 return Err(TypeError::ExistingValuesExcluded {
                     name: name.to_owned(),
                     column: column + 1,

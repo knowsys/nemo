@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Identifies a table of a [TableManager](super::TableManager).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TableId(u32);
 
 impl TableId {

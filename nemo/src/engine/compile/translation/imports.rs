@@ -645,7 +645,7 @@ impl<'a> Validator<'a> {
             for (column, (column_type, declared)) in
                 checked.iter().zip(&declaration.types).enumerate()
             {
-                if !column_type.is_subset(declared, &self.state.label_types) {
+                if !column_type.is_subset(declared, &self.state.referenced_types) {
                     let kind = TypeSyntax::of(column_type).to_string();
 
                     // Only a DSV format can read a column in a chosen format.
@@ -693,7 +693,7 @@ impl<'a> Validator<'a> {
             .iter()
             .map(|&column| column_types[column].clone())
             .collect();
-        let narrowed = program.narrow(&read, &self.state.label_types, &Outcome::Holds);
+        let narrowed = program.narrow(&read, &self.state.referenced_types, &Outcome::Holds);
         for (&column, narrowed) in inputs.iter().zip(narrowed) {
             column_types[column] = column_types[column].intersect(&narrowed);
         }

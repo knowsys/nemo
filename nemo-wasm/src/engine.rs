@@ -18,7 +18,7 @@ use nemo::{
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
-    values::{DataValue, TypeSyntax},
+    values::DataValue,
 };
 
 use crate::{
@@ -934,14 +934,19 @@ impl NemoEngine {
     /// Returns the inferred types of a predicate's arguments, each written as in a type
     /// declaration, such as `int`.
     ///
+    /// A type that contains itself is written with an equation,
+    /// such as `T where T = nil() | cons(int, T)`.
+    ///
     /// Returns `undefined` for a predicate that the program never used,
     /// or that is not kept in full (see `keepPredicates`).
     #[wasm_bindgen(js_name = "columnTypes")]
     pub fn column_types(&self, predicate: &str) -> Option<Vec<String>> {
-        self.state().engine.column_types(predicate).map(|types| {
+        let state = self.state();
+        let engine = &state.engine;
+        engine.column_types(predicate).map(|types| {
             types
                 .iter()
-                .map(|datatype| TypeSyntax::of(datatype).to_string())
+                .map(|datatype| engine.type_syntax(datatype).to_string())
                 .collect()
         })
     }

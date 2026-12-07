@@ -32,7 +32,7 @@ impl Parser<'_> {
     }
 
     /// Parses a type expression: one type, or a union of types separated by `|`.
-    pub(super) fn type_expression(&mut self) -> Result<TypeExpression, Diagnostic> {
+    pub(in crate::parser) fn type_expression(&mut self) -> Result<TypeExpression, Diagnostic> {
         let first = self.type_member()?;
         if !self.at(&TokenKind::Bar) {
             return Ok(first);
@@ -49,7 +49,7 @@ impl Parser<'_> {
     /// Parses one member of a union of types.
     ///
     /// A member is a base type, the name of a type declared with `@type`,
-    /// or a tuple or map type.
+    /// which is written `alias::name` for a type of a module, or a tuple or map type.
     /// A tuple or map type has no label, a label as in `point(…)`,
     /// or the label `_`, as in `_(…)`, which allows any label.
     fn type_member(&mut self) -> Result<TypeExpression, Diagnostic> {
@@ -59,6 +59,12 @@ impl Parser<'_> {
 
         let token = self.expect(&TokenKind::Ident, "a type")?;
         let name = self.text(&token);
+        if self.eat(&TokenKind::DoubleColon).is_some() {
+            return Ok(TypeExpression::Named(Identifier::Qualified {
+                module: name.to_owned(),
+                name: self.name("a type name after `::`")?,
+            }));
+        }
 
         // `_` gives a shape without restricting the label.
         let label = if name == "_" {

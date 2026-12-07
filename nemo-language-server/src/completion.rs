@@ -377,7 +377,13 @@ impl<'a> Context<'a> {
             "import" => self.specification(after, true),
             "export" => self.specification(after, false),
             "declare" | "input" if after.is_empty() => Place::Predicate,
-            "declare" | "input" | "type" | "extern" => types(after),
+            "declare" | "input" | "extern" => types(after),
+            // The type of a `@type` comes after its `=`.
+            "type" => match position(after, |token| token.kind == TokenKind::Equal) {
+                Some(equal) if equal + 1 == after.len() => Place::Type,
+                Some(equal) => types(&after[equal + 1..]),
+                None => Place::Nothing,
+            },
             "parameter" => match position(after, |token| token.kind == TokenKind::Equal) {
                 Some(equal) => expression(&after[equal + 1..]),
                 None => types(after),
@@ -607,9 +613,9 @@ impl Builder<'_> {
                     .collect();
                 types.extend(
                     self.document
-                        .labels_in(self.module)
+                        .type_names_in(self.module)
                         .into_iter()
-                        .map(|label| plain(label, Category::Type, Some("@type"), 0)),
+                        .map(|name| plain(name, Category::Type, Some("@type"), 0)),
                 );
                 types
             }
@@ -901,7 +907,7 @@ fn purpose(name: &str) -> Option<&'static str> {
         "input" => "declares a predicate whose facts come from outside the file",
         "output" => "lists the predicates that the file makes available",
         "declare" => "declares the column types of a predicate",
-        "type" => "declares the element types of the values with a label",
+        "type" => "gives a name to a type",
         "parameter" => "declares a parameter, with an optional type and default value",
         "use" => "uses a module",
         "module" => "defines a module inside this file",
@@ -1333,13 +1339,25 @@ mod tests {
         );
     }
 
-    /// Declarations offer the base types and the labels of `@type`s,
-    /// and `@use` offers the file's modules.
+    /// Declarations offer the base types and the type names of the `@type`s around them,
+    /// a `@type` offers them after its `=`, and `@use` offers the file's modules.
     #[test]
     fn declarations_offer_types_and_uses_offer_modules() {
-        let types = labels("@type point(double, double) .\n@declare p(at: ‸");
+        let types = labels("@type point = (double, double) .\n@declare p(at: ‸");
         assert!(types.contains(&"int".to_owned()), "{types:?}");
         assert!(types.contains(&"point".to_owned()), "{types:?}");
+
+        let source = "@type point = (int, int) .\n@type segment = ‸";
+        assert!(labels(source).contains(&"point".to_owned()));
+        let source = "@type point = (int, int) .\n@type segment = (point, ‸";
+        assert!(labels(source).contains(&"point".to_owned()));
+        assert!(labels("@type ‸").is_empty());
+
+        // A type name belongs to the block that defines it.
+        let source = "@module lib {\n    @type point = (int, int) .\n    @declare p(‸int) .\n}\n";
+        assert!(labels(source).contains(&"point".to_owned()));
+        let source = "@module lib {\n    @type point = (int, int) .\n}\n@declare p(‸int) .\n";
+        assert!(!labels(source).contains(&"point".to_owned()));
 
         let source = "@module lib {\n    @output p .\n    p(1) .\n}\n@use ‸";
         assert_eq!(labels(source), ["lib"]);

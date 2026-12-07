@@ -4,10 +4,13 @@ use std::cmp::Ordering;
 
 use crate::value::{
     ValueDomain,
-    typing::{LabelBound, LabelTypes, Shape, Type, shape::StructuralShape},
+    typing::{
+        LabelBound, ReferencedTypes, Type,
+        shape::{Assumed, Component, Shape},
+    },
 };
 
-/// A written-out shape of tuples: a bound on their label and the types of their elements.
+/// A shape of tuples: a bound on their label and the types of their elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TupleShape {
     /// What is known about the label.
@@ -16,15 +19,11 @@ pub struct TupleShape {
     pub elements: Vec<Type>,
 }
 
-impl StructuralShape for TupleShape {
+impl Shape for TupleShape {
     const DOMAIN: ValueDomain = ValueDomain::Tuple;
 
     fn label(&self) -> &LabelBound {
         &self.label
-    }
-
-    fn of_type(datatype: &Type) -> Option<&[Shape<Self>]> {
-        datatype.tuple_shapes()
     }
 
     fn cmp_outline(&self, other: &Self) -> Ordering {
@@ -43,7 +42,7 @@ impl StructuralShape for TupleShape {
         }
     }
 
-    fn intersect(&self, other: &Self) -> Option<Self> {
+    fn intersect(&self, other: &Self, component: Component<'_>) -> Option<Self> {
         if self.elements.len() != other.elements.len() {
             return None;
         }
@@ -51,7 +50,7 @@ impl StructuralShape for TupleShape {
         let label = self.label.intersect(&other.label)?;
         let mut elements = Vec::with_capacity(self.elements.len());
         for (left, right) in self.elements.iter().zip(&other.elements) {
-            let element = left.intersect(right);
+            let element = component(left, right);
             if element.is_empty() {
                 return None;
             }
@@ -61,21 +60,26 @@ impl StructuralShape for TupleShape {
         Some(Self { label, elements })
     }
 
-    fn components_within(&self, other: &Self, labels: &LabelTypes) -> bool {
+    fn components_within(
+        &self,
+        other: &Self,
+        referenced: &ReferencedTypes,
+        assumed: &mut Assumed,
+    ) -> bool {
         self.elements
             .iter()
             .zip(&other.elements)
-            .all(|(inner, outer)| inner.is_subset(outer, labels))
+            .all(|(inner, outer)| inner.is_within(outer, referenced, assumed))
     }
 
-    fn unfolded(&self, labels: &LabelTypes, depth: usize) -> Self {
+    fn components(&self) -> impl Iterator<Item = &Type> {
+        self.elements.iter()
+    }
+
+    fn with_components(&self, change: impl Fn(&Type) -> Type) -> Self {
         Self {
             label: self.label.clone(),
-            elements: self
-                .elements
-                .iter()
-                .map(|element| element.unfolded(labels, depth))
-                .collect(),
+            elements: self.elements.iter().map(change).collect(),
         }
     }
 

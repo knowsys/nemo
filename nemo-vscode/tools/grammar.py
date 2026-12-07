@@ -253,13 +253,13 @@ def grammar():
                 "endCaptures": {"0": TERMINATOR},
                 "patterns": [{"include": "#type-expression"}, {"include": "#operator"}],
             },
-            # `@type point(double, double)`: the declared type, then its fields.
+            # `@type name = type`: the type name, then its definition.
             "type-statement": {
                 "begin": rf"(@type){NOT_MARKED_NAME}(?:\s*({NAME}))?",
                 "beginCaptures": {"1": DIRECTIVE, "2": {"name": "entity.name.type.nemo"}},
                 "end": r"\.",
                 "endCaptures": {"0": TERMINATOR},
-                "patterns": [{"include": "#type-expression"}],
+                "patterns": [{"include": "#type-expression"}, {"include": "#operator"}],
             },
             # `@parameter $name: type = value`: a type after the colon,
             # a term after the `=`.

@@ -24,7 +24,12 @@ impl StackProgram {
         operations.push(OpCode::Same);
 
         // Shifting a valid program keeps it valid.
-        Self::new(operations, self.constants.clone(), self.inputs + 1)
+        Self::with_types(
+            operations,
+            self.constants.clone(),
+            self.types.clone(),
+            self.inputs + 1,
+        )
     }
 
     /// Recognizes a binding, the condition that one input is the same term
@@ -83,7 +88,12 @@ impl StackProgram {
             })
             .collect();
         // A complete subexpression of a valid program is valid.
-        let program = Self::new(renumbered, self.constants.clone(), self.inputs - 1);
+        let program = Self::with_types(
+            renumbered,
+            self.constants.clone(),
+            self.types.clone(),
+            self.inputs - 1,
+        );
 
         Some((target, program))
     }

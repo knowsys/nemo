@@ -10,12 +10,12 @@
 
 use crate::{
     function::{
-        OpCode,
+        OpCode, TestedType,
         infer::{self, Inferred},
     },
     value::{
-        DataValue, DomainSet, LabelBound, LabelTypes, MapShape, Shape, TupleShape, Type,
-        ValueDomain, ValueRef,
+        DataValue, DomainSet, LabelBound, MapShape, ReferencedTypes, TupleShape, Type, ValueDomain,
+        ValueRef,
     },
 };
 
@@ -87,19 +87,22 @@ struct Tree<'a> {
     operands: Vec<Vec<usize>>,
     /// What inference knows of the result of each node.
     known: Vec<Inferred>,
-    /// The types declared for labels.
-    labels: &'a LabelTypes,
+    /// What the references of the types stand for.
+    referenced: &'a ReferencedTypes,
+    /// The types that the program's instructions refer to.
+    types: &'a [TestedType],
 }
 
 /// Returns the input types narrowed to the values for which the program can yield `outcome`.
 ///
-/// `operations` and `constants` make up the program.
+/// `operations`, `constants` and `types` make up the program.
 /// The other parameters are those of [StackProgram::narrow](super::StackProgram::narrow).
 pub(super) fn narrow(
     operations: &[OpCode],
     constants: &[DataValue],
+    types: &[TestedType],
     inputs: &[Type],
-    labels: &LabelTypes,
+    referenced: &ReferencedTypes,
     outcome: &Outcome,
 ) -> Vec<Type> {
     let mut operands = Vec::with_capacity(operations.len());
@@ -118,7 +121,7 @@ pub(super) fn narrow(
                     .iter()
                     .map(|&operand| known[operand].clone())
                     .collect();
-                infer::transfer(other, &arguments, labels)
+                infer::transfer(other, &arguments, referenced, types)
             }
         });
         operands.push(popped);
@@ -130,7 +133,8 @@ pub(super) fn narrow(
         operations,
         operands,
         known,
-        labels,
+        referenced,
+        types,
     };
     let required = match outcome {
         Outcome::Within(datatype) => Required::within(datatype.clone()),
@@ -157,7 +161,7 @@ impl Tree<'_> {
             OpCode::Input(index) => {
                 let mut inputs = inputs;
                 if let Some(input) = inputs.get_mut(usize::from(index)) {
-                    *input = input.intersect(&required.bound());
+                    *input = input.intersect_within(&required.bound(), self.referenced);
                 }
                 inputs
             }
@@ -204,6 +208,22 @@ impl Tree<'_> {
                 }
                 None => inputs,
             },
+            // A value that passes the test lies in the tested type. A value without a type
+            // name has the type names of that type from then on, and a value that has one
+            // keeps it: the test does not read type names, so it cannot replace one.
+            OpCode::InType(index) => match required.truth() {
+                Some(true) => {
+                    let held = self.known[operands[0]].bound();
+                    let tested = self.types[usize::from(index)]
+                        .datatype()
+                        .without_type_names_of(&held);
+                    self.narrow(operands[0], &Required::within(tested), inputs)
+                }
+                _ => inputs,
+            },
+            // The instruction tests nothing. Its operand must be shown to lie in the type by
+            // what else is known of it, so the type says nothing about the operand here.
+            OpCode::AsType(_) => inputs,
             // Identical terms have the same type, and an exact operand gives the other its value.
             OpCode::Same => match required.truth() {
                 Some(true) => {
@@ -265,13 +285,6 @@ impl Tree<'_> {
                 let shapes = required.tuple_shapes()?;
                 let mut fields = vec![Type::EMPTY; elements.len()];
                 for shape in shapes {
-                    let shape = match shape {
-                        Shape::Structural(shape) => shape,
-                        Shape::Declared(declared) if label.as_deref() == Some(&**declared) => {
-                            self.labels.tuple_shape(declared)?
-                        }
-                        Shape::Declared(_) => continue,
-                    };
                     if !shape.label.admits(label.as_deref())
                         || shape.elements.len() != elements.len()
                     {
@@ -281,7 +294,13 @@ impl Tree<'_> {
                         *field = field.union(element);
                     }
                 }
-                Some(elements.iter().copied().zip(fields).collect())
+                Some(
+                    elements
+                        .iter()
+                        .copied()
+                        .zip(self.resolved(fields))
+                        .collect(),
+                )
             }
             OpCode::Map(_) | OpCode::LabeledMap(_) => {
                 let (label, pairs) = match operation {
@@ -295,13 +314,6 @@ impl Tree<'_> {
                 let shapes = required.map_shapes()?;
                 let mut fields = vec![Type::EMPTY; keys.len()];
                 for shape in shapes {
-                    let shape = match shape {
-                        Shape::Structural(shape) => shape,
-                        Shape::Declared(declared) if label.as_deref() == Some(&**declared) => {
-                            self.labels.map_shape(declared)?
-                        }
-                        Shape::Declared(_) => continue,
-                    };
                     if !shape.label.admits(label.as_deref()) || shape.pairs().len() != keys.len() {
                         continue;
                     }
@@ -314,10 +326,27 @@ impl Tree<'_> {
                         *field = field.union(value);
                     }
                 }
-                Some(pairs.chunks(2).map(|pair| pair[1]).zip(fields).collect())
+                Some(
+                    pairs
+                        .chunks(2)
+                        .map(|pair| pair[1])
+                        .zip(self.resolved(fields))
+                        .collect(),
+                )
             }
             _ => None,
         }
+    }
+
+    /// Returns the types of the fields of required shapes
+    /// with their references replaced by what they stand for.
+    ///
+    /// An operand is narrowed by the domains and shapes of its field,
+    /// which a reference does not show.
+    fn resolved(&self, fields: Vec<Type>) -> impl Iterator<Item = Type> {
+        fields
+            .into_iter()
+            .map(|field| self.referenced.resolved(&field).into_owned())
     }
 
     /// Returns the inputs narrowed by the signature of a node's instruction.
@@ -390,22 +419,12 @@ impl Tree<'_> {
     ///
     /// `label` is an IRI that names the label, or the empty string for no label,
     /// and any other value selects no structure.
-    /// A label with a declared type gives that declared type, whatever was known before.
     fn labeled(&self, structure: &Type, label: &DataValue) -> Type {
         let label: Option<Box<str>> = match label.as_ref() {
             ValueRef::Iri(iri) => Some(iri.to_string().into()),
             ValueRef::String("") => None,
             _ => return Type::EMPTY,
         };
-        if let Some(label) = &label {
-            if self.labels.tuple_shape(label).is_some() {
-                return Type::declared(label, ValueDomain::Tuple);
-            }
-            if self.labels.map_shape(label).is_some() {
-                return Type::declared(label, ValueDomain::Map);
-            }
-        }
-
         let exactly = LabelBound::Exactly(label.clone());
         let carries = |bound: &LabelBound| bound.admits(label.as_deref());
         self.select(
@@ -422,7 +441,6 @@ impl Tree<'_> {
                         .expect("the shape holds each key once")
                 })
             },
-            |declared| label.as_deref() == Some(declared),
         )
     }
 
@@ -435,17 +453,6 @@ impl Tree<'_> {
             structure,
             |shape| (shape.elements.len() == length).then(|| shape.clone()),
             |shape| (shape.pairs().len() == length).then(|| shape.clone()),
-            |declared| {
-                self.labels
-                    .tuple_shape(declared)
-                    .map(|shape| shape.elements.len())
-                    .or_else(|| {
-                        self.labels
-                            .map_shape(declared)
-                            .map(|shape| shape.pairs().len())
-                    })
-                    .is_none_or(|declared| declared == length)
-            },
         );
         if structure.domains().contains(ValueDomain::Tuple) && structure.tuple_shapes().is_none() {
             let others = Type::of_domains(DomainSet::ANY.without(ValueDomain::Tuple));
@@ -466,18 +473,12 @@ impl Tree<'_> {
             structure,
             |shape| Some(shape.clone()),
             |shape| (shape.value_at(key).is_some() == held).then(|| shape.clone()),
-            |declared| {
-                self.labels
-                    .map_shape(declared)
-                    .is_none_or(|shape| shape.value_at(key).is_some() == held)
-            },
         )
     }
 
     /// Returns the structures of a type whose shapes the selection keeps, possibly changed.
     ///
-    /// `tuple` and `map` return the kept form of a written-out shape, or `None` to drop it,
-    /// and `declared` returns whether to keep the declared shape of a label.
+    /// `tuple` and `map` return the kept form of a shape, or `None` to drop it.
     /// A structured domain without shapes is kept whole,
     /// since the selection cannot be applied to it.
     fn select(
@@ -485,7 +486,6 @@ impl Tree<'_> {
         structure: &Type,
         tuple: impl Fn(&TupleShape) -> Option<TupleShape>,
         map: impl Fn(&MapShape) -> Option<MapShape>,
-        declared: impl Fn(&str) -> bool,
     ) -> Type {
         let domains = structure.domains();
         let mut selected = Type::EMPTY;
@@ -494,15 +494,7 @@ impl Tree<'_> {
                 None => selected = selected.union(&Type::of(ValueDomain::Tuple)),
                 Some(shapes) => {
                     for shape in shapes {
-                        selected = selected.union(&match shape {
-                            Shape::Structural(shape) => {
-                                tuple(shape).map_or(Type::EMPTY, Type::tuple)
-                            }
-                            Shape::Declared(label) if declared(label) => {
-                                Type::declared(label, ValueDomain::Tuple)
-                            }
-                            Shape::Declared(_) => Type::EMPTY,
-                        });
+                        selected = selected.union(&tuple(shape).map_or(Type::EMPTY, Type::tuple));
                     }
                 }
             }
@@ -512,13 +504,7 @@ impl Tree<'_> {
                 None => selected = selected.union(&Type::of(ValueDomain::Map)),
                 Some(shapes) => {
                     for shape in shapes {
-                        selected = selected.union(&match shape {
-                            Shape::Structural(shape) => map(shape).map_or(Type::EMPTY, Type::map),
-                            Shape::Declared(label) if declared(label) => {
-                                Type::declared(label, ValueDomain::Map)
-                            }
-                            Shape::Declared(_) => Type::EMPTY,
-                        });
+                        selected = selected.union(&map(shape).map_or(Type::EMPTY, Type::map));
                     }
                 }
             }

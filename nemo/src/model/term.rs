@@ -16,7 +16,7 @@ use std::fmt::{self, Display, Formatter};
 
 use nemo_physical::value::{Decimal, Number, ValueRef};
 
-use crate::model::{Identifier, Span, fmt_list, span_ignoring_eq};
+use crate::model::{Identifier, Span, TypeExpression, fmt_list, span_ignoring_eq};
 
 /// The kinds of [Term]s, with their contents.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -67,6 +67,10 @@ pub enum TermKind {
     },
     /// A tuple like `(1, 2)`.
     Tuple(Vec<Term>),
+    /// A type, written as in a declaration.
+    ///
+    /// It is the second argument of `isType` and `asType`, and stands nowhere else.
+    Type(TypeExpression),
     /// A map like `{a: 1, b: 2}`, with an optional label, as in `point{x: 1}`.
     ///
     /// The label must directly precede the brace,
@@ -241,6 +245,7 @@ impl Display for Term {
 
                 f.write_str("}")
             }
+            TermKind::Type(datatype) => write!(f, "{datatype}"),
             TermKind::Operation(operation) => write!(f, "{operation}"),
             TermKind::Aggregate(aggregate) => write!(f, "{aggregate}"),
         }

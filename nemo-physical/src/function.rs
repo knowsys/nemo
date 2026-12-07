@@ -25,7 +25,9 @@ mod specialized;
 pub use infer::Inferred;
 pub use narrow::Outcome;
 pub use opcode::OpCode;
-pub use program::{EvaluationContext, StackProgram, StackValue};
+pub use program::{
+    EvaluationContext, StackProgram, StackValue, TestedType, TypeTest, UnprovedCast,
+};
 pub(crate) use specialized::{
     IdentityCondition, IdentityOperand, IntegerProgram, IntegerValue, SpecializedProgram,
 };

@@ -138,6 +138,12 @@ pub enum OpCode {
 
     /// Pops a value and pushes whether its domain is in the set.
     InDomains(DomainSet),
+    /// Pops a value and pushes whether it lies in the program's type with the given index.
+    InType(u16),
+    /// Leaves the value on top of the stack as it is.
+    ///
+    /// Inference gives the value the type names of the program's type with the given index.
+    AsType(u16),
     /// Pops a value and pushes its datatype IRI.
     ///
     /// Only a literal has one.
@@ -421,7 +427,8 @@ impl OpCode {
             },
             OpCode::Not => Fixed(&[Plain(&[D::TRUTHY], D::BOOLEAN)]),
 
-            OpCode::InDomains(_) => Fixed(&[Plain(&[D::ANY], D::BOOLEAN)]),
+            OpCode::InDomains(_) | OpCode::InType(_) => Fixed(&[Plain(&[D::ANY], D::BOOLEAN)]),
+            OpCode::AsType(_) => Fixed(&[Keeps(&[D::ANY], 0)]),
             OpCode::Datatype => Fixed(&[Plain(&[D::LITERAL], D::IRI)]),
             OpCode::TermSyntax | OpCode::Lexical => Fixed(&[Plain(&[D::ANY], D::STRING)]),
             OpCode::Language => Fixed(&[Plain(&[D::LITERAL], D::STRING)]),

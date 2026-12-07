@@ -11,9 +11,9 @@ use std::{
 use nemo::{
     engine::{Engine, InferredTypes},
     model::{
-        Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span,
-        Statement, TypeExpression, TypeLabel,
+        Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
     },
+    values::TypeSyntax,
 };
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
@@ -29,7 +29,7 @@ use crate::{position::Lines, symbols::Symbols};
 /// The modules that the check reads get other ids from the engine.
 const DOCUMENT: SourceId = SourceId::new(0);
 
-/// A predicate or a value label of a document: the names of the `@module` blocks it is
+/// A predicate or a type name of a document: the names of the `@module` blocks it is
 /// written in, outermost first, and its name as written.
 ///
 /// A name inside a block belongs to the module that the block defines,
@@ -64,8 +64,8 @@ pub(crate) struct Document {
     hints: Vec<ColumnHint>,
     /// The documentation of each declared predicate.
     documentation: HashMap<Key, Documentation>,
-    /// The documentation of each value label that a `@type` declares.
-    labels: HashMap<Key, Documentation>,
+    /// The type names that the `@type`s define.
+    type_names: Vec<Key>,
     /// The comment blocks directly above the statements that derive each predicate.
     comments: HashMap<Key, Vec<String>>,
     /// The types inferred by the last check of a text that parsed.
@@ -76,11 +76,10 @@ pub(crate) struct Document {
     fresh: bool,
 }
 
-/// The documentation of a predicate or a value label:
-/// its declaration, and the comment block written above it.
+/// The documentation of a predicate: its declaration, and the comment block written above it.
 #[derive(Debug)]
 pub(crate) struct Documentation {
-    /// The declared name with its columns or fields, as `person(name: string, age: int)`.
+    /// The declared name with its columns, as `person(name: string, age: int)`.
     pub signature: String,
     /// The comment lines directly above the declaration, without their `%` markers.
     pub comment: Option<String>,
@@ -113,6 +112,15 @@ impl KnownTypes {
             .iter()
             .find(|(variable, _)| variable == name)
             .map(|(_, datatype)| datatype)
+    }
+
+    /// Returns the display of one of these types in declaration syntax,
+    /// with an equation for each type that contains itself.
+    pub(crate) fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
+        match &self.inferred {
+            Some(inferred) => inferred.type_syntax(datatype),
+            None => TypeSyntax::of(datatype),
+        }
     }
 }
 
@@ -213,7 +221,8 @@ impl Document {
         };
 
         let hints = column_hints(&program);
-        let (documentation, labels) = documentation(&program, &text);
+        let documentation = documentation(&program, &text);
+        let type_names = type_names(&program);
         let comments = derivation_comments(&program, &text);
         Self {
             text,
@@ -224,7 +233,7 @@ impl Document {
             program,
             hints,
             documentation,
-            labels,
+            type_names,
             comments,
             types: Arc::new(types),
             fresh,
@@ -275,22 +284,16 @@ impl Document {
         self.documentation.get(&key(module, name))
     }
 
-    /// Returns the documentation of a value label written inside the given `@module` blocks,
-    /// if a `@type` of the module declares it.
-    pub(crate) fn label(&self, module: &[String], name: &str) -> Option<&Documentation> {
-        self.labels.get(&key(module, name))
-    }
-
-    /// Returns the names of the value labels that the `@type`s of a module declare,
-    /// in alphabetical order.
-    pub(crate) fn labels_in(&self, module: &[String]) -> Vec<&str> {
+    /// Returns the type names that the `@type`s of a module define, in alphabetical order.
+    pub(crate) fn type_names_in(&self, module: &[String]) -> Vec<&str> {
         let mut names: Vec<&str> = self
-            .labels
-            .keys()
+            .type_names
+            .iter()
             .filter(|(within, _)| within == module)
             .map(|(_, name)| name.as_str())
             .collect();
         names.sort_unstable();
+        names.dedup();
         names
     }
 
@@ -412,18 +415,13 @@ fn is_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.') || byte >= 0x80
 }
 
-/// Returns the documentation of each declared predicate and of each declared value label.
+/// Returns the documentation of each declared predicate.
 ///
 /// A predicate is declared by a `@declare`, or by an `@input` with columns,
 /// and a `@declare` takes precedence.
-/// A value label is declared by a `@type`.
 /// The documentation consists of the declaration and the comment block directly above it.
-fn documentation(
-    program: &Program,
-    text: &str,
-) -> (HashMap<Key, Documentation>, HashMap<Key, Documentation>) {
+fn documentation(program: &Program, text: &str) -> HashMap<Key, Documentation> {
     let mut predicates = HashMap::new();
-    let mut labels = HashMap::new();
     each_statement(&program.statements, &mut |statement, module| {
         let Statement::Directive(directive) = statement else {
             return;
@@ -453,30 +451,22 @@ fn documentation(
                         comment,
                     });
             }
-            Directive::Type(declaration) => {
-                let (TypeExpression::Tuple {
-                    label: TypeLabel::Named(label),
-                    ..
-                }
-                | TypeExpression::Map {
-                    label: TypeLabel::Named(label),
-                    ..
-                }) = &declaration.definition
-                else {
-                    return;
-                };
-                labels.insert(
-                    key(module, &label.to_string()),
-                    Documentation {
-                        signature: format!("@type {}", declaration.definition),
-                        comment,
-                    },
-                );
-            }
             _ => {}
         }
     });
-    (predicates, labels)
+    predicates
+}
+
+/// Returns the type names that the `@type`s of a program define,
+/// each with the `@module` blocks around its `@type`.
+fn type_names(program: &Program) -> Vec<Key> {
+    let mut names = Vec::new();
+    each_statement(&program.statements, &mut |statement, module| {
+        if let Statement::Directive(Directive::Type(definition)) = statement {
+            names.push(key(module, &definition.name.to_string()));
+        }
+    });
+    names
 }
 
 /// Calls `visit` with each statement of a program other than a `@module` block,
@@ -825,22 +815,6 @@ mod tests {
         assert!(document.documentation(&[], "q").is_none());
     }
 
-    /// A value label's documentation is its `@type` declaration and the comment above it.
-    #[test]
-    fn a_declared_label_carries_its_documentation() {
-        let document = Document::new(
-            "% An angle in degrees.\n@type angle(decimal) .\nspin(angle(1.5)) .\n".to_string(),
-            None,
-            &[],
-        );
-        let documentation = document.label(&[], "angle").expect("it is declared");
-        assert_eq!(documentation.signature, "@type angle(decimal)");
-        assert_eq!(
-            documentation.comment.as_deref(),
-            Some("An angle in degrees.")
-        );
-    }
-
     /// A text that does not parse keeps the types of the document it replaces,
     /// and a text that parses has its own.
     #[test]
@@ -851,14 +825,14 @@ mod tests {
             document
                 .types()
                 .predicate(&q)
-                .map(|types| nemo::values::TypeSyntax::of(&types[0]).to_string())
+                .map(|types| TypeSyntax::of(&types[0]).to_string())
         };
         assert_eq!(shown(&typed).as_deref(), Some("int"));
         assert_eq!(
             typed
                 .types()
                 .variable("q(?x) :- p(?x) .", "x")
-                .map(|datatype| nemo::values::TypeSyntax::of(datatype).to_string())
+                .map(|datatype| TypeSyntax::of(datatype).to_string())
                 .as_deref(),
             Some("int")
         );

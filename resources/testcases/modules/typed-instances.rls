@@ -1,5 +1,5 @@
-% A module declaring a type, used twice: each instance declares the same
-% type again, which is no conflict.
+% A module that defines a type name, used twice: the instances share the
+% type name, so one predicate takes the points of both.
 
 @use sources::points { e: small } as low .
 @use sources::points { e: large } as high .

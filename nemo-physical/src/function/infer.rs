@@ -10,10 +10,10 @@
 use std::borrow::Cow;
 
 use crate::{
-    function::{EvaluationContext, OpCode, StackProgram},
+    function::{EvaluationContext, OpCode, StackProgram, TestedType},
     value::{
-        DataValue, DomainSet, LabelBound, LabelTypes, MapShape, Shape, TupleShape, TupleValue,
-        Type, ValueDomain, ValueRef,
+        DataValue, DomainSet, LabelBound, MapShape, Reference, ReferencedTypes, TupleShape,
+        TupleValue, Type, ValueDomain, ValueRef,
     },
 };
 
@@ -30,23 +30,40 @@ pub enum Inferred {
     Exact(DataValue),
     /// A type that contains every value that a successful evaluation yields.
     Bound(Type),
+    /// A type that contains every value that a successful evaluation yields,
+    /// and a reference that stands for a type that contains them too.
+    ///
+    /// A structure that is built from such a value refers to the reference
+    /// in place of a copy of the type, so that a type can contain itself.
+    Referenced(Type, Reference),
 }
 
 impl Inferred {
     /// Returns a type that contains every value,
     /// the bound itself or the precise type of the exact value.
+    ///
+    /// An exact value comes from the constants of a program,
+    /// so its type describes it through every level.
     pub fn bound(&self) -> Cow<'_, Type> {
         match self {
-            Inferred::Exact(value) => Cow::Owned(Type::of_value(value.as_ref())),
-            Inferred::Bound(bound) => Cow::Borrowed(bound),
+            Inferred::Exact(value) => Cow::Owned(Type::of_whole_value(value.as_ref())),
+            Inferred::Bound(bound) | Inferred::Referenced(bound, _) => Cow::Borrowed(bound),
         }
     }
 
     /// Returns the type that [bound](Self::bound) returns, without cloning a bound.
     pub fn into_bound(self) -> Type {
         match self {
-            Inferred::Exact(value) => Type::of_value(value.as_ref()),
-            Inferred::Bound(bound) => bound,
+            Inferred::Exact(value) => Type::of_whole_value(value.as_ref()),
+            Inferred::Bound(bound) | Inferred::Referenced(bound, _) => bound,
+        }
+    }
+
+    /// Returns the reference that stands for a type containing every value, if one is known.
+    pub fn reference(&self) -> Option<&Reference> {
+        match self {
+            Inferred::Referenced(_, reference) => Some(reference),
+            Inferred::Exact(_) | Inferred::Bound(_) => None,
         }
     }
 
@@ -54,7 +71,7 @@ impl Inferred {
     pub fn domains(&self) -> DomainSet {
         match self {
             Inferred::Exact(value) => DomainSet::of(value.domain()),
-            Inferred::Bound(bound) => bound.domains(),
+            Inferred::Bound(bound) | Inferred::Referenced(bound, _) => bound.domains(),
         }
     }
 
@@ -62,7 +79,7 @@ impl Inferred {
     pub fn exact(&self) -> Option<&DataValue> {
         match self {
             Inferred::Exact(value) => Some(value),
-            Inferred::Bound(_) => None,
+            Inferred::Bound(_) | Inferred::Referenced(..) => None,
         }
     }
 
@@ -72,7 +89,9 @@ impl Inferred {
     fn admits(&self, value: ValueRef<'_>) -> bool {
         match self {
             Inferred::Exact(exact) => exact.as_ref() == value,
-            Inferred::Bound(bound) => bound.admits(value, &LabelTypes::NONE),
+            Inferred::Bound(bound) | Inferred::Referenced(bound, _) => {
+                bound.admits(value, &ReferencedTypes::NONE)
+            }
         }
     }
 
@@ -82,6 +101,26 @@ impl Inferred {
             Inferred::Exact(value) if domains.contains(value.domain()) => Inferred::Exact(value),
             Inferred::Exact(_) => Inferred::Bound(Type::EMPTY),
             Inferred::Bound(bound) => Inferred::Bound(bound.intersect(&Type::of_domains(domains))),
+            Inferred::Referenced(bound, reference) => {
+                Inferred::Referenced(bound.intersect(&Type::of_domains(domains)), reference)
+            }
+        }
+    }
+
+    /// Returns the type of a component of a structure that is built from the value:
+    /// the reference, if one is known and the value can be a tuple or a map,
+    /// and the bound otherwise.
+    ///
+    /// Only a structure can contain a value of its own type,
+    /// so the bound of any other value is written out, which is more precise.
+    fn component(&self) -> Type {
+        match self {
+            Inferred::Referenced(bound, reference)
+                if bound.domains().intersects(DomainSet::STRUCTURED) =>
+            {
+                Type::reference(reference.clone())
+            }
+            other => other.bound().into_owned(),
         }
     }
 }
@@ -89,7 +128,8 @@ impl Inferred {
 /// Returns what is known of the result of an instruction if it succeeds.
 ///
 /// `arguments` is what is known of the operands, in operand order,
-/// and `labels` gives the types declared for the labels that their types refer to.
+/// `referenced` gives what the references of their types stand for,
+/// and `types` contains the types that the program's instructions refer to.
 ///
 /// The result is inferred in up to three steps.
 /// 1. A deterministic instruction with exact operands is evaluated on them, see [fold].
@@ -98,8 +138,16 @@ impl Inferred {
 /// 3. The connectives, the identity and domain tests, the concatenation
 ///    and the structure instructions refine that bound
 ///    by the shapes and exact values of their operands, see [refined].
-pub(crate) fn transfer(operation: OpCode, arguments: &[Inferred], labels: &LabelTypes) -> Inferred {
+pub(crate) fn transfer(
+    operation: OpCode,
+    arguments: &[Inferred],
+    referenced: &ReferencedTypes,
+    types: &[TestedType],
+) -> Inferred {
+    // An instruction that refers to a type of its program is not evaluated apart from it.
+    let typed = matches!(operation, OpCode::InType(_) | OpCode::AsType(_));
     if !operation.is_nondeterministic()
+        && !typed
         && !arguments.is_empty()
         && let Some(folded) = fold(operation, arguments)
     {
@@ -112,7 +160,7 @@ pub(crate) fn transfer(operation: OpCode, arguments: &[Inferred], labels: &Label
         return Inferred::Bound(Type::EMPTY);
     }
 
-    match refined(operation, arguments, labels) {
+    match refined(operation, arguments, referenced, types) {
         Some(refined) => refined.within(bound),
         None => Inferred::Bound(Type::of_domains(bound)),
     }
@@ -153,21 +201,35 @@ fn fold(operation: OpCode, arguments: &[Inferred]) -> Option<Inferred> {
 /// beyond its signature, or `None` if they tell nothing more.
 ///
 /// The result can be wider than the signature's bound, and [transfer] narrows it to that bound.
-fn refined(operation: OpCode, arguments: &[Inferred], labels: &LabelTypes) -> Option<Inferred> {
+fn refined(
+    operation: OpCode,
+    arguments: &[Inferred],
+    referenced: &ReferencedTypes,
+    types: &[TestedType],
+) -> Option<Inferred> {
     match operation {
         OpCode::And => connective(arguments, false),
         OpCode::Or => connective(arguments, true),
         OpCode::Same => same_term(&arguments[0], &arguments[1]),
         OpCode::InDomains(domains) => domain_test(&arguments[0], domains),
+        OpCode::InType(index) => type_test(
+            &arguments[0],
+            types[usize::from(index)].datatype(),
+            referenced,
+        ),
+        OpCode::AsType(index) => Some(taken_as(
+            &arguments[0],
+            types[usize::from(index)].datatype(),
+        )),
         OpCode::Tuple(_) => built_tuple(None, arguments),
         OpCode::LabeledTuple(_) => built_tuple(Some(&arguments[0]), &arguments[1..]),
         OpCode::Map(_) => built_map(None, arguments),
         OpCode::LabeledMap(_) => built_map(Some(&arguments[0]), &arguments[1..]),
-        OpCode::Get => accessed(&arguments[0], &arguments[1], labels),
-        OpCode::Length => length(&arguments[0], labels),
+        OpCode::Get => accessed(&arguments[0], &arguments[1], referenced),
+        OpCode::Length => length(&arguments[0]),
         OpCode::Label => label(&arguments[0]),
-        OpCode::Keys => keys(&arguments[0], labels),
-        OpCode::HasKey => has_key(&arguments[0], &arguments[1], labels),
+        OpCode::Keys => keys(&arguments[0]),
+        OpCode::HasKey => has_key(&arguments[0], &arguments[1]),
         OpCode::Concat(_) => concatenated(arguments),
         _ => None,
     }
@@ -222,6 +284,32 @@ fn domain_test(argument: &Inferred, domains: DomainSet) -> Option<Inferred> {
     }
 }
 
+/// Returns the result of a test against a type if the operand's type decides it,
+/// and `None` otherwise.
+///
+/// The result is
+/// - exactly true if every value that the operand may be is shown to lie in `tested`;
+/// - exactly false if the operand shares no value with `tested`.
+///
+/// The type names play no role, since the test of a value does not read them.
+fn type_test(argument: &Inferred, tested: &Type, referenced: &ReferencedTypes) -> Option<Inferred> {
+    let bound = argument.bound();
+    if bound.is_subset_without_type_names(tested, referenced) {
+        Some(Inferred::Exact(DataValue::boolean(true)))
+    } else if !tested.intersects(&bound) {
+        Some(Inferred::Exact(DataValue::boolean(false)))
+    } else {
+        None
+    }
+}
+
+/// Returns what is known of a value that is taken as a value of `target`:
+/// the values of the operand that lie in `target`, with the type names of `target`
+/// in place of their own.
+fn taken_as(argument: &Inferred, target: &Type) -> Inferred {
+    Inferred::Bound(target.intersect(&argument.bound().without_type_names()))
+}
+
 /// Returns that a concatenation yields a plain string if every operand is one,
 /// and `None` otherwise.
 fn concatenated(arguments: &[Inferred]) -> Option<Inferred> {
@@ -260,10 +348,7 @@ fn built_tuple(label: Option<&Inferred>, elements: &[Inferred]) -> Option<Inferr
     };
     let shape = TupleShape {
         label,
-        elements: elements
-            .iter()
-            .map(|element| element.bound().into_owned())
-            .collect(),
+        elements: elements.iter().map(Inferred::component).collect(),
     };
     Some(Inferred::Bound(Type::tuple(shape).capped(Type::DEPTH)))
 }
@@ -279,7 +364,7 @@ fn built_map(label: Option<&Inferred>, pairs: &[Inferred]) -> Option<Inferred> {
     };
     let mut known = Vec::with_capacity(pairs.len() / 2);
     for pair in pairs.as_chunks::<2>().0 {
-        known.push((pair[0].exact()?.clone(), pair[1].bound().into_owned()));
+        known.push((pair[0].exact()?.clone(), pair[1].component()));
     }
 
     let Some(shape) = MapShape::new(label, known) else {
@@ -288,58 +373,42 @@ fn built_map(label: Option<&Inferred>, pairs: &[Inferred]) -> Option<Inferred> {
     Some(Inferred::Bound(Type::map(shape).capped(Type::DEPTH)))
 }
 
-/// Returns the written-out shapes of a structured domain,
-/// with each declared shape replaced by the shape declared for its label.
-///
-/// `shapes` are the shapes of the domain in a type,
-/// and `declared` returns the shape declared for a label.
-/// Returns `None` if the domain has no shapes, or if a label has no declared shape.
-fn written_out<'a, S>(
-    shapes: Option<&'a [Shape<S>]>,
-    declared: impl Fn(&str) -> Option<&'a S>,
-) -> Option<Vec<&'a S>> {
-    shapes?
-        .iter()
-        .map(|shape| match shape {
-            Shape::Structural(shape) => Some(shape),
-            Shape::Declared(label) => declared(label),
-        })
-        .collect()
-}
-
-/// Returns the written-out tuple shapes of a type, as [written_out] does.
-fn tuple_shapes<'a>(bound: &'a Type, labels: &'a LabelTypes) -> Option<Vec<&'a TupleShape>> {
-    written_out(bound.tuple_shapes(), |label| labels.tuple_shape(label))
-}
-
-/// Returns the written-out map shapes of a type, as [written_out] does.
-fn map_shapes<'a>(bound: &'a Type, labels: &'a LabelTypes) -> Option<Vec<&'a MapShape>> {
-    written_out(bound.map_shapes(), |label| labels.map_shape(label))
-}
-
 /// Returns the type of the component that [Get](OpCode::Get) reads,
 /// the union over the structured domains that the operand may lie in.
-fn accessed(structure: &Inferred, key: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
+///
+/// The references of the component are replaced by what they stand for in `referenced`.
+/// A component that is exactly one reference keeps it beside the type,
+/// so that a structure built from the component refers to it again.
+fn accessed(
+    structure: &Inferred,
+    key: &Inferred,
+    referenced: &ReferencedTypes,
+) -> Option<Inferred> {
     let kinds = structure.domains();
     let mut possible = Type::EMPTY;
     if kinds.contains(ValueDomain::Tuple) && key.domains().contains(ValueDomain::Integer) {
-        possible = possible.union(&tuple_component(structure, key, labels));
+        possible = possible.union(&tuple_component(structure, key));
     }
     if kinds.contains(ValueDomain::Map) {
-        possible = possible.union(&map_component(structure, key, labels));
+        possible = possible.union(&map_component(structure, key));
     }
-    Some(Inferred::Bound(possible))
+
+    let resolved = referenced.resolved(&possible).into_owned();
+    Some(match possible.as_reference() {
+        Some(reference) => Inferred::Referenced(resolved, reference.clone()),
+        None => Inferred::Bound(resolved),
+    })
 }
 
-/// Returns the type of an element read from a tuple.
+/// Returns the type of an element read from a tuple, with the references that it has.
 ///
 /// If the tuple has shapes, the type is the union over the shapes
 /// of the element at an exact index, or of every element if the index is not exact.
 /// A shape adds nothing for an index past its arity.
 /// Without shapes, the element may be any value.
-fn tuple_component(structure: &Inferred, key: &Inferred, labels: &LabelTypes) -> Type {
+fn tuple_component(structure: &Inferred, key: &Inferred) -> Type {
     let bound = structure.bound();
-    let Some(shapes) = tuple_shapes(&bound, labels) else {
+    let Some(shapes) = bound.tuple_shapes() else {
         return Type::ANY;
     };
 
@@ -366,15 +435,15 @@ fn tuple_component(structure: &Inferred, key: &Inferred, labels: &LabelTypes) ->
     })
 }
 
-/// Returns the type of a value read from a map.
+/// Returns the type of a value read from a map, with the references that it has.
 ///
 /// If the map has shapes, the type is the union over the shapes
 /// of the value at an exact key, or of every value if the key is not exact.
 /// A shape adds nothing for a key that it does not have.
 /// Without shapes, the value may be any value.
-fn map_component(structure: &Inferred, key: &Inferred, labels: &LabelTypes) -> Type {
+fn map_component(structure: &Inferred, key: &Inferred) -> Type {
     let bound = structure.bound();
-    let Some(shapes) = map_shapes(&bound, labels) else {
+    let Some(shapes) = bound.map_shapes() else {
         return Type::ANY;
     };
 
@@ -391,23 +460,20 @@ fn map_component(structure: &Inferred, key: &Inferred, labels: &LabelTypes) -> T
 
 /// Returns the exact length that [Length](OpCode::Length) reads,
 /// if all structures that the operand may be have the same length.
-fn length(structure: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
+fn length(structure: &Inferred) -> Option<Inferred> {
     let kinds = structure.domains();
     let bound = structure.bound();
     let mut lengths = Vec::new();
     if kinds.contains(ValueDomain::Tuple) {
         lengths.extend(
-            tuple_shapes(&bound, labels)?
+            bound
+                .tuple_shapes()?
                 .iter()
                 .map(|shape| shape.elements.len()),
         );
     }
     if kinds.contains(ValueDomain::Map) {
-        lengths.extend(
-            map_shapes(&bound, labels)?
-                .iter()
-                .map(|shape| shape.pairs().len()),
-        );
+        lengths.extend(bound.map_shapes()?.iter().map(|shape| shape.pairs().len()));
     }
 
     let (&length, rest) = lengths.split_first()?;
@@ -420,19 +486,10 @@ fn length(structure: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
 
 /// Returns the label bound of every shape of a structured domain,
 /// or one unknown bound if the domain has no shapes.
-fn label_bounds<S>(
-    shapes: Option<&[Shape<S>]>,
-    label: impl Fn(&S) -> &LabelBound,
-) -> Vec<LabelBound> {
+fn label_bounds<S>(shapes: Option<&[S]>, label: impl Fn(&S) -> &LabelBound) -> Vec<LabelBound> {
     match shapes {
         None => vec![LabelBound::Unknown],
-        Some(shapes) => shapes
-            .iter()
-            .map(|shape| match shape {
-                Shape::Structural(shape) => label(shape).clone(),
-                Shape::Declared(declared) => LabelBound::Exactly(Some(declared.clone())),
-            })
-            .collect(),
+        Some(shapes) => shapes.iter().map(|shape| label(shape).clone()).collect(),
     }
 }
 
@@ -467,9 +524,9 @@ fn label(structure: &Inferred) -> Option<Inferred> {
 /// if all maps that the operand may be have the same keys.
 ///
 /// The keys of a map shape are values, so they can be known exactly.
-fn keys(structure: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
+fn keys(structure: &Inferred) -> Option<Inferred> {
     let bound = structure.bound();
-    let shapes = map_shapes(&bound, labels)?;
+    let shapes = bound.map_shapes()?;
     let (first, rest) = shapes.split_first()?;
     let keys_of = |shape: &MapShape| -> Vec<DataValue> {
         shape.pairs().iter().map(|(key, _)| key.clone()).collect()
@@ -483,9 +540,9 @@ fn keys(structure: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
 
 /// Returns the exact result of [HasKey](OpCode::HasKey),
 /// if the key is exact and all maps that the operand may be agree on it.
-fn has_key(structure: &Inferred, key: &Inferred, labels: &LabelTypes) -> Option<Inferred> {
+fn has_key(structure: &Inferred, key: &Inferred) -> Option<Inferred> {
     let bound = structure.bound();
-    let shapes = map_shapes(&bound, labels)?;
+    let shapes = bound.map_shapes()?;
     let key = key.exact()?;
     let (first, rest) = shapes.split_first()?;
     let held = first.value_at(key.as_ref()).is_some();
@@ -520,7 +577,7 @@ impl Promise {
     /// The operands are given to inference as types, never as exact values.
     /// With exact values, inference would evaluate the instruction itself,
     /// and the check would compare the evaluator with itself.
-    pub(crate) fn of(operation: OpCode, stack: &[StackValue<'_>]) -> Self {
+    pub(crate) fn of(operation: OpCode, stack: &[StackValue<'_>], types: &[TestedType]) -> Self {
         let operands: Vec<Inferred> = stack[stack.len() - operation.pops()..]
             .iter()
             .map(|operand| match operand.as_result() {
@@ -528,7 +585,7 @@ impl Promise {
                 Err(_) => Inferred::Bound(Type::EMPTY),
             })
             .collect();
-        let result = transfer(operation, &operands, &LabelTypes::NONE);
+        let result = transfer(operation, &operands, &ReferencedTypes::NONE, types);
 
         Self {
             operation,

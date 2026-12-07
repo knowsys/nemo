@@ -559,6 +559,22 @@ impl Operator {
                 "Whether the value is a tuple.",
             ),
             Operator::IsMap => doc(&["isMap(x: any) -> bool"], "Whether the value is a map."),
+            Operator::IsType => doc(
+                &["isType(x: any, type) -> bool"],
+                "Whether the value is a value of the type, which is written as in a \
+                 declaration: a type name, or any other type. The value is checked through \
+                 every level of a tuple or a map. A type name is not part of a value, so \
+                 for a type name the test checks the type that it stands for: with \
+                 `@type city = iri`, `isType(?x, city)` is true for every iri. A value \
+                 without a type name has the type name after the test, and a value that has \
+                 another type name keeps it.",
+            ),
+            Operator::AsType => doc(
+                &["asType(x: any, type) -> any"],
+                "The value itself, with the type name of the type in place of its own. The \
+                 type is written as in a declaration. Nothing is tested: the value must be \
+                 known to be of the type apart from its type name.",
+            ),
             Operator::StrJoin => doc(
                 &["STRJOIN(parts: tuple, separator: string) -> string"],
                 "The strings of a tuple joined by the separator.",
