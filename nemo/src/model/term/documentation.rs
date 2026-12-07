@@ -216,7 +216,9 @@ impl Operator {
                 "Whether the value is a yearMonthDuration: a duration of months only.",
             ),
             Operator::Datatype => doc(
-                &["DATATYPE(literal: number | string | bool) -> iri"],
+                &[
+                    "DATATYPE(literal: string | langstring | bool | number | datetime | date | time | duration) -> iri",
+                ],
                 "The datatype IRI of a literal of any type, such as `xsd:integer`.",
             ),
             Operator::FullStr => doc(
@@ -225,7 +227,9 @@ impl Operator {
                  keeps its quotes, and an IRI that is not a bare name its angle brackets.",
             ),
             Operator::Lang => doc(
-                &["LANG(text: langstring) -> string"],
+                &[
+                    "LANG(literal: string | langstring | bool | number | datetime | date | time | duration) -> string",
+                ],
                 "The language tag of a string, or the empty string for a literal without one.",
             ),
             Operator::StrLang => doc(
@@ -470,43 +474,28 @@ impl Operator {
                 "The SHA-512 digest of the string, in hexadecimal.",
             ),
             Operator::Year => doc(
-                &[
-                    "YEAR(x: datetime | date) -> int",
-                    "YEAR(x: duration) -> int",
-                ],
+                &["YEAR(x: datetime | date | duration) -> int"],
                 "The year of a dateTime or a date, or the whole years of a duration.",
             ),
             Operator::Month => doc(
-                &[
-                    "MONTH(x: datetime | date) -> int",
-                    "MONTH(x: duration) -> int",
-                ],
+                &["MONTH(x: datetime | date | duration) -> int"],
                 "The month of a dateTime or a date, \
                  or the months of a duration beyond its whole years.",
             ),
             Operator::Day => doc(
-                &["DAY(x: datetime | date) -> int", "DAY(x: duration) -> int"],
+                &["DAY(x: datetime | date | duration) -> int"],
                 "The day of the month of a dateTime or a date, or the whole days of a duration.",
             ),
             Operator::Hours => doc(
-                &[
-                    "HOURS(x: datetime | time) -> int",
-                    "HOURS(x: duration) -> int",
-                ],
+                &["HOURS(x: datetime | time | duration) -> int"],
                 "The hours of a dateTime, a time, or a duration.",
             ),
             Operator::Minutes => doc(
-                &[
-                    "MINUTES(x: datetime | time) -> int",
-                    "MINUTES(x: duration) -> int",
-                ],
+                &["MINUTES(x: datetime | time | duration) -> int"],
                 "The minutes of a dateTime, a time, or a duration.",
             ),
             Operator::Seconds => doc(
-                &[
-                    "SECONDS(x: datetime | time) -> decimal",
-                    "SECONDS(x: duration) -> decimal",
-                ],
+                &["SECONDS(x: datetime | time | duration) -> decimal"],
                 "The seconds of a dateTime, a time, or a duration, with their fraction.",
             ),
             Operator::TzString => doc(
