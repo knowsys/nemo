@@ -188,9 +188,9 @@ impl BytesBuffer {
         self.lock.store(false, Ordering::Release);
     }
 
-    fn get_page(&self, page_num: usize) -> &Vec<u8> {
+    fn get_page(&self, page_num: usize) -> &[u8] {
         self.acquire_page_lock();
-        let result = &self.pages[page_num].1;
+        let result = self.pages[page_num].1.as_slice();
         self.release_page_lock();
         result
     }
@@ -199,12 +199,14 @@ impl BytesBuffer {
     /// a specific buffer. This includes management data for that buffer but no shared management
     /// data for the [BytesBuffer] as such.
     fn buffer_size_bytes(&self, buffer: usize) -> u64 {
+        self.acquire_page_lock();
         let page_size: usize = self
             .pages
             .iter()
             .filter(|(idx, _)| *idx == Some(buffer))
             .map(|(_, page)| page.capacity())
             .sum();
+        self.release_page_lock();
         // Add size of usize, the space used for the current page number of that buffer:
         (page_size + size_of::<usize>()) as u64
     }
