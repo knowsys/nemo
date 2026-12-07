@@ -16,7 +16,7 @@ http = ["dep:reqwest", "dep:rustls"]
 # The Arrow interchange mapping (record batches from value rows).
 arrow = ["dep:arrow"]
 # Parquet import and export, through Arrow.
-parquet = ["arrow", "dep:parquet"]
+parquet = ["arrow", "dep:parquet", "dep:bytes"]
 
 [dependencies]
 csv = "1.4"
@@ -42,6 +42,8 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 ] }
 spargebra = "0.4"
 arrow = { version = "60", optional = true, default-features = false }
+# The bytes in memory that a Parquet import reads.
+bytes = { version = "1.9", optional = true }
 parquet = { version = "60", optional = true, default-features = false, features = [
     "arrow",
     "snap",

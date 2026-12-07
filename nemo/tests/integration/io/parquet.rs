@@ -257,3 +257,88 @@ fn a_node_query_names_the_written_predicate_of_an_import_it_reads_again() {
         "`p.parquet` has 3 columns, but `q` has 2 arguments"
     );
 }
+
+/// Writes the Parquet file of two rows and returns its bytes.
+fn parquet_bytes() -> Vec<u8> {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let mut engine = run("p(1, \"alpha\") .\np(2, \"beta\") .\n@export p to parquet .\n");
+    engine.export(directory).expect("the export writes");
+    std::fs::read(directory.join("p.parquet")).expect("the file was written")
+}
+
+/// A Parquet import reads the bytes registered under its resource,
+/// whether they are registered before or after the program is set.
+#[test]
+fn a_parquet_import_reads_registered_bytes() {
+    let bytes = parquet_bytes();
+    let source = r#"@import q from parquet { resource: "q.parquet" } . @output q ."#;
+
+    let mut before = Engine::new();
+    before
+        .set_resource("q.parquet", bytes.clone())
+        .expect("the engine has no program");
+    before
+        .set_program(parse(source))
+        .expect("the program is set");
+    before.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(before.rows("q").expect("q is imported").len(), 2);
+
+    let mut after = Engine::new();
+    after
+        .set_program(parse(source))
+        .expect("the program is set");
+    after
+        .set_resource("q.parquet", bytes)
+        .expect("no run is suspended");
+    after.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(after.rows("q").expect("q is imported").len(), 2);
+}
+
+/// A Parquet import reads a remote resource, whose schema gives the number of columns.
+#[cfg(feature = "http")]
+#[test]
+fn a_parquet_import_reads_a_remote_resource() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    let bytes = parquet_bytes();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port is free");
+    let address = listener.local_addr().expect("the port is known");
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => request.extend_from_slice(&buffer[..count]),
+            }
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        );
+        stream.write_all(head.as_bytes()).ok();
+        stream.write_all(&bytes).ok();
+    });
+
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse(&format!(
+            r#"@import q from parquet {{ resource: "http://{address}/q.parquet" }} . @output q ."#
+        )))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        engine.rows("q").expect("q is imported"),
+        vec![
+            vec![DataValue::integer(1), DataValue::string("alpha")],
+            vec![DataValue::integer(2), DataValue::string("beta")],
+        ]
+    );
+}

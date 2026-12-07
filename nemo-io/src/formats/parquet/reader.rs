@@ -1,6 +1,6 @@
 //! Reading Parquet files.
 
-use std::{fs::File, path::Path};
+use std::{fmt::Display, fs::File, path::Path};
 
 use arrow::{
     array::{Array, ArrayRef, AsArray},
@@ -9,7 +9,11 @@ use arrow::{
         UInt16Type, UInt32Type, UInt64Type,
     },
 };
-use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
+use bytes::Bytes;
+use parquet::{
+    arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder},
+    file::reader::ChunkReader,
+};
 
 use nemo_physical::{
     diagnostics::Diagnostic, dictionary::Dictionary, function::EvaluationContext, value::DataValue,
@@ -17,13 +21,13 @@ use nemo_physical::{
 
 use crate::{
     error::IoError,
-    load::{Loaded, RowIntake},
+    load::{Loaded, Resource, RowIntake},
     selection::RowSelection,
 };
 
-/// A reader of Parquet files, which decodes record batches into row buffers.
+/// A reader of Parquet resources, which decodes record batches into row buffers.
 ///
-/// It reads a file rather than a stream, since Parquet is read by seeking:
+/// It reads a file or bytes in memory rather than a stream, since Parquet is read by seeking:
 /// first the footer, then the record batches.
 /// The columns' Arrow types are read as values:
 /// - integers of every width as integers,
@@ -51,43 +55,60 @@ impl ParquetReader {
     /// Creates a reader that delivers the columns and rows of a selection.
     ///
     /// A column that is not delivered still decides whether a row is well-formed,
-    /// but it is read from the file only if its statistics allow a null.
+    /// but it is read from the resource only if its statistics allow a null.
     pub fn with_selection(selection: RowSelection) -> Self {
         Self { selection }
     }
 
-    /// Returns the number of columns of a file, read from its schema alone.
+    /// Returns the number of columns of a resource, read from its schema alone.
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be opened or has no Parquet schema.
-    pub fn width(path: impl AsRef<Path>) -> Result<usize, Diagnostic> {
-        let path = path.as_ref();
-        let file = File::open(path).map_err(|error| IoError::unreadable(path, &error))?;
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file)
-            .map_err(|error| IoError::unreadable(path, error))?;
-
-        Ok(builder.schema().fields().len())
+    /// Returns an error if the resource cannot be opened or has no Parquet schema.
+    pub fn width(resource: &Resource) -> Result<usize, Diagnostic> {
+        match resource {
+            Resource::Path(path) => schema_width(open(path)?, resource),
+            Resource::Bytes { bytes, .. } => {
+                schema_width(Bytes::from_owner(bytes.clone()), resource)
+            }
+        }
     }
 
-    /// Reads all rows of a file, interning the values as they arrive.
+    /// Reads all rows of a resource, interning the values as they arrive.
     ///
     /// `context` is the evaluation context of the selection's condition.
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be opened or read as Parquet,
+    /// Returns an error if the resource cannot be opened or read as Parquet,
     /// or if a column has a type that the reader does not support.
-    pub fn read_path(
+    pub fn read(
         &self,
-        path: impl AsRef<Path>,
+        resource: &Resource,
         dictionary: &mut Dictionary,
         context: EvaluationContext,
     ) -> Result<Loaded, Diagnostic> {
-        let path = path.as_ref();
-        let file = File::open(path).map_err(|error| IoError::unreadable(path, &error))?;
-        let mut builder = ParquetRecordBatchReaderBuilder::try_new(file)
-            .map_err(|error| IoError::unreadable(path, error))?;
+        match resource {
+            Resource::Path(path) => self.read_from(open(path)?, resource, dictionary, context),
+            Resource::Bytes { bytes, .. } => self.read_from(
+                Bytes::from_owner(bytes.clone()),
+                resource,
+                dictionary,
+                context,
+            ),
+        }
+    }
+
+    /// Reads all rows of `input`, the content of `resource`.
+    fn read_from<T: ChunkReader + 'static>(
+        &self,
+        input: T,
+        resource: &Resource,
+        dictionary: &mut Dictionary,
+        context: EvaluationContext,
+    ) -> Result<Loaded, Diagnostic> {
+        let mut builder = ParquetRecordBatchReaderBuilder::try_new(input)
+            .map_err(|error| unreadable(resource, error))?;
 
         // Every column decides whether a row is well-formed, including the columns that are not
         // delivered, so a column of an unsupported type fails the file even if it is not
@@ -102,7 +123,7 @@ impl ParquetReader {
             })
             .find(|data_type| !supported(data_type))
         {
-            return Err(unsupported_type(path, outside));
+            return Err(unsupported_type(resource, outside));
         }
 
         // A column that is not delivered is read only if it may have a null,
@@ -122,12 +143,12 @@ impl ParquetReader {
 
         let reader = builder
             .build()
-            .map_err(|error| IoError::unreadable(path, error))?;
+            .map_err(|error| unreadable(resource, error))?;
 
         let mut intake = RowIntake::new(width, &self.selection, context);
         let mut kept: Vec<DataValue> = Vec::new();
         for batch in reader {
-            let batch = batch.map_err(|error| IoError::unreadable(path, error))?;
+            let batch = batch.map_err(|error| unreadable(resource, error))?;
 
             // Dictionary-encoded columns are read as their value type.
             let columns: Vec<ArrayRef> = batch
@@ -135,7 +156,7 @@ impl ParquetReader {
                 .iter()
                 .map(|column| match column.data_type() {
                     DataType::Dictionary(_, value_type) => arrow::compute::cast(column, value_type)
-                        .map_err(|error| IoError::unreadable(path, error)),
+                        .map_err(|error| unreadable(resource, error)),
                     _ => Ok(column.clone()),
                 })
                 .collect::<Result<_, _>>()?;
@@ -162,10 +183,34 @@ impl ParquetReader {
         }
 
         let loaded = intake.finish();
-        tracing::debug!(rows = loaded.rows.len(), counts = ?loaded.counts, "read a Parquet file");
+        tracing::debug!(rows = loaded.rows.len(), counts = ?loaded.counts, "read a Parquet resource");
 
         Ok(loaded)
     }
+}
+
+/// Opens a Parquet file.
+fn open(path: &Path) -> Result<File, Diagnostic> {
+    File::open(path).map_err(|error| IoError::unreadable(path, &error))
+}
+
+/// Returns the number of columns in the schema of `input`, the content of `resource`.
+fn schema_width<T: ChunkReader + 'static>(
+    input: T,
+    resource: &Resource,
+) -> Result<usize, Diagnostic> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(input)
+        .map_err(|error| unreadable(resource, error))?;
+    Ok(builder.schema().fields().len())
+}
+
+/// Returns the diagnostic of a resource that cannot be read as Parquet.
+fn unreadable(resource: &Resource, reason: impl Display) -> Diagnostic {
+    IoError::Unreadable {
+        resource: resource.name(),
+        reason: reason.to_string(),
+    }
+    .diagnostic()
 }
 
 /// Returns whether a column of the given Arrow type can be read, as [ParquetReader] describes.
@@ -244,9 +289,9 @@ fn may_hold_nulls(metadata: &parquet::file::metadata::ParquetMetaData, position:
 }
 
 /// Returns the error for a column of an unsupported type.
-fn unsupported_type(path: &Path, data_type: &DataType) -> Diagnostic {
+fn unsupported_type(resource: &Resource, data_type: &DataType) -> Diagnostic {
     IoError::UnsupportedColumnType {
-        resource: path.display().to_string(),
+        resource: resource.name(),
         data_type: data_type.to_string(),
     }
     .diagnostic()

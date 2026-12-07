@@ -7,7 +7,7 @@ use parquet::arrow::ArrowWriter;
 
 use nemo_physical::{dictionary::Dictionary, function::EvaluationContext, value::DataValue};
 
-use crate::{selection::RowSelection, testing::TempDirectory};
+use crate::{load::Resource, selection::RowSelection, testing::TempDirectory};
 
 use super::{ParquetReader, ParquetWriter};
 
@@ -37,10 +37,17 @@ fn written_parquet_reads_back() {
         .expect("the rows write");
     assert_eq!(written.rows, 2);
 
-    assert_eq!(ParquetReader::width(&path).expect("the schema reads"), 4);
+    assert_eq!(
+        ParquetReader::width(&Resource::Path(path.clone())).expect("the schema reads"),
+        4
+    );
     let mut dictionary = Dictionary::new();
     let loaded = ParquetReader::new()
-        .read_path(&path, &mut dictionary, EvaluationContext::now())
+        .read(
+            &Resource::Path(path.clone()),
+            &mut dictionary,
+            EvaluationContext::now(),
+        )
         .expect("the file reads back");
     assert_eq!((loaded.rows.len(), loaded.counts.malformed), (2, 0));
     let read = loaded.decoded(&dictionary);
@@ -89,7 +96,11 @@ fn a_column_left_out_still_decides_whether_a_row_is_well_formed() {
         condition: None,
     };
     let loaded = ParquetReader::with_selection(selection)
-        .read_path(&path, &mut Dictionary::new(), EvaluationContext::now())
+        .read(
+            &Resource::Path(path.clone()),
+            &mut Dictionary::new(),
+            EvaluationContext::now(),
+        )
         .expect("the file reads");
 
     // The second row's null is a missing value, whether its column is delivered or not.
@@ -114,11 +125,18 @@ fn a_file_without_rows_keeps_its_columns() {
         .write_path(&path, std::iter::empty())
         .expect("no rows write");
     assert_eq!(written.rows, 0);
-    assert_eq!(ParquetReader::width(&path).expect("the schema reads"), 2);
+    assert_eq!(
+        ParquetReader::width(&Resource::Path(path.clone())).expect("the schema reads"),
+        2
+    );
 
     let read = |reader: ParquetReader| {
         reader
-            .read_path(&path, &mut Dictionary::new(), EvaluationContext::now())
+            .read(
+                &Resource::Path(path.clone()),
+                &mut Dictionary::new(),
+                EvaluationContext::now(),
+            )
             .expect("the file reads")
     };
     let whole = read(ParquetReader::new());

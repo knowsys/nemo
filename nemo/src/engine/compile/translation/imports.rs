@@ -173,7 +173,7 @@ pub(crate) enum ImportReading {
     Rdf(RdfReading),
     /// The solutions of a SPARQL query, fetched before the run applies any rule.
     Sparql(Box<SparqlReading>),
-    /// The rows of a Parquet file.
+    /// The rows of a Parquet resource.
     #[cfg(feature = "parquet")]
     Parquet(ParquetReading),
 }
@@ -188,7 +188,7 @@ pub(crate) enum UnsizedImport {
     Dsv(DsvShape),
     /// A JSON import, whose resource's first record has the number of columns.
     Json(PlainShape),
-    /// A Parquet import, whose file's schema has the number of columns.
+    /// A Parquet import, whose resource's schema has the number of columns.
     #[cfg(feature = "parquet")]
     Parquet(ParquetShape),
 }
@@ -879,7 +879,7 @@ impl InputReader<'_> {
             ImportReading::Rdf(reading) => self.read_rdf(&import, reading, fetched)?,
             ImportReading::Sparql(reading) => self.read_sparql(&import, *reading, fetched)?,
             #[cfg(feature = "parquet")]
-            ImportReading::Parquet(reading) => self.read_parquet(&import, reading)?,
+            ImportReading::Parquet(reading) => self.read_parquet(&import, reading, fetched)?,
         }
 
         Ok(None)
@@ -937,7 +937,7 @@ impl InputReader<'_> {
             UnsizedImport::Parquet(shape) => {
                 let arity = match registered {
                     Some(arity) => arity,
-                    None => self.sniff_parquet(import, &shape)?,
+                    None => self.sniff_parquet(import, &shape, fetched)?,
                 };
                 Some(self.validator.sized_parquet(import, shape, arity)?)
             }
