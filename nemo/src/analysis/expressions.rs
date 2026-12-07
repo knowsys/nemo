@@ -843,3 +843,6 @@ impl StackProgramBuilder {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;
