@@ -9,6 +9,34 @@ use crate::{
 
 use super::{FunctionTypePropagation, UnaryFunction};
 
+/// Parse a string as a 64-bit integer.
+///
+/// Handles decimal numbers as well as binary (`0b`), octal (`0o`) and hexadecimal (`0x`)
+/// encodings. An encoding prefix must be followed by at least one digit.
+///
+/// Returns `None` if the string is not a valid integer in any of these formats
+/// or if the value does not fit into 64 bits.
+fn parse_integer_string(lexical_value: &str) -> Option<i64> {
+    // Use `strip_prefix` rather than slicing by byte position,
+    // since the string may start with multi-byte characters.
+    let (digits, radix) = if let Some(digits) = lexical_value.strip_prefix(encodings::BIN) {
+        (digits, 2)
+    } else if let Some(digits) = lexical_value.strip_prefix(encodings::OCT) {
+        (digits, 8)
+    } else if let Some(digits) = lexical_value.strip_prefix(encodings::HEX) {
+        (digits, 16)
+    } else {
+        return lexical_value.parse::<i64>().ok();
+    };
+
+    // `from_str_radix` would also accept a sign after the prefix, as in `0x-1`
+    if digits.starts_with(['+', '-']) {
+        return None;
+    }
+
+    i64::from_str_radix(digits, radix).ok()
+}
+
 /// Casting of values into 64-bit integers
 ///
 /// Returns an integer number representing its input
@@ -35,23 +63,7 @@ impl UnaryFunction for CastingIntoInteger64 {
             | crate::datavalues::ValueDomain::Iri
             | crate::datavalues::ValueDomain::LanguageTaggedString => None,
             crate::datavalues::ValueDomain::PlainString | crate::datavalues::ValueDomain::Other => {
-                let lex_val = parameter.lexical_value();
-
-                // Handle decimal, binary (0b), octal (0o) and hexadecimal (0x) encoded strings
-                // Expect 2 chars for encoding prefix and at least one char as suffix
-                let result = {
-                    if lex_val.chars().count() >= 3 {
-                        match &lex_val[0..2] {
-                            encodings::BIN => <i64>::from_str_radix(&lex_val[2..], 2).ok()?,
-                            encodings::OCT => <i64>::from_str_radix(&lex_val[2..], 8).ok()?,
-                            encodings::HEX => <i64>::from_str_radix(&lex_val[2..], 16).ok()?,
-                            _ => lex_val.parse::<i64>().ok()?,
-                        }
-                    } else {
-                        lex_val.parse::<i64>().ok()?
-                    }
-                };
-
+                let result = parse_integer_string(&parameter.lexical_value())?;
                 Some(AnyDataValue::new_integer_from_i64(result))
             }
             crate::datavalues::ValueDomain::Float => {
@@ -229,5 +241,50 @@ impl UnaryFunction for CastingIntoIri {
                 .bitset()
                 .union(StorageTypeName::Id64.bitset()),
         )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use crate::{
+        datavalues::AnyDataValue,
+        function::definitions::{UnaryFunction, casting::CastingIntoInteger64},
+    };
+
+    fn int_of(string: &str) -> Option<AnyDataValue> {
+        CastingIntoInteger64.evaluate(AnyDataValue::new_plain_string(string.to_string()))
+    }
+
+    fn int(value: i64) -> Option<AnyDataValue> {
+        Some(AnyDataValue::new_integer_from_i64(value))
+    }
+
+    #[test]
+    fn cast_string_to_integer() {
+        assert_eq!(int_of("42"), int(42));
+        assert_eq!(int_of("-42"), int(-42));
+        assert_eq!(int_of("+7"), int(7));
+        assert_eq!(int_of("5"), int(5));
+        assert_eq!(int_of("0b101"), int(5));
+        assert_eq!(int_of("0o17"), int(15));
+        assert_eq!(int_of("0xff"), int(255));
+        assert_eq!(int_of("0x7fffffffffffffff"), int(i64::MAX));
+        assert_eq!(int_of("0x8000000000000000"), None);
+        assert_eq!(int_of("0x"), None);
+        assert_eq!(int_of("0x-1"), None);
+        assert_eq!(int_of("0b+1"), None);
+        assert_eq!(int_of("abc"), None);
+        assert_eq!(int_of(""), None);
+    }
+
+    #[test]
+    fn cast_non_ascii_string_to_integer() {
+        // Used to panic because the first two bytes were sliced off
+        // without checking for a character boundary
+        assert_eq!(int_of("1€5"), None);
+        assert_eq!(int_of("€12"), None);
+        assert_eq!(int_of("ä12"), None);
+        assert_eq!(int_of("0€"), None);
+        assert_eq!(int_of("１２３"), None);
     }
 }
