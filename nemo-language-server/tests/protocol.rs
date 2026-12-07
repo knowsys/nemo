@@ -326,7 +326,7 @@ fn hovering_a_builtin_shows_how_to_call_it() {
     // Line 1, character 27: inside `STRLEN`.
     let text = hovered(&mut session, 1, 27);
     assert!(
-        text.starts_with("```nemo\nSTRLEN(text: string) -> int\n```\n\n"),
+        text.starts_with("```nemo\nSTRLEN(text: string | langstring) -> int\n```\n\n"),
         "{text}"
     );
     // Line 1, character 45: the `+`.

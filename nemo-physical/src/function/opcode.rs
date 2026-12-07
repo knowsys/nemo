@@ -68,17 +68,23 @@ pub enum OpCode {
     /// in the smallest numeric type that holds all of them.
     Minimum(u16),
 
-    /// Pops two numbers, two durations, or a point in time and a duration,
+    /// Pops two numbers, two durations of one kind, or a point in time and a duration,
     /// and pushes their sum.
-    Add,
-    /// Pops two numbers, two durations, a point in time and a duration, or two points in time,
-    /// and pushes their difference.
     ///
+    /// Durations of one kind are two dayTimeDurations or two yearMonthDurations.
+    /// A time moves only by a dayTimeDuration.
+    Add,
+    /// Pops two numbers, two durations of one kind, a point in time and a duration,
+    /// or two points in time, and pushes their difference.
+    ///
+    /// The durations are of one kind as for [Add](Self::Add).
     /// The difference of two points in time is a dayTimeDuration.
     Subtract,
-    /// Pops two numbers, or a duration and a number, and pushes their product.
+    /// Pops two numbers, or a dayTimeDuration or yearMonthDuration and a number,
+    /// and pushes their product.
     Multiply,
-    /// Pops two numbers, a duration and a number, or two durations, and pushes their quotient.
+    /// Pops two numbers, a dayTimeDuration or yearMonthDuration and a number,
+    /// or two durations of one kind, and pushes their quotient.
     ///
     /// The quotient of two integers is a decimal, as in SPARQL, rather than a truncated integer.
     /// The quotient of two durations is an exact number.
@@ -152,7 +158,7 @@ pub enum OpCode {
     ///
     /// The string holds what the value's [Display](std::fmt::Display) writes.
     TermSyntax,
-    /// Pops a value and pushes its lexical form as a plain string.
+    /// Pops an IRI or a literal and pushes its lexical form as a plain string.
     ///
     /// A language string yields its text.
     Lexical,
@@ -165,27 +171,30 @@ pub enum OpCode {
     /// A range matches the tags that start with it, ignoring case and up to whole subtags,
     /// and `*` matches every nonempty tag.
     LanguageMatches,
-    /// Pops a lexical form and a datatype IRI, and pushes the typed literal.
+    /// Pops a lexical form as a plain string and a datatype IRI, and pushes the typed literal.
     TypedLiteral,
-    /// Pops a value and pushes it cast to an integer.
+    /// Pops a number, a boolean or a lexical form and pushes it cast to an integer.
+    ///
+    /// A lexical form is a plain string or a literal of a datatype without native support,
+    /// and every cast parses it.
     CastInteger,
-    /// Pops a value and pushes it cast to a 32-bit float.
+    /// Pops a number, a boolean or a lexical form and pushes it cast to a 32-bit float.
     CastFloat,
-    /// Pops a value and pushes it cast to a 64-bit float.
+    /// Pops a number, a boolean or a lexical form and pushes it cast to a 64-bit float.
     CastDouble,
-    /// Pops a string or IRI and pushes it as an IRI.
+    /// Pops a plain string or IRI and pushes it as an IRI.
     CastIri,
-    /// Pops a value and pushes it cast to a dateTime.
+    /// Pops a dateTime, a date or a lexical form and pushes it cast to a dateTime.
     CastDateTime,
-    /// Pops a value and pushes it cast to a date.
+    /// Pops a dateTime, a date or a lexical form and pushes it cast to a date.
     CastDate,
-    /// Pops a value and pushes it cast to a time.
+    /// Pops a dateTime, a time or a lexical form and pushes it cast to a time.
     CastTime,
-    /// Pops a value and pushes it cast to a duration.
+    /// Pops a duration or a lexical form and pushes it cast to a duration.
     CastDuration,
-    /// Pops a value and pushes it cast to a dayTimeDuration.
+    /// Pops a duration or a lexical form and pushes it cast to a dayTimeDuration.
     CastDayTimeDuration,
-    /// Pops a value and pushes it cast to a yearMonthDuration.
+    /// Pops a duration or a lexical form and pushes it cast to a yearMonthDuration.
     CastYearMonthDuration,
 
     /// Pops a string and pushes its length in characters.
@@ -226,31 +235,35 @@ pub enum OpCode {
     UriDecode,
     /// Pops a string, a pattern and possibly flags,
     /// and pushes whether the pattern matches somewhere in the string.
+    ///
+    /// The pattern and the flags are plain strings.
     Matches {
         /// Whether a flags operand is popped too.
         flags: bool,
     },
     /// Pops a string, a pattern, a replacement and possibly flags,
     /// and pushes the string with every match of the pattern replaced.
+    ///
+    /// The pattern, the replacement and the flags are plain strings.
     Replace {
         /// Whether a flags operand is popped too.
         flags: bool,
     },
-    /// Pops a string and pushes its MD5 digest in lowercase hex.
+    /// Pops a plain string and pushes its MD5 digest in lowercase hex.
     Md5,
-    /// Pops a string and pushes its SHA-1 digest in lowercase hex.
+    /// Pops a plain string and pushes its SHA-1 digest in lowercase hex.
     Sha1,
-    /// Pops a string and pushes its SHA-256 digest in lowercase hex.
+    /// Pops a plain string and pushes its SHA-256 digest in lowercase hex.
     Sha256,
-    /// Pops a string and pushes its SHA-384 digest in lowercase hex.
+    /// Pops a plain string and pushes its SHA-384 digest in lowercase hex.
     Sha384,
-    /// Pops a string and pushes its SHA-512 digest in lowercase hex.
+    /// Pops a plain string and pushes its SHA-512 digest in lowercase hex.
     Sha512,
 
     /// Pops the given number of values and pushes them as a tuple,
     /// in the order they were pushed.
     Tuple(u16),
-    /// Pops the given number of values and the label below them,
+    /// Pops the given number of values and the label below them, an IRI or a plain string,
     /// and pushes the values as a tuple with that label.
     LabeledTuple(u16),
     /// Pops the given number of key-value pairs, each key pushed before its value,
@@ -259,7 +272,7 @@ pub enum OpCode {
     /// A key given twice is a [Malformed](crate::value::EvaluationError::Malformed) error.
     Map(u16),
     /// Pops the given number of key-value pairs and the label below them,
-    /// and pushes the pairs as a map with that label.
+    /// an IRI or a plain string, and pushes the pairs as a map with that label.
     LabeledMap(u16),
     /// Pops a structure and a key,
     /// and pushes the tuple's element at the 0-based integer index, or the map's value at the key.
@@ -360,29 +373,47 @@ impl OpCode {
                 count: usize::from(count),
             },
 
-            // A point in time moves by a duration and keeps its domain.
+            // Durations are added and scaled within one of the two ordered kinds.
+            // A dayTimeDuration stays one, and a yearMonthDuration may become the zero
+            // duration, which is a dayTimeDuration.
+            // A point in time moves by a duration and keeps its domain,
+            // and a time only by a dayTimeDuration.
             // Two points in time of one domain are a dayTimeDuration apart.
             OpCode::Add => Fixed(&[
                 Promoted { integral: true },
-                Plain(&[D::DURATION, D::DURATION], D::ORDERED_DURATION),
-                Keeps(&[D::TEMPORAL, D::DURATION], 0),
-                Keeps(&[D::DURATION, D::TEMPORAL], 1),
+                Keeps(&[D::DAY_TIME_DURATION, D::DAY_TIME_DURATION], 0),
+                Plain(
+                    &[D::YEAR_MONTH_DURATION, D::YEAR_MONTH_DURATION],
+                    D::ORDERED_DURATION,
+                ),
+                Keeps(&[DATE_OR_DATE_TIME, D::DURATION], 0),
+                Keeps(&[D::DURATION, DATE_OR_DATE_TIME], 1),
+                Keeps(&[D::TIME, D::DAY_TIME_DURATION], 0),
+                Keeps(&[D::DAY_TIME_DURATION, D::TIME], 1),
             ]),
             OpCode::Subtract => Fixed(&[
                 Promoted { integral: true },
-                Plain(&[D::DURATION, D::DURATION], D::ORDERED_DURATION),
-                Keeps(&[D::TEMPORAL, D::DURATION], 0),
+                Keeps(&[D::DAY_TIME_DURATION, D::DAY_TIME_DURATION], 0),
+                Plain(
+                    &[D::YEAR_MONTH_DURATION, D::YEAR_MONTH_DURATION],
+                    D::ORDERED_DURATION,
+                ),
+                Keeps(&[DATE_OR_DATE_TIME, D::DURATION], 0),
+                Keeps(&[D::TIME, D::DAY_TIME_DURATION], 0),
                 Shared(&[D::TEMPORAL, D::TEMPORAL], D::DAY_TIME_DURATION),
             ]),
             OpCode::Multiply => Fixed(&[
                 Promoted { integral: true },
-                Plain(&[D::DURATION, D::NUMERIC], D::ORDERED_DURATION),
-                Plain(&[D::NUMERIC, D::DURATION], D::ORDERED_DURATION),
+                Keeps(&[D::DAY_TIME_DURATION, D::NUMERIC], 0),
+                Keeps(&[D::NUMERIC, D::DAY_TIME_DURATION], 1),
+                Plain(&[D::YEAR_MONTH_DURATION, D::NUMERIC], D::ORDERED_DURATION),
+                Plain(&[D::NUMERIC, D::YEAR_MONTH_DURATION], D::ORDERED_DURATION),
             ]),
             OpCode::Divide => Fixed(&[
                 Promoted { integral: false },
-                Plain(&[D::DURATION, D::NUMERIC], D::ORDERED_DURATION),
-                Plain(&[D::DURATION, D::DURATION], D::EXACT),
+                Keeps(&[D::DAY_TIME_DURATION, D::NUMERIC], 0),
+                Plain(&[D::YEAR_MONTH_DURATION, D::NUMERIC], D::ORDERED_DURATION),
+                Shared(&[D::ORDERED_DURATION, D::ORDERED_DURATION], D::EXACT),
             ]),
             OpCode::Negate | OpCode::Absolute => Fixed(&[Keeps(&[D::NUMERIC], 0)]),
             // An exact number rounds to an integer, a float or a double within its domain.
@@ -430,26 +461,27 @@ impl OpCode {
             OpCode::InDomains(_) | OpCode::InType(_) => Fixed(&[Plain(&[D::ANY], D::BOOLEAN)]),
             OpCode::AsType(_) => Fixed(&[Keeps(&[D::ANY], 0)]),
             OpCode::Datatype => Fixed(&[Plain(&[D::LITERAL], D::IRI)]),
-            OpCode::TermSyntax | OpCode::Lexical => Fixed(&[Plain(&[D::ANY], D::STRING)]),
+            OpCode::TermSyntax => Fixed(&[Plain(&[D::ANY], D::STRING)]),
+            OpCode::Lexical => Fixed(&[Plain(&[IRI_OR_LITERAL], D::STRING)]),
             OpCode::Language => Fixed(&[Plain(&[D::LITERAL], D::STRING)]),
             OpCode::StringLanguage => Fixed(&[Plain(&[D::STRING, D::STRING], D::LANGUAGE_STRING)]),
             OpCode::LanguageMatches => Fixed(&[Plain(&[D::STRING, D::STRING], D::BOOLEAN)]),
             // The datatype decides the result's domain.
-            OpCode::TypedLiteral => Fixed(&[Plain(&[D::ANY, D::ANY], D::ANY)]),
+            OpCode::TypedLiteral => Fixed(&[Plain(&[D::STRING, D::IRI], D::ANY)]),
             // A cast also parses lexical forms,
             // so whether it succeeds depends on the value, not only on its domain.
-            OpCode::CastInteger => Fixed(&[Plain(&[D::ANY], D::INTEGER)]),
-            OpCode::CastFloat => Fixed(&[Plain(&[D::ANY], D::FLOAT)]),
-            OpCode::CastDouble => Fixed(&[Plain(&[D::ANY], D::DOUBLE)]),
-            OpCode::CastIri => Fixed(&[Plain(&[STRINGLIKE_OR_IRI], D::IRI)]),
-            OpCode::CastDateTime => Fixed(&[Plain(&[D::ANY], D::DATE_TIME)]),
-            OpCode::CastDate => Fixed(&[Plain(&[D::ANY], D::DATE)]),
-            OpCode::CastTime => Fixed(&[Plain(&[D::ANY], D::TIME)]),
-            OpCode::CastDuration => Fixed(&[Plain(&[D::ANY], D::DURATION)]),
-            OpCode::CastDayTimeDuration => Fixed(&[Plain(&[D::ANY], D::DAY_TIME_DURATION)]),
+            OpCode::CastInteger => Fixed(&[Plain(&[TO_NUMBER], D::INTEGER)]),
+            OpCode::CastFloat => Fixed(&[Plain(&[TO_NUMBER], D::FLOAT)]),
+            OpCode::CastDouble => Fixed(&[Plain(&[TO_NUMBER], D::DOUBLE)]),
+            OpCode::CastIri => Fixed(&[Plain(&[IRI_OR_STRING], D::IRI)]),
+            OpCode::CastDateTime => Fixed(&[Plain(&[TO_DATE], D::DATE_TIME)]),
+            OpCode::CastDate => Fixed(&[Plain(&[TO_DATE], D::DATE)]),
+            OpCode::CastTime => Fixed(&[Plain(&[TO_TIME], D::TIME)]),
+            OpCode::CastDuration => Fixed(&[Plain(&[TO_DURATION], D::DURATION)]),
+            OpCode::CastDayTimeDuration => Fixed(&[Plain(&[TO_DURATION], D::DAY_TIME_DURATION)]),
             // The result is a yearMonthDuration,
             // except for the zero duration, which is a dayTimeDuration.
-            OpCode::CastYearMonthDuration => Fixed(&[Plain(&[D::ANY], D::ORDERED_DURATION)]),
+            OpCode::CastYearMonthDuration => Fixed(&[Plain(&[TO_DURATION], D::ORDERED_DURATION)]),
 
             OpCode::StringLength => Fixed(&[Plain(&[D::STRINGLIKE], D::INTEGER)]),
             // A transformed string keeps its language tag.
@@ -480,21 +512,21 @@ impl OpCode {
             },
             OpCode::Levenshtein => Fixed(&[Plain(&[D::STRINGLIKE, D::STRINGLIKE], D::INTEGER)]),
             OpCode::UriEncode | OpCode::UriDecode => Fixed(&[Plain(&[D::STRINGLIKE], D::STRING)]),
+            // The pattern, the replacement and the flags are plain strings.
             OpCode::Matches { flags: false } => {
-                Fixed(&[Plain(&[D::STRINGLIKE, D::STRINGLIKE], D::BOOLEAN)])
+                Fixed(&[Plain(&[D::STRINGLIKE, D::STRING], D::BOOLEAN)])
             }
             OpCode::Matches { flags: true } => {
-                Fixed(&[Plain(&[D::STRINGLIKE, D::STRINGLIKE, D::ANY], D::BOOLEAN)])
+                Fixed(&[Plain(&[D::STRINGLIKE, D::STRING, D::STRING], D::BOOLEAN)])
             }
             OpCode::Replace { flags: false } => {
-                Fixed(&[Keeps(&[D::STRINGLIKE, D::STRINGLIKE, D::STRINGLIKE], 0)])
+                Fixed(&[Keeps(&[D::STRINGLIKE, D::STRING, D::STRING], 0)])
             }
-            OpCode::Replace { flags: true } => Fixed(&[Keeps(
-                &[D::STRINGLIKE, D::STRINGLIKE, D::STRINGLIKE, D::ANY],
-                0,
-            )]),
+            OpCode::Replace { flags: true } => {
+                Fixed(&[Keeps(&[D::STRINGLIKE, D::STRING, D::STRING, D::STRING], 0)])
+            }
             OpCode::Md5 | OpCode::Sha1 | OpCode::Sha256 | OpCode::Sha384 | OpCode::Sha512 => {
-                Fixed(&[Plain(&[D::STRINGLIKE], D::STRING)])
+                Fixed(&[Plain(&[D::STRING], D::STRING)])
             }
 
             OpCode::Tuple(count) => Each {
@@ -505,7 +537,7 @@ impl OpCode {
             },
             // The label of a labeled structure lies below its content on the stack.
             OpCode::LabeledTuple(count) => Each {
-                leading: &[STRINGLIKE_OR_IRI],
+                leading: &[IRI_OR_STRING],
                 count: usize::from(count),
                 operand: D::ANY,
                 result: D::TUPLE,
@@ -518,7 +550,7 @@ impl OpCode {
                 result: D::MAP,
             },
             OpCode::LabeledMap(count) => Each {
-                leading: &[STRINGLIKE_OR_IRI],
+                leading: &[IRI_OR_STRING],
                 count: 2 * usize::from(count),
                 operand: D::ANY,
                 result: D::MAP,
@@ -534,10 +566,9 @@ impl OpCode {
             OpCode::JoinStrings => Fixed(&[Plain(&[D::TUPLE, D::STRING], D::STRING)]),
             OpCode::SplitString => Fixed(&[Plain(&[D::STRING, D::STRING], D::TUPLE)]),
 
-            OpCode::Year | OpCode::Month | OpCode::Day | OpCode::Hours | OpCode::Minutes => {
-                Fixed(&[Plain(&[TEMPORAL_OR_DURATION], D::INTEGER)])
-            }
-            OpCode::Seconds => Fixed(&[Plain(&[TEMPORAL_OR_DURATION], D::EXACT)]),
+            OpCode::Year | OpCode::Month | OpCode::Day => Fixed(&[Plain(&[WITH_DATE], D::INTEGER)]),
+            OpCode::Hours | OpCode::Minutes => Fixed(&[Plain(&[WITH_TIME], D::INTEGER)]),
+            OpCode::Seconds => Fixed(&[Plain(&[WITH_TIME], D::EXACT)]),
             OpCode::TimezoneString => Fixed(&[Plain(&[D::TEMPORAL], D::STRING)]),
             OpCode::TimezoneDuration => Fixed(&[Plain(&[D::TEMPORAL], D::DAY_TIME_DURATION)]),
             OpCode::Adjust => Fixed(&[Keeps(&[D::TEMPORAL, D::DAY_TIME_DURATION], 0)]),
@@ -597,11 +628,35 @@ const EXACT_OR_DOUBLE: DomainSet = DomainSet::EXACT.union(DomainSet::DOUBLE);
 /// domain.
 const IRI_OR_NULL: DomainSet = DomainSet::IRI.with(ValueDomain::Null);
 
-/// The strings, plain and language-tagged, and the IRIs.
-const STRINGLIKE_OR_IRI: DomainSet = DomainSet::STRINGLIKE.with(ValueDomain::Iri);
-
 /// The IRIs and the plain strings.
 const IRI_OR_STRING: DomainSet = DomainSet::IRI.with(ValueDomain::String);
 
-/// The points in time and the durations.
-const TEMPORAL_OR_DURATION: DomainSet = DomainSet::TEMPORAL.union(DomainSet::DURATION);
+/// The IRIs and the literals, the values that have a lexical form.
+const IRI_OR_LITERAL: DomainSet = DomainSet::LITERAL.with(ValueDomain::Iri);
+
+/// The dateTimes and the dates.
+const DATE_OR_DATE_TIME: DomainSet = DomainSet::DATE_TIME.with(ValueDomain::Date);
+
+/// The values with a year, a month and a day: dateTimes, dates and durations.
+const WITH_DATE: DomainSet = DATE_OR_DATE_TIME.union(DomainSet::DURATION);
+
+/// The values with hours, minutes and seconds: dateTimes, times and durations.
+const WITH_TIME: DomainSet = DomainSet::DATE_TIME
+    .with(ValueDomain::Time)
+    .union(DomainSet::DURATION);
+
+/// The values whose lexical form a cast parses:
+/// the plain strings and the literals of datatypes without native support.
+const LEXICAL: DomainSet = DomainSet::STRING.with(ValueDomain::Other);
+
+/// The values that cast to a number: numbers, booleans, and lexical forms.
+const TO_NUMBER: DomainSet = DomainSet::NUMERIC.with(ValueDomain::Boolean).union(LEXICAL);
+
+/// The values that cast to a dateTime or a date: dateTimes, dates, and lexical forms.
+const TO_DATE: DomainSet = DATE_OR_DATE_TIME.union(LEXICAL);
+
+/// The values that cast to a time: dateTimes, times, and lexical forms.
+const TO_TIME: DomainSet = DomainSet::DATE_TIME.with(ValueDomain::Time).union(LEXICAL);
+
+/// The values that cast to a duration: durations and lexical forms.
+const TO_DURATION: DomainSet = DomainSet::DURATION.union(LEXICAL);

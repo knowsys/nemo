@@ -1153,11 +1153,21 @@ fn temporal_arithmetic_evaluates_and_infers_its_kinds() {
         ),
         DomainSet::DATE_TIME
     );
+    // A scaled dayTimeDuration stays one,
+    // and a scaled yearMonthDuration may become the zero duration, a dayTimeDuration.
     assert_eq!(
         kinds(
             OpCode::Multiply,
             ValueDomain::Decimal,
             ValueDomain::DayTimeDuration
+        ),
+        DomainSet::DAY_TIME_DURATION
+    );
+    assert_eq!(
+        kinds(
+            OpCode::Multiply,
+            ValueDomain::Decimal,
+            ValueDomain::YearMonthDuration
         ),
         DomainSet::ORDERED_DURATION
     );
@@ -1616,4 +1626,372 @@ fn identities_and_draws_are_no_bindings() {
         ],
         2,
     );
+}
+
+/// Returns values of a domain that instructions are applied to when their signatures are checked.
+///
+/// Among them are values whose effective boolean value is false, a tuple of strings,
+/// and the strings and IRIs that a cast, a language tag and a datatype need.
+fn samples(domain: crate::value::ValueDomain) -> Vec<DataValue> {
+    use crate::value::ValueDomain;
+    let xsd = |name: &str, lexical: &str| {
+        DataValue::typed_literal(&format!("http://www.w3.org/2001/XMLSchema#{name}"), lexical)
+            .expect("the lexical form is valid")
+    };
+    let built = |operations: Vec<OpCode>, constants: Vec<DataValue>| {
+        outcome(&program(operations, constants, 0), &[]).expect("the structure builds")
+    };
+    let values = match domain {
+        ValueDomain::Null => vec![DataValue::null(0)],
+        ValueDomain::Iri => vec![
+            DataValue::iri("http://www.w3.org/2001/XMLSchema#integer"),
+            DataValue::iri("http://example.org/a"),
+        ],
+        ValueDomain::String => vec![
+            DataValue::string("1"),
+            DataValue::string("en"),
+            DataValue::string(""),
+        ],
+        ValueDomain::LanguageString => vec![
+            DataValue::language_string("1", "en").expect("the tag is valid"),
+            DataValue::language_string("", "en").expect("the tag is valid"),
+        ],
+        ValueDomain::Boolean => vec![DataValue::boolean(true), DataValue::boolean(false)],
+        ValueDomain::Integer => vec![int(2), int(0)],
+        ValueDomain::Decimal => vec![dec(15, -1)],
+        ValueDomain::Float => vec![DataValue::float(1.5f32), DataValue::float(0f32)],
+        ValueDomain::Double => vec![DataValue::double(1.5), DataValue::double(0.0)],
+        ValueDomain::DateTime => vec![xsd("dateTime", "2024-01-01T00:00:00Z")],
+        ValueDomain::Date => vec![xsd("date", "2024-01-01Z")],
+        ValueDomain::Time => vec![xsd("time", "12:00:00Z")],
+        ValueDomain::DayTimeDuration => vec![xsd("dayTimeDuration", "PT1H")],
+        ValueDomain::YearMonthDuration => vec![xsd("yearMonthDuration", "P1Y")],
+        ValueDomain::Duration => vec![xsd("duration", "P1Y1D")],
+        ValueDomain::Tuple => vec![
+            built(
+                vec![OpCode::Constant(0), OpCode::Constant(1), OpCode::Tuple(2)],
+                vec![int(1), int(2)],
+            ),
+            built(
+                vec![OpCode::Constant(0), OpCode::Constant(1), OpCode::Tuple(2)],
+                vec![DataValue::string("a"), DataValue::string("b")],
+            ),
+        ],
+        ValueDomain::Map => vec![built(
+            vec![OpCode::Constant(0), OpCode::Constant(1), OpCode::Map(1)],
+            vec![int(1), int(2)],
+        )],
+        ValueDomain::Other => {
+            vec![DataValue::other("http://example.org/t", "x").expect("the datatype is unknown")]
+        }
+    };
+    for value in &values {
+        assert_eq!(value.domain(), domain, "{value:?}");
+    }
+    values
+}
+
+/// Returns every instruction that takes operands of fixed domains,
+/// with two operands for those that take any number.
+///
+/// The match fails to compile when an instruction is added,
+/// so that the instruction is added here too.
+fn instructions_with_operands() -> Vec<OpCode> {
+    let every = vec![
+        OpCode::Same,
+        OpCode::Equal,
+        OpCode::Less,
+        OpCode::LessOrEqual,
+        OpCode::Greater,
+        OpCode::GreaterOrEqual,
+        OpCode::Compare,
+        OpCode::Maximum(2),
+        OpCode::Minimum(2),
+        OpCode::Add,
+        OpCode::Subtract,
+        OpCode::Multiply,
+        OpCode::Divide,
+        OpCode::Negate,
+        OpCode::Absolute,
+        OpCode::Round,
+        OpCode::Ceiling,
+        OpCode::Floor,
+        OpCode::Power,
+        OpCode::Logarithm,
+        OpCode::Sine,
+        OpCode::Cosine,
+        OpCode::Tangent,
+        OpCode::SquareRoot,
+        OpCode::Remainder,
+        OpCode::ShiftLeft,
+        OpCode::ShiftRight,
+        OpCode::BitAnd(2),
+        OpCode::BitOr(2),
+        OpCode::BitXor(2),
+        OpCode::Lukasiewicz(2),
+        OpCode::And,
+        OpCode::Or,
+        OpCode::Not,
+        OpCode::Datatype,
+        OpCode::TermSyntax,
+        OpCode::Lexical,
+        OpCode::Language,
+        OpCode::StringLanguage,
+        OpCode::LanguageMatches,
+        OpCode::TypedLiteral,
+        OpCode::CastInteger,
+        OpCode::CastFloat,
+        OpCode::CastDouble,
+        OpCode::CastIri,
+        OpCode::CastDateTime,
+        OpCode::CastDate,
+        OpCode::CastTime,
+        OpCode::CastDuration,
+        OpCode::CastDayTimeDuration,
+        OpCode::CastYearMonthDuration,
+        OpCode::StringLength,
+        OpCode::UpperCase,
+        OpCode::LowerCase,
+        OpCode::Reverse,
+        OpCode::Trim,
+        OpCode::TrimStart,
+        OpCode::TrimEnd,
+        OpCode::Contains,
+        OpCode::StartsWith,
+        OpCode::EndsWith,
+        OpCode::StringBefore,
+        OpCode::StringAfter,
+        OpCode::Substring,
+        OpCode::SubstringWith,
+        OpCode::Concat(2),
+        OpCode::Levenshtein,
+        OpCode::UriEncode,
+        OpCode::UriDecode,
+        OpCode::Matches { flags: false },
+        OpCode::Matches { flags: true },
+        OpCode::Replace { flags: false },
+        OpCode::Replace { flags: true },
+        OpCode::Md5,
+        OpCode::Sha1,
+        OpCode::Sha256,
+        OpCode::Sha384,
+        OpCode::Sha512,
+        OpCode::Tuple(2),
+        OpCode::LabeledTuple(1),
+        OpCode::Map(1),
+        OpCode::LabeledMap(1),
+        OpCode::Get,
+        OpCode::Length,
+        OpCode::Label,
+        OpCode::Keys,
+        OpCode::HasKey,
+        OpCode::JoinStrings,
+        OpCode::SplitString,
+        OpCode::Year,
+        OpCode::Month,
+        OpCode::Day,
+        OpCode::Hours,
+        OpCode::Minutes,
+        OpCode::Seconds,
+        OpCode::TimezoneString,
+        OpCode::TimezoneDuration,
+        OpCode::Adjust,
+    ];
+    for &operation in &every {
+        match operation {
+            // These take no operands or test against the program's types.
+            OpCode::Constant(_)
+            | OpCode::Input(_)
+            | OpCode::InDomains(_)
+            | OpCode::InType(_)
+            | OpCode::AsType(_)
+            | OpCode::Random
+            | OpCode::UuidIri
+            | OpCode::UuidString
+            | OpCode::Now => unreachable!("not listed"),
+            OpCode::Same
+            | OpCode::Equal
+            | OpCode::Less
+            | OpCode::LessOrEqual
+            | OpCode::Greater
+            | OpCode::GreaterOrEqual
+            | OpCode::Compare
+            | OpCode::Maximum(_)
+            | OpCode::Minimum(_)
+            | OpCode::Add
+            | OpCode::Subtract
+            | OpCode::Multiply
+            | OpCode::Divide
+            | OpCode::Negate
+            | OpCode::Absolute
+            | OpCode::Round
+            | OpCode::Ceiling
+            | OpCode::Floor
+            | OpCode::Power
+            | OpCode::Logarithm
+            | OpCode::Sine
+            | OpCode::Cosine
+            | OpCode::Tangent
+            | OpCode::SquareRoot
+            | OpCode::Remainder
+            | OpCode::ShiftLeft
+            | OpCode::ShiftRight
+            | OpCode::BitAnd(_)
+            | OpCode::BitOr(_)
+            | OpCode::BitXor(_)
+            | OpCode::Lukasiewicz(_)
+            | OpCode::And
+            | OpCode::Or
+            | OpCode::Not
+            | OpCode::Datatype
+            | OpCode::TermSyntax
+            | OpCode::Lexical
+            | OpCode::Language
+            | OpCode::StringLanguage
+            | OpCode::LanguageMatches
+            | OpCode::TypedLiteral
+            | OpCode::CastInteger
+            | OpCode::CastFloat
+            | OpCode::CastDouble
+            | OpCode::CastIri
+            | OpCode::CastDateTime
+            | OpCode::CastDate
+            | OpCode::CastTime
+            | OpCode::CastDuration
+            | OpCode::CastDayTimeDuration
+            | OpCode::CastYearMonthDuration
+            | OpCode::StringLength
+            | OpCode::UpperCase
+            | OpCode::LowerCase
+            | OpCode::Reverse
+            | OpCode::Trim
+            | OpCode::TrimStart
+            | OpCode::TrimEnd
+            | OpCode::Contains
+            | OpCode::StartsWith
+            | OpCode::EndsWith
+            | OpCode::StringBefore
+            | OpCode::StringAfter
+            | OpCode::Substring
+            | OpCode::SubstringWith
+            | OpCode::Concat(_)
+            | OpCode::Levenshtein
+            | OpCode::UriEncode
+            | OpCode::UriDecode
+            | OpCode::Matches { .. }
+            | OpCode::Replace { .. }
+            | OpCode::Md5
+            | OpCode::Sha1
+            | OpCode::Sha256
+            | OpCode::Sha384
+            | OpCode::Sha512
+            | OpCode::Tuple(_)
+            | OpCode::LabeledTuple(_)
+            | OpCode::Map(_)
+            | OpCode::LabeledMap(_)
+            | OpCode::Get
+            | OpCode::Length
+            | OpCode::Label
+            | OpCode::Keys
+            | OpCode::HasKey
+            | OpCode::JoinStrings
+            | OpCode::SplitString
+            | OpCode::Year
+            | OpCode::Month
+            | OpCode::Day
+            | OpCode::Hours
+            | OpCode::Minutes
+            | OpCode::Seconds
+            | OpCode::TimezoneString
+            | OpCode::TimezoneDuration
+            | OpCode::Adjust => {}
+        }
+    }
+
+    every
+}
+
+/// Calls `visit` with every combination of `count` indices below `bound`.
+fn for_each_combination(count: usize, bound: usize, mut visit: impl FnMut(&[usize])) {
+    let mut combination = vec![0; count];
+    loop {
+        visit(&combination);
+        let Some(position) = combination.iter().position(|&index| index + 1 < bound) else {
+            return;
+        };
+        combination[position] += 1;
+        combination[..position].fill(0);
+    }
+}
+
+/// Every instruction's signature admits what evaluation takes, and little more.
+///
+/// The operands of each combination of domains are sample values of those domains.
+/// A result that evaluation gives lies in the domains that inference gives,
+/// and operands that inference admits evaluate to something other than a type mismatch
+/// for some of the samples.
+///
+/// A connective is left out of the second check:
+/// whether an operand decides it depends on the operand's value,
+/// and a decimal, which is never zero, never makes a conjunction false.
+#[test]
+fn signatures_admit_what_evaluation_takes() {
+    use crate::value::{Type, ValueDomain};
+
+    let sampled: Vec<Vec<DataValue>> = ValueDomain::ALL.into_iter().map(samples).collect();
+    let mut wrong = Vec::new();
+    for operation in instructions_with_operands() {
+        let arity = operation.pops();
+        let mut operations: Vec<OpCode> = (0..arity)
+            .map(|index| OpCode::Input(u16::try_from(index).expect("few operands")))
+            .collect();
+        operations.push(operation);
+        let compiled = program(operations, vec![], arity);
+
+        for_each_combination(arity, ValueDomain::ALL.len(), |domains| {
+            let types: Vec<Type> = domains
+                .iter()
+                .map(|&domain| Type::of(ValueDomain::ALL[domain]))
+                .collect();
+            let inferred = compiled.infer(&types, &ReferencedTypes::NONE).domains();
+            let named: Vec<ValueDomain> = domains.iter().map(|&d| ValueDomain::ALL[d]).collect();
+
+            let mut only_mismatches = true;
+            let sizes: Vec<usize> = domains.iter().map(|&d| sampled[d].len()).collect();
+            let most = sizes.iter().copied().max().unwrap_or(1);
+            for_each_combination(arity, most, |picks| {
+                if picks.iter().zip(&sizes).any(|(&pick, &size)| pick >= size) {
+                    return;
+                }
+                let values: Vec<ValueRef<'_>> = picks
+                    .iter()
+                    .zip(domains)
+                    .map(|(&pick, &domain)| sampled[domain][pick].as_ref())
+                    .collect();
+                match outcome(&compiled, &values) {
+                    Ok(result) => {
+                        only_mismatches = false;
+                        if !inferred.contains(result.domain()) {
+                            wrong.push(format!(
+                                "{operation:?} of {named:?} gives a {:?}, \
+                                 which inference does not admit",
+                                result.domain()
+                            ));
+                        }
+                    }
+                    Err(EvaluationError::TypeMismatch) => {}
+                    Err(_) => only_mismatches = false,
+                }
+            });
+
+            let connective = matches!(operation, OpCode::And | OpCode::Or);
+            if only_mismatches && !inferred.is_empty() && !connective {
+                wrong.push(format!(
+                    "{operation:?} of {named:?} never evaluates, but inference admits it"
+                ));
+            }
+        });
+    }
+
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -8,9 +8,12 @@ pub struct BuiltinDocumentation {
     /// The ways to call the builtin, one signature per entry, in the type syntax of
     /// declarations.
     ///
-    /// Examples are `STRLEN(text: string) -> int`,
+    /// Examples are `STRLEN(text: string | langstring) -> int`,
     /// and `number + number -> number` for an infix operator.
     /// A trailing `…` means that the argument before it may be repeated.
+    ///
+    /// The signatures with the same number of arguments name every type that each argument
+    /// can have.
     pub signatures: &'static [&'static str],
     /// What the builtin computes, in a sentence or two.
     pub summary: &'static str,
@@ -48,55 +51,124 @@ impl Operator {
                 "Whether two values are unequal as values, the negation of `==`.",
             ),
             Operator::Greater => doc(
-                &["number > number -> bool", "string > string -> bool"],
+                &[
+                    "number > number -> bool",
+                    "string > string -> bool",
+                    "bool > bool -> bool",
+                    "datetime > datetime -> bool",
+                    "date > date -> bool",
+                    "time > time -> bool",
+                    "daytimeduration > daytimeduration -> bool",
+                    "yearmonthduration > yearmonthduration -> bool",
+                    "tuple > tuple -> bool",
+                ],
                 "Whether the first value is greater than the second. \
                  Numbers compare across their types, and so do durations; \
                  strings, booleans, points in time and tuples compare within their type.",
             ),
             Operator::GreaterEq => doc(
-                &["number >= number -> bool", "string >= string -> bool"],
+                &[
+                    "number >= number -> bool",
+                    "string >= string -> bool",
+                    "bool >= bool -> bool",
+                    "datetime >= datetime -> bool",
+                    "date >= date -> bool",
+                    "time >= time -> bool",
+                    "daytimeduration >= daytimeduration -> bool",
+                    "yearmonthduration >= yearmonthduration -> bool",
+                    "tuple >= tuple -> bool",
+                ],
                 "Whether the first value is greater than or equal to the second, \
                  in the order of `>`.",
             ),
             Operator::Less => doc(
-                &["number < number -> bool", "string < string -> bool"],
+                &[
+                    "number < number -> bool",
+                    "string < string -> bool",
+                    "bool < bool -> bool",
+                    "datetime < datetime -> bool",
+                    "date < date -> bool",
+                    "time < time -> bool",
+                    "daytimeduration < daytimeduration -> bool",
+                    "yearmonthduration < yearmonthduration -> bool",
+                    "tuple < tuple -> bool",
+                ],
                 "Whether the first value is less than the second, in the order of `>`.",
             ),
             Operator::LessEq => doc(
-                &["number <= number -> bool", "string <= string -> bool"],
+                &[
+                    "number <= number -> bool",
+                    "string <= string -> bool",
+                    "bool <= bool -> bool",
+                    "datetime <= datetime -> bool",
+                    "date <= date -> bool",
+                    "time <= time -> bool",
+                    "daytimeduration <= daytimeduration -> bool",
+                    "yearmonthduration <= yearmonthduration -> bool",
+                    "tuple <= tuple -> bool",
+                ],
                 "Whether the first value is less than or equal to the second, \
                  in the order of `>`.",
             ),
             Operator::Add => doc(
                 &[
                     "number + number -> number",
-                    "duration + duration -> duration",
+                    "daytimeduration + daytimeduration -> daytimeduration",
+                    "yearmonthduration + yearmonthduration -> yearmonthduration | daytimeduration",
                     "datetime + duration -> datetime",
+                    "date + duration -> date",
+                    "time + daytimeduration -> time",
+                    "duration + datetime -> datetime",
+                    "duration + date -> date",
+                    "daytimeduration + time -> time",
                 ],
                 "The sum. Two integers sum to an integer, and other numbers to the wider type. \
-                 A duration moves a point in time. `SUM(…)` adds any number of arguments.",
+                 Durations add up within their kind, \
+                 and a yearMonthDuration that becomes zero is a dayTimeDuration. \
+                 A duration moves a point in time, and a time only by a dayTimeDuration. \
+                 `SUM(…)` adds any number of arguments.",
             ),
             Operator::Subtract => doc(
                 &[
                     "number - number -> number",
-                    "duration - duration -> duration",
+                    "daytimeduration - daytimeduration -> daytimeduration",
+                    "yearmonthduration - yearmonthduration -> yearmonthduration | daytimeduration",
                     "datetime - duration -> datetime",
+                    "date - duration -> date",
+                    "time - daytimeduration -> time",
                     "datetime - datetime -> daytimeduration",
+                    "date - date -> daytimeduration",
+                    "time - time -> daytimeduration",
                 ],
-                "The difference. Two points in time are a duration apart.",
+                "The difference. Durations are subtracted within their kind, \
+                 and a yearMonthDuration that becomes zero is a dayTimeDuration. \
+                 A duration moves a point in time back, and a time only by a dayTimeDuration. \
+                 Two points in time of one type are a dayTimeDuration apart.",
             ),
             Operator::Multiply => doc(
-                &["number * number -> number", "duration * number -> duration"],
-                "The product. `PRODUCT(…)` multiplies any number of arguments.",
+                &[
+                    "number * number -> number",
+                    "daytimeduration * number -> daytimeduration",
+                    "yearmonthduration * number -> yearmonthduration | daytimeduration",
+                    "number * daytimeduration -> daytimeduration",
+                    "number * yearmonthduration -> yearmonthduration | daytimeduration",
+                ],
+                "The product. A duration keeps its kind, \
+                 and a yearMonthDuration that becomes zero is a dayTimeDuration. \
+                 `PRODUCT(…)` multiplies any number of arguments.",
             ),
             Operator::Divide => doc(
                 &[
                     "number / number -> number",
-                    "duration / number -> duration",
-                    "duration / duration -> decimal",
+                    "daytimeduration / number -> daytimeduration",
+                    "yearmonthduration / number -> yearmonthduration | daytimeduration",
+                    "daytimeduration / daytimeduration -> decimal",
+                    "yearmonthduration / yearmonthduration -> decimal",
                 ],
                 "The quotient. Integers divide exactly, into a decimal. \
-                 Dividing by zero is an error.",
+                 A duration divided by a number keeps its kind, \
+                 and a yearMonthDuration that becomes zero is a dayTimeDuration. \
+                 Two durations of one kind divide into their ratio. Dividing by zero is an error.",
             ),
             Operator::Negate => doc(
                 &["INVERTSIGN(x: number) -> number"],
@@ -112,18 +184,19 @@ impl Operator {
                 "The smallest argument, as a value of the widest type among the arguments.",
             ),
             Operator::And => doc(
-                &["AND(a: bool, …) -> bool"],
+                &["AND(a: bool | number | string | langstring, …) -> bool"],
                 "Whether every argument is true. \
+                 A number is true unless it is zero or NaN, and a string unless it is empty. \
                  A false argument decides the result even if another is an error.",
             ),
             Operator::Or => doc(
-                &["OR(a: bool, …) -> bool"],
-                "Whether some argument is true. \
+                &["OR(a: bool | number | string | langstring, …) -> bool"],
+                "Whether some argument is true, with numbers and strings true as for `AND`. \
                  A true argument decides the result even if another is an error.",
             ),
             Operator::Not => doc(
-                &["NOT(a: bool) -> bool"],
-                "The negation of a boolean. \
+                &["NOT(a: bool | number | string | langstring) -> bool"],
+                "The negation, with numbers and strings true as for `AND`. \
                  An atom is negated with `~p(…)`, `not p(…)` or `NOT p(…)`.",
             ),
             Operator::IsIri => doc(&["isIri(x: any) -> bool"], "Whether the value is an IRI."),
@@ -132,36 +205,52 @@ impl Operator {
                 "Whether the value is a number of any type.",
             ),
             Operator::StringLength => doc(
-                &["STRLEN(text: string) -> int"],
+                &["STRLEN(text: string | langstring) -> int"],
                 "The number of characters of the string.",
             ),
             Operator::UpperCase => doc(
-                &["UCASE(text: string) -> string"],
+                &["UCASE(text: string | langstring) -> string | langstring"],
                 "The string in upper case. A language-tagged string keeps its tag.",
             ),
             Operator::LowerCase => doc(
-                &["LCASE(text: string) -> string"],
+                &["LCASE(text: string | langstring) -> string | langstring"],
                 "The string in lower case. A language-tagged string keeps its tag.",
             ),
             Operator::Contains => doc(
-                &["CONTAINS(text: string, part: string) -> bool"],
-                "Whether the string contains the part.",
+                &[
+                    "CONTAINS(text: string, part: string) -> bool",
+                    "CONTAINS(text: langstring, part: string | langstring) -> bool",
+                ],
+                "Whether the string contains the part. \
+                 The part of a language-tagged string is plain or has its tag.",
             ),
             Operator::StartsWith => doc(
-                &["STRSTARTS(text: string, prefix: string) -> bool"],
-                "Whether the string starts with the prefix.",
+                &[
+                    "STRSTARTS(text: string, prefix: string) -> bool",
+                    "STRSTARTS(text: langstring, prefix: string | langstring) -> bool",
+                ],
+                "Whether the string starts with the prefix. \
+                 The prefix of a language-tagged string is plain or has its tag.",
             ),
             Operator::EndsWith => doc(
-                &["STRENDS(text: string, suffix: string) -> bool"],
-                "Whether the string ends with the suffix.",
+                &[
+                    "STRENDS(text: string, suffix: string) -> bool",
+                    "STRENDS(text: langstring, suffix: string | langstring) -> bool",
+                ],
+                "Whether the string ends with the suffix. \
+                 The suffix of a language-tagged string is plain or has its tag.",
             ),
             Operator::Concat => doc(
-                &["CONCAT(text: string, …) -> string"],
-                "The strings joined end to end.",
+                &["CONCAT(text: string | langstring, …) -> string | langstring"],
+                "The strings joined end to end. \
+                 The result has a language tag if all the strings have that tag.",
             ),
             Operator::Str => doc(
-                &["STR(x: any) -> string"],
-                "The lexical form of the value as a plain string: \
+                &[
+                    "STR(x: iri | string | langstring | bool | number | datetime | date | time | \
+                     duration) -> string",
+                ],
+                "The lexical form of an IRI or a literal as a plain string: \
                  an IRI without its brackets, a literal without its datatype.",
             ),
             Operator::IsString => doc(
@@ -217,7 +306,8 @@ impl Operator {
             ),
             Operator::Datatype => doc(
                 &[
-                    "DATATYPE(literal: string | langstring | bool | number | datetime | date | time | duration) -> iri",
+                    "DATATYPE(literal: string | langstring | bool | number | datetime | date | \
+                     time | duration) -> iri",
                 ],
                 "The datatype IRI of a literal of any type, such as `xsd:integer`.",
             ),
@@ -228,7 +318,8 @@ impl Operator {
             ),
             Operator::Lang => doc(
                 &[
-                    "LANG(literal: string | langstring | bool | number | datetime | date | time | duration) -> string",
+                    "LANG(literal: string | langstring | bool | number | datetime | date | time | \
+                     duration) -> string",
                 ],
                 "The language tag of a string, or the empty string for a literal without one.",
             ),
@@ -247,43 +338,49 @@ impl Operator {
                  The datatype decides the type of the result.",
             ),
             Operator::CastInt => doc(
-                &["INT(x: any) -> int"],
-                "The value as an integer: a number without a fractional part, \
+                &["INT(x: string | bool | number) -> int"],
+                "The value as an integer: a number without its fraction, a boolean as 1 or 0, \
                  or a string that reads as one.",
             ),
             Operator::CastFloat => doc(
-                &["FLOAT(x: any) -> float"],
-                "The value as a 32-bit float: a number, or a string that reads as one.",
+                &["FLOAT(x: string | bool | number) -> float"],
+                "The value as a 32-bit float: a number, a boolean as 1 or 0, \
+                 or a string that reads as one.",
             ),
             Operator::CastDouble => doc(
-                &["DOUBLE(x: any) -> double"],
-                "The value as a 64-bit double: a number, or a string that reads as one.",
+                &["DOUBLE(x: string | bool | number) -> double"],
+                "The value as a 64-bit double: a number, a boolean as 1 or 0, \
+                 or a string that reads as one.",
             ),
-            Operator::CastIri => doc(&["IRI(text: string) -> iri"], "The string as an IRI."),
+            Operator::CastIri => doc(
+                &["IRI(text: string | iri) -> iri"],
+                "The string as an IRI, or the IRI itself.",
+            ),
             Operator::CastDateTime => doc(
-                &["DATETIME(x: any) -> datetime"],
-                "The value as a dateTime: a date, or a string that reads as one.",
+                &["DATETIME(x: string | datetime | date) -> datetime"],
+                "The value as a dateTime: a dateTime, a date, or a string that reads as one.",
             ),
             Operator::CastDate => doc(
-                &["DATE(x: any) -> date"],
-                "The value as a date: the day of a dateTime, or a string that reads as one.",
+                &["DATE(x: string | datetime | date) -> date"],
+                "The value as a date: a date, the day of a dateTime, \
+                 or a string that reads as one.",
             ),
             Operator::CastTime => doc(
-                &["TIME(x: any) -> time"],
-                "The value as a time: the time of day of a dateTime, \
+                &["TIME(x: string | datetime | time) -> time"],
+                "The value as a time: a time, the time of day of a dateTime, \
                  or a string that reads as one.",
             ),
             Operator::CastDuration => doc(
-                &["DURATION(x: any) -> duration"],
+                &["DURATION(x: string | duration) -> duration"],
                 "The value as a duration: a duration, or a string that reads as one.",
             ),
             Operator::CastDayTimeDuration => doc(
-                &["DAYTIMEDURATION(x: any) -> daytimeduration"],
+                &["DAYTIMEDURATION(x: string | duration) -> daytimeduration"],
                 "The value as a dayTimeDuration: the days and time of a duration, \
                  or a string that reads as one.",
             ),
             Operator::CastYearMonthDuration => doc(
-                &["YEARMONTHDURATION(x: any) -> duration"],
+                &["YEARMONTHDURATION(x: string | duration) -> yearmonthduration | daytimeduration"],
                 "The value as a yearMonthDuration: the years and months of a duration, \
                  or a string that reads as one. The zero duration is a dayTimeDuration.",
             ),
@@ -385,73 +482,94 @@ impl Operator {
                 &[
                     "COMPARE(a: number, b: number) -> int",
                     "COMPARE(a: string, b: string) -> int",
+                    "COMPARE(a: bool, b: bool) -> int",
+                    "COMPARE(a: datetime, b: datetime) -> int",
+                    "COMPARE(a: date, b: date) -> int",
+                    "COMPARE(a: time, b: time) -> int",
+                    "COMPARE(a: daytimeduration, b: daytimeduration) -> int",
+                    "COMPARE(a: yearmonthduration, b: yearmonthduration) -> int",
+                    "COMPARE(a: tuple, b: tuple) -> int",
                 ],
                 "-1, 0 or 1 as the first value is less than, equal to, \
                  or greater than the second, in the order of `<`.",
             ),
             Operator::Levenshtein => doc(
-                &["LEVENSHTEIN(a: string, b: string) -> int"],
+                &["LEVENSHTEIN(a: string | langstring, b: string | langstring) -> int"],
                 "The edit distance of the strings: the fewest insertions, deletions and \
                  substitutions of single characters that turn one into the other.",
             ),
             Operator::StrRev => doc(
-                &["STRREV(text: string) -> string"],
+                &["STRREV(text: string | langstring) -> string | langstring"],
                 "The string reversed. A language-tagged string keeps its tag.",
             ),
             Operator::Trim => doc(
-                &["STRTRIM(text: string) -> string"],
-                "The string without leading and trailing whitespace.",
+                &["STRTRIM(text: string | langstring) -> string | langstring"],
+                "The string without leading and trailing whitespace. \
+                 A language-tagged string keeps its tag.",
             ),
             Operator::TrimStart => doc(
-                &["STRTRIMSTART(text: string) -> string"],
-                "The string without leading whitespace.",
+                &["STRTRIMSTART(text: string | langstring) -> string | langstring"],
+                "The string without leading whitespace. A language-tagged string keeps its tag.",
             ),
             Operator::TrimEnd => doc(
-                &["STRTRIMEND(text: string) -> string"],
-                "The string without trailing whitespace.",
+                &["STRTRIMEND(text: string | langstring) -> string | langstring"],
+                "The string without trailing whitespace. A language-tagged string keeps its tag.",
             ),
             Operator::StrBefore => doc(
-                &["STRBEFORE(text: string, separator: string) -> string"],
+                &[
+                    "STRBEFORE(text: string, separator: string) -> string",
+                    "STRBEFORE(text: langstring, separator: string | langstring) -> \
+                     langstring | string",
+                ],
                 "The part of the string before the first occurrence of the separator, \
-                 or the empty string if it does not occur.",
+                 with the string's language tag, or the plain empty string if it does not occur. \
+                 The separator of a language-tagged string is plain or has its tag.",
             ),
             Operator::StrAfter => doc(
-                &["STRAFTER(text: string, separator: string) -> string"],
+                &[
+                    "STRAFTER(text: string, separator: string) -> string",
+                    "STRAFTER(text: langstring, separator: string | langstring) -> \
+                     langstring | string",
+                ],
                 "The part of the string after the first occurrence of the separator, \
-                 or the empty string if it does not occur.",
+                 with the string's language tag, or the plain empty string if it does not occur. \
+                 The separator of a language-tagged string is plain or has its tag.",
             ),
             Operator::UriEncode => doc(
-                &["URIENCODE(text: string) -> string"],
+                &["URIENCODE(text: string | langstring) -> string"],
                 "The string percent-encoded for use in a URI.",
             ),
             Operator::UriDecode => doc(
-                &["URIDECODE(text: string) -> string"],
+                &["URIDECODE(text: string | langstring) -> string"],
                 "The string with its percent-encodings decoded.",
             ),
             Operator::Substr => doc(
                 &[
-                    "SUBSTR(text: string, start: int) -> string",
-                    "SUBSTR(text: string, start: int, length: int) -> string",
+                    "SUBSTR(text: string | langstring, start: int) -> string | langstring",
+                    "SUBSTR(text: string | langstring, start: int, length: int) -> \
+                     string | langstring",
                 ],
                 "The part of the string from the 1-based position on, \
-                 to its end or of the given length.",
+                 to its end or of the given length. A language-tagged string keeps its tag.",
             ),
             Operator::Regex => doc(
                 &[
-                    "REGEX(text: string, pattern: string) -> bool",
-                    "REGEX(text: string, pattern: string, flags: string) -> bool",
+                    "REGEX(text: string | langstring, pattern: string) -> bool",
+                    "REGEX(text: string | langstring, pattern: string, flags: string) -> bool",
                 ],
                 "Whether the regular expression matches a part of the string. \
                  The flag `i` ignores case, and `q` reads the pattern literally.",
             ),
             Operator::Replace => doc(
                 &[
-                    "REPLACE(text: string, pattern: string, replacement: string) -> string",
-                    "REPLACE(text: string, pattern: string, replacement: string, \
-                     flags: string) -> string",
+                    "REPLACE(text: string | langstring, pattern: string, replacement: string) -> \
+                     string | langstring",
+                    "REPLACE(text: string | langstring, pattern: string, replacement: string, \
+                     flags: string) -> string | langstring",
                 ],
                 "The string with every match of the regular expression replaced. \
-                 The replacement refers to groups as `$1`. The flags are those of `REGEX`.",
+                 The replacement refers to groups as `$1`. The flags are those of `REGEX`. \
+                 A language-tagged string keeps its tag.",
             ),
             Operator::Md5 => doc(
                 &["MD5(text: string) -> string"],
@@ -508,8 +626,11 @@ impl Operator {
                 "The timezone as a duration. A value without a timezone has none to give.",
             ),
             Operator::Adjust => doc(
-                &["ADJUST(x: datetime, timezone: daytimeduration) -> datetime"],
-                "The point in time in the timezone the duration names.",
+                &[
+                    "ADJUST(x: datetime | date | time, timezone: daytimeduration) -> \
+                     datetime | date | time",
+                ],
+                "The dateTime, date or time in the timezone that the duration names.",
             ),
             Operator::Rand => doc(
                 &["RAND() -> double"],

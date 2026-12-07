@@ -1,5 +1,7 @@
 //! The documented signatures of the builtins, against the arguments that the engine accepts.
 
+use std::collections::BTreeMap;
+
 use nemo_physical::{
     function::{OpCode, StackProgram},
     value::{DomainSet, ReferencedTypes, Type, ValueDomain},
@@ -41,7 +43,7 @@ fn named(written: &str) -> DomainSet {
         .fold(DomainSet::EMPTY, DomainSet::union)
 }
 
-/// Returns the argument types of a signature such as `STRLEN(text: string) -> int`
+/// Returns the argument types of a signature such as `STRLEN(text: string | langstring) -> int`
 /// or `number + number -> number`.
 ///
 /// A last argument `…` repeats the argument before it, which is then read twice.
@@ -83,30 +85,51 @@ fn instructions(operator: Operator, count: usize) -> Option<Vec<OpCode>> {
     }
 }
 
-/// Returns whether the engine accepts arguments of the given types:
-/// whether applying the instructions to them can succeed.
-fn accepts(codes: &[OpCode], arguments: &[Type]) -> bool {
+/// Returns the kinds of values that applying the instructions to arguments of the given types
+/// can give, which is empty if it never succeeds.
+fn result(codes: &[OpCode], arguments: &[Type]) -> DomainSet {
     let mut operations: Vec<OpCode> = (0..arguments.len())
         .map(|index| OpCode::Input(u16::try_from(index).expect("few arguments")))
         .collect();
     operations.extend_from_slice(codes);
     let program = StackProgram::new(operations, Vec::new(), arguments.len());
 
-    !program
+    program
         .infer(arguments, &ReferencedTypes::default())
         .domains()
-        .is_empty()
 }
 
-/// Every type that a documented signature of a builtin gives an argument is one that the engine
-/// accepts there.
+/// Returns the kinds of values that the engine accepts as the argument at `position` of
+/// `count` arguments, whatever the other arguments are.
 ///
-/// The engine's signatures are coarser than what succeeds when a rule is applied:
-/// `YEAR` of a time fails, for example. So the documentation may name fewer types than the
-/// engine accepts, and this test does not ask it to name all of them.
+/// One argument decides `AND` and `OR` whatever the others are, as in SPARQL,
+/// so for them the other arguments are nulls, which decide nothing.
+fn accepted(operator: Operator, codes: &[OpCode], count: usize, position: usize) -> DomainSet {
+    let beside = if matches!(operator, Operator::And | Operator::Or) {
+        Type::of(ValueDomain::Null)
+    } else {
+        Type::ANY
+    };
+
+    ValueDomain::ALL
+        .into_iter()
+        .filter(|&domain| {
+            let mut arguments = vec![beside.clone(); count];
+            arguments[position] = Type::of(domain);
+            !result(codes, &arguments).is_empty()
+        })
+        .fold(DomainSet::EMPTY, DomainSet::with)
+}
+
+/// The documented signatures of each builtin name exactly the types that the engine accepts
+/// for each argument, and their results cover what the engine gives.
+///
+/// The types of an argument are those that the signatures with as many arguments give it.
+/// A literal of a datatype without native support has no type name but `any`,
+/// so the signatures need not name it.
 #[test]
-fn documented_argument_types_are_accepted_by_the_engine() {
-    let mut refused = Vec::new();
+fn documented_signatures_are_those_of_the_engine() {
+    let mut wrong = Vec::new();
     let mut seen = Vec::new();
     for name in Operator::NAMES {
         let operator = Operator::from_name(name).expect("a builtin name");
@@ -116,21 +139,58 @@ fn documented_argument_types_are_accepted_by_the_engine() {
         }
         seen.push(operator);
 
+        let mut by_count: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
         for signature in operator.documentation().signatures {
-            let documented = argument_types(signature);
-            let Some(codes) = instructions(operator, documented.len()) else {
-                refused.push(format!("`{signature}`: no form takes this many arguments"));
+            by_count
+                .entry(argument_types(signature).len())
+                .or_default()
+                .push(signature);
+        }
+        for (count, signatures) in by_count {
+            let listed = signatures.join("`, `");
+            let Some(codes) = instructions(operator, count) else {
+                wrong.push(format!("`{listed}`: no form takes {count} arguments"));
                 continue;
             };
-            for (position, &domains) in documented.iter().enumerate() {
+
+            for signature in &signatures {
+                let arguments: Vec<Type> = argument_types(signature)
+                    .into_iter()
+                    .map(Type::of_domains)
+                    .collect();
+                let given = result(&codes, &arguments);
+                let documented = named(signature.rsplit(" -> ").next().unwrap_or_default());
                 for domain in ValueDomain::ALL {
-                    let mut arguments = vec![Type::ANY; documented.len()];
-                    arguments[position] = Type::of(domain);
-                    if domains.contains(domain) && !accepts(&codes, &arguments) {
-                        refused.push(format!(
-                            "`{signature}`: argument {} is never a {}",
-                            position + 1,
+                    if given.contains(domain) && !documented.contains(domain) {
+                        wrong.push(format!(
+                            "`{signature}`: the result can also be `{}`",
                             TypeSyntax::of(&Type::of(domain))
+                        ));
+                    }
+                }
+            }
+
+            for position in 0..count {
+                let documented = signatures
+                    .iter()
+                    .map(|signature| argument_types(signature)[position])
+                    .fold(DomainSet::EMPTY, DomainSet::union);
+                let accepted = accepted(operator, &codes, count, position);
+                for domain in ValueDomain::ALL {
+                    let single = Type::of(domain);
+                    let shown = TypeSyntax::of(&single);
+                    if documented.contains(domain) && !accepted.contains(domain) {
+                        wrong.push(format!(
+                            "`{listed}`: argument {} is never `{shown}`",
+                            position + 1
+                        ));
+                    } else if accepted.contains(domain)
+                        && !documented.contains(domain)
+                        && domain != ValueDomain::Other
+                    {
+                        wrong.push(format!(
+                            "`{listed}`: argument {} can also be `{shown}`",
+                            position + 1
                         ));
                     }
                 }
@@ -138,5 +198,5 @@ fn documented_argument_types_are_accepted_by_the_engine() {
         }
     }
 
-    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
