@@ -322,7 +322,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
+    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     ///   also for an empty list of specifications.
     /// - Returns [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate that the
     ///   program neither uses nor declares as an output, and
@@ -407,7 +407,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Fails if no program is loaded,
+    /// Fails if the engine has no program,
     /// for a predicate that the program neither uses nor declares as an output,
     /// for a predicate that is not kept in full,
     /// and if the sink cannot be written.

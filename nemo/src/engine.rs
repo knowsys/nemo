@@ -24,9 +24,9 @@
 //! The settings that a program depends on, such as the value of a parameter, the stages or the
 //! text of a module, can be changed before the program is set or after it.
 //! A change after it takes effect for the engine's program at once:
-//! the engine links and stages the programs that it was given again,
-//! and compares the result with its program as [set_program](Engine::set_program) compares a
-//! new program, keeping what the change does not affect.
+//! the engine takes the programs that it was given again, with the new setting,
+//! and keeps what the change does not affect, as [set_program](Engine::set_program) does for a
+//! new program.
 //! If the programs no longer pass with the new setting,
 //! the method returns the error, and the setting and the engine stay as they were.
 
@@ -1202,7 +1202,7 @@ impl Engine {
     /// the rows of its facts and imports, and the rows added through
     /// [add_rows](Self::add_rows).
     pub fn input_fact_count(&self) -> usize {
-        self.fact_counts().loaded
+        self.fact_counts().input
     }
 
     /// Returns the number of facts that reasoning stored in the program's predicates,

@@ -1007,8 +1007,8 @@ impl NemoEngine {
         Ok(Uint8Array::from(bytes.as_slice()))
     }
 
-    /// Returns the reports, such as warnings, that the engine has collected while loading and
-    /// reasoning, as plain diagnostic objects.
+    /// Returns the reports, such as warnings, that the engine has collected about its program
+    /// and its runs, as plain diagnostic objects.
     pub fn reports(&self) -> JsValue {
         let inner = self.state();
         let resolved: Vec<diagnostics::Diagnostic> = inner

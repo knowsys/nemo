@@ -8,7 +8,7 @@
 //! So is every predicate that an output needs and that rules and facts give facts.
 //! An imported predicate can be stored partially, without the columns or rows that no
 //! rule can use, or not at all, if the rules query its import at the endpoint.
-//! A predicate that no output needs is neither loaded nor derived.
+//! A predicate that no output needs is neither kept nor derived.
 //! The methods that deliver a predicate's facts fail for a predicate that is not kept in full.
 
 use nemo_physical::{
@@ -98,11 +98,11 @@ pub struct PredicateInfo {
     pub role: PredicateRole,
 }
 
-/// The numbers of loaded and of derived facts of the program's predicates.
+/// The numbers of input and of derived facts of the program's predicates.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::engine) struct FactCounts {
     /// The number of facts that the program's facts, imports and `@input` gave.
-    pub(in crate::engine) loaded: usize,
+    pub(in crate::engine) input: usize,
     /// The number of facts that reasoning stored.
     pub(in crate::engine) derived: usize,
 }
@@ -123,7 +123,7 @@ enum StoredExtent {
     Narrowed(TableId),
     /// There is no table, since the rules query the predicate's import at its endpoint.
     Absent,
-    /// No output needs the predicate, so its facts are neither loaded nor derived.
+    /// No output needs the predicate, so its facts are neither kept nor derived.
     Unneeded,
 }
 
@@ -179,16 +179,16 @@ impl Engine {
         }
     }
 
-    /// Returns the numbers of loaded and of derived facts of the program's predicates.
+    /// Returns the numbers of input and of derived facts of the program's predicates.
     ///
-    /// The extensional rows of a predicate count as loaded
+    /// The extensional rows of a predicate count as input
     /// if a written fact, import, or `@input` produces facts for it.
     /// Every other row counts as derived,
     /// so the rows of an import with which a pipeline stage replaced a written rule count as
     /// derived.
     pub(in crate::engine) fn fact_counts(&self) -> FactCounts {
         let range = Revision(0)..Revision(self.run.step.max(1));
-        let (mut loaded, mut derived) = (0, 0);
+        let (mut input, mut derived) = (0, 0);
         for name in self.listed() {
             let Some(&Registered { table, .. }) = self.stores.predicates.get(&name) else {
                 continue;
@@ -210,11 +210,11 @@ impl Engine {
                     .sum()
             });
             let total = self.stores.manager.row_count(table, range.clone());
-            loaded += outside;
+            input += outside;
             derived += total - outside;
         }
 
-        FactCounts { loaded, derived }
+        FactCounts { input, derived }
     }
 
     /// Returns the names of the program's predicates:
@@ -245,7 +245,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Fails if no program is loaded,
+    /// Fails if the engine has no program,
     /// for a name that is not one of the program's predicates,
     /// and for a predicate that is not kept in full, naming what it leaves out.
     pub(crate) fn whole_predicate(&self, predicate: &str) -> Result<Registered, Diagnostic> {
@@ -283,10 +283,10 @@ impl Engine {
     }
 
     /// Fails for a predicate of the program that no output needs,
-    /// whose facts the engine neither loaded nor derived.
+    /// whose facts the engine neither keeps nor derives.
     ///
     /// The methods that read a predicate check this before its number of columns,
-    /// which no statement that the engine loaded may give, as for an import that is not read.
+    /// which no statement of the engine's program may give, as for an import that is not read.
     pub(crate) fn refuse_unneeded(&self, predicate: &str) -> Result<(), Diagnostic> {
         if self.names(predicate)
             && self
@@ -319,7 +319,7 @@ impl Engine {
         }
     }
 
-    /// Returns the names of the pipeline stages that rewrote the loaded program and do not
+    /// Returns the names of the pipeline stages that rewrote the engine's program and do not
     /// keep a predicate whole.
     ///
     /// No stage narrows a protected predicate.
@@ -423,7 +423,7 @@ fn not_kept_in_full(predicate: &str, extent: StoredExtent) -> Diagnostic {
             "its facts are fetched from the endpoint as the rules ask for them, and are not kept",
         ),
         StoredExtent::Unneeded => {
-            String::from("no output needs its facts, so they are neither loaded nor derived")
+            String::from("no output needs its facts, so they are neither kept nor derived")
         }
     };
 

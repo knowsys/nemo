@@ -23,7 +23,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if no program is loaded,
+    /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     /// [UNKNOWN_PREDICATE](crate::codes::UNKNOWN_PREDICATE) for a predicate the program does not
     /// have, and [NOT_KEPT_IN_FULL](crate::codes::NOT_KEPT_IN_FULL) for one that is not
     /// [kept in full](Self::keep_predicates), naming what is left out.

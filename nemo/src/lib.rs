@@ -1,7 +1,7 @@
 //! The Nemo rule language and engine.
 //!
 //! This crate implements the Nemo rule language (its parser and program model)
-//! and the engine that loads programs, reasons over them and traces their results.
+//! and the engine that reasons over programs and traces their results.
 //! It builds on [`nemo_physical`], which stores and joins the facts, and on [`nemo_io`],
 //! which reads and writes files and remote resources,
 //! and it is the crate to depend on to use Nemo as a library.

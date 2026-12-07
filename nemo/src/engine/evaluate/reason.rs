@@ -737,7 +737,7 @@ impl Engine {
         }
 
         let counts = self.fact_counts();
-        let total = (counts.loaded + counts.derived) as u64;
+        let total = (counts.input + counts.derived) as u64;
         self.settings
             .telemetry
             .record(&EngineEvent::IterationFinished {
