@@ -56,9 +56,9 @@ impl Inner {
         ) -> Result<(), nemo::diagnostics::Diagnostic>,
     ) -> Result<(), JsValue> {
         let outcome = self.engine.with_program_text(name, text, call);
-        // Linking reads the program's modules, so their sources are added before the
+        // Linking reads the program's modules, so their sources are copied before the
         // outcome is rendered against them.
-        self.sources.absorb(self.engine.sources());
+        self.sources.mirror(self.engine.sources());
         outcome.map_err(|diagnostics| diagnostics::throw(diagnostics, &self.sources))
     }
 
@@ -70,8 +70,8 @@ impl Inner {
     ) -> Result<T, JsValue> {
         let outcome = call(&mut self.engine);
         // A change of a setting links the engine's program again,
-        // so the sources of its modules are added before the outcome is rendered against them.
-        self.sources.absorb(self.engine.sources());
+        // so the sources of its modules are copied before the outcome is rendered against them.
+        self.sources.mirror(self.engine.sources());
         outcome.map_err(|diagnostic| self.throw(diagnostic))
     }
 }
@@ -682,7 +682,7 @@ impl NemoEngine {
         let collected = engine
             .check_program_text(program.name.as_str(), program.text.clone())
             .into_diagnostics();
-        sources.absorb(engine.sources());
+        sources.mirror(engine.sources());
         let resolved: Vec<diagnostics::Diagnostic> = collected
             .iter()
             .map(|diagnostic| diagnostics::resolve(diagnostic, sources))

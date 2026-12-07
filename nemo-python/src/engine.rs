@@ -110,9 +110,9 @@ impl Engine {
         let engine = &mut inner.engine;
         let outcome =
             py.detach(|| engine.with_program_text(name, text, |engine, model| call(engine, model)));
-        // Linking reads the program's modules, so their sources are added before the
+        // Linking reads the program's modules, so their sources are copied before the
         // outcome is rendered against them.
-        inner.sources.absorb(inner.engine.sources());
+        inner.sources.mirror(inner.engine.sources());
         outcome.map_err(|diagnostics| raise(py, diagnostics, &inner.sources))
     }
 
@@ -120,7 +120,7 @@ impl Engine {
     /// and raises its error.
     ///
     /// A change of a setting links the engine's program again,
-    /// so the sources of the modules that it reads are added before the error is rendered
+    /// so the sources of the modules that it reads are copied before the error is rendered
     /// against them.
     fn change_setting<T: Send>(
         &self,
@@ -131,7 +131,7 @@ impl Engine {
         let inner = &mut *inner;
         let engine = &mut inner.engine;
         let outcome = py.detach(|| call(engine));
-        inner.sources.absorb(inner.engine.sources());
+        inner.sources.mirror(inner.engine.sources());
         outcome.map_err(|diagnostic| raise(py, vec![diagnostic], &inner.sources))
     }
 
@@ -449,7 +449,7 @@ impl Engine {
             .engine
             .check_program_text(program.name.as_str(), program.text.clone())
             .into_diagnostics();
-        inner.sources.absorb(inner.engine.sources());
+        inner.sources.mirror(inner.engine.sources());
         Ok(diagnostics
             .iter()
             .map(|diagnostic| resolve(diagnostic, &inner.sources))

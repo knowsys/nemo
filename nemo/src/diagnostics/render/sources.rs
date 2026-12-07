@@ -6,7 +6,11 @@
 //! An [Engine](crate::engine::Engine) looks them up among the sources registered with it,
 //! and [SourceTexts] keeps copies of texts apart from an engine.
 
-use std::{collections::HashMap, fmt::Debug, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Debug,
+    sync::Arc,
+};
 
 use nemo_physical::diagnostics::{Diagnostic, Location, SourceId};
 
@@ -47,7 +51,7 @@ struct SourceText {
 /// let reports = engine.check_program_text("main.rls", "p(1) . q(?x) :- r(?x) .");
 ///
 /// let mut sources = SourceTexts::new();
-/// sources.absorb(engine.sources());
+/// sources.mirror(engine.sources());
 /// let shown: Vec<String> = reports
 ///     .diagnostics()
 ///     .iter()
@@ -85,11 +89,15 @@ impl SourceTexts {
         sources
     }
 
-    /// Adds each of `sources` whose source id the registry does not contain yet.
+    /// Makes the registry hold the texts of `sources`: it copies those whose source id it does
+    /// not contain yet, and drops the texts whose source id is not among them.
     ///
-    /// [Engine::sources](crate::engine::Engine::sources) returns the sources of an engine.
-    pub fn absorb<'a>(&mut self, sources: impl IntoIterator<Item = RegisteredSource<'a>>) {
+    /// [Engine::sources](crate::engine::Engine::sources) returns the sources of an engine,
+    /// which keeps a source while its program or a report points into it.
+    pub fn mirror<'a>(&mut self, sources: impl IntoIterator<Item = RegisteredSource<'a>>) {
+        let mut held = HashSet::new();
         for source in sources {
+            held.insert(source.file.index());
             self.files
                 .entry(source.file.index())
                 .or_insert_with(|| SourceText {
@@ -97,6 +105,7 @@ impl SourceTexts {
                     text: source.text.to_owned(),
                 });
         }
+        self.files.retain(|index, _| held.contains(index));
     }
 
     /// Returns a diagnostic in which every label whose file is in the registry has its
@@ -175,25 +184,29 @@ mod tests {
         assert_eq!(located.labels()[1].location, None);
     }
 
-    /// A file absorbed twice keeps the name and text that it was first absorbed with.
+    /// A file mirrored twice keeps the name and text that it was first mirrored with,
+    /// and a file that the mirrored sources no longer contain is dropped.
     #[test]
-    fn absorbed_sources_are_kept_once() {
+    fn mirrored_sources_are_copied_once_and_dropped_when_gone() {
         let mut sources = SourceTexts::new();
         let file = SourceId::new(3);
         assert!(sources.name(file).is_none());
 
-        sources.absorb([RegisteredSource {
+        sources.mirror([RegisteredSource {
             file,
             name: "module.rls",
             text: "p(1) .\n",
         }]);
-        sources.absorb([RegisteredSource {
+        sources.mirror([RegisteredSource {
             file,
             name: "other.rls",
             text: "q(1) .\n",
         }]);
         assert_eq!(sources.name(file), Some("module.rls"));
         assert_eq!(sources.text(file), "p(1) .\n");
+
+        sources.mirror([]);
+        assert!(sources.name(file).is_none());
     }
 
     /// An unknown file has no name and an empty text.

@@ -357,7 +357,7 @@ impl<'a> Run<'a> {
         for setting in &self.arguments.param {
             parameters.push(self.parameter(engine, setting)?);
         }
-        self.sources.absorb(engine.sources());
+        self.sources.mirror(engine.sources());
 
         let start = Instant::now();
         let Some(program) = self.parse(engine, &programs) else {
@@ -416,9 +416,9 @@ impl<'a> Run<'a> {
         }
         .and_then(|()| engine.set_program(program));
         times.program = start.elapsed();
-        // Linking reads the program's modules, so their sources are added before any
+        // Linking reads the program's modules, so their sources are copied before any
         // diagnostic is shown against them.
-        self.sources.absorb(engine.sources());
+        self.sources.mirror(engine.sources());
         self.reports(engine);
         set?;
         for input in &inputs {
