@@ -257,8 +257,8 @@ impl OperationGenerator for GeneratorFunction {
 
         for (any_value, output_layer) in &self.constant_functions {
             let storage_value = any_value
-                .as_ref()
-                .map(|value| value.to_storage_value_t_dict(&mut dictionary.borrow_mut()));
+                .clone()
+                .map(|value| value.into_storage_value_t_dict(&mut dictionary.borrow_mut()));
 
             if let Some(storage_value) = storage_value {
                 column_scans[*output_layer]
@@ -348,7 +348,7 @@ impl<'a> PartialTrieScan<'a> for TrieScanFunction<'a> {
                     let dictionary = &mut self.dictionary.borrow_mut();
                     let program_result = program
                         .evaluate_data(&self.input_values)
-                        .map(|result| result.to_storage_value_t_dict(dictionary));
+                        .map(|result| result.into_storage_value_t_dict(dictionary));
 
                     self.column_scans[*output_layer]
                         .get_mut()

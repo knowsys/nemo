@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::io::BufRead;
 use std::mem::size_of;
 
-use csv::{Reader, ReaderBuilder};
+use csv::{Reader, ReaderBuilder, StringRecord};
 use nemo_physical::error::ReadingError;
 use nemo_physical::management::bytesized::ByteSized;
 
@@ -120,7 +120,14 @@ impl<T: BufRead> DsvReader<T> {
 
         let mut line_count: u64 = 0;
         let mut drop_count: u64 = 0;
-        for row in dsv_reader.records().flatten() {
+        let mut row = StringRecord::new();
+        loop {
+            match dsv_reader.read_record(&mut row) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(_) => continue,
+            }
+
             if row.len() != expected_file_arity {
                 drop_count += 1;
                 continue;

@@ -370,8 +370,9 @@ impl TupleBuffer {
             self.current_tuple_index = 0;
 
             if self.match_filters_and_transform() {
-                for (index, value) in self.current_tuple_data_values.iter().enumerate() {
-                    let value = value.to_storage_value_t_dict(dictionary);
+                for (index, value) in self.current_tuple_data_values.iter_mut().enumerate() {
+                    let value = std::mem::replace(value, AnyDataValue::new_integer_from_u64(0))
+                        .into_storage_value_t_dict(dictionary);
                     self.current_tuple[index] = value;
                     self.current_tuple_types[index] = value.get_type();
                 }
@@ -480,6 +481,15 @@ impl TupleBuffer {
         'pattern: for pattern in &self.patterns {
             if !self.pattern_matches(pattern) {
                 continue;
+            }
+
+            if pattern
+                .transformations
+                .iter()
+                .all(|transformation| transformation.program.is_reference(transformation.position))
+            {
+                // every transformation keeps the value at its position
+                return true;
             }
 
             let data_values = self.current_tuple_data_values.clone();
@@ -663,8 +673,8 @@ mod test {
         let dv2 = AnyDataValue::new_integer_from_u64(23);
         let dv3 = AnyDataValue::new_integer_from_u64(42);
         let dv4 = AnyDataValue::new_plain_string("quux".to_string());
-        let v1 = dv1.to_storage_value_t_dict(&mut dictionary);
-        let v4 = dv4.to_storage_value_t_dict(&mut dictionary);
+        let v1 = dv1.clone().into_storage_value_t_dict(&mut dictionary);
+        let v4 = dv4.clone().into_storage_value_t_dict(&mut dictionary);
 
         tuple_buffer.add_tuple_data_value(&mut dictionary, dv1.clone());
         tuple_buffer.add_tuple_data_value(&mut dictionary, dv2.clone());
