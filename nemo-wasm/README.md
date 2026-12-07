@@ -109,8 +109,10 @@ select the fact, the values in these forms, and the values in Nemo syntax.
 ## Errors
 
 Methods throw an `Error` whose message is the rendered diagnostics and whose `diagnostics`
-property lists them with `code`, `severity`, `message`, `labels` (`source`, `line`, `column`),
-`notes` and `hints`. `NemoProgram.parse` does not throw: it reports problems in
+property lists them with `code`, `severity`, `message`, `labels`, `notes` and `hints`. A label
+has a `message` and, when it is known, the range it points at: `source`, `line` and `column` where
+the range starts, and `endLine` and `endColumn` just after it. Lines and columns count from 1,
+and columns count characters. `NemoProgram.parse` does not throw: it reports problems in
 `program.diagnostics`.
 
 Running out of memory throws a `RuntimeError` (`unreachable`), after which the module cannot be

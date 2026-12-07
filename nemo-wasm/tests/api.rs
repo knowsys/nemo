@@ -633,6 +633,39 @@ fn program_failures_throw_structured_diagnostics() {
     assert_eq!(code.as_string().as_deref(), Some("N2101"));
 }
 
+/// A label gives where its range starts and ends, in characters:
+/// the `ä` before `?y` is one character, though two bytes.
+#[wasm_bindgen_test]
+fn labels_give_their_range_in_characters() {
+    let mut engine = NemoEngine::new();
+    let program = NemoProgram::parse(String::from("p(\"ä\") . q(?x, ?y) :- p(?x) ."), None);
+    let thrown = engine
+        .set_program(&program)
+        .expect_err("the rule is unsafe");
+    let diagnostics: Array = Reflect::get(&thrown, &JsValue::from_str("diagnostics"))
+        .expect("the error carries diagnostics")
+        .into();
+    let labels: Array = Reflect::get(&diagnostics.get(0), &JsValue::from_str("labels"))
+        .expect("labels")
+        .into();
+    let label = labels.get(0);
+    let field = |name: &str| {
+        Reflect::get(&label, &JsValue::from_str(name))
+            .expect("the field")
+            .as_f64()
+    };
+    // `?y` is at columns 16 and 17 of line 1.
+    assert_eq!(
+        [
+            field("line"),
+            field("column"),
+            field("endLine"),
+            field("endColumn")
+        ],
+        [Some(1.0), Some(16.0), Some(1.0), Some(18.0)]
+    );
+}
+
 #[wasm_bindgen_test]
 fn tracing_returns_trees_and_query_responses() {
     let mut engine = reasoned();

@@ -3,19 +3,29 @@
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-use nemo::diagnostics::render::{Renderer, SourceTexts, notes};
+use nemo::diagnostics::{
+    Span,
+    render::{Renderer, SourceTexts, notes},
+};
 
-/// A label of a [Diagnostic]: its message, and the place it points at if that is known.
+/// A label of a [Diagnostic]: its message, and the range it points at if that is known.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Label {
     /// The label's message.
     pub message: String,
     /// The name of the source that the label points into, if it is known.
     pub source: Option<String>,
-    /// The line, counted from 1, if the place is known.
+    /// The line at which the range starts, counted from 1, if the place is known.
     pub line: Option<u32>,
-    /// The column, in characters and counted from 1, if the place is known.
+    /// The column at which the range starts, in characters and counted from 1,
+    /// if the place is known.
     pub column: Option<u32>,
+    /// The line at which the range ends, counted from 1, if the place is known.
+    pub end_line: Option<u32>,
+    /// The column just after the range, in characters and counted from 1,
+    /// if the place is known.
+    pub end_column: Option<u32>,
 }
 
 /// A diagnostic as plain data, the form in which the bindings give diagnostics to
@@ -40,7 +50,8 @@ pub(crate) struct Diagnostic {
 
 /// Returns a diagnostic as plain data, with its rendering against `sources`.
 ///
-/// The place of a label is the location that the label has.
+/// The start of a label is the location that the label has,
+/// and its end is found in the label's text in `sources`.
 pub(crate) fn resolve(
     diagnostic: &nemo::diagnostics::Diagnostic,
     sources: &SourceTexts,
@@ -54,6 +65,9 @@ pub(crate) fn resolve(
             .iter()
             .map(|label| {
                 let location = label.location.as_ref();
+                let end = location
+                    .and(sources.name(label.span.file))
+                    .map(|_| end_of(label.span, sources));
                 Label {
                     message: label.message.clone(),
                     source: location
@@ -61,6 +75,8 @@ pub(crate) fn resolve(
                         .map(str::to_owned),
                     line: location.map(|location| location.line),
                     column: location.map(|location| location.column),
+                    end_line: end.map(|(line, _)| line),
+                    end_column: end.map(|(_, column)| column),
                 }
             })
             .collect(),
@@ -68,6 +84,15 @@ pub(crate) fn resolve(
         hints: diagnostic.hints().to_vec(),
         rendered: Renderer::plain(sources).show(diagnostic),
     }
+}
+
+/// Returns the line and column just after a span, in the span's text in `sources`.
+fn end_of(span: Span, sources: &SourceTexts) -> (u32, u32) {
+    let end = Span {
+        start: span.end,
+        ..span
+    };
+    end.line_column(sources.text(span.file))
 }
 
 /// Returns a diagnostic whose hints name the methods of the JavaScript API.
