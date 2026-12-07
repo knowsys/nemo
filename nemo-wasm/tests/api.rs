@@ -516,6 +516,29 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
 }
 
 #[wasm_bindgen_test]
+fn evaluation_errors_are_counted_by_kind() {
+    let mut engine = NemoEngine::new();
+    let program = NemoProgram::parse(
+        String::from("p(1, 0) . p(4, 2) . q(?z) :- p(?x, ?y), ?z = ?x / ?y ."),
+        None,
+    );
+    engine.set_program(&program).expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let counts: Array = engine
+        .evaluation_error_counts()
+        .expect("the counts convert")
+        .into();
+    assert_eq!(counts.length(), 1);
+    let entry = counts.get(0);
+    let field = |name: &str| Reflect::get(&entry, &JsValue::from_str(name)).expect("a field");
+    assert_eq!(
+        field("kind").as_string().as_deref(),
+        Some("division by zero")
+    );
+    assert_eq!(field("count").as_f64(), Some(1.0));
+}
+
+#[wasm_bindgen_test]
 fn exports_serialize_to_bytes() {
     let mut engine = NemoEngine::new();
     let program = NemoProgram::parse(
