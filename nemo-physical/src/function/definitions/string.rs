@@ -699,24 +699,22 @@ impl TernaryFunction for StringSubstringLength {
     ) -> Option<AnyDataValue> {
         let lang_string = LangTaggedString::try_from(parameter_first).ok()?;
         let graphemes = lang_string.string.graphemes(true).collect::<Vec<&str>>();
-        let start = parameter_second.to_i64()?;
-        let length = parameter_third.to_i64()?;
+        // Use `i128` so that `start + length` cannot overflow for any pair of `i64` values.
+        let start = i128::from(parameter_second.to_i64()?);
+        let length = i128::from(parameter_third.to_i64()?);
+        let string_length = graphemes.len() as i128;
 
-        let result = match length {
-            length if length < 1 => String::default(),
-            _ => {
-                let end = usize::try_from(start + length).ok()?;
-                let start = usize::try_from(start.max(1)).ok()?;
-                if start > graphemes.len() {
-                    String::default()
-                } else {
-                    graphemes
-                        .get((start - 1)..(end - 1))
-                        .or_else(|| graphemes.get((start - 1)..))
-                        .expect("Start index is validated")
-                        .join("")
-                }
-            }
+        // The result consists of the characters at the (1-based) positions `p`
+        // with `start <= p < start + length`, restricted to the positions of the string.
+        let first = start.max(1);
+        let end = start.saturating_add(length).min(string_length + 1);
+
+        let result = if first >= end {
+            String::default()
+        } else {
+            let first = usize::try_from(first - 1).expect("first is between 1 and the length");
+            let end = usize::try_from(end - 1).expect("end is between 1 and the length + 1");
+            graphemes[first..end].join("")
         };
 
         Some(LangTaggedString::new(result, lang_string.tag).into_data_value())
@@ -1045,6 +1043,33 @@ mod test {
         );
         assert!(actual_result_empty_en.is_some());
         assert_eq!(actual_result_empty_en.unwrap(), empty_string_en);
+    }
+
+    #[test]
+    fn test_string_substring_length_window_before_start() {
+        let string = AnyDataValue::new_plain_string("abc".to_string());
+        let substring = |start: i64, length: i64| {
+            StringSubstringLength.evaluate(
+                string.clone(),
+                AnyDataValue::new_integer_from_i64(start),
+                AnyDataValue::new_integer_from_i64(length),
+            )
+        };
+        let plain = |s: &str| Some(AnyDataValue::new_plain_string(s.to_string()));
+
+        // Positions p with start <= p < start + length, as in XPath fn:substring
+        assert_eq!(substring(-1, 1), plain(""));
+        assert_eq!(substring(-3, 3), plain(""));
+        assert_eq!(substring(-5, 3), plain(""));
+        assert_eq!(substring(-1, 2), plain(""));
+        assert_eq!(substring(-1, 3), plain("a"));
+        assert_eq!(substring(-1, 10), plain("abc"));
+        assert_eq!(substring(i64::MIN, 1), plain(""));
+        assert_eq!(substring(i64::MIN, i64::MAX), plain(""));
+        assert_eq!(substring(2, i64::MAX), plain("bc"));
+        assert_eq!(substring(i64::MAX, i64::MAX), plain(""));
+        assert_eq!(substring(3, 1), plain("c"));
+        assert_eq!(substring(4, 1), plain(""));
     }
 
     #[test]
