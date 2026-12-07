@@ -22,7 +22,6 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "SUBTRACTION",
     "PRODUCT",
     "DIVISION",
-    "NEGATION",
     "INVERTSIGN",
     "ABS",
     "MAX",

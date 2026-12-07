@@ -308,12 +308,11 @@ impl Operator {
 /// Declares the names by which the builtins are called.
 ///
 /// An entry is `Variant => "name"`,
-/// followed by `as "NAME"` if the name is not in upper case, which calls the builtin too,
-/// and by `| "OTHER"` for each further name of the builtin.
+/// followed by `as "NAME"` if the name is not in upper case, which calls the builtin too.
 /// [name](Operator::name) and [from_name](Operator::from_name) are generated from the entries,
 /// so that they cannot disagree.
 macro_rules! operator_names {
-    ($($variant:ident => $name:literal $(as $upper:literal)? $(| $other:literal)*,)+) => {
+    ($($variant:ident => $name:literal $(as $upper:literal)?,)+) => {
         impl Operator {
             /// Returns the name of the operator in a call, such as `STRLEN` or `isInteger`.
             pub fn name(&self) -> &'static str {
@@ -330,7 +329,7 @@ macro_rules! operator_names {
             /// remain free for predicates and function terms.
             pub fn from_name(name: &str) -> Option<Self> {
                 Some(match name {
-                    $($name $(| $upper)? $(| $other)* => Operator::$variant,)+
+                    $($name $(| $upper)? => Operator::$variant,)+
                     _ => return None,
                 })
             }
@@ -338,7 +337,7 @@ macro_rules! operator_names {
             /// The names of the entries, in the order of the variants.
             #[cfg(test)]
             const ENTRY_NAMES: &'static [&'static str] = &[
-                $($name, $($upper,)? $($other,)*)+
+                $($name, $($upper,)?)+
             ];
         }
     };
@@ -357,7 +356,7 @@ operator_names! {
     Subtract => "SUBTRACTION",
     Multiply => "PRODUCT",
     Divide => "DIVISION",
-    Negate => "NEGATION" | "INVERTSIGN",
+    Negate => "INVERTSIGN",
     Abs => "ABS",
     Max => "MAX",
     Min => "MIN",

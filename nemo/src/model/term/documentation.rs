@@ -99,7 +99,7 @@ impl Operator {
                  Dividing by zero is an error.",
             ),
             Operator::Negate => doc(
-                &["NEGATION(x: number) -> number"],
+                &["INVERTSIGN(x: number) -> number"],
                 "The number with its sign flipped.",
             ),
             Operator::Abs => doc(&["ABS(x: number) -> number"], "The absolute value."),
