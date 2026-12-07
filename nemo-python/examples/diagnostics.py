@@ -45,6 +45,7 @@ except nmo.DiagnosticsError as error:
 
 # The warnings about a program that is set are in `reports()`.
 engine = nmo.Engine()
-engine.set_program(nmo.Program.parse(PROGRAM.replace("unbound(?x, ?z)", "bound(?x)"), name="fixed.rls"))
+fixed = PROGRAM.replace("unbound(?x, ?z)", "bound(?x)")
+engine.set_program(nmo.Program.parse(fixed, name="fixed.rls"))
 for report in engine.reports():
     print(summary(report))
