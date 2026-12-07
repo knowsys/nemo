@@ -390,7 +390,7 @@ impl Operator {
                     "ROUND(x: double) -> double",
                     "ROUND(x: float) -> float",
                 ],
-                "The number rounded to the nearest integer, halves away from zero. \
+                "The number rounded to the nearest integer, halves up: `ROUND(-2.5)` is `-2`. \
                  A decimal becomes an integer, a double or a float stays one.",
             ),
             Operator::Pow => doc(
