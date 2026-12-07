@@ -483,6 +483,15 @@ impl TupleBuffer {
                 continue;
             }
 
+            if pattern
+                .transformations
+                .iter()
+                .all(|transformation| transformation.program.is_reference(transformation.position))
+            {
+                // every transformation keeps the value at its position
+                return true;
+            }
+
             let data_values = self.current_tuple_data_values.clone();
             for transformation in &pattern.transformations {
                 if let Some(value) = transformation.program.evaluate_data(&data_values) {

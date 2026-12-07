@@ -203,6 +203,14 @@ impl StackProgram {
         Self::new(term_operations).expect("Compilation produces only valid stack programs.")
     }
 
+    /// Return whether this program only returns the referenced value with the given index.
+    pub(crate) fn is_reference(&self, reference: StackReferenceIndex) -> bool {
+        matches!(
+            self.instructions.as_slice(),
+            [StackOperation::Push(StackValue::Reference(index))] if *index == reference
+        )
+    }
+
     /// Evaluate the stack program and return the result.
     /// Returns `None` if some function could not be evaluated.
     fn evaluate(
