@@ -341,6 +341,15 @@ const CASES = [
     ],
   },
   {
+    name: "a module's predicate in a directive is a predicate",
+    source: "@output t::reach .\n@use graph::closure { edge: t::link } as c .",
+    expect: [
+      { text: "t", scope: "entity.name.namespace" },
+      { text: "reach", scope: "entity.name.function", not: "variable.other.constant" },
+      { text: "link", scope: "entity.name.function", not: "variable.other.constant" },
+    ],
+  },
+  {
     name: "a use binds predicates and names its alias as a namespace",
     source: "@use lib::tc { edge: link, $limit: 3 } as t .",
     expect: [

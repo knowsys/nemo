@@ -278,11 +278,11 @@ def grammar():
                     {"include": "#any"},
                 ],
             },
-            # Inside the remaining directives, a bare name is a predicate
-            # (`@output result`, a `@use` binding's both sides), so the
-            # statement is a region where the fallback colours names as
-            # predicates instead of as constants. `@define` holds terms
-            # and needs no region.
+            # Inside the remaining directives, a bare or qualified name is a
+            # predicate (`@output result`, `@output t::reach`, a `@use`
+            # binding's both sides), so the statement is a region where
+            # such names are coloured as predicates instead of as
+            # constants. `@define` holds terms and needs no region.
             "directive-statement": {
                 "begin": rf"(?=@(?:base|output|use){NOT_MARKED_NAME})",
                 "end": r"\.",
@@ -301,8 +301,14 @@ def grammar():
                     {"include": "#variable"},
                     {"include": "#boolean"},
                     {"include": "#builtin"},
-                    {"include": "#qualified-call"},
-                    {"include": "#qualified"},
+                    {
+                        "match": rf"({NAME})(::)({NAME})",
+                        "captures": {
+                            "1": {"name": "entity.name.namespace.nemo"},
+                            "2": {"name": "punctuation.separator.namespace.nemo"},
+                            "3": {"name": "entity.name.function.nemo"},
+                        },
+                    },
                     {"include": "#prefixed-call"},
                     {"include": "#prefixed"},
                     {
