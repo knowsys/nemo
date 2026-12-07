@@ -507,7 +507,7 @@ impl AnyDataValue {
     /// The correct process in this case is to use the dictionary to create any null value on which this
     /// method will later be called. It is not possible to newly create a dictionary id for an arbitrary
     /// null value (in such a way that the same ID will be returned if an equal null value is converted).
-    pub(crate) fn to_storage_value_t_dict(&self, dictionary: &mut Dict) -> StorageValueT {
+    pub(crate) fn into_storage_value_t_dict(self, dictionary: &mut Dict) -> StorageValueT {
         match self.value_domain() {
             ValueDomain::Tuple
             | ValueDomain::Map
@@ -517,11 +517,10 @@ impl AnyDataValue {
             | ValueDomain::PlainString
             | ValueDomain::LanguageTaggedString
             | ValueDomain::Iri => {
-                // TODO: Do we really need to clone? At least if the value is known, it should not be necessary. Maybe move into add method?
-                let add_result = dictionary.add_datavalue(self.clone());
+                let add_result = dictionary.add_datavalue(self);
 
                 if add_result == AddResult::Rejected {
-                    panic!("Dictionary rejected the data value: {self:?}");
+                    panic!("Dictionary rejected the data value");
                 }
 
                 let dictionary_id = add_result.value();
@@ -529,7 +528,7 @@ impl AnyDataValue {
             }
             ValueDomain::Null => {
                 let dictionary_id = dictionary
-                    .datavalue_to_id(self)
+                    .datavalue_to_id(&self)
                     .expect("cannot create specific nulls: value must be known to the dictionary");
                 Self::usize_to_storage_value_t(dictionary_id)
             }
