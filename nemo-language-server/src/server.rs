@@ -7,6 +7,7 @@
 
 use std::{
     collections::HashMap,
+    str::FromStr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -64,32 +65,31 @@ impl Server {
         }
     }
 
-    /// Stores the new text of a document, and publishes its diagnostics.
-    ///
-    /// The diagnostics are sent with the document's `version`,
-    /// so that the client can discard diagnostics of an older version.
-    /// A report whose labels all lie in other files, such as an error inside a module that
-    /// the document uses, belongs to those files, and is not published for this one.
+    /// Stores the new text of a document with its `version`, and publishes the diagnostics of
+    /// every document that the workspace checked: this one, and the other open documents
+    /// whose check can read it.
     async fn refresh(&self, uri: Uri, text: String, version: i32) {
-        let diagnostics = {
-            let mut workspace = self.workspace.write().await;
-            let document = workspace.set(uri.as_str(), text);
-            document
-                .diagnostics()
-                .iter()
-                .filter(|report| {
-                    report.labels().is_empty()
-                        || report
-                            .labels()
-                            .iter()
-                            .any(|label| document.holds(label.span))
-                })
-                .map(|report| translate(document, &uri, report))
-                .collect()
-        };
-        self.client
-            .publish_diagnostics(uri, diagnostics, Some(version))
-            .await;
+        let mut workspace = self.workspace.write().await;
+        let checked = workspace.set(uri.as_str(), text, version);
+        self.publish(publications(&workspace, &checked)).await;
+    }
+
+    /// Sends diagnostics to the client.
+    ///
+    /// The caller holds the workspace's write lock until they are sent,
+    /// so that diagnostics are sent in the order of the checks that found them.
+    /// A document that is checked again keeps its version,
+    /// so the client cannot tell its older diagnostics from its newer ones by the version.
+    async fn publish(&self, publications: Vec<Publication>) {
+        for publication in publications {
+            self.client
+                .publish_diagnostics(
+                    publication.uri,
+                    publication.diagnostics,
+                    Some(publication.version),
+                )
+                .await;
+        }
     }
 }
 
@@ -180,9 +180,11 @@ impl LanguageServer for Server {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        self.workspace.write().await.remove(uri.as_str());
+        let mut workspace = self.workspace.write().await;
+        let checked = workspace.remove(uri.as_str());
         // Publishing no diagnostics makes the editor clear those of the closed document.
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
+        self.publish(publications(&workspace, &checked)).await;
     }
 
     async fn document_symbol(
@@ -430,6 +432,55 @@ impl LanguageServer for Server {
             .collect();
         Ok(Some(edits))
     }
+}
+
+/// The diagnostics of an open document, for the version of its text that was checked.
+struct Publication {
+    /// The document.
+    uri: Uri,
+    /// The diagnostics, in the protocol's types.
+    diagnostics: Vec<Diagnostic>,
+    /// The editor's version of the text, with which the client discards diagnostics of an older
+    /// version.
+    version: i32,
+}
+
+/// Returns the diagnostics to publish for the open documents with the given URIs, in order.
+///
+/// A report whose labels all lie in other files, such as an error inside a module that
+/// a document uses, belongs to those files, and is not published for the document.
+fn publications(workspace: &Workspace, uris: &[String]) -> Vec<Publication> {
+    let mut publications = Vec::new();
+    for key in uris {
+        // Each key of the workspace is the text of a URI that the client sent,
+        // so it parses again.
+        let (Ok(uri), Some(document), Some(version)) = (
+            Uri::from_str(key),
+            workspace.get(key),
+            workspace.version(key),
+        ) else {
+            continue;
+        };
+
+        let diagnostics = document
+            .diagnostics()
+            .iter()
+            .filter(|report| {
+                report.labels().is_empty()
+                    || report
+                        .labels()
+                        .iter()
+                        .any(|label| document.holds(label.span))
+            })
+            .map(|report| translate(document, &uri, report))
+            .collect();
+        publications.push(Publication {
+            uri,
+            diagnostics,
+            version,
+        });
+    }
+    publications
 }
 
 /// Returns a suggestion as a completion item that replaces the range `replaced`.

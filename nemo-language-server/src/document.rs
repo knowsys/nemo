@@ -4,13 +4,13 @@
 use std::{
     collections::HashMap,
     panic::{self, AssertUnwindSafe},
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
 use nemo::{
     diagnostics::Utf16Lines,
-    engine::{Engine, InferredTypes},
+    engine::{Engine, InferredTypes, resource_name},
     model::{
         Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
     },
@@ -173,15 +173,14 @@ impl Document {
                 ),
                 Err(error) => return vec![error],
             }
-            // The other open documents are registered under the names with which a `@use`
-            // in this document refers to them. A document that no such name reaches, or
-            // that is too large to address, is not registered, and a `@use` of it reads the
-            // file on disk.
-            if let Some(directory) = path.as_deref().and_then(Path::parent) {
-                for (other, buffer) in open {
-                    if let Some(name) = module_name(directory, other) {
-                        let _ = engine.set_module(&name, *buffer);
-                    }
+            // The other open module files are registered as the resources of their paths,
+            // which a `@use` reads in place of the files on disk.
+            for (other, buffer) in open {
+                if other
+                    .extension()
+                    .is_some_and(|extension| extension == "rls")
+                {
+                    let _ = engine.set_resource(resource_name(other), buffer.as_bytes().to_vec());
                 }
             }
             // The check reads the modules relative to the document's path.
@@ -257,6 +256,18 @@ impl Document {
     /// Returns the parsed statements.
     pub(crate) fn statements(&self) -> &[Statement] {
         &self.program.statements
+    }
+
+    /// Returns whether one of the parsed statements is a `@use`, inside a `@module` block or
+    /// outside.
+    ///
+    /// Only through a `@use` does the check read other documents.
+    pub(crate) fn uses_modules(&self) -> bool {
+        let mut uses = false;
+        each_statement(&self.program.statements, &mut |statement, _| {
+            uses |= matches!(statement, Statement::Directive(Directive::Use(_)));
+        });
+        uses
     }
 
     /// Returns the whole text.
@@ -643,33 +654,6 @@ fn column_hints(program: &Program) -> Vec<ColumnHint> {
     hints
 }
 
-/// Returns the module name with which a `@use` in a file in `directory` refers to the module
-/// file `file`.
-///
-/// Returns `None` for a file that is not an `.rls` file, or that no module name can refer to,
-/// such as a file on another drive.
-fn module_name(directory: &Path, file: &Path) -> Option<String> {
-    if file.extension()? != "rls" {
-        return None;
-    }
-    let file = file.with_extension("");
-    let from: Vec<Component<'_>> = directory.components().collect();
-    let to: Vec<Component<'_>> = file.components().collect();
-    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    // Files on different drives share no directory to go up to.
-    if shared == 0 {
-        return None;
-    }
-    let mut parts = vec!["super"; from.len() - shared];
-    for component in &to[shared..] {
-        let Component::Normal(part) = component else {
-            return None;
-        };
-        parts.push(part.to_str()?);
-    }
-    Some(parts.join("::"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,7 +839,7 @@ mod tests {
     #[test]
     fn a_use_reads_an_open_buffer_instead_of_the_disk() {
         // Neither file exists on disk. The module is the text that the editor holds,
-        // registered under the name with which the `@use` refers to it.
+        // registered as the resource of the module's path.
         let module = "@input edge .\n@output reach .\nreach(?x, ?y) :- edge(?x, ?y) .\n";
         for (path, name) in [
             ("/nowhere/app/tc.rls", "tc"),
@@ -873,29 +857,6 @@ mod tests {
                 document.diagnostics()
             );
         }
-    }
-
-    /// An open module file is named by its path relative to the using document's directory,
-    /// and a file that is not an `.rls` file gets no name.
-    #[test]
-    fn a_buffer_is_named_relative_to_the_document() {
-        let directory = Path::new("/rules/app");
-        assert_eq!(
-            module_name(directory, Path::new("/rules/app/graph/tc.rls")).as_deref(),
-            Some("graph::tc")
-        );
-        assert_eq!(
-            module_name(directory, Path::new("/rules/util/pairs.rls")).as_deref(),
-            Some("super::util::pairs")
-        );
-        assert_eq!(
-            module_name(directory, Path::new("/tc.rls")).as_deref(),
-            Some("super::super::tc")
-        );
-        assert_eq!(
-            module_name(directory, Path::new("/rules/app/data.csv")),
-            None
-        );
     }
 
     /// The document converts protocol positions to offsets, and spans to protocol ranges.

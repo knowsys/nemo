@@ -146,6 +146,44 @@ impl Session {
             .clone()
     }
 
+    /// Replaces the text of a document with a new version of it.
+    fn change(&mut self, uri: &str, version: i32, text: &str) {
+        self.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": uri, "version": version },
+                "contentChanges": [{ "text": text }],
+            }),
+        );
+    }
+
+    /// Reads the next message, which publishes diagnostics, and returns its parameters.
+    fn published(&mut self) -> Value {
+        let message = self.receive();
+        assert_eq!(
+            message["method"], "textDocument/publishDiagnostics",
+            "{message}"
+        );
+        message["params"].clone()
+    }
+
+    /// Asserts that everything the server published has been read:
+    /// the next message answers a request sent now.
+    fn assert_nothing_published(&mut self) {
+        let id = self.next;
+        self.next += 1;
+        self.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/documentSymbol",
+            "params": { "textDocument": { "uri": URI } },
+        }));
+        let message = self.receive();
+        assert_eq!(
+            message["id"].as_u64(),
+            Some(u64::from(id)),
+            "nothing else was published: {message}"
+        );
+    }
+
     /// Asks about a place in a document.
     fn ask(&mut self, method: &str, uri: &str, line: u32, character: u32) -> Value {
         self.request(
@@ -192,6 +230,16 @@ fn labels(response: &Value) -> Vec<String> {
                 .expect("an item has a label")
                 .to_owned()
         })
+        .collect()
+}
+
+/// The codes of published diagnostics.
+fn codes(published: &Value) -> Vec<&str> {
+    published["diagnostics"]
+        .as_array()
+        .unwrap_or_else(|| panic!("diagnostics are a list: {published}"))
+        .iter()
+        .map(|report| report["code"].as_str().expect("a report has a code"))
         .collect()
 }
 
@@ -694,6 +742,51 @@ fn a_closed_document_is_forgotten() {
     );
     let response = session.ask("textDocument/hover", URI, 1, 19);
     assert!(response["result"].is_null(), "{response}");
+    session.finish();
+}
+
+/// A program's diagnostics are published again, with the program's version, when the module
+/// that it uses is opened and closed, once for each.
+#[test]
+fn a_program_is_published_again_when_its_module_opens_and_closes() {
+    let main = "file:///nowhere/main.rls";
+    let tc = "file:///nowhere/tc.rls";
+    let program = "link(1, 2) .\n@use tc { edge: link } as t .\nout(?x) :- t::reach(?x, ?y) .\n";
+    let missing = nemo::codes::NO_SUCH_MODULE.to_string();
+    let mut session = Session::start();
+
+    session.open(main, program);
+    session.change(main, 2, program);
+    let published = session.published();
+    assert_eq!(codes(&published), [missing.as_str()], "{published}");
+
+    // Neither file exists on disk, so the program reads the module that the editor holds.
+    session.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": tc, "languageId": "nemo", "version": 1,
+            "text": "@input edge .\n@output reach .\nreach(?x, ?y) :- edge(?x, ?y) .\n",
+        }}),
+    );
+    let published = session.published();
+    assert_eq!(published["uri"], tc, "the module comes first: {published}");
+    let published = session.published();
+    assert_eq!(published["uri"], main, "{published}");
+    assert_eq!(published["version"], 2, "{published}");
+    assert_eq!(codes(&published), Vec::<&str>::new(), "{published}");
+    session.assert_nothing_published();
+
+    session.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": tc } }),
+    );
+    let published = session.published();
+    assert_eq!(published["uri"], tc, "the module is cleared: {published}");
+    let published = session.published();
+    assert_eq!(published["uri"], main, "{published}");
+    assert_eq!(published["version"], 2, "{published}");
+    assert_eq!(codes(&published), [missing.as_str()], "{published}");
+    session.assert_nothing_published();
     session.finish();
 }
 
