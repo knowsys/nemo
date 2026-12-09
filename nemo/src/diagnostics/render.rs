@@ -49,6 +49,16 @@ fn subject_notes(diagnostic: &Diagnostic) -> Vec<String> {
     notes
 }
 
+/// Returns the text that the rendering shows for a label:
+/// its message, or `here` for a label that only marks the place.
+fn label_text(label: &Label) -> &str {
+    if label.message.is_empty() {
+        "here"
+    } else {
+        &label.message
+    }
+}
+
 /// The escape sequences for colour and emphasis that an output stream accepts.
 ///
 /// They are all empty for a stream that accepts none,
@@ -119,7 +129,8 @@ impl TerminalStyle {
 
 /// The text renderer of diagnostics, for a terminal or any other text output.
 ///
-/// The source lines of the labelled spans are quoted as a snippet, with the spans underlined.
+/// The source lines of the labelled spans are quoted as a snippet, with the spans underlined
+/// and each label's message beside its span, or `here` for a label without a message.
 /// A diagnostic with nothing to quote becomes a compact block with the same header, notes and
 /// hints.
 ///
@@ -173,7 +184,7 @@ impl<'a> Renderer<'a> {
             if self.sources.name(label.span.file).is_some() {
                 located.push(label);
             } else {
-                context.push(format!("{} (source not available)", label.message));
+                context.push(format!("{} (source not available)", label_text(label)));
             }
         }
 
@@ -239,11 +250,9 @@ impl<'a> Renderer<'a> {
                 (0, Severity::Warning) => Color::Yellow,
                 _ => Color::BrightBlue,
             };
-            let mut placed = ariadne::Label::new(self.place(label.span)).with_color(colour);
-            if !label.message.is_empty() {
-                placed = placed.with_message(&label.message);
-            }
-
+            let placed = ariadne::Label::new(self.place(label.span))
+                .with_color(colour)
+                .with_message(label_text(label));
             report = report.with_label(placed);
         }
 
@@ -430,6 +439,33 @@ mod tests {
             rendered.contains("declared here") && rendered.contains("here"),
             "both labels are shown:\n{rendered}"
         );
+    }
+
+    /// A label without a message of its own is shown with `here`,
+    /// in a snippet and in a note alike.
+    #[test]
+    fn a_label_without_a_message_reads_here() {
+        let span = |file| Span {
+            file: SourceId::new(file),
+            start: 19,
+            end: 27,
+        };
+        let marked = |file, message| {
+            Diagnostic::error(Code::new(2101), "the predicate `p` is unknown")
+                .with_label(span(file), message)
+        };
+
+        assert_eq!(render(&marked(0, "")), render(&marked(0, "here")));
+
+        // File 9 was never registered, so the label becomes a note.
+        let noted = render(&marked(9, ""));
+        let expected = [
+            "[N2101] Error: the predicate `p` is unknown",
+            "Note: here (source not available)",
+            "",
+        ]
+        .join("\n");
+        assert_eq!(noted, expected);
     }
 
     /// A label in an unknown source is shown as a note with its message.

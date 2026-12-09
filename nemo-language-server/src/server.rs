@@ -558,12 +558,11 @@ fn translate(document: &Document, uri: &Uri, report: &Report) -> Diagnostic {
 /// Returns the text of a report: its message, the message of its first label,
 /// and its notes and hints.
 ///
-/// A first label without a message, or with the message `here`, adds nothing.
+/// A first label without a message adds nothing.
 fn message(report: &Report) -> String {
     let mut message = report.message().to_owned();
     if let Some(label) = report.labels().first()
         && !label.message.is_empty()
-        && label.message != "here"
     {
         message.push_str(&format!(": {}", label.message));
     }

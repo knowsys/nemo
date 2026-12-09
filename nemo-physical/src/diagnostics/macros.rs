@@ -149,13 +149,15 @@ macro_rules! diagnostic_kinds {
             }
 
             /// Returns the diagnostic of this kind,
-            /// with a label at the given span if one is known.
+            /// with a label that marks the given span if one is known.
+            ///
+            /// The label has an empty message, as it only marks the place.
             pub fn at(
                 &self,
                 span: Option<$crate::diagnostics::Span>,
             ) -> $crate::diagnostics::Diagnostic {
                 match span {
-                    Some(span) => self.diagnostic().with_label(span, "here"),
+                    Some(span) => self.diagnostic().with_label(span, ""),
                     None => self.diagnostic(),
                 }
             }

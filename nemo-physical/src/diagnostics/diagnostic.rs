@@ -28,6 +28,8 @@ pub struct Label {
     /// The range that the message points at.
     pub span: Span,
     /// The message shown at the range.
+    ///
+    /// An empty message means that the label only marks the place.
     pub message: String,
     /// The name of the source text, and the line and column at which the range starts.
     ///
@@ -293,7 +295,10 @@ impl fmt::Display for Diagnostic {
 mod tests {
     use super::*;
 
-    use crate::diagnostics::{SourceId, Span};
+    use crate::{
+        diagnostics::{SourceId, Span},
+        plan::PlanError,
+    };
 
     /// Mapping the text rewrites the message, the labels, the notes and the hints,
     /// and leaves the fields as they are.
@@ -342,6 +347,24 @@ mod tests {
             .with_locations(|span| (span.file == SourceId::new(1)).then(|| at(7)));
         assert_eq!(diagnostic.location(), Some(&at(3)));
         assert_eq!(diagnostic.labels()[1].location, Some(at(7)));
+    }
+
+    /// The label of a kind at a span only marks the place, so its message is empty,
+    /// and a kind without a span has no label.
+    #[test]
+    fn a_kind_at_a_span_marks_the_place_without_a_message() {
+        let span = Span {
+            file: SourceId::new(0),
+            start: 0,
+            end: 1,
+        };
+        let kind = PlanError::ExpressionTooLarge { limit: 1 };
+        let placed = kind.at(Some(span));
+        assert_eq!(placed.labels().len(), 1);
+        assert_eq!(placed.labels()[0].span, span);
+        assert_eq!(placed.labels()[0].message, "");
+
+        assert!(kind.at(None).labels().is_empty());
     }
 
     /// Removing the hints lets new hints replace them.

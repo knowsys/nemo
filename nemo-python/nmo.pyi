@@ -20,7 +20,10 @@ class DiagnosticsError(NemoError):
 
 @final
 class Label:
-    """A label of a diagnostic: its message, and the place it points at if that is known."""
+    """A label of a diagnostic: its message, and the place it points at if that is known.
+
+    A label with an empty message only marks its place.
+    """
 
     message: str
     source: str | None

@@ -35,7 +35,7 @@ pub(crate) fn value_error(message: impl Into<String>) -> PyErr {
 #[pyclass(frozen, get_all, module = "nmo")]
 #[derive(Debug, Clone)]
 pub struct Label {
-    /// The label's message.
+    /// The label's message, which is empty for a label that only marks its place.
     pub message: String,
     /// The name of the source that the label points into, if it is known.
     pub source: Option<String>,
