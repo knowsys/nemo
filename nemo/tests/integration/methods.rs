@@ -162,6 +162,45 @@ fn cursors_page_through_the_rows() {
     );
 }
 
+/// A cursor that skips rows reads the rows after them, as a read from the start delivers them,
+/// and a skip past the last row leaves nothing to read.
+#[test]
+fn a_cursor_skips_to_a_row() {
+    let mut engine = run("
+        edge(1, 2) . edge(2, 3) . edge(3, 4) . edge(4, 5) .
+        path(?x, ?y) :- edge(?x, ?y) .
+        path(?x, ?z) :- edge(?x, ?y), path(?y, ?z) .
+    ");
+    let all = engine.rows("path").expect("the predicate exists");
+    assert_eq!(all.len(), 10);
+
+    let mut cursor = engine.cursor("path").expect("the predicate exists");
+    cursor.skip(4);
+    assert_eq!((cursor.position(), cursor.remaining()), (4, 6));
+    let chunk = engine
+        .read_chunk(&mut cursor, 3)
+        .expect("the read succeeds");
+    assert_eq!(chunk.rows().collect::<Vec<_>>(), all[4..7]);
+
+    // Skipping adds to what was read.
+    cursor.skip(2);
+    let chunk = engine
+        .read_chunk(&mut cursor, 3)
+        .expect("the read succeeds");
+    assert_eq!(chunk.rows().collect::<Vec<_>>(), all[9..]);
+
+    let mut cursor = engine.cursor("path").expect("the predicate exists");
+    cursor.skip(25);
+    assert!(cursor.is_done());
+    assert_eq!(cursor.position(), 10);
+    assert!(
+        engine
+            .read_chunk(&mut cursor, 3)
+            .expect("an exhausted cursor is not an error")
+            .is_empty()
+    );
+}
+
 /// The telemetry events of a run record that it reached the fixpoint,
 /// how many facts it derived, and the rules it applied.
 #[test]

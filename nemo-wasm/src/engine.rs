@@ -1288,4 +1288,13 @@ impl NemoCursor {
     pub fn done(&self) -> bool {
         self.cursor.is_done()
     }
+
+    /// Moves the cursor past the next `rows` rows without reading them,
+    /// or past all that are left if they are fewer.
+    ///
+    /// The next `readChunk` goes straight to the row after them, however many were skipped,
+    /// so a new cursor reads any range of a predicate's rows.
+    pub fn skip(&mut self, rows: usize) {
+        self.cursor.skip(rows);
+    }
 }

@@ -88,6 +88,15 @@ impl PredicateCursor {
     pub fn is_done(&self) -> bool {
         self.position >= self.rows
     }
+
+    /// Moves the cursor past the next `rows` rows without reading them,
+    /// or past all that are left if they are fewer.
+    ///
+    /// The next [read_chunk](crate::engine::Engine::read_chunk) goes straight to the row after
+    /// them, however many rows were skipped, so a caller can read any range of the rows.
+    pub fn skip(&mut self, rows: usize) {
+        self.position = self.position.saturating_add(rows).min(self.rows);
+    }
 }
 
 /// One bounded portion of a predicate's rows, as owned values stored column-major.

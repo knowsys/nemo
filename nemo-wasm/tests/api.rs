@@ -137,6 +137,19 @@ fn cursors_page_through_the_rows() {
     assert!(["alice", "bob"].contains(&text.as_str()), "{text}");
     // Without `forms`, a row has no parts.
     assert!(field(&delivered[0], "parts").is_undefined());
+
+    // A cursor that skips rows reads the rows after them, under their entry ids.
+    let mut cursor = engine.cursor("ancestor").expect("the predicate exists");
+    cursor.skip(2);
+    assert_eq!((cursor.position(), cursor.remaining()), (2, 1));
+    let rows = engine
+        .read_chunk(&mut cursor, Some(5), None)
+        .expect("the read succeeds");
+    assert_eq!(rows.length(), 1);
+    assert_eq!(field(&rows.get(0), "entryId").as_f64(), Some(2.0));
+    let skipped: Array = field(&rows.get(0), "terms").into();
+    let last: Array = field(&delivered[2], "terms").into();
+    assert_eq!(skipped.get(0).as_string(), last.get(0).as_string());
 }
 
 /// The kind of a dateTime, a date and a duration is the name of its type,

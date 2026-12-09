@@ -111,7 +111,8 @@ integer, so an integral double is written `{kind: "double", value}`.
 
 A cursor row is `{entryId, values, terms}`: the entry id by which the explanation view's queries
 select the fact, the values in these forms, and the values in Nemo syntax.
-`readChunk(cursor, budget, forms)` returns `budget` rows, or all that are left if they are fewer.
+`readChunk(cursor, budget, forms)` returns `budget` rows, or all that are left if they are fewer,
+and `cursor.skip(rows)` moves a cursor to any row without reading the rows before it.
 Its `forms` choose what a row has, among `"values"`, `"terms"` and `"parts"`.
 
 The `parts` of a row are for showing its values: each value is an array of the parts of its Nemo
