@@ -4,8 +4,15 @@
 //! The program methods and the check link their programs before anything else.
 //! Linking is not a rewrite that tracing reverses:
 //! diagnostics and traces show the linked program, instance names included.
-//! Each instance of a module file is registered as a source of its own,
-//! which records the `@use` that created it,
+//! A program that is loaded links as a whole, or not at all: its first problem is the error.
+//! A check reports the problem of each `@use` that does not link, and links the rest,
+//! so that one such `@use` does not hide the other problems of the program.
+//!
+//! A copy of a module, a file or a block, is a clone of the module's statements:
+//! those that the engine was given, for a block of the program,
+//! and those that the linker parsed, for a module file.
+//! Each copy has a source of its own, which records the `@use` that created it.
+//! The copy's spans point into that source, whether or not the module's text is registered,
 //! so that diagnostics and traces can name the instance a statement belongs to.
 //!
 //! Any file is a module, and so is each `@module` block in a file.
@@ -40,15 +47,17 @@
 //! *provided* that no other name resolves to what it was renamed to
 //! (see [forbid_owned_name]).
 //!
-//! Names are resolved *in the file they are written in*:
+//! Names are resolved *in the module they are written in*:
 //! a module's `@base` and `@prefix` declarations apply to the module only,
-//! and to the blocks inside it, and never reach the program that uses it.
-//! The same holds for its parameters and for the files it reads:
-//! a `@use` and an `@import` in a module file are resolved against the module's directory
-//! ([find] describes how a `@use` names its module).
-//! A block sees nothing of the module around it but these declarations,
+//! and reach neither the program that uses it nor the blocks inside it.
+//! The same holds for its parameters.
+//! A block sees nothing of the file or the block around it,
 //! and adds nothing to a program until a `@use` names it,
 //! so a linked program has no blocks.
+//! A `@use` finds its module beside the file that it is written in, also in a block
+//! ([find] describes how a `@use` names its module).
+//! An `@import` in a module file reads a relative resource beside that file,
+//! and one in a block of the program reads it as the program's own imports do.
 
 mod files;
 mod find;
@@ -68,16 +77,19 @@ use std::{
     sync::Arc,
 };
 
-use nemo_physical::diagnostics::{Diagnostic, Severity};
+use nemo_physical::diagnostics::Diagnostic;
 
-pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
+pub(in crate::engine) use self::{
+    files::{ModuleFiles, directory_of},
+    sources::ModuleSources,
+};
 use self::{
     files::{anchor_import_resources, identity},
-    find::{Blocks, Context, Definition},
+    find::{Context, Definition},
     instances::{InstanceInterface, InstancesByAlias},
     location::Location,
-    module::{InstantiatedModule, ModuleFile, take_block},
-    program::ProgramBlocks,
+    module::{InstantiatedModule, ModuleFile, block_named, module_at, prefixes_around},
+    program::{ProgramBlocks, take_blocks},
     renaming::InstanceRenaming,
 };
 
@@ -86,8 +98,8 @@ use crate::{
     diagnostics::ModuleError,
     engine::{Engine, reports::Reports, sources::Sources},
     model::{
-        ColumnDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole, Program,
-        SourceId, Span, Statement, UseDirective,
+        ColumnDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole,
+        InputDirective, PrefixDirective, Program, SourceId, Span, Statement, UseDirective,
     },
 };
 
@@ -123,118 +135,146 @@ impl Engine {
     ///
     /// The module files and the copies of the modules are [sources](Engine::sources) of the
     /// linked program, and warnings are added to the engine's reports.
+    /// The first problem ends the linking, as for a program that is [loaded](LinkPurpose::Load).
+    /// The module files are read through `files`, as by every linking of one call of the engine.
     pub(in crate::engine) fn link_program(
         &mut self,
         program: Program,
+        files: &mut ModuleFiles,
     ) -> Result<Linked, Diagnostic> {
-        self.link_reaching(program, &mut HashSet::new())
+        self.link_reaching(program, &mut HashSet::new(), LinkPurpose::Load, files)
     }
 
-    /// Links a program as [link_program](Self::link_program) does,
-    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
-    /// If linking fails, it adds those of the copies that the failure lies in.
+    /// Links a program as [link_program](Self::link_program) does, for the given purpose,
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
+    /// the copies that a problem lies in included.
     pub(in crate::engine) fn link_reaching(
         &mut self,
         program: Program,
         reached: &mut HashSet<Vec<String>>,
+        purpose: LinkPurpose,
+        files: &mut ModuleFiles,
     ) -> Result<Linked, Diagnostic> {
         // The module files must get source ids apart from the program's,
         // whose text need not be registered.
         self.sources.reserve_files(&program);
-        let blocks = ProgramBlocks::of(&program, &self.sources)?;
-        self.linker(blocks, reached).link(program, &[])
+        let (copied, program) = take_blocks(program);
+        let mut taken = Vec::new();
+        let blocks = ProgramBlocks::of(&copied, &mut taken);
+        let mut linker = self.linker(blocks, reached, purpose, files);
+        for problem in taken {
+            linker.report_or_fail(problem)?;
+        }
+
+        linker.link(program, &[])
     }
 
     /// Links the `@module` block at `path` in a program as a program of its own,
-    /// and adds to `reached` the paths of the program's blocks that a `@use` copies.
-    /// If linking fails, it adds those of the copies that the failure lies in.
+    /// [for a check](LinkPurpose::Check),
+    /// and adds to `reached` the paths of the program's blocks that a `@use` copies,
+    /// the copies that a problem lies in included.
     ///
-    /// The block's names are resolved in its scope, with the declarations around it,
+    /// The block's names are resolved in its own scope,
     /// and its `@use`s find their modules from the block outwards, as in a copy of the block.
+    /// The blocks of the program whose names are taken are problems of the program's own
+    /// linking, and are not reported here.
     pub(in crate::engine) fn link_block(
         &mut self,
         program: &Program,
         path: &[String],
         reached: &mut HashSet<Vec<String>>,
+        files: &mut ModuleFiles,
     ) -> Result<Linked, Diagnostic> {
         self.sources.reserve_files(program);
-        let blocks = ProgramBlocks::of(program, &self.sources)?;
-        self.linker(blocks, reached)
-            .link(block_program(program, path), path)
+        let blocks = ProgramBlocks::of(&program.statements, &mut Vec::new());
+        let mut linked = self
+            .linker(blocks, reached, LinkPurpose::Check, files)
+            .link(block_program(program, path), path)?;
+        linked.prefixes_around = prefixes_around(&program.statements, path);
+
+        Ok(linked)
     }
 
     /// Links a module that a program instantiates as a program of its own,
     /// as [link_block](Self::link_block) does for a block of `program`.
     ///
-    /// A module file is parsed under a source of its own, which belongs to no instance,
-    /// and its `@use`s find their modules as they do in a copy of the module.
+    /// A module file is linked with its spans in the file's own source, which belongs to no
+    /// instance, and its `@use`s find their modules as they do in a copy of the module.
+    /// `files` are those of the linking that instantiated the module,
+    /// so that the module's statements are those that its copies were made from.
     pub(in crate::engine) fn link_module(
         &mut self,
         program: &Program,
         module: &ModuleDefinition,
+        files: &mut ModuleFiles,
     ) -> Result<Linked, Diagnostic> {
         let Some(location) = &module.definition.file else {
-            return self.link_block(program, &module.definition.blocks, &mut HashSet::new());
+            let blocks = &module.definition.blocks;
+            return self.link_block(program, blocks, &mut HashSet::new(), files);
         };
 
         let mut reached = HashSet::new();
-        let empty = ProgramBlocks::of(&Program::default(), &self.sources)?;
-        let mut linker = self.linker(empty, &mut reached);
+        let empty = ProgramBlocks::of(&[], &mut Vec::new());
+        let mut linker = self.linker(empty, &mut reached, LinkPurpose::Check, files);
         let tree = location.tree(&module.tree, linker.roots).to_path_buf();
         let file = linker.read(location, &tree, &module.written)?;
-        let text = linker.sources.text(file).unwrap_or_default().to_owned();
-        let (parsed, diagnostics) = Program::parse_with_file(&text, file);
-        if let Some(problem) = diagnostics
-            .into_iter()
-            .find(|diagnostic| diagnostic.severity() == Severity::Error)
-        {
-            return Err(problem);
-        }
-
-        let blocks = Blocks::of(&parsed.statements)?;
+        let parsed = linker.parsed(file)?;
+        let statements = block_program(&parsed.program, &module.definition.blocks);
+        let around = prefixes_around(&parsed.program.statements, &module.definition.blocks);
+        let blocks = parsed.blocks.clone();
         let context = Context {
             file: Some(location),
             directory: &location.directory(),
             blocks: &blocks,
             path: &module.definition.blocks,
         };
-        let statements = block_program(&parsed, &module.definition.blocks);
-        linker.link_with(statements, &context, Some(&module.tree))
+        let mut linked = linker.link_with(statements, &context, Some(&module.tree))?;
+        linked.prefixes_around = around;
+
+        Ok(linked)
     }
 
-    /// Returns a linker of the program whose blocks are given.
+    /// Returns a linker of the program whose blocks are given, for the given purpose,
+    /// which reads the module files through `files`.
     fn linker<'a>(
         &'a mut self,
-        program: ProgramBlocks,
+        program: ProgramBlocks<'a>,
         reached: &'a mut HashSet<Vec<String>>,
+        purpose: LinkPurpose,
+        files: &'a mut ModuleFiles,
     ) -> Linker<'a> {
         Linker {
+            purpose,
             sources: &mut self.sources,
             reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
             program,
-            files: HashMap::new(),
-            blocks: HashMap::new(),
-            reported: HashSet::new(),
+            files,
             warned: HashSet::new(),
             count: 0,
             type_scopes: HashMap::new(),
             reached,
-            finished: HashSet::new(),
+            finished: Vec::new(),
             modules: Vec::new(),
             bindings: Vec::new(),
         }
     }
 }
 
-/// Returns the paths of the `@module` blocks of a program, each before the blocks inside it,
-/// or none if two blocks in one file or block have the same name.
+/// Returns the paths of the `@module` blocks of a program, each before the blocks inside it.
+///
+/// Of the blocks of one name in the same file or block, the first is the block of that name,
+/// and the others have no path.
 pub(in crate::engine) fn block_paths(program: &Program) -> Vec<Vec<String>> {
     /// Adds the paths of the blocks among `statements`, which lie inside the block at `path`.
     fn add(statements: &[Statement], path: &mut Vec<String>, paths: &mut Vec<Vec<String>>) {
+        let mut names: Vec<&str> = Vec::new();
         for statement in statements {
-            if let Statement::Module(block) = statement {
+            if let Statement::Module(block) = statement
+                && !names.contains(&block.name.as_str())
+            {
+                names.push(&block.name);
                 path.push(block.name.clone());
                 paths.push(path.clone());
                 add(&block.statements, path, paths);
@@ -243,55 +283,28 @@ pub(in crate::engine) fn block_paths(program: &Program) -> Vec<Vec<String>> {
         }
     }
 
-    if Blocks::of(&program.statements).is_err() {
-        return Vec::new();
-    }
-
     let mut paths = Vec::new();
     add(&program.statements, &mut Vec::new(), &mut paths);
     paths
 }
 
-/// Returns the `@module` block at `path` in a program as a program of its own:
-/// the `@prefix` declarations around the block and the `@base` that holds there,
-/// then the block's statements, whose declarations replace them.
+/// Returns the `@module` block at `path` in a program as a program of its own,
+/// or the program itself for an empty path.
+///
+/// # Panics
+///
+/// Panics if `path` leads to no block (see [block_named]).
 fn block_program(program: &Program, path: &[String]) -> Program {
-    let is_base =
-        |statement: &&Statement| matches!(statement, Statement::Directive(Directive::Base(_)));
-    let is_prefix =
-        |statement: &&Statement| matches!(statement, Statement::Directive(Directive::Prefix(_)));
-
-    let mut base = None;
-    let mut prefixes = Vec::new();
     let mut statements = &program.statements;
     let mut span = program.span;
     for name in path {
-        // The first `@base` of a file or block counts, and replaces the one around it.
-        if let Some(own) = statements.iter().find(is_base) {
-            base = Some(own);
-        }
-        prefixes.extend(statements.iter().filter(is_prefix));
-        let block = statements
-            .iter()
-            .find_map(|statement| match statement {
-                Statement::Module(block) if block.name == *name => Some(block),
-                _ => None,
-            })
-            .expect("the path leads to a block");
+        let block = block_named(statements, name);
         statements = &block.statements;
         span = block.span;
     }
-    if statements.iter().any(|statement| is_base(&statement)) {
-        base = None;
-    }
 
     Program {
-        statements: base
-            .into_iter()
-            .chain(prefixes)
-            .chain(statements)
-            .cloned()
-            .collect(),
+        statements: statements.clone(),
         span,
     }
 }
@@ -299,6 +312,8 @@ fn block_program(program: &Program, path: &[String]) -> Program {
 /// One linking of a program: the sources that module files are registered in,
 /// the reports that collect its warnings, and the state that its instantiations share.
 struct Linker<'a> {
+    /// What the linking is for.
+    purpose: LinkPurpose,
     /// The engine's sources, in which the module files and their instances are registered.
     sources: &'a mut Sources,
     /// The engine's reports, which collect the warnings.
@@ -308,16 +323,9 @@ struct Linker<'a> {
     /// The registered module texts by location, read instead of the files.
     texts: HashMap<Location, Arc<str>>,
     /// The program being linked, as far as the copies of its blocks need it.
-    program: ProgramBlocks,
-    /// The module files read so far, by the name they are registered under.
-    files: HashMap<String, SourceId>,
-    /// The blocks of the module files read so far.
-    blocks: HashMap<SourceId, Blocks>,
-    /// The module files whose parser warnings were reported.
-    ///
-    /// A module used twice is parsed and instantiated once per instance,
-    /// but its warnings are reported once.
-    reported: HashSet<SourceId>,
+    program: ProgramBlocks<'a>,
+    /// The module files that the linkings of this call of the engine read so far.
+    files: &'a mut ModuleFiles,
     /// The modules, by [cycle key](Linker::key), whose names offered but never written were
     /// reported.
     warned: HashSet<ModuleKey>,
@@ -327,8 +335,8 @@ struct Linker<'a> {
     type_scopes: HashMap<ModuleKey, String>,
     /// The paths of the program's blocks that a `@use` copied so far.
     reached: &'a mut HashSet<Vec<String>>,
-    /// The paths of the program's blocks whose copies are complete.
-    finished: HashSet<Vec<String>>,
+    /// The paths of the program's blocks whose copies are complete, in the order of completion.
+    finished: Vec<Vec<String>>,
     /// The modules instantiated so far, each once, in the order their copies were completed.
     modules: Vec<ModuleDefinition>,
     /// The inputs that the `@use`s of the program being linked bind.
@@ -339,17 +347,36 @@ struct Linker<'a> {
 /// and the names of the blocks down to the module.
 type ModuleKey = (PathBuf, Vec<String>);
 
+/// What a linking is for, which decides what happens at a problem with one `@use`,
+/// one statement, or one block of the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum LinkPurpose {
+    /// The program is loaded: the first problem ends the linking, as its error.
+    Load,
+    /// The program is checked: each problem is reported, and the linking goes on without the
+    /// `@use`, the statement or the block that the problem is about.
+    Check,
+}
+
 /// A program as linking made it: its statements, the modules it instantiates,
 /// and the inputs that its own `@use`s bind.
 #[derive(Debug)]
 pub(in crate::engine) struct Linked {
     /// The linked program.
+    ///
+    /// A [check](LinkPurpose::Check) leaves out the copy of a `@use` that does not link,
+    /// and each statement that does not resolve.
+    /// A predicate that the program reads from such a `@use` is an input of the linked
+    /// program, which may have any facts.
     pub(in crate::engine) program: Program,
     /// The modules that the program instantiates, each once,
     /// a module that another module uses before that one.
     pub(in crate::engine) modules: Vec<ModuleDefinition>,
     /// The inputs that the program's own `@use`s bind, in the order of the `@use`s.
     pub(in crate::engine) bindings: Vec<InputBinding>,
+    /// The `@prefix` directives of the file and the blocks around the program, innermost last,
+    /// if it is a `@module` block linked as a program of its own, which reads none of them.
+    pub(in crate::engine) prefixes_around: Vec<PrefixDirective>,
 }
 
 /// A module that a program instantiates: where it is defined, and the first `@use` of it,
@@ -398,20 +425,33 @@ pub(in crate::engine) struct InputBinding {
 }
 
 impl Linker<'_> {
-    /// Returns the directory of the program file containing a `@use` at the given span,
+    /// Returns the directory of the program file with the given source id,
     /// or the working directory for a program without a file.
-    fn directory(&self, span: Option<Span>) -> PathBuf {
-        match span.and_then(|span| self.sources.file_name(span.file)) {
+    fn directory(&self, file: Option<SourceId>) -> PathBuf {
+        match file.and_then(|file| self.sources.file_name(file)) {
             Some(name) => directory_of(Path::new(name)),
             None => PathBuf::from("."),
+        }
+    }
+
+    /// Handles a problem with one `@use`, one statement, or one block of the program being
+    /// linked: a check reports it, and a load returns it as the error of the linking.
+    fn report_or_fail(&mut self, problem: Diagnostic) -> Result<(), Diagnostic> {
+        match self.purpose {
+            LinkPurpose::Check => {
+                self.reports.add(problem, self.sources);
+                Ok(())
+            }
+            LinkPurpose::Load => Err(problem),
         }
     }
 
     /// Links a program (see [link_program](Engine::link_program)),
     /// whose `@use`s are written in the program's block at `path`.
     ///
-    /// If linking fails, the blocks whose copies are complete leave `reached`,
-    /// since no check of the linked program covers them.
+    /// The blocks whose copies are complete but not part of the linked program leave `reached`,
+    /// since no check of the linked program covers them:
+    /// those that a `@use` that does not link copied, and all of them if linking fails.
     fn link(self, program: Program, path: &[String]) -> Result<Linked, Diagnostic> {
         let blocks = self.program.blocks.clone();
         let context = Context {
@@ -443,6 +483,7 @@ impl Linker<'_> {
             program: linked?,
             modules: self.modules,
             bindings: self.bindings,
+            prefixes_around: Vec::new(),
         })
     }
 
@@ -483,39 +524,64 @@ impl Linker<'_> {
 
         // Instantiate first, so every alias is known before the
         // statements that reference it are rewritten.
+        // A `@use` that does not link makes an empty copy, and its problem is the only one
+        // about it.
+        let names = ProgramNames {
+            scope: &scope,
+            aliases: &aliases,
+        };
         let mut instances = InstancesByAlias::default();
+        let mut unlinked: HashSet<String> = HashSet::new();
         let mut copies = Vec::with_capacity(aliases.len());
         for statement in &program.statements {
             let Statement::Directive(Directive::Use(directive)) = statement else {
                 continue;
             };
 
-            // A predicate a `@use` binds is a name of the using program,
-            // and is checked like any other name it writes.
-            for (_, actual) in &directive.bindings {
-                if !matches!(actual, Identifier::Qualified { .. }) {
-                    forbid_owned_name(actual, &scope, &aliases, directive.span)?;
+            let (finished, bound) = (self.finished.len(), self.bindings.len());
+            match self.copy_for(directive, &names, context, tree, &mut instances) {
+                Ok(copy) => copies.push(copy),
+                Err(problem) => {
+                    self.report_or_fail(problem)?;
+
+                    // No check of the linked program covers the blocks that only this
+                    // `@use` copied, and its bindings bind nothing.
+                    let abandoned = self.finished.split_off(finished);
+                    self.reached.retain(|block| {
+                        !abandoned.contains(block) || self.finished.contains(block)
+                    });
+                    self.bindings.truncate(bound);
+                    unlinked.insert(directive.alias.clone());
+                    copies.push(Vec::new());
                 }
             }
-
-            let directory = match tree {
-                Some(tree) => tree.to_path_buf(),
-                None => self.directory(directive.span),
-            };
-            let mut chain = Vec::new();
-            let (statements, instance) =
-                self.instantiate(directive, directive, context, &directory, "", &mut chain)?;
-            instances.add(directive, instance)?;
-            copies.push(statements);
         }
+
+        // An alias stands for the `@use` that links with it, whichever other `@use` takes it.
+        unlinked.retain(|alias| !instances.by_alias.contains_key(alias));
 
         // A `@use` may bind an input to a name that another instance offers,
         // which is known once every instance is.
-        for binding in &mut self.bindings {
+        // What a `@use` that does not link would offer has no known facts to fit an input.
+        let mut bindings = Vec::with_capacity(self.bindings.len());
+        for mut binding in std::mem::take(&mut self.bindings) {
             if let Identifier::Qualified { module, name } = &binding.predicate {
-                binding.predicate = instances.resolve(module, name, binding.at)?;
+                if unlinked.contains(module) {
+                    continue;
+                }
+
+                match instances.resolve(module, name, binding.at) {
+                    Ok(resolved) => binding.predicate = resolved,
+                    Err(problem) => {
+                        self.report_or_fail(problem)?;
+                        continue;
+                    }
+                }
             }
+
+            bindings.push(binding);
         }
+        self.bindings = bindings;
 
         // Each copy takes the place of its `@use`, and the blocks are dropped.
         // Each statement notes whether the program wrote it itself.
@@ -538,18 +604,36 @@ impl Linker<'_> {
         // the names that the program wrote itself are checked against what
         // the instantiations own, since the statements copied from modules
         // consist of exactly the owned names.
+        // A predicate that a `@use` that does not link would offer may have any facts:
+        // it becomes an input of the linked program, so that the statements that read it are
+        // checked. A statement that names anything else of such a `@use` is left out.
+        let mut offered_by_unlinked: Vec<Identifier> = Vec::new();
         let mut statements = Vec::with_capacity(linked.len());
         for (mut statement, written_here) in linked {
+            let mut names_unlinked = false;
             let mut resolve = |identifier: &Identifier,
                                role: IdentifierRole,
                                span: Option<Span>|
              -> Result<Option<Identifier>, Diagnostic> {
                 match identifier {
-                    Identifier::Qualified { module, name } => match role {
-                        IdentifierRole::TypeName => instances.resolve_type(module, name, span),
-                        _ => instances.resolve(module, name, span),
+                    Identifier::Qualified { module, name } => {
+                        let of_unlinked = unlinked.contains(module);
+                        names_unlinked |= of_unlinked;
+                        match role {
+                            IdentifierRole::Predicate if of_unlinked => {
+                                let offered =
+                                    Identifier::Iri(format!("{module}{INSTANCE_SEPARATOR}{name}"));
+                                if !offered_by_unlinked.contains(&offered) {
+                                    offered_by_unlinked.push(offered.clone());
+                                }
+
+                                Ok(offered)
+                            }
+                            IdentifierRole::TypeName => instances.resolve_type(module, name, span),
+                            _ => instances.resolve(module, name, span),
+                        }
+                        .map(Some)
                     }
-                    .map(Some),
                     other => {
                         if written_here && role == IdentifierRole::Predicate {
                             forbid_owned_name(other, &scope, &aliases, span)?;
@@ -559,14 +643,66 @@ impl Linker<'_> {
                     }
                 }
             };
-            statement.rename_identifiers(&mut resolve)?;
-            statements.push(statement);
+            match statement.rename_identifiers(&mut resolve) {
+                Ok(()) => statements.push(statement),
+                Err(_) if names_unlinked => {}
+                Err(problem) => self.report_or_fail(problem)?,
+            }
         }
+        statements.extend(offered_by_unlinked.into_iter().map(|predicate| {
+            Statement::Directive(Directive::Input(InputDirective {
+                predicate,
+                columns: None,
+                span: None,
+            }))
+        }));
 
         Ok(Program {
             statements,
             span: program.span,
         })
+    }
+}
+
+/// How the program being linked names things: its scope, and the aliases of its `@use`s.
+struct ProgramNames<'a> {
+    /// The program's own scope.
+    scope: &'a NameScope,
+    /// The alias of every `@use` of the program.
+    aliases: &'a [String],
+}
+
+impl Linker<'_> {
+    /// Makes the copy of a module for one `@use` of the program being linked,
+    /// and adds its instance to `instances`.
+    ///
+    /// `context` and `tree` are those of [link_with](Self::link_with).
+    fn copy_for(
+        &mut self,
+        directive: &UseDirective,
+        names: &ProgramNames<'_>,
+        context: &Context<'_>,
+        tree: Option<&Path>,
+        instances: &mut InstancesByAlias,
+    ) -> Result<Vec<Statement>, Diagnostic> {
+        // A predicate a `@use` binds is a name of the using program,
+        // and is checked like any other name it writes.
+        for (_, actual) in &directive.bindings {
+            if !matches!(actual, Identifier::Qualified { .. }) {
+                forbid_owned_name(actual, names.scope, names.aliases, directive.span)?;
+            }
+        }
+
+        let directory = match tree {
+            Some(tree) => tree.to_path_buf(),
+            None => self.directory(directive.span.map(|span| span.file)),
+        };
+        let mut chain = Vec::new();
+        let (statements, instance) =
+            self.instantiate(directive, directive, context, &directory, "", &mut chain)?;
+        instances.add(directive, instance)?;
+
+        Ok(statements)
     }
 }
 
@@ -619,7 +755,7 @@ impl Linker<'_> {
                 let path = location.file(location.tree(program, self.roots));
                 fs::canonicalize(&path).unwrap_or(path)
             }
-            None => self.program.canonical(),
+            None => self.program_block_file(&definition.blocks),
         };
 
         (path, definition.blocks.clone())
@@ -684,6 +820,8 @@ impl Linker<'_> {
     /// for the copy that the `@use` `written` makes.
     ///
     /// Returns the file, and the module's statements and scope.
+    /// The statements are cloned from the parsed file,
+    /// and those of their spans that lie in the file are moved to a new instance of it.
     fn read_module(
         &mut self,
         location: &Location,
@@ -695,28 +833,25 @@ impl Linker<'_> {
         let tree = location.tree(program, self.roots).to_path_buf();
         let file_path = location.file(&tree);
         let file = self.read(location, &tree, directive)?;
-        let instance = self.sources.add_instance(file, written.clone());
-        let statements = self.parse(file, instance)?;
-        let blocks = match self.blocks.get(&file) {
-            Some(blocks) => blocks.clone(),
-            None => {
-                let blocks = Blocks::of(&statements)?;
-                self.blocks.insert(file, blocks.clone());
-                blocks
-            }
-        };
+        let parsed = self.parsed(file)?;
+        let blocks = parsed.blocks.clone();
+        let (mut statements, scope) = module_at(&parsed.program.statements, path)?;
 
-        let scope = NameScope::of(&statements);
-        let module = take_block(statements, scope, path)?;
+        let instance = self.sources.add_instance(file, written.clone());
+        for statement in &mut statements {
+            statement.move_spans(file, instance);
+        }
+
         let file = ModuleFile {
             location: Some(location.clone()),
             directory: location.directory(),
+            tree: program.to_path_buf(),
             blocks,
             imports: Some(directory_of(&file_path)),
             name: Some(identity(&file_path)),
         };
 
-        Ok((file, module))
+        Ok((file, (statements, scope)))
     }
 
     /// Instantiates one `@use`, and returns the statements it contributes
@@ -726,7 +861,7 @@ impl Linker<'_> {
     /// program or module, and `written` the same `@use` as written, which
     /// the instance's source records.
     /// `context` says where the `@use` is written,
-    /// and `program` is the directory of the program that contains the outermost `@use`.
+    /// and `program` is its program directory (see [location]).
     /// `namespace` is the prefix of the using program's or module's own names,
     /// so that the names of a module used inside a module carry the whole path of aliases.
     /// `chain` lists the modules being instantiated, so that a cycle is an error rather than
@@ -769,7 +904,7 @@ impl Linker<'_> {
         // A module's own `@use`s are resolved where it is defined, and
         // their instances nest inside this one.
         chain.push(key.clone());
-        let nested = self.expand_nested(&module, program, chain);
+        let nested = self.expand_nested(&module, chain);
         chain.pop();
         let (nested, mut expanded) = nested?;
 
@@ -790,7 +925,7 @@ impl Linker<'_> {
             self.reports.add(warning, self.sources);
         }
         if let Some(block) = block {
-            self.finished.insert(block);
+            self.finished.push(block);
         }
         if !self.modules.iter().any(|module| module.key == key) {
             self.modules.push(ModuleDefinition {
@@ -820,7 +955,6 @@ impl Linker<'_> {
     fn expand_nested(
         &mut self,
         module: &InstantiatedModule,
-        program: &Path,
         chain: &mut Vec<ModuleKey>,
     ) -> Result<(InstancesByAlias, Vec<Statement>), Diagnostic> {
         // Every alias the module declares, so that a reference to an alias
@@ -865,8 +999,14 @@ impl Linker<'_> {
                 value.rename_identifiers(&mut renaming)?;
             }
 
-            let (inner_statements, inner_instance) =
-                self.instantiate(&inner, written, &context, program, &module.namespace, chain)?;
+            let (inner_statements, inner_instance) = self.instantiate(
+                &inner,
+                written,
+                &context,
+                &module.file.tree,
+                &module.namespace,
+                chain,
+            )?;
             nested.add(&inner, inner_instance)?;
             expanded.extend(inner_statements);
         }

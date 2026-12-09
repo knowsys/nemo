@@ -4,6 +4,8 @@
 //! A span points into its text by a source id.
 //! A module instance is registered as a source of its own,
 //! so that a span says which instance a statement belongs to.
+//! An instance has the text of the file it copies,
+//! or no text if that file's text is not registered.
 //!
 //! A source is either *kept* or *transient*.
 //! A kept source stays registered.
@@ -18,7 +20,7 @@ use std::{
 use nemo_physical::diagnostics::{Diagnostic, Location};
 
 use crate::{
-    engine::Engine,
+    engine::{Engine, link::ModuleFiles},
     model::{Program, SourceId, Span, Statement, UseDirective},
     pipeline::Pipeline,
 };
@@ -34,10 +36,10 @@ pub struct RegisteredSource<'a> {
     pub text: &'a str,
 }
 
-/// The source texts registered with an engine.
+/// The sources registered with an engine: texts, and the module instances made of them.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
-    /// The registered source texts, by source id.
+    /// The registered sources, by source id.
     files: BTreeMap<SourceId, SourceFile>,
     /// The source id that the next registered source gets.
     ///
@@ -47,16 +49,11 @@ pub(crate) struct Sources {
     next: u32,
 }
 
-/// One registered source text, with the name that diagnostics show for it.
+/// One registered source: a text, a module instance, or both.
 #[derive(Debug)]
 struct SourceFile {
-    /// The name that diagnostics show, as given to [Sources::add], such as a path.
-    name: Arc<str>,
-    /// The text, shared by the instances of a module file.
-    text: Arc<str>,
-    /// The byte offsets at which the text's lines start,
-    /// computed when first needed and shared like the text.
-    lines: Arc<OnceLock<Box<[usize]>>>,
+    /// The text with its name, or `None` for an instance of a file whose text is not registered.
+    text: Option<SourceText>,
     /// The `@use` directive that made a module instance,
     /// or `None` for a text added with [Sources::add].
     instance: Option<UseDirective>,
@@ -65,7 +62,20 @@ struct SourceFile {
     transient: bool,
 }
 
-impl SourceFile {
+/// A registered text, with the name that diagnostics show for it.
+///
+/// The instances of a module file share it.
+#[derive(Debug, Clone)]
+struct SourceText {
+    /// The name that diagnostics show, as given to [Sources::add], such as a path.
+    name: Arc<str>,
+    /// The text.
+    text: Arc<str>,
+    /// The byte offsets at which the text's lines start, computed when first needed.
+    lines: Arc<OnceLock<Box<[usize]>>>,
+}
+
+impl SourceText {
     /// Returns the line and column where a span starts, as [Span::line_column] counts them.
     ///
     /// The line is looked up in the text's line index.
@@ -109,35 +119,27 @@ impl Sources {
     /// Registers a source text under a name, and returns the source id for its spans.
     fn register(&mut self, name: String, text: String, transient: bool) -> SourceId {
         self.push(SourceFile {
-            name: Arc::from(name),
-            text: Arc::from(text),
-            lines: Arc::default(),
+            text: Some(SourceText {
+                name: Arc::from(name),
+                text: Arc::from(text),
+                lines: Arc::default(),
+            }),
             instance: None,
             transient,
         })
     }
 
-    /// Registers a module instance of the registered file `file`,
-    /// made by the `@use` directive `directive`.
+    /// Registers a module instance of the file `file`, made by the `@use` directive `directive`,
+    /// and returns the instance's source id.
     ///
-    /// The instance has the file's name and text, under a source id of its own.
+    /// The instance has the file's name and text.
+    /// If the file's text is not registered, the instance has neither.
     /// It is transient.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the file is not registered.
     pub(crate) fn add_instance(&mut self, file: SourceId, directive: UseDirective) -> SourceId {
-        let source = self.source(file).expect("instances copy registered files");
-        let (name, text, lines) = (
-            source.name.clone(),
-            source.text.clone(),
-            source.lines.clone(),
-        );
+        let text = self.text_of(file).cloned();
 
         self.push(SourceFile {
-            name,
             text,
-            lines,
             instance: Some(directive),
             transient: true,
         })
@@ -211,12 +213,12 @@ impl Sources {
         id
     }
 
-    /// Drops every transient source that none of the spans in `used` points into.
+    /// Drops every transient source that is not among those in `used`.
     ///
     /// A module instance that is kept points into the file of the `@use` directive that made
     /// it, which is kept too.
-    pub(crate) fn sweep(&mut self, used: impl IntoIterator<Item = Span>) {
-        let mut used: HashSet<SourceId> = used.into_iter().map(|span| span.file).collect();
+    pub(crate) fn sweep(&mut self, used: impl IntoIterator<Item = SourceId>) {
+        let mut used: HashSet<SourceId> = used.into_iter().collect();
 
         // An instance's file leads to the files of the instances around it.
         let mut pending: Vec<SourceId> = used.iter().copied().collect();
@@ -235,27 +237,27 @@ impl Sources {
             .retain(|file, source| !source.transient || used.contains(file));
     }
 
-    /// Returns the name of a source file, or `None` if the file is not registered.
+    /// Returns the name of a source file, or `None` if the file has no registered text.
     pub(crate) fn file_name(&self, file: SourceId) -> Option<&str> {
-        self.source(file).map(|source| &*source.name)
+        self.text_of(file).map(|source| &*source.name)
     }
 
-    /// Returns the text of a source file, or `None` if the file is not registered.
+    /// Returns the text of a source file, or `None` if the file has no registered text.
     pub(crate) fn text(&self, file: SourceId) -> Option<&str> {
-        self.source(file).map(|source| &*source.text)
+        self.text_of(file).map(|source| &*source.text)
     }
 
     /// Returns the line and column where a span starts, as [Span::line_column] counts them,
-    /// or `None` if its file is not registered.
+    /// or `None` if its file has no registered text.
     pub(crate) fn line_column(&self, span: Span) -> Option<(u32, u32)> {
-        self.source(span.file)
+        self.text_of(span.file)
             .map(|source| source.line_column(span))
     }
 
     /// Returns the location where a span starts: the name of its file, the line and the column.
-    /// Returns `None` if its file is not registered.
+    /// Returns `None` if its file has no registered text.
     pub(crate) fn location(&self, span: Span) -> Option<Location> {
-        let source = self.source(span.file)?;
+        let source = self.text_of(span.file)?;
         let (line, column) = source.line_column(span);
 
         Some(Location {
@@ -271,19 +273,22 @@ impl Sources {
         diagnostic.with_locations(|span| self.location(span))
     }
 
-    /// Returns every registered source.
+    /// Returns every registered source that has a text.
     pub(crate) fn iter(&self) -> impl Iterator<Item = RegisteredSource<'_>> {
-        self.files.iter().map(|(&file, source)| RegisteredSource {
-            file,
-            name: &source.name,
-            text: &source.text,
+        self.files.iter().filter_map(|(&file, source)| {
+            let source = source.text.as_ref()?;
+            Some(RegisteredSource {
+                file,
+                name: &source.name,
+                text: &source.text,
+            })
         })
     }
 
     /// Returns the source text a span covers,
-    /// or `None` if its file is not registered or the span lies outside its text.
+    /// or `None` if its file has no registered text or the span lies outside its text.
     pub(crate) fn span_text(&self, span: Span) -> Option<&str> {
-        self.source(span.file)?
+        self.text_of(span.file)?
             .text
             .get(span.start as usize..span.end as usize)
     }
@@ -292,17 +297,29 @@ impl Sources {
     fn source(&self, file: SourceId) -> Option<&SourceFile> {
         self.files.get(&file)
     }
+
+    /// Returns the text of the registered source a source id addresses, if it has one.
+    fn text_of(&self, file: SourceId) -> Option<&SourceText> {
+        self.source(file)?.text.as_ref()
+    }
 }
 
 impl Engine {
     /// Drops every transient source that nothing the engine holds points into,
     /// and nothing in `staged` and `given`, the pipeline and the given programs of a program
     /// that a method is about to set or check.
+    /// The sources of `files` stay, the module files that the method's later linkings read
+    /// through.
     ///
     /// The engine holds the pipeline of its program, whose statement versions point into the
     /// files of their spans, the programs it was given, which a change of a setting links again,
     /// and the reports, which point into the files of their labels.
-    pub(in crate::engine) fn sweep_sources(&mut self, staged: &Pipeline, given: &[Program]) {
+    pub(in crate::engine) fn sweep_sources(
+        &mut self,
+        staged: &Pipeline,
+        given: &[Program],
+        files: &ModuleFiles,
+    ) {
         let loaded = self.loaded.as_ref();
         let pipelines = loaded
             .map(|loaded| &loaded.pipeline)
@@ -320,7 +337,11 @@ impl Engine {
             .all()
             .iter()
             .flat_map(|report| report.labels().iter().map(|label| label.span));
-        self.sources.sweep(pipelines.chain(programs).chain(labels));
+        let pointed_into = pipelines
+            .chain(programs)
+            .chain(labels)
+            .map(|span| span.file);
+        self.sources.sweep(pointed_into.chain(files.sources()));
     }
 }
 
@@ -376,8 +397,38 @@ mod tests {
         assert!(sources.instances(inner).is_empty());
     }
 
-    /// A sweep drops the transient sources that no span in use points into.
-    /// It keeps those that one points into, with the files of the `@use` directives around an
+    /// An instance of a file whose text is not registered knows the `@use` directives that made
+    /// it, has no text, name or location, is not listed, and a sweep treats it like any instance.
+    #[test]
+    fn an_instance_of_a_file_without_a_text_knows_the_uses_that_made_it() {
+        let mut sources = Sources::default();
+        let main = sources.add("main.rls", "@use a as one .");
+        let unregistered = SourceId::new(100);
+        let one = sources.add_instance(unregistered, using("one", Some(start_of(main))));
+        let two = sources.add_instance(unregistered, using("two", Some(start_of(one))));
+        let aliases: Vec<&str> = sources
+            .instances(two)
+            .iter()
+            .map(|directive| directive.alias.as_str())
+            .collect();
+        assert_eq!(aliases, ["one", "two"]);
+        assert_eq!(sources.text(one), None);
+        assert_eq!(sources.file_name(one), None);
+        assert_eq!(sources.location(start_of(one)), None);
+        assert_eq!(sources.span_text(start_of(one)), None);
+        let listed: Vec<SourceId> = sources.iter().map(|source| source.file).collect();
+        assert_eq!(listed, [main]);
+
+        // A span in the inner instance keeps both instances, and without one a sweep drops both.
+        sources.sweep([two]);
+        assert_eq!(sources.instances(two).len(), 2);
+        sources.sweep([]);
+        assert!(sources.instances(two).is_empty());
+        assert!(sources.instances(one).is_empty());
+    }
+
+    /// A sweep drops the transient sources that are not in use.
+    /// It keeps those that are, with the files of the `@use` directives around an
     /// instance, and every source that is not transient.
     #[test]
     fn a_sweep_drops_the_transient_sources_that_nothing_points_into() {
@@ -389,7 +440,7 @@ mod tests {
         let reported = sources.add_transient("reported.rls", "p(1) .");
         let unused = sources.add_transient("unused.rls", "p(1) .");
 
-        sources.sweep([start_of(instance), start_of(reported)]);
+        sources.sweep([instance, reported]);
         let registered: Vec<SourceId> = sources.iter().map(|source| source.file).collect();
         assert_eq!(registered, [kept, main, instance, reported]);
         assert_eq!(sources.text(module), None);

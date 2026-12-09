@@ -12,9 +12,8 @@ use crate::model::{Span, Statement, span_ignoring_eq};
 /// and a block inside that block is `graph::tc::name`.
 /// A block adds nothing to a program until a `@use` names it.
 ///
-/// A block sees no predicate and no parameter of the file or block around it,
-/// only its `@prefix` and `@base` declarations,
-/// which the block's own declarations replace.
+/// A block sees nothing of the file or block around it:
+/// no predicate, no parameter, and no `@prefix` or `@base` declaration.
 #[derive(Debug, Clone)]
 pub struct ModuleBlock {
     /// The module's name.

@@ -58,6 +58,92 @@ fn a_second_base_iri_is_an_error() {
     assert_eq!(problems[0].code(), codes::CONFLICTING_BASE, "{problems:?}");
 }
 
+/// A second `@prefix` for a prefix with another IRI is an error for a load and for a check,
+/// labeled at both directives, wherever the names that use the prefix are written.
+#[test]
+fn a_second_iri_for_a_prefix_is_an_error() {
+    let source = "
+        @prefix ex: <https://example.org/> .
+        p(ex:k) .
+        @prefix ex: <https://example.com/> .
+    ";
+    let problem = Engine::new()
+        .set_program(parse(source))
+        .expect_err("a prefix has one IRI");
+    assert_eq!(problem.code(), codes::CONFLICTING_PREFIX, "{problem:?}");
+
+    // The second `@prefix`, and the first it conflicts with.
+    assert_eq!(problem.labels().len(), 2, "{problem:?}");
+
+    let problems = check(source);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(
+        problems[0].code(),
+        codes::CONFLICTING_PREFIX,
+        "{problems:?}"
+    );
+}
+
+/// A check reports every `@base` and `@prefix` whose IRI differs from the first declared.
+#[test]
+fn a_check_reports_every_conflicting_base_and_prefix() {
+    let problems = check(
+        "
+        @prefix a: <https://example.org/a/> .
+        @base <https://example.org/> .
+        @prefix a: <https://example.com/a/> .
+        @base <https://example.com/> .
+        @prefix a: <https://example.net/a/> .
+        p(1) .
+    ",
+    );
+    let found: Vec<_> = problems.iter().map(|problem| problem.code()).collect();
+    assert_eq!(
+        found,
+        [
+            codes::CONFLICTING_PREFIX,
+            codes::CONFLICTING_BASE,
+            codes::CONFLICTING_PREFIX
+        ],
+        "{problems:?}"
+    );
+}
+
+/// A check reports every recursion through negation, each with a label at every rule of it
+/// that negates what depends on the rule.
+#[test]
+fn a_check_reports_every_recursion_through_negation() {
+    let problems = check(
+        "
+        e(1) .
+        p(?x) :- e(?x), ~q(?x) .
+        q(?x) :- e(?x), ~p(?x) .
+        r(?x) :- e(?x), ~s(?x) .
+        s(?x) :- e(?x), ~r(?x) .
+    ",
+    );
+    let recursions: Vec<_> = problems
+        .iter()
+        .filter(|problem| problem.code() == codes::UNSTRATIFIED)
+        .collect();
+    let labels: Vec<usize> = recursions
+        .iter()
+        .map(|problem| problem.labels().len())
+        .collect();
+    assert_eq!(labels, [2, 2], "{problems:?}");
+}
+
+/// Declaring a prefix again with the same IRI is no conflict.
+#[test]
+fn the_same_prefix_again_is_no_conflict() {
+    let mut engine = run("
+        @prefix ex: <https://example.org/> .
+        @prefix ex: <https://example.org/> .
+        p(ex:k) .
+    ");
+    assert_eq!(count(&mut engine, "p"), 1);
+}
+
 /// Declaring the same `@base` again, in the program or in an extension, is no conflict.
 #[test]
 fn the_same_base_again_is_no_conflict() {

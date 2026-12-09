@@ -42,6 +42,11 @@ diagnostic_kinds! {
                explain "A predicate is used with two different numbers of arguments. A \
                         predicate has the same number of arguments everywhere.",
                hint "if these are different predicates, rename one of them";
+        ConflictingPrefix { prefix: String }
+            => CONFLICTING_PREFIX = 2006, error,
+               "the prefix `{prefix}:` is declared again with a different IRI",
+               explain "Two `@prefix` directives of one program declare the same prefix with \
+                        different IRIs. A prefixed name resolves against one IRI per prefix.";
         UnsafeVariable { role: String, variable: String }
             => UNSAFE_VARIABLE = 2101, error,
                "{role} `?{variable}` is not bound in the rule body",

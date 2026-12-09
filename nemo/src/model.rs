@@ -22,6 +22,7 @@ pub mod macros;
 mod module_block;
 mod program;
 mod rule;
+mod spans;
 mod statement;
 mod substitution;
 mod term;

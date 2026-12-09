@@ -32,8 +32,9 @@ pub(super) struct Blocks(Vec<(String, Blocks)>);
 impl Blocks {
     /// Returns the blocks among `statements`, with the blocks inside them.
     ///
-    /// Fails for two blocks of one name in the same file or block.
-    pub(super) fn of(statements: &[Statement]) -> Result<Self, Diagnostic> {
+    /// Of the blocks of one name in the same file or block, the first is the block of that
+    /// name, and each of the others adds a problem to `taken` and is left out.
+    pub(super) fn of(statements: &[Statement], taken: &mut Vec<Diagnostic>) -> Self {
         let mut blocks: Vec<(String, Blocks)> = Vec::new();
         let mut spans: Vec<Option<Span>> = Vec::new();
         for statement in statements {
@@ -50,14 +51,15 @@ impl Blocks {
                     problem = problem.with_label(first, "first defined here");
                 }
 
-                return Err(problem);
+                taken.push(problem);
+                continue;
             }
 
-            blocks.push((block.name.clone(), Self::of(&block.statements)?));
+            blocks.push((block.name.clone(), Self::of(&block.statements, taken)));
             spans.push(block.span);
         }
 
-        Ok(Self(blocks))
+        Self(blocks)
     }
 
     /// Returns the block of the given name, with the blocks inside it.
@@ -119,7 +121,7 @@ impl Context<'_> {
 impl Linker<'_> {
     /// Finds the module that a `@use` written in `context` names.
     ///
-    /// `program` is the directory of the program that contains the outermost `@use`.
+    /// `program` is the program directory of the `@use` (see [location](super::location)).
     /// Returns an error for a name that leads to no module or to two,
     /// for a name that leads out of a root,
     /// and for a name that begins with a root while a module of the same name is in scope

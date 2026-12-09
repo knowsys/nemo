@@ -1,8 +1,14 @@
 //! Modules and the programs that use them: a module is checked on its own, against the names
 //! and types that it declares for its inputs and parameters, and each `@use` is checked for
 //! whether the predicates it binds fit those inputs.
+//! The `@module` blocks of a program are linked as the engine is given them,
+//! also in a program made of several texts, and in one whose text is not registered.
 
-use nemo::{codes, engine::Engine};
+use nemo::{
+    codes,
+    engine::Engine,
+    model::{Program, Statement},
+};
 use nemo_physical::diagnostics::{Diagnostic, Location, Severity};
 
 use crate::common::rows;
@@ -275,4 +281,139 @@ fn a_check_reports_a_binding_of_another_arity_once() {
     };
 
     assert_eq!(error.code(), codes::BINDING_ARITY, "{error:?}");
+}
+
+/// Registers the given texts under their names, parses each with its own source id,
+/// and returns their statements joined into one program, in the given order.
+fn joined(engine: &mut Engine, texts: &[(&str, &str)]) -> Program {
+    let mut statements = Vec::new();
+    for (name, text) in texts {
+        let file = engine.add_source(*name, *text).expect("the text is small");
+        let (parsed, diagnostics) = engine.parse_source(file);
+        assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
+        statements.extend(parsed.statements);
+    }
+
+    Program::new(statements)
+}
+
+/// A text that defines a block and uses it.
+const BLOCK_USER: (&str, &str) = (
+    "b.rls",
+    "@module blk { @output p . p(1) . }\n\
+     @use blk {} as b .\n\
+     r(?x) :- b::p(?x) .\n\
+     @output r .\n",
+);
+
+/// A block of a program made of several texts is linked, whichever text holds it.
+#[test]
+fn a_block_in_the_second_of_two_texts_is_linked() {
+    let mut engine = Engine::new();
+    let program = joined(&mut engine, &[("a.rls", "x(1) .\n"), BLOCK_USER]);
+    engine.set_program(program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    assert_eq!(rows(&mut engine, "r"), ["1"]);
+}
+
+/// A block reads no `@base` of another text of the program, in either order of the texts.
+#[test]
+fn a_block_reads_no_base_of_another_text() {
+    let base = ("base.rls", "@base <http://one/> .\nx(1) .\n");
+    let user = (
+        "user.rls",
+        "@module blk { @output p . p(k) . }\n\
+         @use blk {} as b .\n\
+         <http://two/r>(?x) :- b::p(?x) .\n\
+         @output <http://two/r> .\n",
+    );
+
+    for texts in [[base, user], [user, base]] {
+        let mut engine = Engine::new();
+        let program = joined(&mut engine, &texts);
+        engine.set_program(program).expect("the program loads");
+        engine.reason().expect("reasoning reaches the fixpoint");
+
+        assert_eq!(rows(&mut engine, "http://two/r"), ["k"], "{texts:?}");
+    }
+}
+
+/// A block reads no `@prefix` of another text of the program, in either order of the texts:
+/// the prefix is undeclared in the block.
+#[test]
+fn a_block_reads_no_prefix_of_another_text() {
+    let prefix = ("prefix.rls", "@prefix ex: <http://e/> .\nx(1) .\n");
+    let user = (
+        "user.rls",
+        "@module blk { @output p . p(ex:v) . }\n\
+         @use blk {} as b .\n\
+         r(?x) :- b::p(?x) .\n\
+         @output r .\n",
+    );
+
+    for texts in [[prefix, user], [user, prefix]] {
+        let mut engine = Engine::new();
+        let program = joined(&mut engine, &texts);
+        let problem = engine
+            .set_program(program)
+            .expect_err("`ex:` is undeclared in the block");
+
+        assert_eq!(
+            problem.code(),
+            codes::UNDECLARED_PREFIX,
+            "{texts:?}: {problem:?}"
+        );
+        assert_eq!(
+            problem.location(),
+            Some(&at("user.rls", 1, 29)),
+            "{texts:?}"
+        );
+    }
+}
+
+/// A block whose statements are replaced after parsing is linked as the engine is given it,
+/// not as its text writes it.
+#[test]
+fn a_block_changed_after_parsing_is_linked_as_given() {
+    let mut engine = Engine::new();
+    let mut program = joined(&mut engine, &[BLOCK_USER]);
+    let (replacement, _) = Program::parse("@output p . p(2) .");
+    let Some(Statement::Module(block)) = program.statements.first_mut() else {
+        panic!("the program begins with its block");
+    };
+    block.statements = replacement.statements;
+
+    engine.set_program(program).expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    assert_eq!(rows(&mut engine, "r"), ["2"]);
+}
+
+/// An error in a block is reported once, also if another block uses the block and the program
+/// uses that one twice, whether or not the program's text is registered.
+#[test]
+fn an_error_in_a_block_used_through_another_block_is_reported_once() {
+    let text = "@module inner { @output p . @declare p(int) . p(\"text\") . }\n\
+                @module outer { @output q . @use inner {} as i . q(?x) :- i::p(?x) . }\n\
+                @use outer {} as o .\n\
+                @use outer {} as o2 .\n\
+                r(?x) :- o::q(?x) .\n\
+                r(?x) :- o2::q(?x) .\n\
+                @output r .\n";
+    let count = |program: Program, engine: &mut Engine| {
+        engine
+            .check_program(program)
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.code() == codes::FACT_OUTSIDE_DECLARATION)
+            .count()
+    };
+
+    let mut engine = Engine::new();
+    let program = joined(&mut engine, &[("main.rls", text)]);
+    assert_eq!(count(program, &mut engine), 1, "registered");
+
+    let (program, _) = Program::parse(text);
+    assert_eq!(count(program, &mut Engine::new()), 1, "not registered");
 }

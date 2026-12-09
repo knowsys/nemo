@@ -37,7 +37,7 @@ use crate::{
         stores::Registered,
         written::WrittenProgram,
     },
-    model::Statement,
+    model::{PrefixDirective, Statement},
     pipeline::Pipeline,
 };
 
@@ -338,11 +338,15 @@ impl Engine {
     /// registered for it.
     /// `bindings` are the inputs of modules that the program's own `@use`s bind,
     /// whose bound predicates the validation checks.
+    /// `prefixes_around` are the `@prefix` directives around a `@module` block that is checked
+    /// as a program of its own, innermost last, which a problem with a prefix that the block
+    /// does not declare shows.
     pub(in crate::engine) fn check_written(
         &mut self,
         pipeline: &Pipeline,
         checked: Checked,
         bindings: &[InputBinding],
+        prefixes_around: &[PrefixDirective],
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
         // The rows given through `add_rows` are those that wait for a program,
         // or those that the engine's program holds. A block has none.
@@ -352,6 +356,7 @@ impl Engine {
         let (stores, mut setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
         setup.bindings = bindings;
+        setup.prefixes_around = prefixes_around;
         if checked == Checked::Block {
             setup.imported = &[];
         } else if let Some(held) = &held {
@@ -437,6 +442,7 @@ impl Engine {
                 written: None,
                 whole: &[],
                 bindings: &[],
+                prefixes_around: &[],
                 previous_types: None,
                 context: self.context,
                 imported: self.unloaded_rows.blocks(),

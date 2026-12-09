@@ -1,10 +1,17 @@
 //! The module files: whether a module file or a directory lies at a location,
-//! reading a file's text, and parsing it for each instance.
+//! and reading and parsing a file's text.
 //!
-//! A module's text is read once per linking and registered under the file's path.
-//! Each instance parses it under a source id of its own.
+//! One call of the engine links several times: the program, each module that it uses,
+//! for the module's own check, and, in a check, each `@module` block that no `@use` reaches.
+//! All of these linkings read through the [ModuleFiles] of the call.
+//! So a module's text is read once per call, registered as a source named by the file's path,
+//! and parsed once under that source's id,
+//! and the check of a module reads the statements that its copies were made from.
+//! Each copy of a module of the file is a clone of the parsed statements,
+//! whose spans are moved to a source of the copy's own.
 
 use std::{
+    collections::{HashMap, hash_map},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -18,6 +25,32 @@ use crate::{
         Directive, Identifier, OptionValue, Program, SourceId, Statement, TermKind, UseDirective,
     },
 };
+
+/// The module files that one call of the engine read, for every linking of the call.
+#[derive(Default)]
+pub(in crate::engine) struct ModuleFiles {
+    /// The source ids of the files, by the name they are registered under.
+    sources: HashMap<String, SourceId>,
+    /// The files that parse, by source id.
+    parsed: HashMap<SourceId, ParsedFile>,
+}
+
+impl ModuleFiles {
+    /// Returns the source ids that the files are registered under.
+    ///
+    /// The sources must stay registered while a linking may still read through these files.
+    pub(in crate::engine) fn sources(&self) -> impl Iterator<Item = SourceId> + '_ {
+        self.sources.values().copied()
+    }
+}
+
+/// A module file as parsed, under the file's source id.
+pub(super) struct ParsedFile {
+    /// The file's program.
+    pub(super) program: Program,
+    /// The file's `@module` blocks.
+    pub(super) blocks: Blocks,
+}
 
 /// Resolves the relative resource of a module's `@import` against the directory
 /// the module was read from, so that a module can ship the data it reads.
@@ -75,7 +108,8 @@ impl Linker<'_> {
     /// Returns whether a module file lies at a location,
     /// either on disk, with every part matching exactly, or as a registered module text.
     ///
-    /// `program` is the directory of the program that contains the outermost `@use`.
+    /// `program` is the program directory of the `@use` that names the location
+    /// (see [location](super::location)).
     pub(super) fn exists(&self, location: &Location, program: &Path) -> bool {
         self.texts.contains_key(location)
             || find_exactly(location, location.tree(program, self.roots)).is_ok()
@@ -98,7 +132,6 @@ impl Linker<'_> {
     /// Returns the `@module` blocks of the module file at a location,
     /// or `None` if no module file lies there.
     ///
-    /// The file is read and parsed once per linking.
     /// Fails for a file that cannot be read, that does not parse,
     /// or that has two blocks of one name.
     pub(super) fn file_blocks(
@@ -113,20 +146,7 @@ impl Linker<'_> {
 
         let tree = location.tree(program, self.roots).to_path_buf();
         let file = self.read(location, &tree, directive)?;
-        if !self.blocks.contains_key(&file) {
-            let text = self.sources.text(file).unwrap_or_default().to_owned();
-            let (parsed, diagnostics) = Program::parse_with_file(&text, file);
-            if let Some(problem) = diagnostics
-                .into_iter()
-                .find(|diagnostic| diagnostic.severity() == Severity::Error)
-            {
-                return Err(problem);
-            }
-
-            self.blocks.insert(file, Blocks::of(&parsed.statements)?);
-        }
-
-        Ok(self.blocks.get(&file))
+        Ok(Some(&self.parsed(file)?.blocks))
     }
 
     /// Returns the error that no module file lies at a location,
@@ -162,7 +182,8 @@ impl Linker<'_> {
         problem
     }
 
-    /// Reads a module's text once per linking, and returns the source id it is registered under.
+    /// Reads a module's text, unless a linking of the same call did,
+    /// and returns the source id it is registered under.
     ///
     /// A text registered with [set_module](crate::engine::Engine::set_module)
     /// is used instead of the file.
@@ -175,7 +196,7 @@ impl Linker<'_> {
     ) -> Result<SourceId, Diagnostic> {
         let path = location.file(tree);
         let name = identity(&path);
-        if let Some(&file) = self.files.get(&name) {
+        if let Some(&file) = self.files.sources.get(&name) {
             return Ok(file);
         }
 
@@ -192,7 +213,7 @@ impl Linker<'_> {
         }
 
         let file = self.sources.add_transient(name.clone(), text);
-        self.files.insert(name, file);
+        self.files.sources.insert(name, file);
         Ok(file)
     }
 
@@ -238,34 +259,45 @@ impl Linker<'_> {
         }
     }
 
-    /// Parses a module file's text under the source id of one of its instances,
-    /// so that the statements' spans identify the instance they belong to.
+    /// Returns a module file that [read](Self::read) registered under `file`,
+    /// parsed under that source id, unless a linking of the same call parsed it.
     ///
-    /// Parser warnings are reported for the first instance only.
-    pub(super) fn parse(
-        &mut self,
-        file: SourceId,
-        instance: SourceId,
-    ) -> Result<Vec<Statement>, Diagnostic> {
-        let text = self.sources.text(file).unwrap_or_default().to_owned();
-        let (module, diagnostics) = Program::parse_with_file(&text, instance);
-        let first = self.reported.insert(file);
+    /// Fails for a file that does not parse, or that has two blocks of one name.
+    /// The first error is returned, and the file's other problems of these kinds are reported.
+    /// Such a file is not kept, so each `@use` of it finds and reports the same problems,
+    /// of which a check reports each once.
+    pub(super) fn parsed(&mut self, file: SourceId) -> Result<&ParsedFile, Diagnostic> {
+        let entry = match self.files.parsed.entry(file) {
+            hash_map::Entry::Occupied(entry) => return Ok(entry.into_mut()),
+            hash_map::Entry::Vacant(entry) => entry,
+        };
 
-        // The first error ends linking, and the parser's other
-        // diagnostics are reported with it.
+        let text = self.sources.text(file).unwrap_or_default();
+        let (program, diagnostics) = Program::parse_with_file(text, file);
         let mut failure = None;
         for diagnostic in diagnostics {
             if failure.is_none() && diagnostic.severity() == Severity::Error {
                 failure = Some(diagnostic);
-            } else if first {
+            } else {
                 self.reports.add(diagnostic, self.sources);
             }
         }
-
-        match failure {
-            Some(problem) => Err(problem),
-            None => Ok(module.statements),
+        if let Some(problem) = failure {
+            return Err(problem);
         }
+
+        let mut taken = Vec::new();
+        let blocks = Blocks::of(&program.statements, &mut taken);
+        let mut taken = taken.into_iter();
+        if let Some(problem) = taken.next() {
+            for other in taken {
+                self.reports.add(other, self.sources);
+            }
+
+            return Err(problem);
+        }
+
+        Ok(entry.insert(ParsedFile { program, blocks }))
     }
 }
 

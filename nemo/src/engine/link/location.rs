@@ -6,7 +6,10 @@
 //! each leading `super` goes one directory up,
 //! and a name that begins with a module root names a file inside the root's directory.
 //! A location's *tree* is the directory it is relative to:
-//! the directory of a module root, or of the program that contains the outermost `@use`.
+//! the directory of a module root, or the *program directory* of the `@use` that names it.
+//! That is the directory of the program file that the `@use` is written in.
+//! A `@use` in a copy of a module file has the program directory of the `@use` that made the
+//! copy, so the module files that a program reaches through each other lie in one tree.
 
 use std::{
     collections::HashMap,
@@ -18,8 +21,7 @@ use crate::{diagnostics::ModuleError, model::ModuleName};
 /// A module, or a directory of modules, independent of where its tree lies on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Location {
-    /// The module root it lies in,
-    /// or `None` for the tree around the program containing the outermost `@use`.
+    /// The module root it lies in, or `None` if its tree is a program directory.
     pub(super) root: Option<String>,
     /// How many directories above the program's directory it lies, which is zero inside a
     /// root.
@@ -104,7 +106,8 @@ impl Location {
         Ok(location)
     }
 
-    /// Returns the location's tree: its root's directory, or `program`.
+    /// Returns the location's tree: its root's directory,
+    /// or `program`, the program directory of the `@use` that names the location.
     ///
     /// # Panics
     ///

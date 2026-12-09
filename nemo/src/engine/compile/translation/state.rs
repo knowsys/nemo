@@ -101,10 +101,7 @@ impl TranslationState {
         self.scope
             .lookup(identifier)
             .ok_or_else(|| match identifier {
-                Identifier::Prefixed { prefix, .. } => TranslationError::UndeclaredPrefix {
-                    prefix: prefix.clone(),
-                }
-                .at(span),
+                Identifier::Prefixed { prefix, .. } => self.scope.undeclared_prefix(prefix, span),
                 // A qualified name that reaches translation belongs to no module instance,
                 // since linking resolves the names of a program that uses modules.
                 Identifier::Qualified { module, name } => {

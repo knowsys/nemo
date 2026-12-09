@@ -360,7 +360,8 @@ impl Engine {
     /// - the texts given to [set_program_text](Self::set_program_text) and the other methods that
     ///   take a program as text,
     /// - the files of the modules that a program uses,
-    ///   and the copy of a module that each `@use` makes.
+    ///   and the copy of a module that each `@use` makes,
+    ///   unless the module is a block of a program whose text is not registered.
     ///
     /// The engine drops a source that it registered itself once neither its program nor a
     /// [report](Self::reports) points into it.
@@ -738,7 +739,8 @@ impl Engine {
         let paths = link::block_paths(&program);
         let mut reached = HashSet::new();
         let mut modules = Vec::new();
-        let checked = self.check_inner(&program, &mut reached, &mut modules);
+        let mut files = link::ModuleFiles::default();
+        let checked = self.check_inner(&program, &mut reached, &mut modules, &mut files);
 
         let types = match checked {
             Ok(types) => Some(types),
@@ -748,11 +750,11 @@ impl Engine {
             }
         };
         if !paths.is_empty() {
-            self.check_blocks(&program, paths, reached, &mut modules);
+            self.check_blocks(&program, paths, reached, &mut modules, &mut files);
         }
 
         let module_mark = self.reports.mark();
-        self.check_modules(&program, modules);
+        self.check_modules(&program, modules, &mut files);
         let module_errors = self.reports.take_since(module_mark);
         let mut reports = check::without_repeats(self.reports.take_since(mark), &module_errors);
         reports.extend(module_errors);

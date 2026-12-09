@@ -17,8 +17,8 @@ use crate::{
         location::Location,
     },
     model::{
-        Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, Literal, OptionValue,
-        Span, Statement, Term, TermKind, UseDirective,
+        Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, Literal, ModuleBlock,
+        OptionValue, PrefixDirective, Span, Statement, Term, TermKind, UseDirective,
     },
 };
 
@@ -29,14 +29,17 @@ pub(super) struct ModuleFile {
     /// The location of the file's directory, which the module's own `@use`s are resolved
     /// against.
     pub(super) directory: Location,
-    /// The file's `@module` blocks.
+    /// The program directory of the module's own `@use`s (see [Location::tree]).
+    pub(super) tree: PathBuf,
+    /// The `@module` blocks that the module's own `@use`s find by name:
+    /// those of the module file, or those of the program being linked.
     pub(super) blocks: Blocks,
     /// The directory that the module's own `@import`s are resolved against,
     /// or `None` for a block of the program being linked,
     /// whose imports are resolved as the program's own are.
     pub(super) imports: Option<PathBuf>,
     /// The file's name in diagnostics,
-    /// or `None` for a program whose text is not registered.
+    /// or `None` for a file of the program whose text is not registered.
     pub(super) name: Option<String>,
 }
 
@@ -47,9 +50,9 @@ pub(super) struct InstantiatedModule {
     /// The names of the blocks from the file's top level down to the module,
     /// which are none for the file itself.
     pub(super) path: Vec<String>,
-    /// Its statements, as parsed.
+    /// Its statements, with their spans in the source of this instantiation.
     pub(super) statements: Vec<Statement>,
-    /// Its own name scope, which a block inherits from the blocks and the file around it.
+    /// Its name scope, which its own `@base` and `@prefix` directives declare.
     pub(super) scope: NameScope,
     /// The input predicates it declares: each resolved in its scope, and as written.
     inputs: Vec<(String, Identifier)>,
@@ -689,34 +692,69 @@ fn listed<'a>(inputs: impl Iterator<Item = &'a (String, Identifier)>) -> String 
         .join(", ")
 }
 
-/// Returns the statements of the `@module` block that `path` leads to among `statements`,
-/// and the block's scope, which it inherits from `scope`, the scope of `statements`.
-/// An empty path leads to `statements` themselves.
+/// Returns a copy of the statements of the module that `path` leads to among the statements
+/// of a file, and the module's scope, which its own `@base` and `@prefix` directives declare:
+/// the `@module` block at the end of the path, each block inside the one before,
+/// or the file itself for an empty path.
 ///
-/// Fails for a block that declares two different base IRIs.
+/// Fails for a module that declares two different base IRIs, or two different IRIs for one
+/// prefix. The directives of the file and the blocks around a block are not the block's.
 ///
 /// # Panics
 ///
-/// Panics if `path` leads to no block. A module is read along the path that finding it
-/// took, in a text that was parsed again.
-pub(super) fn take_block(
-    mut statements: Vec<Statement>,
-    mut scope: NameScope,
+/// Panics if `path` leads to no block (see [block_named]).
+pub(super) fn module_at(
+    statements: &[Statement],
     path: &[String],
 ) -> Result<(Vec<Statement>, NameScope), Diagnostic> {
-    NameScope::check_base(&statements)?;
+    let mut module = statements;
     for name in path {
-        let block = statements
-            .into_iter()
-            .find_map(|statement| match statement {
-                Statement::Module(block) if block.name == *name => Some(block),
-                _ => None,
-            })
-            .expect("a module is read along the path that finding it took");
-        NameScope::check_base(&block.statements)?;
-        scope = scope.within(&block.statements);
-        statements = block.statements;
+        module = &block_named(module, name).statements;
+    }
+    if let Some(problem) = NameScope::base_and_prefix_conflicts(module)
+        .into_iter()
+        .next()
+    {
+        return Err(problem);
     }
 
-    Ok((statements, scope))
+    let scope = NameScope::of(module).with_prefixes_around(prefixes_around(statements, path));
+    Ok((module.to_vec(), scope))
+}
+
+/// Returns the `@prefix` directives of the file and of each block around the block that
+/// `path` leads to among the statements of a file, innermost last.
+/// An empty path leads to the file itself, which has none around it.
+///
+/// # Panics
+///
+/// Panics if `path` leads to no block (see [block_named]).
+pub(super) fn prefixes_around(statements: &[Statement], path: &[String]) -> Vec<PrefixDirective> {
+    let mut around = Vec::new();
+    let mut level = statements;
+    for name in path {
+        around.extend(level.iter().filter_map(|statement| match statement {
+            Statement::Directive(Directive::Prefix(directive)) => Some(directive.clone()),
+            _ => None,
+        }));
+        level = &block_named(level, name).statements;
+    }
+
+    around
+}
+
+/// Returns the `@module` block of the given name among `statements`.
+///
+/// # Panics
+///
+/// Panics if `statements` hold no block of that name.
+/// The linker looks a block up only among the statements in which it found the block's name.
+pub(super) fn block_named<'a>(statements: &'a [Statement], name: &str) -> &'a ModuleBlock {
+    statements
+        .iter()
+        .find_map(|statement| match statement {
+            Statement::Module(block) if block.name == name => Some(block),
+            _ => None,
+        })
+        .expect("a block is looked up where its name was found")
 }

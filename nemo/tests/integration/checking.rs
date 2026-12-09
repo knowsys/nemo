@@ -421,8 +421,78 @@ fn a_block_that_a_block_that_does_not_link_uses_is_checked() {
     assert!(problems.contains(&codes::NEVER_FIRES), "{problems:?}");
 }
 
+/// A check reports every `@use` that does not link, and goes on with the rest of the program.
+/// What such a `@use` would offer may have any facts,
+/// so a rule that reads it is checked, and causes no problem of its own.
+#[test]
+fn a_check_reports_every_use_that_does_not_link() {
+    let problems = found(
+        "@use absent {} as a .\n\
+         @use missing {} as m .\n\
+         r(?x) :- a::p(?x), m::q(?x) .\n\
+         t(?x) :- r(?x) .\n\
+         @output t .\n\
+         s(1) .\n\
+         s(1, 2) .\n",
+    );
+    assert_eq!(
+        problems,
+        [
+            codes::NO_SUCH_MODULE,
+            codes::NO_SUCH_MODULE,
+            codes::ARITY_MISMATCH
+        ]
+    );
+}
+
+/// An alias that two `@use`s take stands for the first of them, also if the second is refused,
+/// and an alias of a `@use` that does not link stands for a later `@use` that takes it.
+#[test]
+fn an_alias_stands_for_the_use_that_links() {
+    let twice = found(
+        "@module one { @output p . @declare p(int) . p(1) . }\n\
+         @module two { @output q . q(2) . }\n\
+         @use one {} as a .\n\
+         @use two {} as a .\n\
+         r(?x) :- a::p(?x) .\n\
+         @output r .\n",
+    );
+    assert_eq!(twice, [codes::DUPLICATE_ALIAS]);
+
+    let later = found(
+        "@module one { @output p . @declare p(int) . p(1) . }\n\
+         @use absent {} as a .\n\
+         @use one {} as a .\n\
+         r(?x) :- a::p(?x) .\n\
+         r(?x) :- a::missing(?x) .\n\
+         @output r .\n",
+    );
+    assert_eq!(later, [codes::NO_SUCH_MODULE, codes::NOT_OFFERED]);
+}
+
+/// A check reports every block whose name another block beside it has,
+/// links the first block of each name, and checks the blocks.
+#[test]
+fn a_check_reports_every_block_of_a_name_that_is_taken() {
+    let problems = found(
+        "@module m { @output p . p(1) . }\n\
+         @module m { @output p . p(2) . }\n\
+         @module m { @output p . p(3) . }\n\
+         @module other { @output q . q(?x) :- r(?x) . }\n\
+         @use m {} as m .\n\
+         @output t .\n\
+         t(?x) :- m::p(?x) .\n",
+    );
+    let duplicates = problems
+        .iter()
+        .filter(|code| **code == codes::DUPLICATE_MODULE)
+        .count();
+    assert_eq!(duplicates, 2, "{problems:?}");
+    assert!(problems.contains(&codes::NEVER_FIRES), "{problems:?}");
+}
+
 /// A block that no `@use` reaches is checked in its own scope:
-/// with the declarations around it that it does not replace,
+/// with its own declarations and none of the file around it,
 /// with its `@use`s finding modules from the block outwards,
 /// and with its inputs and its parameters without a value open, as in a module's check.
 #[test]
@@ -437,6 +507,7 @@ fn a_block_is_checked_in_its_own_scope() {
                 p(1) .
             }
             @module user {
+                @prefix ex: <http://example.org/> .
                 @base <http://example.org/user/> .
                 @input e .
                 @parameter $n: int .
@@ -448,6 +519,25 @@ fn a_block_is_checked_in_its_own_scope() {
     ",
     );
     assert!(problems.is_empty(), "{problems:?}");
+
+    // A prefix declared around the block only is undeclared in it,
+    // and the problem shows that declaration.
+    let problems = check(
+        "@prefix ex: <http://example.org/> .\n\
+         @module user { @input e . @output r . r(?x) :- e(?x), ex:q(?x) . }",
+    );
+    let [problem] = problems.as_slice() else {
+        panic!("one problem: {problems:?}");
+    };
+    assert_eq!(problem.code(), codes::UNDECLARED_PREFIX, "{problem:?}");
+    assert_eq!(problem.labels().len(), 2, "{problem:?}");
+    assert!(
+        problem
+            .notes()
+            .iter()
+            .any(|note| note.contains("reads no `@prefix`")),
+        "{problem:?}"
+    );
 }
 
 /// A value set for a parameter of the program is no problem of a block that no `@use`

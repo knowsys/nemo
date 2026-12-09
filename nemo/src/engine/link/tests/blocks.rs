@@ -115,34 +115,58 @@ fn a_block_sees_nothing_of_the_program_around_it() {
     assert_eq!(count(&engine, "seen"), 0);
 }
 
-/// A block resolves names with the prefixes around it, and its own replace them.
+/// A block resolves names with its own `@prefix` and `@base` declarations,
+/// and with none of the file around it.
 #[test]
-fn a_block_inherits_the_prefixes_around_it() {
+fn a_block_reads_no_prefix_and_no_base_around_it() {
     let mut engine = run(
         "
-        @prefix ex: <https://example.org/> .
         @prefix my: <https://example.org/outer#> .
+        @base <https://example.org/outer/> .
         @module m {
             @prefix my: <https://example.org/inner#> .
             @output p, q .
-            p(ex:a) .
+            p(k) .
             q(my:b) .
         }
         @use m .
-        p(?x) :- m::p(?x) .
-        q(?x) :- m::q(?x) .
+        <https://example.org/p>(?x) :- m::p(?x) .
+        <https://example.org/q>(?x) :- m::q(?x) .
         ",
         &[],
     )
-    .expect("`ex:` is declared around the block");
+    .expect("the block declares the prefix that it uses");
     let iri = |text: &str| vec![vec![DataValue::iri(text)]];
     assert_eq!(
-        engine.rows("p").expect("`p` is kept"),
-        iri("https://example.org/a")
+        engine.rows("https://example.org/p").expect("`p` is kept"),
+        iri("k")
     );
     assert_eq!(
-        engine.rows("q").expect("`q` is kept"),
+        engine.rows("https://example.org/q").expect("`q` is kept"),
         iri("https://example.org/inner#b")
+    );
+
+    let problem = run(
+        "
+        @prefix ex: <https://example.org/> .
+        @module m { @output p . p(ex:a) . }
+        @use m .
+        r(?x) :- m::p(?x) .
+        ",
+        &[],
+    )
+    .expect_err("`ex:` is declared around the block only");
+    assert_eq!(problem.code(), codes::UNDECLARED_PREFIX, "{problem:?}");
+
+    // The problem shows the declaration around the block, and says that the block does not
+    // read it.
+    assert_eq!(problem.labels().len(), 2, "{problem:?}");
+    assert!(
+        problem
+            .notes()
+            .iter()
+            .any(|note| note.contains("reads no `@prefix`")),
+        "{problem:?}"
     );
 }
 
@@ -177,7 +201,9 @@ fn linking_removes_the_blocks() {
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let linked = engine.link_program(program).expect("the program links");
+    let linked = engine
+        .link_program(program, &mut ModuleFiles::default())
+        .expect("the program links");
     assert_eq!(linked.program.to_string(), "p(1) .");
 }
 
@@ -257,4 +283,47 @@ r(?x, ?y) :- tc::reach(?x, ?y) .",
     .expect_err("the file `tc` offers nothing");
     assert_eq!(problem.code(), codes::NOT_OFFERED, "{problem:?}");
     assert!(names_block(&problem), "{problem:?}");
+}
+
+/// A `@use` in a block of a program made of several files finds its module beside the block's
+/// file, whichever file comes first.
+#[test]
+fn a_use_in_a_block_is_resolved_beside_the_blocks_file() {
+    let temporary = directory_with(&[
+        (
+            "main.rls",
+            "@module blk { @output p . @use m {} as inner . p(?x) :- inner::p(?x) . }\n",
+        ),
+        ("m.rls", "@output p .\np(beside_main) .\n"),
+        (
+            "sub/user.rls",
+            "@use blk {} as b .\nr(?x) :- b::p(?x) .\n@output r .\n",
+        ),
+        ("sub/m.rls", "@output p .\np(beside_user) .\n"),
+    ]);
+    let files = [
+        temporary.path().join("main.rls"),
+        temporary.path().join("sub/user.rls"),
+    ];
+
+    for order in [[0, 1], [1, 0]] {
+        let mut engine = Engine::new();
+        let mut statements = Vec::new();
+        for index in order {
+            let file = engine
+                .add_source_file(&files[index])
+                .expect("the file is readable");
+            let (parsed, diagnostics) = engine.parse_source(file);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            statements.extend(parsed.statements);
+        }
+
+        let linked = engine
+            .link_program(Program::new(statements), &mut ModuleFiles::default())
+            .expect("the program links")
+            .program
+            .to_string();
+        assert!(linked.contains("beside_main"), "{order:?}: {linked}");
+        assert!(!linked.contains("beside_user"), "{order:?}: {linked}");
+    }
 }

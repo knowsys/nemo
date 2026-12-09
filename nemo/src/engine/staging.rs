@@ -49,7 +49,7 @@ use crate::{
         Engine, PredicateSelection,
         compile::compiled::CompiledProgram,
         evaluate::{extensional::ExtensionalOrigin, read::ReadImport},
-        link::{InputBinding, Linked, is_instance_parameter},
+        link::{InputBinding, Linked, ModuleFiles, is_instance_parameter},
         loaded::LoadedProgram,
         reports::ReportMark,
         settings::Settings,
@@ -207,10 +207,11 @@ impl Engine {
 
         // The reports of linking the program are the program's too.
         let reports = self.reports.mark();
+        let mut files = ModuleFiles::default();
         let (given, linked) = match kind {
             LoadKind::Restage => {
                 let given = self.held().given.clone();
-                let linked = self.link_given(&given);
+                let linked = self.link_given(&given, &mut files);
                 (given, linked)
             }
             LoadKind::Reread => {
@@ -219,6 +220,7 @@ impl Engine {
                     program: held.pipeline.program(held.pipeline.written()),
                     modules: Vec::new(),
                     bindings: held.bindings.clone(),
+                    prefixes_around: Vec::new(),
                 };
                 (held.given.clone(), Ok(linked))
             }
@@ -227,16 +229,17 @@ impl Engine {
                 given.push(program.clone());
                 // An extension may give the predicates that the program binds more values.
                 let mut bindings = self.held().bindings.clone();
-                let linked = self.link_checked(program).map(|mut linked| {
+                let linked = self.link_checked(program, &mut files).map(|mut linked| {
                     bindings.append(&mut linked.bindings);
                     linked.bindings = bindings;
                     linked
                 });
                 (given, linked)
             }
-            LoadKind::Load | LoadKind::Replace => {
-                (vec![program.clone()], self.link_checked(program))
-            }
+            LoadKind::Load | LoadKind::Replace => (
+                vec![program.clone()],
+                self.link_checked(program, &mut files),
+            ),
         };
         let written = linked.and_then(|linked| {
             let mut program = linked.program;
@@ -247,19 +250,24 @@ impl Engine {
         load.reread = reread;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
-        self.sweep_sources(&load.pipeline, &load.given);
+        // No linking follows, so the module files that nothing else points into go too.
+        self.sweep_sources(&load.pipeline, &load.given, &ModuleFiles::default());
 
         self.finish_loading(load, reports)
     }
 
     /// Links each of the given programs, as [link_checked](Self::link_checked) does,
     /// and returns their statements as one program, with the inputs that they bind.
-    fn link_given(&mut self, given: &[Program]) -> Result<Linked, Diagnostic> {
+    fn link_given(
+        &mut self,
+        given: &[Program],
+        files: &mut ModuleFiles,
+    ) -> Result<Linked, Diagnostic> {
         let mut statements = Vec::new();
         let mut modules = Vec::new();
         let mut bindings = Vec::new();
         for program in given {
-            let linked = self.link_checked(program.clone())?;
+            let linked = self.link_checked(program.clone(), files)?;
             statements.extend(linked.program.statements);
             modules.extend(linked.modules);
             bindings.extend(linked.bindings);
@@ -269,6 +277,7 @@ impl Engine {
             program: Program::new(statements),
             modules,
             bindings,
+            prefixes_around: Vec::new(),
         })
     }
 
@@ -276,11 +285,17 @@ impl Engine {
     /// (see [module_errors](Self::module_errors)).
     ///
     /// Fails for the first problem of linking, or the first error of a module.
-    fn link_checked(&mut self, program: Program) -> Result<Linked, Diagnostic> {
+    /// `files` are the module files of the load, which each of its linkings reads through.
+    fn link_checked(
+        &mut self,
+        program: Program,
+        files: &mut ModuleFiles,
+    ) -> Result<Linked, Diagnostic> {
         let given = program.clone();
-        let linked = self.link_program(program)?;
+        let linked = self.link_program(program, files)?;
         for module in &linked.modules {
-            if let Some(problem) = self.module_errors(&given, module).into_iter().next() {
+            let errors = self.module_errors(&given, module, files);
+            if let Some(problem) = errors.into_iter().next() {
                 return Err(problem);
             }
         }

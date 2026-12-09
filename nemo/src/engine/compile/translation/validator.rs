@@ -41,7 +41,8 @@ use crate::{
         written::WrittenProgram,
     },
     model::{
-        Directive, Fact, Identifier, Operation, Rule, Span, Statement, Term, TypeExpression, Walk,
+        Directive, Fact, Identifier, Operation, PrefixDirective, Rule, Span, Statement, Term,
+        TypeExpression, Walk,
     },
     pipeline::{Pipeline, RevisionId, StatementId},
 };
@@ -98,6 +99,9 @@ pub(crate) struct ValidationSetup<'a> {
     /// The validation checks that each bound predicate fits its input:
     /// its number of arguments, and the types of the values it may hold.
     pub(crate) bindings: &'a [InputBinding],
+    /// The `@prefix` directives of the file and the blocks around the program, innermost last,
+    /// in the check of a `@module` block as a program of its own, which reads none of them.
+    pub(crate) prefixes_around: &'a [PrefixDirective],
     /// The column types with which the loaded program was analyzed, by predicate,
     /// in the validation of a written program that changes the loaded one.
     ///
@@ -450,11 +454,12 @@ impl<'a> Validator<'a> {
         // same null.
         self.create_blank_nodes(statements);
 
-        if let Err(problem) = NameScope::check_base(statements.iter().copied()) {
+        for problem in NameScope::base_and_prefix_conflicts(statements.iter().copied()) {
             self.report_or_fail(problem)?;
         }
 
-        self.state.scope = NameScope::of(statements.iter().copied());
+        self.state.scope = NameScope::of(statements.iter().copied())
+            .with_prefixes_around(self.setup.prefixes_around.to_vec());
         let scope = &self.state.scope;
         self.state.arguments =
             PredicateArguments::of(statements.iter().copied(), |name| scope.lookup(name));
@@ -685,8 +690,11 @@ impl<'a> Validator<'a> {
         }
         let strata = match strata::stratify(&compiled.rules, &compiled.sources) {
             Ok(strata) => strata,
-            Err(problem) => {
-                self.report_or_fail(problem)?;
+            Err(problems) => {
+                for problem in problems {
+                    self.report_or_fail(problem)?;
+                }
+
                 Vec::new()
             }
         };

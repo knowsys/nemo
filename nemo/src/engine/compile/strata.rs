@@ -20,13 +20,14 @@ use crate::{
 /// Returns the strata of the compiled rules, as lists of rule indices in dependency order.
 ///
 /// Strata that do not depend on each other are ordered by their smallest rule index.
-/// Fails for a program that is not stratified,
-/// with a label on a rule that negates or aggregates over its own recursion.
-/// The label is put at the rule's position in `sources`, which has one entry per rule.
+/// Fails for a program that is not stratified, with one problem for each recursion that a
+/// rule negates or aggregates over, in the order of the first such rule of each.
+/// The problem has a label on every such rule of the recursion,
+/// at the rule's position in `sources`, which has one entry per rule.
 pub(crate) fn stratify(
     rules: &[CompiledRule],
     sources: &[RuleSource],
-) -> Result<Vec<Vec<usize>>, Diagnostic> {
+) -> Result<Vec<Vec<usize>>, Vec<Diagnostic>> {
     let count = rules.len();
     if count == 0 {
         return Ok(Vec::new());
@@ -44,29 +45,56 @@ pub(crate) fn stratify(
         }
     }
 
+    // What each rule that reads its own component through a negative edge does there.
+    let mut reads_own_recursion: Vec<Option<&str>> = vec![None; count];
     for (producer, targets) in edges.iter().enumerate() {
         for &(consumer, negative) in targets {
-            if negative && component_of[producer] == component_of[consumer] {
-                let diagnostic = TranslationError::Unstratified.diagnostic();
-                let negates = rules[consumer].negated.iter().any(|atom| {
-                    derived_by
-                        .get(&atom.table)
-                        .is_some_and(|producers| producers.contains(&producer))
-                });
-                let label = if negates {
-                    "this rule negates a predicate that depends on what the rule derives"
-                } else {
-                    "this rule aggregates facts that depend on what the rule derives"
-                };
-                return Err(match sources[consumer].span {
-                    Some(span) => diagnostic.with_label(span, label),
-                    None => diagnostic.with_note(label.replacen("this rule", "a rule", 1)),
-                });
+            if !negative
+                || component_of[producer] != component_of[consumer]
+                || reads_own_recursion[consumer].is_some()
+            {
+                continue;
             }
+
+            let negates = rules[consumer].negated.iter().any(|atom| {
+                derived_by
+                    .get(&atom.table)
+                    .is_some_and(|producers| producers.contains(&producer))
+            });
+            reads_own_recursion[consumer] = Some(if negates {
+                "this rule negates a predicate that depends on what the rule derives"
+            } else {
+                "this rule aggregates facts that depend on what the rule derives"
+            });
         }
     }
 
-    Ok(components)
+    // One problem per component, which the rules reach in rule order.
+    let mut problems: Vec<Option<Diagnostic>> = vec![None; components.len()];
+    let mut reported = Vec::new();
+    for (rule, label) in reads_own_recursion.into_iter().enumerate() {
+        let Some(label) = label else {
+            continue;
+        };
+
+        let component = component_of[rule];
+        let problem = problems[component].take().unwrap_or_else(|| {
+            reported.push(component);
+            TranslationError::Unstratified.diagnostic()
+        });
+        problems[component] = Some(match sources[rule].span {
+            Some(span) => problem.with_label(span, label),
+            None => problem.with_note(label.replacen("this rule", "a rule", 1)),
+        });
+    }
+    if reported.is_empty() {
+        return Ok(components);
+    }
+
+    Err(reported
+        .into_iter()
+        .filter_map(|component| problems[component].take())
+        .collect())
 }
 
 /// Returns the rules that derive each predicate,

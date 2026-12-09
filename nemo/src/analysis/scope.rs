@@ -1,9 +1,11 @@
-//! The name scope of one file, which its `@base` and `@prefix` directives declare.
+//! The name scope of one module, which its `@base` and `@prefix` directives declare.
 //!
-//! A name is resolved in the file that it is written in,
+//! A name is resolved in the module that it is written in,
 //! so the declarations of a module apply to that module alone.
-//! A `@module` block inherits the scope around it, and its own declarations replace
-//! inherited ones.
+//! A module is a file or a `@module` block,
+//! and a block has the scope of its own declarations, not of the file around it.
+//! The scope of a block knows the prefixes that are declared around it only to say so
+//! where the block uses one of them.
 //! A linked program has one scope,
 //! since the statements of its module instances contain resolved names.
 
@@ -13,24 +15,27 @@ use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
     diagnostics::{ModuleError, TranslationError},
-    model::{Directive, Identifier, Span, Statement},
+    model::{BaseDirective, Directive, Identifier, PrefixDirective, Span, Statement},
 };
 
-/// The name scope of one file.
+/// The name scope of one module.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NameScope {
     /// The base IRI that bare names are appended to, if one is declared.
     base: Option<String>,
     /// The declared prefixes, mapped to their IRIs.
     prefixes: HashMap<String, String>,
+    /// The `@prefix` directives of the file and the blocks around a block, innermost last,
+    /// which the block does not read.
+    around: Vec<PrefixDirective>,
 }
 
 impl NameScope {
     /// Returns the scope that the directives among `statements` declare.
     ///
-    /// The first `@base` counts,
-    /// and [check_base](Self::check_base) rejects a later one with a different IRI.
-    /// A later `@prefix` for the same prefix replaces an earlier one.
+    /// The first `@base` and the first `@prefix` for each prefix count,
+    /// and a later one with a different IRI is a
+    /// [conflict](Self::base_and_prefix_conflicts).
     pub(crate) fn of<'s>(statements: impl IntoIterator<Item = &'s Statement>) -> Self {
         let mut scope = Self::default();
         for statement in statements {
@@ -41,7 +46,8 @@ impl NameScope {
                 Statement::Directive(Directive::Prefix(directive)) => {
                     scope
                         .prefixes
-                        .insert(directive.prefix.clone(), directive.iri.clone());
+                        .entry(directive.prefix.clone())
+                        .or_insert_with(|| directive.iri.clone());
                 }
                 _ => {}
             }
@@ -50,51 +56,65 @@ impl NameScope {
         scope
     }
 
-    /// Returns the scope of a `@module` block inside this scope,
-    /// given the block's statements.
+    /// Returns the scope with the `@prefix` directives of the file and the blocks around the
+    /// block that it is the scope of, innermost last.
     ///
-    /// The block's `@base` replaces the inherited one,
-    /// and its `@prefix` declarations replace inherited ones of the same prefixes.
-    pub(crate) fn within<'s>(&self, statements: impl IntoIterator<Item = &'s Statement>) -> Self {
-        let own = Self::of(statements);
-        let mut scope = self.clone();
-        if own.base.is_some() {
-            scope.base = own.base;
-        }
-        scope.prefixes.extend(own.prefixes);
-        scope
+    /// The block does not read them.
+    /// A name that uses one of their prefixes is as undeclared as any other,
+    /// and its diagnostic shows the directive.
+    pub(crate) fn with_prefixes_around(mut self, around: Vec<PrefixDirective>) -> Self {
+        self.around = around;
+        self
     }
 
-    /// Checks that the statements declare at most one base IRI.
+    /// Returns a problem for each `@base` and each `@prefix` among the statements whose IRI
+    /// differs from that of the first `@base`, or of the first `@prefix` for the same prefix:
+    /// [ConflictingBase](TranslationError::ConflictingBase) or
+    /// [ConflictingPrefix](TranslationError::ConflictingPrefix) at the directive,
+    /// with a label at the first declaration.
     ///
-    /// The same `@base` may appear again.
-    ///
-    /// # Errors
-    ///
-    /// Returns [ConflictingBase](TranslationError::ConflictingBase) at the first `@base`
-    /// whose IRI differs from the first one, with a label at the first one.
-    pub(crate) fn check_base<'s>(
+    /// The same `@base` or `@prefix` may appear again.
+    pub(crate) fn base_and_prefix_conflicts<'s>(
         statements: impl IntoIterator<Item = &'s Statement>,
-    ) -> Result<(), Diagnostic> {
-        let mut bases = statements
-            .into_iter()
-            .filter_map(|statement| match statement {
-                Statement::Directive(Directive::Base(directive)) => Some(directive),
-                _ => None,
-            });
-        let Some(first) = bases.next() else {
-            return Ok(());
-        };
-        let Some(other) = bases.find(|base| base.iri != first.iri) else {
-            return Ok(());
-        };
+    ) -> Vec<Diagnostic> {
+        let mut base: Option<&BaseDirective> = None;
+        let mut prefixes: HashMap<&str, &PrefixDirective> = HashMap::new();
+        let mut conflicts = Vec::new();
+        for statement in statements {
+            let (problem, first) = match statement {
+                Statement::Directive(Directive::Base(directive)) => {
+                    let first = *base.get_or_insert(directive);
+                    if first.iri == directive.iri {
+                        continue;
+                    }
 
-        let mut problem = TranslationError::ConflictingBase.at(other.span);
-        if let Some(span) = first.span {
-            problem = problem.with_label(span, "first declared here");
+                    let problem = TranslationError::ConflictingBase.at(directive.span);
+                    (problem, first.span)
+                }
+                Statement::Directive(Directive::Prefix(directive)) => {
+                    let first = *prefixes
+                        .entry(directive.prefix.as_str())
+                        .or_insert(directive);
+                    if first.iri == directive.iri {
+                        continue;
+                    }
+
+                    let problem = TranslationError::ConflictingPrefix {
+                        prefix: directive.prefix.clone(),
+                    }
+                    .at(directive.span);
+                    (problem, first.span)
+                }
+                _ => continue,
+            };
+
+            conflicts.push(match first {
+                Some(span) => problem.with_label(span, "first declared here"),
+                None => problem,
+            });
         }
 
-        Err(problem)
+        conflicts
     }
 
     /// Returns the base IRI, if declared.
@@ -136,10 +156,7 @@ impl NameScope {
         span: Option<Span>,
     ) -> Result<String, Diagnostic> {
         self.lookup(identifier).ok_or_else(|| match identifier {
-            Identifier::Prefixed { prefix, .. } => TranslationError::UndeclaredPrefix {
-                prefix: prefix.clone(),
-            }
-            .at(span),
+            Identifier::Prefixed { prefix, .. } => self.undeclared_prefix(prefix, span),
             Identifier::Qualified { module, name } => ModuleError::QualifiedUnresolvable {
                 module: module.clone(),
                 name: name.clone(),
@@ -149,6 +166,32 @@ impl NameScope {
                 unreachable!("bare and absolute names always resolve")
             }
         })
+    }
+
+    /// Returns the problem of a name at `span` that uses a prefix that the scope does not
+    /// declare.
+    ///
+    /// If the file or a block around the scope's block declares the prefix,
+    /// the problem shows the innermost such directive, and says that the block does not read it.
+    pub(crate) fn undeclared_prefix(&self, prefix: &str, span: Option<Span>) -> Diagnostic {
+        let problem = TranslationError::UndeclaredPrefix {
+            prefix: prefix.to_owned(),
+        }
+        .at(span);
+        let Some(outside) = self
+            .around
+            .iter()
+            .rev()
+            .find(|directive| directive.prefix == prefix)
+        else {
+            return problem;
+        };
+
+        let problem = match outside.span {
+            Some(span) => problem.with_label(span, "declared here, outside the block"),
+            None => problem,
+        };
+        problem.with_note("a `@module` block reads no `@prefix` from the file around it")
     }
 
     /// Returns the predicates that statements declare `@output` or export,

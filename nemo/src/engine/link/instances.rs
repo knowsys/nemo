@@ -19,13 +19,14 @@ pub(super) struct InstancesByAlias {
 }
 
 impl InstancesByAlias {
-    /// Records one instantiation, or returns an error if its alias is already taken.
+    /// Records one instantiation, or returns an error if its alias is already taken,
+    /// which then keeps standing for the instantiation that took it.
     pub(super) fn add(
         &mut self,
         directive: &UseDirective,
         instance: InstanceInterface,
     ) -> Result<(), Diagnostic> {
-        if let Some(earlier) = self.by_alias.insert(directive.alias.clone(), instance) {
+        if let Some(earlier) = self.by_alias.get(&directive.alias) {
             let mut problem = ModuleError::DuplicateAlias {
                 alias: directive.alias.clone(),
             }
@@ -37,6 +38,7 @@ impl InstancesByAlias {
             return Err(problem);
         }
 
+        self.by_alias.insert(directive.alias.clone(), instance);
         Ok(())
     }
 

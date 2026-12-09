@@ -130,6 +130,34 @@ fn each_program_file_reads_its_imports_beside_itself() {
 }
 
 #[test]
+fn a_block_reads_its_imports_beside_its_file() {
+    let directory = workspace("imports-beside-block");
+    for name in ["first", "second"] {
+        fs::create_dir_all(directory.join(name)).expect("the workspace is writable");
+    }
+    write(&directory.join("first"), "rows.csv", "1\n");
+    write(&directory.join("second"), "rows.csv", "2\n");
+    write(&directory.join("first"), "a.rls", "x(1) .\n");
+    write(
+        &directory.join("second"),
+        "b.rls",
+        "@module blk { @output p . @import p from csv { resource: \"rows.csv\" } . }\n\
+         @use blk {} as b .\n\
+         r(?x) :- b::p(?x) .\n\
+         @output r .\n",
+    );
+
+    for files in [
+        ["first/a.rls", "second/b.rls"],
+        ["second/b.rls", "first/a.rls"],
+    ] {
+        let outcome = run(&directory, &[files[0], files[1], "-P"]);
+        assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+        assert!(outcome.stdout.contains("r(2)"), "{}", outcome.stdout);
+    }
+}
+
+#[test]
 fn the_import_directory_resolves_every_relative_import() {
     let directory = workspace("import-directory");
     fs::create_dir_all(directory.join("data")).expect("the workspace is writable");

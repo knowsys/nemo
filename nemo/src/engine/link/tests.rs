@@ -3,6 +3,8 @@
 
 use super::{files::identity, *};
 
+use nemo_physical::diagnostics::Severity;
+
 use crate::{codes, engine::Engine, model::Program, testing::TempDirectory};
 
 mod blocks;
@@ -53,7 +55,9 @@ fn link_in(directory: &Path, program: &str) -> Result<Program, Diagnostic> {
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.link_program(parsed).map(|linked| linked.program)
+    engine
+        .link_program(parsed, &mut ModuleFiles::default())
+        .map(|linked| linked.program)
 }
 
 /// Creates a temporary directory holding the given files.
@@ -662,7 +666,7 @@ fn a_module_chain_deeper_than_the_limit_is_an_error() {
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let problem = engine
-        .link_program(program)
+        .link_program(program, &mut ModuleFiles::default())
         .expect_err("the chain is too deep");
     assert_eq!(problem.code(), codes::MODULES_TOO_DEEP, "{problem:?}");
 }
@@ -762,13 +766,138 @@ fn a_module_with_two_base_iris_is_an_error() {
     assert_eq!(problem.code(), codes::CONFLICTING_BASE, "{problem:?}");
 }
 
+/// Every syntax error of a module file is reported, in the file and without a label at the
+/// `@use`, whether the `@use` names the file or a block of it.
+#[test]
+fn the_syntax_errors_of_a_module_file_are_all_reported_in_the_file() {
+    let module = "@module blk { @output p . p(1) . }\n@output q .\nq(2 .\nq(3 .\n";
+    for program in ["@use lib {} as a .", "@use lib::blk {} as a ."] {
+        let mut engine = Engine::new();
+        engine
+            .set_module("lib", module)
+            .expect("the name is a module name");
+        let report = engine.check_program_text("main.rls", program);
+        let errors: Vec<&Diagnostic> = report
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.severity() == Severity::Error)
+            .collect();
+
+        let mut lines: Vec<Option<u32>> = errors
+            .iter()
+            .map(|error| {
+                let [label] = error.labels() else {
+                    panic!("one label: {error:?}");
+                };
+                let location = label.location.as_ref()?;
+                (location.source.as_deref() == Some("lib.rls")).then_some(location.line)
+            })
+            .collect();
+        lines.sort_unstable();
+        assert_eq!(lines, [Some(3), Some(4)], "{program}: {errors:?}");
+    }
+}
+
+/// One check reads each module file once, however many of its linkings use the file:
+/// that of the program, those of its blocks, and those of the checks of its modules.
+#[test]
+fn a_check_registers_each_module_file_once() {
+    let mut engine = Engine::new();
+    for (name, text) in [
+        ("inner", "@output p .\np(1) .\n"),
+        (
+            "lib",
+            "@use inner {} as i .\n@output q .\nq(?x) :- i::p(?x) .\n",
+        ),
+    ] {
+        engine
+            .set_module(name, text)
+            .expect("the name is a module name");
+    }
+
+    let report = engine.check_program_text(
+        "main.rls",
+        "@use lib {} as a .\n\
+         @use lib {} as b .\n\
+         @module one { @use lib {} as l . @output r . r(?x) :- l::q(?x) . }\n\
+         @module two { @use lib {} as l . @output r . r(?x) :- l::q(?x) . }\n\
+         s(?x) :- a::q(?x), b::q(?x) .\n\
+         @output s .\n",
+    );
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+
+    for name in ["lib.rls", "inner.rls"] {
+        let files = engine
+            .sources
+            .iter()
+            .filter(|source| source.name == name)
+            .filter(|source| engine.sources.instances(source.file).is_empty())
+            .count();
+        assert_eq!(files, 1, "{name}");
+    }
+}
+
+/// A check reports each syntax error of a module file once,
+/// however many `@use`s of the program and of its blocks name the file.
+#[test]
+fn a_check_reports_the_syntax_errors_of_a_module_file_once() {
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib", "@output q .\nq(2 .\nq(3 .\n")
+        .expect("the name is a module name");
+    let report = engine.check_program_text(
+        "main.rls",
+        "@use lib {} as a .\n@use lib {} as b .\n@module blk { @use lib {} as l . }\n",
+    );
+    let mut lines: Vec<u32> = report
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.severity() == Severity::Error)
+        .filter_map(|diagnostic| Some(diagnostic.location()?.line))
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [2, 3], "{:?}", report.diagnostics());
+}
+
+/// A block reads no `@base` and no `@prefix` of the file around it,
+/// so a conflict among those is a problem of the file, and none of a program that uses the block.
+#[test]
+fn a_conflict_around_a_block_is_no_problem_of_the_block() {
+    let module = "@base <https://example.org/> . @base <https://example.com/> .\n\
+                  @prefix ex: <https://example.org/> . @prefix ex: <https://example.com/> .\n\
+                  @module blk { @output p . p(1) . }";
+    load("@use lib::blk {} as b .", &[("lib", module)]).expect("the block declares no conflict");
+
+    let problem = load("@use lib {} as l .", &[("lib", module)])
+        .expect_err("the file declares two base IRIs");
+    assert_eq!(problem.code(), codes::CONFLICTING_BASE, "{problem:?}");
+}
+
+/// A module file, and a block, that declare two IRIs for one prefix are an error.
+#[test]
+fn a_module_with_two_iris_for_a_prefix_is_an_error() {
+    let twice = "@prefix ex: <https://example.org/> . @prefix ex: <https://example.com/> . \
+                 @output p . p(ex:k) .";
+    let problem = load("@use prefixed {} as p .", &[("prefixed", twice)])
+        .expect_err("a prefix has one IRI in a file");
+    assert_eq!(problem.code(), codes::CONFLICTING_PREFIX, "{problem:?}");
+
+    let problem = load(&format!("@module m {{ {twice} }}\n@use m .\n"), &[])
+        .expect_err("a prefix has one IRI in a block");
+    assert_eq!(problem.code(), codes::CONFLICTING_PREFIX, "{problem:?}");
+}
+
 /// Linking returns a program without a `@use` unchanged.
 #[test]
 fn a_program_without_modules_links_to_itself() {
     let mut engine = Engine::new();
     let (program, _) = Program::parse("p(1) . q(?x) :- p(?x) .");
     let linked = engine
-        .link_program(program.clone())
+        .link_program(program.clone(), &mut ModuleFiles::default())
         .expect("nothing to link");
     assert_eq!(linked.program, program);
 }
@@ -1028,7 +1157,7 @@ fn a_root_reads_its_modules_from_its_directory() {
             .expect("the text is small");
         let (parsed, diagnostics) = Program::parse_with_file(source, file);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        engine.link_program(parsed)
+        engine.link_program(parsed, &mut ModuleFiles::default())
     };
     let source = "link(1, 2) .\n@use shared::graph::tc { edge: link } as t .";
     link(source).expect("the root's modules link");
@@ -1055,7 +1184,9 @@ fn an_unregistered_program_shares_no_file_id_with_its_modules() {
         "link(1, 2) .\n@use sub::a { edge: link } as x .\n@use sub::b { edge: link } as y .",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.link_program(parsed).expect("the modules link");
+    engine
+        .link_program(parsed, &mut ModuleFiles::default())
+        .expect("the modules link");
 
     let names: Vec<&str> = engine.sources().map(|source| source.name).collect();
     assert!(names.contains(&"sub/a.rls"), "{names:?}");
@@ -1083,7 +1214,7 @@ anc(?p) :- parent(?c, ?p) .
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let linked = engine
-        .link_program(parsed)
+        .link_program(parsed, &mut ModuleFiles::default())
         .expect("the module links")
         .program
         .to_string();
@@ -1094,13 +1225,13 @@ anc(?p) :- parent(?c, ?p) .
 }
 
 /// The query of a module's SPARQL import is read with the prefixes and the base of the
-/// module, which a block inherits from its file, or with the import's `base` option,
+/// module, here a block, or with the import's `base` option,
 /// and not with those of the using program.
 #[test]
 fn a_modules_query_is_read_in_the_modules_scope() {
-    let module = r#"@prefix ex: <http://lib.example/> .
-@base <http://lib.example/base/> .
-@module m {
+    let module = r#"@module m {
+    @prefix ex: <http://lib.example/> .
+    @base <http://lib.example/base/> .
     @output q, r .
     @import q from sparql {
         endpoint: <http://example.org/sparql>,
@@ -1124,7 +1255,7 @@ fn a_modules_query_is_read_in_the_modules_scope() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let linked = engine
-        .link_program(parsed)
+        .link_program(parsed, &mut ModuleFiles::default())
         .expect("the module links")
         .program
         .to_string();
@@ -1152,7 +1283,7 @@ fn a_modules_query_does_not_take_the_using_programs_prefixes() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let problem = engine
-        .link_program(parsed)
+        .link_program(parsed, &mut ModuleFiles::default())
         .expect_err("the module does not declare `ex:`");
     assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
 }
