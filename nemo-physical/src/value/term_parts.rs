@@ -80,8 +80,7 @@ pub enum IriForm<'a> {
     Bare,
     /// In angle brackets.
     Bracketed,
-    /// As short as a program with the given declarations can write it,
-    /// as [IriAbbreviations] describes.
+    /// Abbreviated by the given declarations, as [IriAbbreviations] describes.
     Abbreviated(&'a IriAbbreviations),
 }
 
@@ -94,7 +93,7 @@ impl IriForm<'_> {
         iri: IriRef<'_>,
     ) -> fmt::Result {
         match self {
-            IriForm::Bare if iri.namespace().is_empty() && stands_bare(kind, iri.local()) => {
+            IriForm::Bare if iri.writes_bare() && admits_bare(kind, iri.local()) => {
                 sink.part(kind, iri, Some(iri))
             }
             IriForm::Abbreviated(abbreviations) => {
@@ -109,20 +108,18 @@ impl IriForm<'_> {
     }
 }
 
-/// Returns whether a part of the given kind can be written as the bare name `name`.
+/// Returns whether a part of the given kind may be a bare name, given a name that
+/// [writes bare](IriRef::writes_bare).
 ///
-/// An IRI and a label can, if the text is a [bare name](NameKind::Bare).
-/// `_`, `true` and `false` have another meaning in term syntax,
-/// and a label that is the [name of a builtin](is_builtin_name) would be read as a call.
-/// A datatype is never written bare.
-fn stands_bare(kind: TermPartKind, name: &str) -> bool {
-    let fits = match kind {
+/// An IRI may.
+/// A label may unless it is the [name of a builtin](is_builtin_name),
+/// which would be read as a call, and a datatype is never written bare.
+fn admits_bare(kind: TermPartKind, name: &str) -> bool {
+    match kind {
         TermPartKind::Iri => true,
         TermPartKind::Label => !is_builtin_name(name),
         _ => false,
-    };
-
-    fits && !matches!(name, "_" | "true" | "false") && NameKind::Bare.admits(name)
+    }
 }
 
 /// The declarations by which a program abbreviates IRIs:
@@ -133,6 +130,7 @@ fn stands_bare(kind: TermPartKind, name: &str) -> bool {
 ///    and the rest is a [local name](NameKind::Local).
 ///    Of several such prefixes, the one that stands for the longest beginning is used,
 ///    and of those with the same beginning the first by name.
+///    A prefix named `_` is not used, since `_:name` is read as a blank node.
 /// 2. as a bare name, if the IRI is the base IRI followed by that name,
 ///    or the name itself if there is no base IRI.
 ///    `_`, `true` and `false` are not written bare,
@@ -187,12 +185,14 @@ impl IriAbbreviations {
         N: Into<String>,
         I: Into<String>,
     {
+        // `_:name` is read as a blank node, so a prefix of that name abbreviates nothing.
         let mut prefixes: Vec<Prefix> = prefixes
             .into_iter()
             .map(|(name, namespace)| Prefix {
                 name: name.into(),
                 namespace: namespace.into(),
             })
+            .filter(|prefix| prefix.name != "_")
             .collect();
         prefixes.sort_by(|left, right| {
             right
@@ -224,8 +224,9 @@ impl IriAbbreviations {
         }
 
         let name = iri.strip_prefix(self.base.as_deref().unwrap_or_default())?;
+        let bare = IriRef::new(name).writes_bare() && admits_bare(kind, name);
 
-        stands_bare(kind, name).then_some(ShortIri::Bare(name))
+        bare.then_some(ShortIri::Bare(name))
     }
 }
 
@@ -506,7 +507,7 @@ mod tests {
     /// Under abbreviations, an IRI is a prefixed name, a bare name under the base IRI,
     /// or in angle brackets, in this order.
     #[test]
-    fn an_iri_is_written_in_its_shortest_declared_form() {
+    fn an_iri_is_written_as_a_prefixed_name_before_a_bare_name() {
         let abbreviations = IriAbbreviations::new(
             Some("http://example.org/"),
             [
@@ -573,6 +574,17 @@ mod tests {
                 value.to_string()
             );
         }
+    }
+
+    /// A prefix named `_` abbreviates nothing, since `_:a` is read as a blank node.
+    #[test]
+    fn the_prefix_of_blank_nodes_abbreviates_nothing() {
+        let abbreviations = IriAbbreviations::new(None, [("_", "http://u/"), ("u", "http://u/x/")]);
+        let written =
+            |iri: &str| joined(&DataValue::iri(iri), IriForm::Abbreviated(&abbreviations));
+
+        assert_eq!(written("http://u/a"), "<http://u/a>");
+        assert_eq!(written("http://u/x/a"), "u:a");
     }
 
     /// A datatype is written under a prefix, and never as a bare name.

@@ -238,7 +238,7 @@ fn written_parts(engine: &Engine, value: &DataValue) -> String {
         .collect()
 }
 
-/// The engine writes each IRI of a value as short as the program's declarations allow.
+/// The engine abbreviates each IRI of a value by the program's declarations.
 #[test]
 fn the_parts_of_a_value_use_the_declarations_of_the_program() {
     let declarations = "@base <http://b/> . @prefix ex: <http://e/> . \
@@ -292,6 +292,19 @@ fn a_program_reads_back_the_parts_of_its_values() {
         "2.5d",
         "\"say \\\"hi\\\"\"",
     ] {
+        let (engine, value) = declared_value(declarations, term);
+        let written = written_parts(&engine, &value);
+        let (_, read) = declared_value(declarations, &written);
+        assert_eq!(read, value, "`{term}` was written `{written}`");
+    }
+}
+
+/// A prefix named `_` cannot be written, since `_:a` is a blank node,
+/// so an IRI under it is written in another form that reads back as the IRI.
+#[test]
+fn a_program_reads_back_an_iri_under_the_prefix_of_blank_nodes() {
+    let declarations = "@prefix _: <http://u/> .";
+    for term in ["<http://u/a>", "<http://u/f>(<http://u/a>)"] {
         let (engine, value) = declared_value(declarations, term);
         let written = written_parts(&engine, &value);
         let (_, read) = declared_value(declarations, &written);
