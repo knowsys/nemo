@@ -25,7 +25,8 @@ pub use nemo_io::{
 };
 pub use nemo_physical::value::{
     DataValue, Date, DateTime, Decimal, DecimalRef, DomainSet, Double, Duration, ErrorCounts,
-    EvaluationError, Float, Iri, IriRef, LabelBound, LanguageString, LanguageStringRef, MapRef,
-    MapShape, MapValue, Number, NumberRef, OtherLiteral, OtherLiteralRef, ReferencedTypes, Time,
-    TimezoneOffset, TupleRef, TupleShape, TupleValue, Type, ValueDomain, ValueRef,
+    EvaluationError, Float, Iri, IriAbbreviations, IriForm, IriRef, LabelBound, LanguageString,
+    LanguageStringRef, MapRef, MapShape, MapValue, Number, NumberRef, OtherLiteral,
+    OtherLiteralRef, ReferencedTypes, TermPart, TermPartKind, Time, TimezoneOffset, TupleRef,
+    TupleShape, TupleValue, Type, ValueDomain, ValueRef,
 };

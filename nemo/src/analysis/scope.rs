@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::{diagnostics::Diagnostic, value::IriAbbreviations};
 
 use crate::{
     diagnostics::{ModuleError, TranslationError},
@@ -25,6 +25,8 @@ pub(crate) struct NameScope {
     base: Option<String>,
     /// The declared prefixes, mapped to their IRIs.
     prefixes: HashMap<String, String>,
+    /// The abbreviations that the base IRI and the prefixes give to IRIs.
+    abbreviations: IriAbbreviations,
     /// The `@prefix` directives of the file and the blocks around a block, innermost last,
     /// which the block does not read.
     around: Vec<PrefixDirective>,
@@ -52,8 +54,19 @@ impl NameScope {
                 _ => {}
             }
         }
+        scope.abbreviations = scope.declared_abbreviations();
 
         scope
+    }
+
+    /// Returns the abbreviations that the base IRI and the prefixes give to IRIs.
+    fn declared_abbreviations(&self) -> IriAbbreviations {
+        IriAbbreviations::new(
+            self.base.as_deref(),
+            self.prefixes
+                .iter()
+                .map(|(prefix, iri)| (prefix.as_str(), iri.as_str())),
+        )
     }
 
     /// Returns the scope with the `@prefix` directives of the file and the blocks around the
@@ -125,6 +138,11 @@ impl NameScope {
     /// Returns the declared prefixes, mapped to their IRIs.
     pub(crate) fn prefixes(&self) -> &HashMap<String, String> {
         &self.prefixes
+    }
+
+    /// Returns the abbreviations that the base IRI and the prefixes give to IRIs.
+    pub(crate) fn abbreviations(&self) -> &IriAbbreviations {
+        &self.abbreviations
     }
 
     /// Returns the absolute name that an identifier stands for in this scope,

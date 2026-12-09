@@ -10,7 +10,10 @@ use std::{
 
 use crate::{
     dictionary::{Dictionary, StoredStructure},
-    value::{DataValue, ValueRef},
+    value::{
+        DataValue, IriRef, ValueRef,
+        term_parts::{IriForm, TermPartKind, TermSink, TermText},
+    },
 };
 
 /// An owned map from data values to data values with an optional label,
@@ -310,29 +313,27 @@ impl fmt::Debug for MapRef<'_> {
 impl fmt::Display for MapRef<'_> {
     /// Writes the map in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write_term(f, true)
+        self.write_term(&mut TermText(f), IriForm::Bare)
     }
 }
 
 impl MapRef<'_> {
-    /// Writes the map in term syntax.
-    ///
-    /// `bare` says whether an IRI, including the label, may be written without angle brackets,
-    /// as for [ValueRef::write_term].
-    pub(crate) fn write_term(&self, f: &mut fmt::Formatter<'_>, bare: bool) -> fmt::Result {
+    /// Hands the parts of the map in term syntax to a sink,
+    /// with its IRIs, including its label, in the given form.
+    pub(crate) fn write_term(&self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
         if let Some(label) = self.label() {
-            super::write_label(f, label, bare)?;
+            iris.write(sink, TermPartKind::Label, IriRef::new(label))?;
         }
-        f.write_str("{")?;
+        sink.part(TermPartKind::Punctuation, "{", None)?;
         for (index, (key, value)) in self.pairs().enumerate() {
             if index > 0 {
-                f.write_str(", ")?;
+                sink.part(TermPartKind::Punctuation, ", ", None)?;
             }
-            key.write_term(f, bare)?;
-            f.write_str(": ")?;
-            value.write_term(f, bare)?;
+            key.write_term(sink, iris)?;
+            sink.part(TermPartKind::Punctuation, ": ", None)?;
+            value.write_term(sink, iris)?;
         }
-        f.write_str("}")
+        sink.part(TermPartKind::Punctuation, "}", None)
     }
 }
 

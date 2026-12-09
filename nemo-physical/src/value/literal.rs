@@ -2,7 +2,11 @@
 
 use std::{fmt, sync::Arc};
 
-use crate::value::{IriRef, datatype::Datatype, reference::write_quoted};
+use crate::value::{
+    datatype::Datatype,
+    reference::write_typed,
+    term_parts::{IriForm, TermSink, TermText},
+};
 
 /// An owned [literal](https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal)
 /// of a datatype without native support, that is,
@@ -156,8 +160,15 @@ impl fmt::Display for OtherLiteralRef<'_> {
     /// Writes the literal in term syntax as `"lexical"^^<datatype>`,
     /// with `\`, `"` and line breaks escaped in the lexical form.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_quoted(f, self.lexical)?;
-        write!(f, "^^{}", IriRef::new(self.datatype).bracketed())
+        self.write_term(&mut TermText(f), IriForm::Bare)
+    }
+}
+
+impl OtherLiteralRef<'_> {
+    /// Hands the parts of the literal in term syntax to a sink,
+    /// with its datatype in the given form.
+    pub(crate) fn write_term(self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
+        write_typed(sink, iris, self.lexical, self.datatype)
     }
 }
 

@@ -117,7 +117,7 @@ use nemo_physical::{
     dictionary::LabelScope,
     function::EvaluationContext,
     management::Revision,
-    value::{DataValue, ErrorCounts, IriRef, Type, ValueRef},
+    value::{DataValue, ErrorCounts, IriForm, IriRef, TermPart, Type, ValueRef},
 };
 
 use crate::{
@@ -1296,6 +1296,20 @@ impl Engine {
         } else {
             Identifier::bare(predicate).to_string()
         }
+    }
+
+    /// Returns the parts of a value written in term syntax, in order,
+    /// with each IRI as short as the program's `@base` and `@prefix` declarations write it:
+    /// as a prefixed name, as a bare name, or else in angle brackets
+    /// (see [IriAbbreviations](crate::values::IriAbbreviations)).
+    ///
+    /// Each part has a kind, which says what it is, and an IRI, a label and a datatype
+    /// have the IRI that they name.
+    /// The texts of the parts, one after the other, are a term that the program reads back
+    /// as the value, unless the value contains a null.
+    /// [term_text](Self::term_text) writes a value without prefixes.
+    pub fn term_parts(&self, value: ValueRef<'_>) -> Vec<TermPart> {
+        value.term_parts(IriForm::Abbreviated(self.translation.scope.abbreviations()))
     }
 
     /// Returns whether the results are up to date: the last [reason](Self::reason) finished,

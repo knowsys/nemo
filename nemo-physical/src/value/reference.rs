@@ -11,7 +11,8 @@ use crate::{
     dictionary::{TermId, TermLane},
     value::{
         DataValue, Date, DateTime, Duration, EvaluationError, IriRef, LanguageStringRef, MapRef,
-        NumberRef, OtherLiteralRef, Time, TupleRef, ValueDomain, datatype::xsd,
+        NumberRef, OtherLiteralRef, Time, TupleRef, ValueDomain,
+        term_parts::{CollectedParts, IriForm, Quoted, TermPart, TermPartKind, TermSink, TermText},
     },
 };
 
@@ -445,9 +446,10 @@ impl fmt::Display for ValueRef<'_> {
     /// Each value has one written form, and distinct values have distinct written forms.
     /// Every written form is read back as a term that denotes this value, except that of a null:
     /// `_:` followed by a number is read as a blank node, which does not identify this null.
-    /// [bracketed](Self::bracketed) writes every IRI in angle brackets.
+    /// [bracketed](Self::bracketed) writes every IRI in angle brackets,
+    /// and [term_parts](Self::term_parts) returns the parts of the written value.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write_term(f, true)
+        self.write_term(&mut TermText(f), IriForm::Bare)
     }
 }
 
@@ -457,7 +459,7 @@ struct BracketedValue<'a>(ValueRef<'a>);
 
 impl fmt::Display for BracketedValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.write_term(f, false)
+        self.0.write_term(&mut TermText(f), IriForm::Bracketed)
     }
 }
 
@@ -473,52 +475,92 @@ impl<'a> ValueRef<'a> {
 }
 
 impl ValueRef<'_> {
-    /// Writes the value in term syntax.
+    /// Returns the parts of the value written in term syntax, in order,
+    /// with its IRIs in the given form.
     ///
-    /// If `bare` is true, an IRI that [writes bare](IriRef::writes_bare)
-    /// is written without angle brackets.
-    /// Otherwise every IRI is written in angle brackets.
-    pub(super) fn write_term(self, f: &mut fmt::Formatter<'_>, bare: bool) -> fmt::Result {
+    /// The texts of the parts, one after the other, are the written value:
+    /// what [Display](fmt::Display) writes for [IriForm::Bare],
+    /// and what [bracketed](Self::bracketed) writes for [IriForm::Bracketed].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use nemo_physical::value::{DataValue, IriForm, TermPartKind, TupleValue};
+    ///
+    /// let stop = DataValue::tuple(TupleValue::labeled(
+    ///     "stop",
+    ///     vec![DataValue::string("Hbf"), DataValue::integer(1)],
+    /// ));
+    /// let parts = stop.as_ref().term_parts(IriForm::Bare);
+    ///
+    /// let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+    /// assert_eq!(texts, ["stop", "(", "\"Hbf\"", ", ", "1", ")"]);
+    /// assert_eq!(parts[0].kind, TermPartKind::Label);
+    /// assert_eq!(parts[0].iri.as_deref(), Some("stop"));
+    /// ```
+    pub fn term_parts(self, iris: IriForm<'_>) -> Vec<TermPart> {
+        let mut parts = CollectedParts::default();
+        self.write_term(&mut parts, iris)
+            .expect("collecting parts does not fail");
+
+        parts.into_parts()
+    }
+
+    /// Hands the parts of the value in term syntax to a sink, with its IRIs in the given form.
+    pub(super) fn write_term(self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
         match self {
-            ValueRef::Iri(iri) if bare && iri.writes_bare() => write!(f, "{iri}"),
-            ValueRef::Iri(iri) => write!(f, "{}", iri.bracketed()),
-            ValueRef::String(text) => write_quoted(f, text),
-            ValueRef::LanguageString(value) => write!(f, "{value}"),
-            ValueRef::Boolean(value) => write!(f, "{value}"),
-            ValueRef::Number(NumberRef::Float(value)) if value.is_finite() => write!(f, "{value}f"),
+            ValueRef::Iri(iri) => iris.write(sink, TermPartKind::Iri, iri),
+            ValueRef::String(text) => sink.part(TermPartKind::String, Quoted(text), None),
+            ValueRef::LanguageString(value) => value.write_term(sink),
+            ValueRef::Boolean(value) => sink.part(TermPartKind::Boolean, value, None),
+            ValueRef::Number(NumberRef::Float(value)) if value.is_finite() => {
+                sink.part(TermPartKind::Number, format_args!("{value}f"), None)
+            }
             ValueRef::Number(NumberRef::Float(value)) => {
-                write_quoted(f, &value.to_string())?;
-                write!(f, "^^<{}>", xsd::FLOAT)
+                write_typed(sink, iris, value, self.domain_datatype())
             }
             ValueRef::Number(NumberRef::Double(value)) if value.is_finite() => {
-                write!(f, "{value}d")
+                sink.part(TermPartKind::Number, format_args!("{value}d"), None)
             }
             ValueRef::Number(NumberRef::Double(value)) => {
-                write_quoted(f, &value.to_string())?;
-                write!(f, "^^<{}>", xsd::DOUBLE)
+                write_typed(sink, iris, value, self.domain_datatype())
             }
-            ValueRef::Number(value) => write!(f, "{value}"),
-            ValueRef::DateTime(value) => self.write_typed(f, value),
-            ValueRef::Date(value) => self.write_typed(f, value),
-            ValueRef::Time(value) => self.write_typed(f, value),
-            ValueRef::Duration(value) => self.write_typed(f, value),
-            ValueRef::Null(_) => write!(f, "_:{}", self.null_number().unwrap_or_default()),
-            ValueRef::Tuple(tuple) => tuple.write_term(f, bare),
-            ValueRef::Map(map) => map.write_term(f, bare),
-            ValueRef::Other(literal) => write!(f, "{literal}"),
+            ValueRef::Number(value) => sink.part(TermPartKind::Number, value, None),
+            ValueRef::DateTime(value) => write_typed(sink, iris, value, self.domain_datatype()),
+            ValueRef::Date(value) => write_typed(sink, iris, value, self.domain_datatype()),
+            ValueRef::Time(value) => write_typed(sink, iris, value, self.domain_datatype()),
+            ValueRef::Duration(value) => write_typed(sink, iris, value, self.domain_datatype()),
+            ValueRef::Null(_) => sink.part(
+                TermPartKind::Null,
+                format_args!("_:{}", self.null_number().unwrap_or_default()),
+                None,
+            ),
+            ValueRef::Tuple(tuple) => tuple.write_term(sink, iris),
+            ValueRef::Map(map) => map.write_term(sink, iris),
+            ValueRef::Other(literal) => literal.write_term(sink, iris),
         }
     }
 
-    /// Writes the value as a typed literal of the datatype of its domain.
-    ///
-    /// `lexical` displays the value's canonical lexical form, such as the value itself.
-    fn write_typed(self, f: &mut fmt::Formatter<'_>, lexical: impl fmt::Display) -> fmt::Result {
-        let datatype = self
+    /// Returns the datatype IRI of the domain of a value that is written as a typed literal.
+    fn domain_datatype(self) -> &'static str {
+        self.domain()
             .datatype_iri()
-            .expect("a value written as a typed literal has a datatype");
-        write_quoted(f, &lexical.to_string())?;
-        write!(f, "^^<{datatype}>")
+            .expect("a value written as a typed literal has a datatype")
     }
+}
+
+/// Hands a typed literal to a sink: its lexical form in quotes, `^^`, and its datatype.
+///
+/// `lexical` displays the canonical lexical form, such as the value itself.
+pub(super) fn write_typed(
+    sink: &mut impl TermSink,
+    iris: IriForm<'_>,
+    lexical: impl fmt::Display,
+    datatype: &str,
+) -> fmt::Result {
+    sink.part(TermPartKind::Lexical, Quoted(&lexical.to_string()), None)?;
+    sink.part(TermPartKind::Punctuation, "^^", None)?;
+    iris.write(sink, TermPartKind::Datatype, IriRef::new(datatype))
 }
 
 /// Returns the result of `combine`, the sum or the difference, for two durations.
@@ -554,23 +596,6 @@ fn shifted(point: ValueRef<'_>, duration: Duration) -> Result<DataValue, Evaluat
         _ => return Err(EvaluationError::TypeMismatch),
     };
     shifted.ok_or(EvaluationError::Overflow)
-}
-
-/// Writes a string in double quotes, with `\`, `"` and the line breaks `\n` and `\r` escaped.
-///
-/// The text is then read back exactly, line endings included.
-pub(super) fn write_quoted(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    f.write_str("\"")?;
-    for character in text.chars() {
-        match character {
-            '\\' => f.write_str("\\\\")?,
-            '"' => f.write_str("\\\"")?,
-            '\n' => f.write_str("\\n")?,
-            '\r' => f.write_str("\\r")?,
-            other => write!(f, "{other}")?,
-        }
-    }
-    f.write_str("\"")
 }
 
 impl Ord for ValueRef<'_> {
@@ -650,7 +675,7 @@ impl Hash for ValueRef<'_> {
 mod tests {
     use super::*;
 
-    use crate::testing::number;
+    use crate::{testing::number, value::datatype::xsd};
 
     use EvaluationError::{DivisionByZero, Incomparable, Malformed, Overflow, TypeMismatch};
 

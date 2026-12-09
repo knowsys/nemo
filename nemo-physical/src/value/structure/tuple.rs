@@ -10,7 +10,10 @@ use std::{
 
 use crate::{
     dictionary::{Dictionary, StoredStructure},
-    value::{DataValue, ValueRef},
+    value::{
+        DataValue, IriRef, ValueRef,
+        term_parts::{IriForm, TermPartKind, TermSink, TermText},
+    },
 };
 
 /// An owned tuple of data values with an optional label,
@@ -267,32 +270,30 @@ impl fmt::Debug for TupleRef<'_> {
 impl fmt::Display for TupleRef<'_> {
     /// Writes the tuple in term syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write_term(f, true)
+        self.write_term(&mut TermText(f), IriForm::Bare)
     }
 }
 
 impl TupleRef<'_> {
-    /// Writes the tuple in term syntax.
-    ///
-    /// `bare` says whether an IRI, including the label, may be written without angle brackets,
-    /// as for [ValueRef::write_term].
-    pub(crate) fn write_term(&self, f: &mut fmt::Formatter<'_>, bare: bool) -> fmt::Result {
+    /// Hands the parts of the tuple in term syntax to a sink,
+    /// with its IRIs, including its label, in the given form.
+    pub(crate) fn write_term(&self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
         if let Some(label) = self.label() {
-            super::write_label(f, label, bare)?;
+            iris.write(sink, TermPartKind::Label, IriRef::new(label))?;
         }
-        f.write_str("(")?;
+        sink.part(TermPartKind::Punctuation, "(", None)?;
         for (index, element) in self.elements().enumerate() {
             if index > 0 {
-                f.write_str(", ")?;
+                sink.part(TermPartKind::Punctuation, ", ", None)?;
             }
-            element.write_term(f, bare)?;
+            element.write_term(sink, iris)?;
         }
         // An unlabeled tuple with one element is written with a trailing comma,
         // which distinguishes it from a term in parentheses.
         if self.len() == 1 && self.label().is_none() {
-            f.write_str(",")?;
+            sink.part(TermPartKind::Punctuation, ",", None)?;
         }
-        f.write_str(")")
+        sink.part(TermPartKind::Punctuation, ")", None)
     }
 }
 

@@ -1,5 +1,6 @@
 //! The two readers of term syntax agree: the parser of programs,
 //! and the reader of `nemo-physical`, which reads the cells of files.
+//! A program also reads back the parts that the engine writes for its values.
 
 use nemo::{engine::Engine, model::Program};
 use nemo_physical::value::{DataValue, MapValue, TupleValue, ValueRef};
@@ -209,5 +210,91 @@ fn a_file_holds_no_computed_terms() {
     ] {
         assert_eq!(program_value(text), Some(value), "{text}");
         assert_eq!(file_value(text), None, "{text}");
+    }
+}
+
+/// Returns the engine of a program with the given declarations and the fact `p(term)`,
+/// and the value of the term.
+fn declared_value(declarations: &str, term: &str) -> (Engine, DataValue) {
+    let (program, diagnostics) = Program::parse(&format!("{declarations}\np({term}) ."));
+    assert!(diagnostics.is_empty(), "{term}: {diagnostics:?}");
+
+    let mut engine = Engine::new();
+    engine.set_program(program).expect("the program is valid");
+    engine.reason().expect("a fact needs no reasoning");
+    let predicate = engine.outputs().remove(0);
+    let mut rows = engine.rows(&predicate).expect("the fact is an output");
+
+    let value = rows.remove(0).remove(0);
+    (engine, value)
+}
+
+/// Returns the texts of the parts that an engine writes for a value, one after the other.
+fn written_parts(engine: &Engine, value: &DataValue) -> String {
+    engine
+        .term_parts(value.as_ref())
+        .into_iter()
+        .map(|part| part.text)
+        .collect()
+}
+
+/// The engine writes each IRI of a value as short as the program's declarations allow.
+#[test]
+fn the_parts_of_a_value_use_the_declarations_of_the_program() {
+    let declarations = "@base <http://b/> . @prefix ex: <http://e/> . \
+                        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .";
+    for (term, written) in [
+        ("a", "a"),
+        ("<http://b/a>", "a"),
+        ("<a>", "<a>"),
+        ("<http://e/a>", "ex:a"),
+        ("<http://e/a/b>", "<http://e/a/b>"),
+        ("<http://b/true>", "<http://b/true>"),
+        ("<http://e/f>(a, 1)", "ex:f(a, 1)"),
+        ("<http://b/SUM>(1)", "<http://b/SUM>(1)"),
+        ("g{k: ex:v}", "g{k: ex:v}"),
+        ("\"2024-03-01\"^^xsd:date", "\"2024-03-01\"^^xsd:date"),
+        ("\"x\"^^<http://e/dt>", "\"x\"^^ex:dt"),
+    ] {
+        let (engine, value) = declared_value(declarations, term);
+        assert_eq!(written_parts(&engine, &value), written, "{term}");
+    }
+
+    // Without declarations, the parts are the value as `Display` writes it.
+    let (engine, value) = declared_value("", "<http://e/f>(a, <true>)");
+    assert_eq!(written_parts(&engine, &value), value.to_string());
+}
+
+/// A program reads the parts that the engine writes for one of its values back as that value.
+#[test]
+fn a_program_reads_back_the_parts_of_its_values() {
+    let declarations = "@base <http://b/> . @prefix ex: <http://e/> . @prefix : <http://d/> . \
+                        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .";
+    for term in [
+        "a",
+        "<a>",
+        "ex:a",
+        ":a",
+        "ex:v1.2",
+        "ex:42",
+        "<http://e/a/b>",
+        "<http://b/true>",
+        "<http://b/_>",
+        "<true>",
+        "ex:f(a, <a>, :b)",
+        "<http://b/SUM>(1)",
+        "<SUM>(1)",
+        "g{k: ex:v, <k>: (1,)}",
+        "ex:m{ex:k: \"v\"@en}",
+        "\"2024-03-01\"^^xsd:date",
+        "\"x\"^^<http://e/dt>",
+        "\"x\"^^<http://b/dt>",
+        "2.5d",
+        "\"say \\\"hi\\\"\"",
+    ] {
+        let (engine, value) = declared_value(declarations, term);
+        let written = written_parts(&engine, &value);
+        let (_, read) = declared_value(declarations, &written);
+        assert_eq!(read, value, "`{term}` was written `{written}`");
     }
 }
