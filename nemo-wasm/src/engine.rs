@@ -950,6 +950,24 @@ impl NemoEngine {
             .collect()
     }
 
+    /// Returns the parts of a value written in Nemo syntax, an array of `{kind, text, iri?}`,
+    /// with each IRI as short as the program's `@base` and `@prefix` declarations write it,
+    /// as the form `"parts"` of `readChunk` has them.
+    ///
+    /// `value` is converted as a value of `addRows` is.
+    /// The name of a predicate is an IRI, so `{kind: "iri", value: name}` gives the name as
+    /// the program writes it.
+    /// Throws for a value that does not convert.
+    #[wasm_bindgen(js_name = "termParts", unchecked_return_type = "TermPart[]")]
+    pub fn term_parts(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Value")] value: &JsValue,
+    ) -> Result<Array, JsValue> {
+        let value = to_value(value)?;
+
+        parts_js(&self.state().engine.term_parts(value.as_ref()))
+    }
+
     /// Returns the number of rows of a predicate.
     ///
     /// Throws as `rows` does.

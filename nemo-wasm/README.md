@@ -119,6 +119,8 @@ syntax, `{kind, text, iri?}`. A part's `kind` says what it is, such as `"iri"`, 
 `"punctuation"`, its `text` is the part as written, and an IRI, a label and a datatype have the
 `iri` that they name. Each IRI is written as short as the program's `@base` and `@prefix`
 declarations allow, so `<http://example.org/a>` is `ex:a` in a program that declares `ex:`.
+`termParts(value)` returns the parts of any value, such as `{kind: "iri", value: name}` for the
+name of a predicate.
 
 ## Errors
 

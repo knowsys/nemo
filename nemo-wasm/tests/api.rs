@@ -825,6 +825,37 @@ fn provided_resources_are_modules_and_their_data() {
     assert_eq!(engine.row_count("q").expect("an output"), 2);
 }
 
+/// Any value has its parts under the program's declarations, such as the name of a predicate,
+/// which is an IRI.
+#[wasm_bindgen_test]
+fn a_value_has_its_parts_under_the_prefixes_of_the_program() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_program_text(
+            String::from("@prefix ex: <http://example.org/> . ex:q(1) ."),
+            None,
+        )
+        .expect("the program is set");
+    let predicate = engine.outputs().get(0);
+    assert_eq!(
+        predicate.as_string().as_deref(),
+        Some("http://example.org/q")
+    );
+
+    let name = js_sys::Object::new();
+    Reflect::set(&name, &"kind".into(), &"iri".into()).expect("a plain object");
+    Reflect::set(&name, &"value".into(), &predicate).expect("a plain object");
+    let parts = engine.term_parts(&name).expect("the value converts");
+    assert_eq!(parts.length(), 1);
+    let text = Reflect::get(&parts.get(0), &"text".into()).expect("a text");
+    assert_eq!(text.as_string().as_deref(), Some("ex:q"));
+
+    // A value that does not convert is refused.
+    engine
+        .term_parts(&JsValue::UNDEFINED)
+        .expect_err("`undefined` is no value");
+}
+
 /// A text that does not parse is refused with the diagnostics of parsing,
 /// under the name that the text was given.
 #[wasm_bindgen_test]
