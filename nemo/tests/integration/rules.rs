@@ -6,6 +6,7 @@ use nemo::{
     engine::Engine,
     model::{Fact, Program},
 };
+use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 use crate::common::{cells, check, count, parse, run};
 
@@ -342,6 +343,68 @@ fn evaluation_errors_are_counted_not_silent() {
     assert_eq!(count(&mut engine, "big"), 1);
     let errors = engine.evaluation_error_counts();
     assert!(errors.total() > 0);
+}
+
+/// Returns the messages of an engine's warnings about dropped derivations,
+/// and checks that they are warnings.
+fn dropped_derivations(engine: &Engine) -> Vec<&str> {
+    let reports: Vec<&Diagnostic> = engine
+        .reports()
+        .iter()
+        .filter(|report| report.code() == codes::DROPPED_DERIVATIONS)
+        .collect();
+    assert!(
+        reports
+            .iter()
+            .all(|report| report.severity() == Severity::Warning),
+        "{reports:?}"
+    );
+
+    reports.into_iter().map(Diagnostic::message).collect()
+}
+
+/// Reasoning warns about the derivations that evaluation errors dropped,
+/// once per kind of error and with the number of derivations.
+#[test]
+fn reasoning_warns_about_dropped_derivations() {
+    let engine = run("
+        p(1, 0) . p(2, 0) . p(4, 2) .
+        q(?z) :- p(?x, ?y), ?z = ?x / ?y .
+    ");
+    assert_eq!(
+        dropped_derivations(&engine),
+        ["dropped 2 derivations: division by zero"]
+    );
+}
+
+/// Reasoning without evaluation errors has no warning about dropped derivations.
+#[test]
+fn reasoning_without_evaluation_errors_warns_about_no_dropped_derivations() {
+    let engine = run("
+        p(1, 1) . p(4, 2) .
+        q(?z) :- p(?x, ?y), ?z = ?x / ?y .
+    ");
+    assert_eq!(dropped_derivations(&engine), Vec::<&str>::new());
+}
+
+/// A later run warns only about the derivations that it dropped itself.
+#[test]
+fn a_later_run_warns_only_about_its_own_dropped_derivations() {
+    let mut engine = run("
+        p(1, 0) . p(2, 0) . p(4, 2) .
+        q(?z) :- p(?x, ?y), ?z = ?x / ?y .
+    ");
+    engine
+        .extend_program(parse("r(?z) :- p(?x, ?y), ?z = ?y / (?x - 1) ."))
+        .expect("the extension loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(
+        dropped_derivations(&engine),
+        [
+            "dropped 2 derivations: division by zero",
+            "dropped 1 derivation: division by zero",
+        ]
+    );
 }
 
 /// One expression with more constants than an instruction addresses is

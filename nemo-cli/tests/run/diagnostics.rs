@@ -178,6 +178,27 @@ fn an_input_of_the_run_file_is_warned_about() {
 }
 
 #[test]
+fn dropped_derivations_are_warned_about_once() {
+    let directory = workspace("dropped-derivations");
+    write(
+        &directory,
+        "program.rls",
+        "p(1, 0) .\np(2, 0) .\np(4, 2) .\nq(?z) :- p(?x, ?y), ?z = ?x / ?y .\n@output q .\n",
+    );
+
+    let outcome = run(&directory, &["program.rls", "-e", "none"]);
+    assert_eq!(outcome.status, Some(3), "{}", outcome.stderr);
+    let warning = "[N2503] Warning: dropped 2 derivations: division by zero\n";
+    assert_eq!(
+        outcome.stderr.matches("Warning").count(),
+        1,
+        "{}",
+        outcome.stderr
+    );
+    assert!(outcome.stderr.contains(warning), "{}", outcome.stderr);
+}
+
+#[test]
 fn an_error_after_the_summary_is_set_apart_from_it() {
     let directory = workspace("error-after-summary");
     write(&directory, "program.rls", "p(1) .\nq(?x) :- p(?x) .\n");

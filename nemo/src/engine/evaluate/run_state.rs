@@ -69,6 +69,11 @@ pub(in crate::engine) struct RunState {
     pub(in crate::engine) applied: u64,
     /// The evaluation errors of all rule applications, counted by kind.
     pub(in crate::engine) errors: ErrorCounts,
+    /// The evaluation errors that the warnings about dropped derivations already count,
+    /// by kind.
+    ///
+    /// A run that ends warns about the errors counted since.
+    pub(in crate::engine) reported_errors: ErrorCounts,
     /// The wall-clock times of the reasoning so far.
     pub(in crate::engine) timings: EngineTimings,
 }

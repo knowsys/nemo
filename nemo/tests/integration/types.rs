@@ -1,9 +1,22 @@
 //! Types: the analysis, declarations, `@type`, and named arguments.
 
 use nemo::{codes, engine::Engine, model::Program, values::TypeSyntax};
-use nemo_physical::value::{DataValue, Type, ValueDomain};
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    value::{DataValue, Type, ValueDomain},
+};
 
 use crate::common::{count, parse, run};
+
+/// Returns an engine's reports without the warnings about dropped derivations,
+/// which reasoning adds for a rule whose expressions fail to evaluate on some values.
+fn analysis_reports(engine: &Engine) -> Vec<&Diagnostic> {
+    engine
+        .reports()
+        .iter()
+        .filter(|report| report.code() != codes::DROPPED_DERIVATIONS)
+        .collect()
+}
 
 /// A type conflict over a constructor whose name is close to a builtin's hints at the builtin,
 /// while the name alone, without a conflict, gets no hint.
@@ -25,7 +38,7 @@ fn a_type_conflict_hints_at_a_near_builtin() {
         n(1) .
         q(?y) :- n(?x), ?y = loh(?x), ?y > 1 .
     ");
-    let [warning] = engine.reports() else {
+    let [warning] = analysis_reports(&engine)[..] else {
         panic!("expected the one warning: {:?}", engine.reports());
     };
 
@@ -219,7 +232,11 @@ fn conditions_narrow_what_a_rule_writes() {
         points(?x) :- p(?x), LABEL(?x) = point .
         others(?x) :- p(?x), NOT(ISINTEGER(?x)) .
     ");
-    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert!(
+        analysis_reports(&engine).is_empty(),
+        "{:?}",
+        engine.reports()
+    );
     assert_eq!(rendered(&engine, "integers"), ["int"]);
     assert_eq!(rendered(&engine, "numbers"), ["int"]);
     assert_eq!(rendered(&engine, "points"), ["point(int, int)"]);
@@ -271,7 +288,7 @@ fn a_condition_that_cannot_hold_is_warned() {
         word(\"a\") .
         big(?x) :- word(?x), ?x > 1 .
     ");
-    let [warning] = engine.reports() else {
+    let [warning] = analysis_reports(&engine)[..] else {
         panic!("expected the one warning: {:?}", engine.reports());
     };
 
@@ -292,7 +309,11 @@ fn the_analysis_stays_silent_where_a_value_could_fit() {
         p(1) . p(\"a\") .
         q(?x) :- p(?x), ?x > 0 .
     ");
-    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert!(
+        analysis_reports(&engine).is_empty(),
+        "{:?}",
+        engine.reports()
+    );
 }
 
 /// A fact with a value outside its declared type is an error.
@@ -392,7 +413,7 @@ fn element_types_flow_through_accessors() {
         city((51, 13), \"Dresden\") .
         dead(?c) :- city(?c, _), STRLEN(?c[0]) = 1 .
     ");
-    let [warning] = engine.reports() else {
+    let [warning] = analysis_reports(&engine)[..] else {
         panic!("expected the one warning: {:?}", engine.reports());
     };
 

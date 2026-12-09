@@ -1,6 +1,6 @@
 //! The kinds of problems that the command line itself reports.
 
-use nemo_physical::{diagnostic_kinds, diagnostics::Count};
+use nemo_physical::diagnostic_kinds;
 
 diagnostic_kinds! {
     /// A problem with a run's arguments or with what the run writes.
@@ -71,12 +71,6 @@ diagnostic_kinds! {
         PrintFailed { reason: String }
             => PRINT_FAILED = 9108, error, "could not print the results: {reason}",
                explain "The results could not be written to standard output.";
-        DroppedDerivations { count: Count, kind: String }
-            => DROPPED_DERIVATIONS = 9201, warning,
-               "dropped {count} derivation{count:#}: {kind}",
-               explain "A rule derived no fact for some matches of its body, since an \
-                        expression in the rule is undefined for their values, for example \
-                        because it divides by zero. The message names the reason.";
         InputUnsupplied { predicate: String }
             => INPUT_UNSUPPLIED = 9203, warning, "input `{predicate}` gets no facts in this run",
                explain "A predicate declared with `@input` gets its facts from a `@use` of the \

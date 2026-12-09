@@ -3,10 +3,11 @@
 use nemo_physical::{diagnostic_kinds, diagnostics::Count};
 
 diagnostic_kinds! {
-    /// A problem with how the engine is used.
+    /// A problem with how the engine is used, or with what a run derived.
     ///
     /// It concerns the engine's program and sources, its result cursors,
-    /// the updates between runs, or the remote requests of a run.
+    /// the updates between runs, the derivations that a run dropped,
+    /// or the remote requests of a run.
     pub enum EngineError {
         SourceUnreadable { name: String, reason: String }
             => SOURCE_UNREADABLE = 6001, error, "could not read `{name}`: {reason}",
@@ -81,6 +82,12 @@ diagnostic_kinds! {
                explain "A result cursor was used after the facts of its predicate changed, \
                         so the rows it has not returned yet may have changed.",
                hint "open a new cursor to read the current rows";
+        DroppedDerivations { count: Count, kind: String }
+            => DROPPED_DERIVATIONS = 2503, warning,
+               "dropped {count} derivation{count:#}: {kind}",
+               explain "A rule derived no fact for some matches of its body, since an \
+                        expression in the rule is undefined for their values, for example \
+                        because it divides by zero. The message names the reason.";
         Cancelled
             => CANCELLED = 6301, error,
                "reasoning was cancelled before reaching the fixpoint",

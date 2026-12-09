@@ -357,7 +357,7 @@ impl Engine {
     ///
     /// A run suspended before it read its imports has read nothing.
     /// A run suspended in a rule application ends as a cancelled one does,
-    /// and reports what its fetches skipped.
+    /// and reports what its fetches skipped and the derivations that it dropped.
     pub(super) fn abandon(&mut self) {
         if let Some(Suspension::Reason(_)) = self.suspension.take() {
             self.end_discarded_run();

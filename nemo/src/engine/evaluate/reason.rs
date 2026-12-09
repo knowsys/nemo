@@ -328,12 +328,34 @@ impl Engine {
         }
     }
 
+    /// Reports the derivations that evaluation errors dropped since the last such report,
+    /// one warning per kind of error.
+    fn report_dropped_derivations(&mut self) {
+        for (kind, total) in self.run.errors.iter() {
+            let count = total.saturating_sub(self.run.reported_errors.count(kind));
+            if count == 0 {
+                continue;
+            }
+
+            let warning = EngineError::DroppedDerivations {
+                count: count.into(),
+                kind: kind.to_string(),
+            }
+            .diagnostic();
+            self.reports.add(warning, &self.sources);
+        }
+
+        self.run.reported_errors = self.run.errors;
+    }
+
     /// Ends a run that was discarded while it was suspended, as a cancellation ends one.
     ///
-    /// It reports what the run's fetches skipped, naming written predicates only.
+    /// It reports what the run's fetches skipped, naming written predicates only,
+    /// and the derivations that the run dropped.
     pub(in crate::engine) fn end_discarded_run(&mut self) {
         let mark = self.reports.mark();
         self.report_fetch_tallies();
+        self.report_dropped_derivations();
         if let Some(LoadedProgram { written, .. }) = &self.loaded {
             self.reports
                 .map_since(mark, |report| written.present(report));
@@ -384,10 +406,12 @@ impl Engine {
             Ok(ended) => ended,
             Err(problem) => {
                 self.report_fetch_tallies();
+                self.report_dropped_derivations();
                 return Err(problem);
             }
         };
         self.report_fetch_tallies();
+        self.report_dropped_derivations();
         let cancelled = matches!(ended, RunOutcome::Cancelled);
         if self.settings.telemetry.enabled() {
             self.settings.telemetry.record(&EngineEvent::Finished {

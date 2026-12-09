@@ -430,8 +430,8 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Reads the imports and reasons to the fixpoint, and shows the engine's reports and the
-    /// rows that rule evaluation dropped.
+    /// Reads the imports and reasons to the fixpoint, and shows the engine's reports,
+    /// such as the warnings about the derivations that rule evaluation dropped.
     ///
     /// The engine's client fetches the remote data that reasoning needs.
     fn reason(&self, engine: &mut Engine, times: &mut Times) -> Result<(), Diagnostic> {
@@ -440,7 +440,6 @@ impl<'a> Run<'a> {
         times.read = Duration::from_nanos(engine.timings().read);
         times.reason = start.elapsed().saturating_sub(times.read);
         self.reports(engine);
-        self.attrition(engine);
         reasoned
     }
 
@@ -493,19 +492,6 @@ impl<'a> Run<'a> {
             self.show(report);
         }
         self.shown.set(reports.len());
-    }
-
-    /// Shows a warning for each kind of error for which rule evaluation dropped rows.
-    fn attrition(&self, engine: &Engine) {
-        for (kind, count) in engine.evaluation_error_counts().iter() {
-            self.show(
-                &CliError::DroppedDerivations {
-                    count: count.into(),
-                    kind: kind.to_string(),
-                }
-                .diagnostic(),
-            );
-        }
     }
 
     /// Writes a diagnostic to the error stream, and notes a warning for the exit code.

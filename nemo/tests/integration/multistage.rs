@@ -382,18 +382,26 @@ fn an_extension_does_not_repeat_the_warnings_of_the_loaded_program() {
     let mut engine = run("q(1) .
 never(?x) :- q(?x), STRLEN(?x) > 2 .
 @output q, never .");
-    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+    let warned = [codes::NEVER_FIRES, codes::DROPPED_DERIVATIONS];
+    assert_eq!(reported(&engine), warned);
 
     engine
         .extend_program(parse("r(2) . @output r ."))
         .expect("the extension loads");
-    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+    assert_eq!(reported(&engine), warned);
     engine
         .extend_program(parse(
             "again(?x) :- r(?x), STRLEN(?x) > 2 . @output again .",
         ))
         .expect("the extension loads");
-    assert_eq!(reported(&engine), [codes::NEVER_FIRES, codes::NEVER_FIRES]);
+    assert_eq!(
+        reported(&engine),
+        [
+            codes::NEVER_FIRES,
+            codes::DROPPED_DERIVATIONS,
+            codes::NEVER_FIRES
+        ]
+    );
 }
 
 /// A replacement drops the reports about the program it replaces,

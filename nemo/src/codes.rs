@@ -11,7 +11,7 @@
 //! - `N1…`: the text of a program (`N10` the text, `N11` strings, numbers and names,
 //!   `N12` atoms, rules and facts, `N13` aggregates, `N14` directives);
 //! - `N2…`: rules (`N20` names, `N21` safe and stratified rules, `N22` aggregates,
-//!   `N23` expressions and values, `N24` parameters, `N25` rules that never fire);
+//!   `N23` expressions and values, `N24` parameters, `N25` what rules match and derive);
 //! - `N3…`: declarations and types (`N30` `@declare` and named arguments, `N31` `@type`,
 //!   `N32` values against `@declare`, `N33` values against `@type`);
 //! - `N4…`: modules (`N40` finding a module, `N41` `@use`, `N42` the names of a module,

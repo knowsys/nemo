@@ -1436,7 +1436,9 @@ impl Engine {
     ///
     /// An *evaluation error* is an operation whose result has no value,
     /// such as a division by zero.
-    /// The row that needs the value is dropped and counted here.
+    /// The row that needs the value is dropped and counted here,
+    /// and [reason](Self::reason) reports the errors of each kind with a
+    /// [DROPPED_DERIVATIONS](crate::codes::DROPPED_DERIVATIONS) warning.
     pub fn evaluation_error_counts(&self) -> ErrorCounts {
         self.run.errors
     }

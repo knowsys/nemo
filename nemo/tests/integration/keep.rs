@@ -121,11 +121,16 @@ fn a_keep_reports_only_what_its_run_reads() {
         ))
         .expect("the import is not read");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+    assert_eq!(
+        reported(&engine),
+        [codes::NEVER_FIRES, codes::DROPPED_DERIVATIONS]
+    );
 
     engine
         .keep_predicates(named(&["odd"]))
         .expect("the predicate is kept");
+    // Staging the program again replaces the reports about it,
+    // the warning about the derivations that the first run dropped among them.
     assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
     engine.reason().expect("the import is read, but for a row");
     assert_eq!(
