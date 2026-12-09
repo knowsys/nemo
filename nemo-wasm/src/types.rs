@@ -88,8 +88,8 @@ export interface NemoEngine {
    * A row has its values in the forms that `forms` names:
    * - `"values"`: converted to JavaScript values;
    * - `"terms"`: each in Nemo syntax, as one string;
-   * - `"parts"`: each as the parts of its Nemo syntax, with each IRI as short as the
-   *   program's `@base` and `@prefix` declarations write it. The texts of a value's parts,
+   * - `"parts"`: each as the parts of its Nemo syntax, with each IRI abbreviated by the
+   *   program's `@prefix` and `@base` declarations. The texts of a value's parts,
    *   one after the other, are a term that the program reads back as the value, unless the
    *   value contains a null.
    *

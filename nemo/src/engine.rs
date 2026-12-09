@@ -1339,8 +1339,8 @@ impl Engine {
     }
 
     /// Returns the parts of a value written in term syntax, in order,
-    /// with each IRI as short as the program's `@base` and `@prefix` declarations write it:
-    /// as a prefixed name, as a bare name, or else in angle brackets
+    /// with each IRI abbreviated by the program's `@prefix` and `@base` declarations:
+    /// as a prefixed name, else as a bare name, or else in angle brackets
     /// (see [IriAbbreviations](crate::values::IriAbbreviations)).
     ///
     /// Each part has a kind, which says what it is, and an IRI, a label and a datatype

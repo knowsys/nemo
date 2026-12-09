@@ -526,9 +526,9 @@ diagnostic_kinds! {
                         gets no rows.";
         NoSuchResource { resource: String }
             => NO_SUCH_RESOURCE = 5513, error, "cannot find resource `{resource}`",
-               explain "An import reads a resource that is not a remote resource and that \
-                        was not given to the engine. The engine is set to read no files, \
-                        so it reads only the resources that it was given.";
+               explain "An import reads a resource that is not remote and that was not \
+                        provided in memory. Files are not read here, so an import reads \
+                        only the resources that were provided.";
     }
 }
 

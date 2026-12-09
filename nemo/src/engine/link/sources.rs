@@ -43,8 +43,7 @@ impl Engine {
     ///
     /// A `@use` of the module, in the program or in another module, reads this text
     /// and not the module's file.
-    /// This serves modules that exist only in memory, such as an editor's unsaved buffer
-    /// or a text in a browser.
+    /// This serves modules that exist only in memory.
     /// Registering a name again replaces its text.
     ///
     /// # Errors

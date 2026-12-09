@@ -915,8 +915,8 @@ impl NemoEngine {
     /// - `"values"`: converted to JavaScript values;
     /// - `"terms"`: each in Nemo syntax, as one string;
     /// - `"parts"`: each as the parts of its Nemo syntax, an array of `{kind, text, iri?}`,
-    ///   with each IRI as short as the program's `@base` and `@prefix` declarations write
-    ///   it. `kind` says what the part is (`"iri"`, `"label"`, `"string"`, `"language"`,
+    ///   with each IRI abbreviated by the program's `@prefix` and `@base` declarations.
+    ///   `kind` says what the part is (`"iri"`, `"label"`, `"string"`, `"language"`,
     ///   `"number"`, `"boolean"`, `"null"`, `"lexical"`, `"datatype"` or `"punctuation"`),
     ///   `text` is the part as written, and an IRI, a label and a datatype have the `iri`
     ///   that they name. The texts of a value's parts, one after the other, are a term that
@@ -950,7 +950,7 @@ impl NemoEngine {
     }
 
     /// Returns the parts of a value written in Nemo syntax, an array of `{kind, text, iri?}`,
-    /// with each IRI as short as the program's `@base` and `@prefix` declarations write it,
+    /// with each IRI abbreviated by the program's `@prefix` and `@base` declarations,
     /// as the form `"parts"` of `readChunk` has them.
     ///
     /// `value` is converted as a value of `addRows` is.

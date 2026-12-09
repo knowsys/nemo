@@ -58,7 +58,7 @@ pub struct PredicateCursor {
     pub(crate) range: Range<Revision>,
     /// The number of columns per row.
     pub(crate) arity: usize,
-    /// The number of rows already delivered.
+    /// The number of rows that the cursor has passed: those delivered and those skipped.
     pub(crate) position: usize,
     /// The number of rows when the cursor was opened, which detects a change of the table.
     pub(crate) rows: usize,
@@ -74,17 +74,17 @@ impl PredicateCursor {
     /// The default number of rows per read.
     pub const BUDGET: usize = 1 << 16;
 
-    /// Returns the number of rows delivered so far.
+    /// Returns the number of rows that the cursor has passed: those delivered and those skipped.
     pub fn position(&self) -> usize {
         self.position
     }
 
-    /// Returns the number of rows not yet delivered.
+    /// Returns the number of rows that the cursor has not passed yet.
     pub fn remaining(&self) -> usize {
         self.rows - self.position
     }
 
-    /// Returns whether every row has been delivered.
+    /// Returns whether the cursor has passed every row.
     pub fn is_done(&self) -> bool {
         self.position >= self.rows
     }
