@@ -80,7 +80,7 @@ use std::{
 use nemo_physical::diagnostics::Diagnostic;
 
 pub(in crate::engine) use self::{
-    files::{ModuleFiles, directory_of},
+    files::{ModuleFiles, RegisteredResources, directory_of, is_module_file, resource_name},
     sources::ModuleSources,
 };
 use self::{
@@ -249,6 +249,10 @@ impl Engine {
             reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
+            resources: RegisteredResources {
+                bytes: &self.settings.resources,
+                forbids_files: self.settings.forbids_files,
+            },
             program,
             files,
             warned: HashSet::new(),
@@ -322,6 +326,8 @@ struct Linker<'a> {
     roots: &'a HashMap<String, PathBuf>,
     /// The registered module texts by location, read instead of the files.
     texts: HashMap<Location, Arc<str>>,
+    /// The registered resources, read instead of the files of their names.
+    resources: RegisteredResources<'a>,
     /// The program being linked, as far as the copies of its blocks need it.
     program: ProgramBlocks<'a>,
     /// The module files that the linkings of this call of the engine read so far.
@@ -909,7 +915,7 @@ impl Linker<'_> {
         let (nested, mut expanded) = nested?;
 
         let mut renaming = InstanceRenaming::new(&module, &nested);
-        expanded.extend(module.own_statements(&mut renaming)?);
+        expanded.extend(module.own_statements(&mut renaming, self.resources)?);
         module.parameters(&mut expanded, directive)?;
 
         // The bindings of a `@use` inside a module are checked by the check of that module.

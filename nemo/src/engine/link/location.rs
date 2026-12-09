@@ -18,6 +18,9 @@ use std::{
 
 use crate::{diagnostics::ModuleError, model::ModuleName};
 
+/// The end of the name of every module file.
+pub(super) const MODULE_FILE_SUFFIX: &str = ".rls";
+
 /// A module, or a directory of modules, independent of where its tree lies on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Location {
@@ -127,7 +130,7 @@ impl Location {
     pub(super) fn file(&self, tree: &Path) -> PathBuf {
         let mut path = self.directory().path(tree);
         if let Some(name) = self.segments.last() {
-            path.push(format!("{name}.rls"));
+            path.push(format!("{name}{MODULE_FILE_SUFFIX}"));
         }
 
         path

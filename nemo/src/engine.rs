@@ -429,14 +429,19 @@ impl Engine {
     /// Registers bytes in memory as the resource with the given name.
     ///
     /// An import of a resource with that name reads these bytes, and no file or URL.
-    /// This serves data that exists only in memory,
-    /// such as a blob in a browser or a text built in another language.
-    /// Registering a name again replaces its bytes,
-    /// and the next [reason](Self::reason) reads the imports of the resource again.
+    /// A `@use` reads them as the text of the module whose file has that name,
+    /// as `lib/tc.rls` is the file of `lib::tc` beside the program
+    /// ([resource_name] returns the name of a file's path).
+    /// This serves data and modules that exist only in memory.
+    /// Registering a name again replaces its bytes:
+    /// the next [reason](Self::reason) reads the imports of the resource again,
+    /// and a program that uses the module takes the new text at once.
     ///
     /// # Errors
     ///
-    /// Returns only the errors that [every change](crate::engine#changes) can return.
+    /// Returns the first problem of the engine's program with the text of a module,
+    /// as [set_module](Self::set_module) does,
+    /// and otherwise only the errors that [every change](crate::engine#changes) can return.
     pub fn set_resource(
         &mut self,
         name: impl Into<String>,
@@ -456,14 +461,22 @@ impl Engine {
 
         let previous = self.settings.resources.insert(name.clone(), bytes);
         let predicates = self.read_predicates(|read| read.resource.as_ref() == Some(&name));
-        self.reread(predicates, |settings| match previous {
+        let is_module = link::is_module_file(&name);
+        let undo = |settings: &mut Settings| match previous {
             Some(previous) => {
                 settings.resources.insert(name, previous);
             }
             None => {
                 settings.resources.remove(&name);
             }
-        })
+        };
+
+        // The program is linked with the text of a module file, so another text links it again.
+        if is_module {
+            return self.restage(undo);
+        }
+
+        self.reread(predicates, undo)
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.
@@ -546,14 +559,16 @@ impl Engine {
         Ok(true)
     }
 
-    /// Makes imports read no files.
+    /// Makes the engine read no files.
     ///
     /// An import of a resource that is neither remote nor registered through
     /// [set_resource](Self::set_resource) then fails with
     /// [NO_SUCH_RESOURCE](crate::codes::NO_SUCH_RESOURCE), which names the resource.
+    /// A `@use` finds a module file only among the registered resources and the texts
+    /// registered through [set_module](Self::set_module).
     /// This suits an engine that has no files to read,
     /// and one that must not read the files of its machine.
-    /// The rows that imports have read from files stay.
+    /// What the engine's program has read from files stays.
     ///
     /// # Errors
     ///
@@ -1442,6 +1457,25 @@ impl Engine {
     pub fn evaluation_error_counts(&self) -> ErrorCounts {
         self.run.errors
     }
+}
+
+/// Returns the name under which the engine looks for a file among its registered resources:
+/// the file's path with `/` between its parts, without `.` steps,
+/// and with each `..` step taken that follows a part.
+///
+/// # Example
+///
+/// ```
+/// use std::path::Path;
+///
+/// use nemo::engine::resource_name;
+///
+/// assert_eq!(resource_name(Path::new("./lib/tc.rls")), "lib/tc.rls");
+/// assert_eq!(resource_name(Path::new("app/../lib/tc.rls")), "lib/tc.rls");
+/// assert_eq!(resource_name(Path::new("../lib/tc.rls")), "../lib/tc.rls");
+/// ```
+pub fn resource_name(path: &Path) -> String {
+    link::resource_name(path)
 }
 
 /// Returns the name of a parameter without the `$` that it is written with in a program.

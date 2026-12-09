@@ -50,7 +50,7 @@ pub(in crate::engine) struct Settings {
     pub(in crate::engine) modules: ModuleSources,
     /// The directory that relative import resources are resolved against, if one is set.
     pub(in crate::engine) import_directory: Option<PathBuf>,
-    /// Whether imports read no files, as
+    /// Whether the engine reads no files, as
     /// [forbid_file_access](crate::engine::Engine::forbid_file_access) sets it.
     pub(in crate::engine) forbids_files: bool,
     /// The cancellation flag, which [reason](crate::engine::Engine::reason) checks between

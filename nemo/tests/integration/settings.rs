@@ -361,3 +361,136 @@ fn an_engine_without_file_access_does_not_look_for_the_width_of_a_file() {
     assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
     assert_eq!(refused.field("resource"), Some("wide.csv"));
 }
+
+/// A `@use` reads a module from the resource that is registered under the path of the module's
+/// file, and a resource registered after the program takes effect at once.
+#[test]
+fn a_use_reads_a_module_from_a_registered_resource() {
+    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("lib/m.rls", b"@output p . p(1) .".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(&source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    engine
+        .set_resource("lib/m.rls", b"@output p . p(2) . p(3) .".to_vec())
+        .expect("the program takes the text");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+
+    // A text that the program refuses is not registered.
+    let refused = engine
+        .set_resource("lib/m.rls", b"@output other . other(1) .".to_vec())
+        .expect_err("the module offers no `p`");
+    assert_eq!(refused.code(), codes::NOT_OFFERED);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+}
+
+/// An engine that reads no files finds a module only among what it was given,
+/// and says which resource it looked for.
+#[test]
+fn an_engine_without_file_access_finds_no_module_file() {
+    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+
+    let refused = engine
+        .set_program(parse(&source))
+        .expect_err("the module was not given");
+    assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
+    assert!(
+        refused
+            .notes()
+            .iter()
+            .any(|note| note == "looked for `lib/m.rls`"),
+        "{:?}",
+        refused.notes()
+    );
+
+    // A resource that is no text cannot be a module.
+    engine
+        .set_resource("lib/m.rls", vec![0xff, 0xfe])
+        .expect("the engine has no program");
+    let refused = engine
+        .set_program(parse(&source))
+        .expect_err("the resource is not UTF-8");
+    assert_eq!(refused.code(), codes::MODULE_UNREADABLE);
+}
+
+/// The relative resource of an import of a module is read next to the module:
+/// from the resource registered under that path, which the error names if there is none.
+#[test]
+fn a_module_reads_its_imports_next_to_its_resource() {
+    let source = "@use lib::data {} as d .\nq(?x) :- d::p(?x) .\n@output q .";
+    let module =
+        br#"@import p from csv { resource: "numbers.csv", format: (int) } . @output p ."#.to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("lib/data.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+
+    let refused = engine.reason().expect_err("the data was not given");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("lib/numbers.csv"));
+
+    // A resource of that name beside the program is not the module's.
+    engine
+        .set_resource("numbers.csv", b"7\n".to_vec())
+        .expect("the resource is registered");
+    engine
+        .reason()
+        .expect_err("the data is not next to the module");
+
+    engine
+        .set_resource("lib/numbers.csv", b"1\n2\n".to_vec())
+        .expect("the resource is registered");
+    engine.reason().expect("the data is next to the module");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+}
+
+/// A resource is found under the path of its file with every `..` step taken:
+/// a module above the program's directory, and an import above its module's directory.
+#[test]
+fn a_registered_resource_is_found_across_steps_up() {
+    let source = "@use super::lib::data {} as d .\nq(?x) :- d::p(?x) .\n@output q .";
+    let module =
+        br#"@import p from csv { resource: "../numbers.csv", format: (int) } . @output p ."#
+            .to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("lib/data.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_resource("numbers.csv", b"4\n".to_vec())
+        .expect("the engine has no program");
+
+    // The program lies in `app`, so `super::lib::data` is the file `lib/data.rls`.
+    let file = engine
+        .add_source("app/main.rls", source)
+        .expect("the text is small");
+    let (program, diagnostics) = engine.parse_source(file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    engine.set_program(program).expect("the module is found");
+    engine.reason().expect("the data is found");
+    assert_eq!(rows(&mut engine, "q"), ["4"]);
+}

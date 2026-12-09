@@ -789,6 +789,42 @@ fn an_import_of_a_resource_that_was_not_provided_names_it() {
     );
 }
 
+/// A `@use` reads the module of a provided resource, whose import reads the resource next to it.
+#[wasm_bindgen_test]
+fn provided_resources_are_modules_and_their_data() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_resource(
+            "lib/data.rls",
+            &JsValue::from_str(
+                "@import p from csv { resource: \"numbers.csv\", format: (int) } . @output p .",
+            ),
+        )
+        .expect("the resource is provided");
+    engine
+        .set_program_text(
+            String::from("@use lib::data {} as d . q(?x) :- d::p(?x) . @output q ."),
+            None,
+        )
+        .expect("the module is found");
+
+    // The module's data is looked for next to the module.
+    let thrown = engine.reason().expect_err("the data was not provided");
+    assert_eq!(thrown_code(&thrown).as_deref(), Some("N5513"));
+    let diagnostics: Array = Reflect::get(&thrown, &JsValue::from_str("diagnostics"))
+        .expect("the error carries diagnostics")
+        .into();
+    let fields = Reflect::get(&diagnostics.get(0), &"fields".into()).expect("fields");
+    let resource = Reflect::get(&fields, &"resource".into()).expect("a field");
+    assert_eq!(resource.as_string().as_deref(), Some("lib/numbers.csv"));
+
+    engine
+        .set_resource("lib/numbers.csv", &JsValue::from_str("1\n2\n"))
+        .expect("the resource is provided");
+    engine.reason().expect("the data is next to the module");
+    assert_eq!(engine.row_count("q").expect("an output"), 2);
+}
+
 /// A text that does not parse is refused with the diagnostics of parsing,
 /// under the name that the text was given.
 #[wasm_bindgen_test]

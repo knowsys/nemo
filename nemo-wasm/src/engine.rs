@@ -410,7 +410,8 @@ impl NemoEngine {
     ///
     /// Every `NOW()` in the engine's programs returns the instant at which the engine was created.
     /// The engine reads no files: an `@import` reads a resource that `setResource` provided,
-    /// or a remote one, and throws with code N5513 for any other.
+    /// or a remote one, and throws with code N5513 for any other,
+    /// and a `@use` reads a module that `setResource` or `setModule` provided.
     #[wasm_bindgen(constructor)]
     pub fn new() -> NemoEngine {
         let mut inner = Inner::default();
@@ -477,9 +478,14 @@ impl NemoEngine {
     /// Provides a resource in memory under `name`.
     ///
     /// An `@import` of a resource with that name reads `content`, a `Uint8Array` or a string.
-    /// Providing a name again replaces its content,
-    /// and the next `reason()` reads the imports of the resource again.
-    /// Throws if `content` is neither a `Uint8Array` nor a string.
+    /// A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
+    /// resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it,
+    /// such as `lib/edges.csv`.
+    /// Providing a name again replaces its content:
+    /// the next `reason()` reads the imports of the resource again,
+    /// and a program that uses the module takes the new text at once.
+    /// Throws if `content` is neither a `Uint8Array` nor a string,
+    /// or if the engine's program has a problem with the text of a module.
     #[wasm_bindgen(js_name = "setResource")]
     pub fn set_resource(
         &mut self,
