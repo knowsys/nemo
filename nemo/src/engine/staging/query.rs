@@ -248,6 +248,7 @@ impl Engine {
             kind: LoadKind::Load,
             given: Vec::new(),
             pipeline,
+            bindings: Vec::new(),
             parameters,
             reread: Vec::new(),
         };
@@ -264,6 +265,7 @@ impl Engine {
             given: load.given,
             pipeline: load.pipeline,
             written: staged_program.written,
+            bindings: load.bindings,
             compiled: Arc::new(translated.compiled),
         });
 

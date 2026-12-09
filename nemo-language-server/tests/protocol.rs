@@ -696,3 +696,24 @@ fn a_closed_document_is_forgotten() {
     assert!(response["result"].is_null(), "{response}");
     session.finish();
 }
+
+/// An error inside a module is published for the module,
+/// and not for a document that uses the module.
+#[test]
+fn an_error_inside_a_used_module_stays_in_the_module() {
+    let mut session = Session::start();
+
+    // The module writes a length in `km` where it declares a time in `minutes`.
+    let module = "@type km = int .\n@type minutes = int .\n@input leg(length: km) .\n\
+                  @declare time(minutes) .\n@output time .\ntime(?l) :- leg(?l) .\n";
+    let in_module = session.open("file:///trips/lib/timetable.rls", module);
+    assert_eq!(in_module.len(), 1, "the module's error: {in_module:?}");
+    assert_eq!(in_module[0]["range"]["start"]["line"], 5, "{in_module:?}");
+
+    let in_program = session.open(
+        "file:///trips/main.rls",
+        "road(120) .\n@use lib::timetable { leg: road } as t .\n",
+    );
+    assert!(in_program.is_empty(), "{in_program:?}");
+    session.finish();
+}

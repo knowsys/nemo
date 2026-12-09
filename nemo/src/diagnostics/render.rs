@@ -215,10 +215,16 @@ impl<'a> Renderer<'a> {
             .with_message(diagnostic.message());
 
         // The writer starts a new group, headed by the problem's location, whenever a label
-        // lies above the one before it. So the labels are added in source order: by file, in
-        // the order in which the files first appear among the labels, and by position within
-        // a file.
-        let first_in = |file: SourceId| labels.iter().position(|label| label.span.file == file);
+        // lies above the one before it in a source of the same name. So the labels are added
+        // in source order: by the name of their source, in the order in which the names first
+        // appear among the labels, and by position within it.
+        // Sources of one name, such as a program and a copy of one of its blocks, hold one text.
+        let name = |file: SourceId| self.sources.name(file);
+        let first_in = |file: SourceId| {
+            labels
+                .iter()
+                .position(|label| name(label.span.file) == name(file))
+        };
         let mut order: Vec<usize> = (0..labels.len()).collect();
         order.sort_by_key(|&index| {
             let span = labels[index].span;
@@ -382,6 +388,46 @@ mod tests {
         );
         assert!(
             rendered.contains("first used here") && rendered.contains("here"),
+            "both labels are shown:\n{rendered}"
+        );
+    }
+
+    /// Two sources of one name and text, as a program and a copy of one of its blocks are.
+    #[derive(Debug)]
+    struct CopiedSource;
+
+    impl SourceLookup for CopiedSource {
+        fn text(&self, _: SourceId) -> &str {
+            "p(1, 2) .\nq(?x) :- p(?x, 3) .\n"
+        }
+
+        fn name(&self, _: SourceId) -> Option<&str> {
+            Some("test.rls")
+        }
+    }
+
+    /// The labels of two sources of one name share one snippet, even if a later label lies
+    /// above an earlier one.
+    #[test]
+    fn labels_of_one_name_share_one_snippet_whatever_their_source() {
+        // The problem is on the second line of the one source, its context on the first line
+        // of the other.
+        let span = |file, start, end| Span {
+            file: SourceId::new(file),
+            start,
+            end,
+        };
+        let rendered = Renderer::plain(&CopiedSource).show(
+            &Diagnostic::error(Code::new(4309), "the predicate does not fit the input")
+                .with_label(span(0, 10, 29), "here")
+                .with_label(span(1, 0, 9), "declared here"),
+        );
+        assert!(
+            !rendered.contains("├─["),
+            "one name, one snippet:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("declared here") && rendered.contains("here"),
             "both labels are shown:\n{rendered}"
         );
     }

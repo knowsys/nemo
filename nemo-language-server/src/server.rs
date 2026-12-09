@@ -68,6 +68,8 @@ impl Server {
     ///
     /// The diagnostics are sent with the document's `version`,
     /// so that the client can discard diagnostics of an older version.
+    /// A report whose labels all lie in other files, such as an error inside a module that
+    /// the document uses, belongs to those files, and is not published for this one.
     async fn refresh(&self, uri: Uri, text: String, version: i32) {
         let diagnostics = {
             let mut workspace = self.workspace.write().await;
@@ -75,6 +77,13 @@ impl Server {
             document
                 .diagnostics()
                 .iter()
+                .filter(|report| {
+                    report.labels().is_empty()
+                        || report
+                            .labels()
+                            .iter()
+                            .any(|label| document.holds(label.span))
+                })
                 .map(|report| translate(document, &uri, report))
                 .collect()
         };
@@ -526,8 +535,8 @@ fn translate(document: &Document, uri: &Uri, report: &Report) -> Diagnostic {
         .collect();
 
     Diagnostic {
-        // A report without a label in this document is about the file rather than a place
-        // in it, and the protocol can only place it at the start.
+        // A report without labels is about the file rather than a place in it,
+        // and the protocol can only place it at the start.
         range: anchor.map_or_else(
             || Range::new(Position::new(0, 0), Position::new(0, 0)),
             |span| range(document, span),

@@ -148,5 +148,29 @@ diagnostic_kinds! {
                "parameter `${name}` of module `{module}` has no value",
                explain "A parameter of a module has no value: the module declares none, \
                         and the `@use` gives none.";
+        BindingArity { predicate: String, arity: Count, input: String, declared: Count }
+            => BINDING_ARITY = 4308, error,
+               "`{predicate}` has {arity} argument{arity:#}, but the input `{input}` that it \
+                is bound to has {declared}",
+               explain "A `@use` binds an input of a module to a predicate with another \
+                        number of arguments than the module gives the input.";
+        BindingOutsideInput {
+            predicate: String,
+            column: usize,
+            held: String,
+            input: String,
+            declared: String,
+        } => BINDING_OUTSIDE_INPUT = 4309, error,
+               "argument {column} of `{predicate}` may hold values of type {held}, but the \
+                input `{input}` that it is bound to is declared as {declared}",
+               explain "A `@use` binds an input of a module to a predicate that may hold \
+                        values of other types than the module declares for the input. A \
+                        module is checked on its own, for every value of the declared types \
+                        of its inputs, so a predicate bound to an input must hold values of \
+                        these types only. A value without a type name fits a type name that \
+                        stands for its type. A value under another type name does not fit, \
+                        even if both names stand for the same type.",
+               hint "declare the predicate with the types of the input, writing a type name \
+                     of the module with the module's alias, as in `@declare p(a::meters) .`";
     }
 }

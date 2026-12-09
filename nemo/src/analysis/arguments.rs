@@ -139,7 +139,9 @@ impl PredicateArguments {
 
 /// Returns the terms of an atom in the order of its predicate's arguments,
 /// whose declared names are `names`,
-/// or `None` if the atom has named arguments that `names` cannot place.
+/// or `None` if the atom has named arguments that `names` cannot place:
+/// a name that `names` does not have, a name given twice,
+/// or arguments of which only some are named.
 ///
 /// A named argument is placed at the column of its name,
 /// and a column that the atom leaves out becomes an anonymous variable.
@@ -149,16 +151,26 @@ pub(crate) fn placed_arguments(atom: &Atom, names: Option<&[Option<String>]>) ->
         return Some(atom.terms.clone());
     };
     let names = names?;
+    if labels.len() != atom.terms.len() {
+        return None;
+    }
 
-    let mut placed = vec![Term::variable(Variable::anonymous()); names.len()];
+    let mut placed: Vec<Option<Term>> = vec![None; names.len()];
     for (label, term) in labels.iter().zip(&atom.terms) {
         let position = names
             .iter()
             .position(|name| name.as_deref() == Some(label.as_str()))?;
-        placed[position] = term.clone();
+        if placed[position].replace(term.clone()).is_some() {
+            return None;
+        }
     }
 
-    Some(placed)
+    Some(
+        placed
+            .into_iter()
+            .map(|term| term.unwrap_or_else(|| Term::variable(Variable::anonymous())))
+            .collect(),
+    )
 }
 
 /// Returns, per column of an import's source, whether the import keeps the column,

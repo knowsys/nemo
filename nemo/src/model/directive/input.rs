@@ -12,6 +12,13 @@ use crate::model::{ColumnDeclaration, Identifier, Span, fmt_list, span_ignoring_
 /// The columns, if given, declare the predicate as a `@declare` does,
 /// with its column types, its arity, and the column names that atoms may use.
 /// A bare `@input edge .` leaves all of that open.
+///
+/// The declaration of an input belongs to the module:
+/// its column names are those that the module's atoms may use,
+/// whatever names the bound predicate has,
+/// and the module is checked for every value of the declared types,
+/// or for any value where it declares none.
+/// A `@use` must bind the input to a predicate of its arity whose values have these types.
 #[derive(Debug, Clone)]
 pub struct InputDirective {
     /// The input predicate.

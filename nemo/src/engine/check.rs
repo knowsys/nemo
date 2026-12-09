@@ -10,12 +10,17 @@ pub use self::{inferred_types::InferredTypes, report::CheckReport, rule_types::R
 
 use std::collections::HashSet;
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 use crate::{
     analysis::NameScope,
-    engine::{Engine, staging::LoadKind, written::WrittenProgram},
-    model::Program,
+    engine::{
+        Engine,
+        link::{Linked, ModuleDefinition, is_instance_parameter},
+        staging::LoadKind,
+        written::WrittenProgram,
+    },
+    model::{Directive, Program, Statement},
 };
 
 /// What a check validates.
@@ -24,7 +29,7 @@ pub(in crate::engine) enum Checked {
     /// The program that the check was given,
     /// with the values set for its parameters and the rows given to its inputs.
     Program,
-    /// A `@module` block of it, checked as a program of its own,
+    /// A `@module` block of it or a module that it uses, checked as a program of its own,
     /// to which neither those values nor those rows belong.
     Block,
 }
@@ -55,17 +60,20 @@ impl Engine {
     /// from the engine's, with every problem reported.
     ///
     /// Returns the types that the validation's type analysis inferred,
-    /// and adds to `reached` the paths of the program's blocks that the check covers:
+    /// adds to `reached` the paths of the program's blocks that the check covers:
     /// those that a `@use` copies, or, if the program does not link,
-    /// those of the copies that the failure lies in.
+    /// those of the copies that the failure lies in,
+    /// and adds to `modules` the modules that the program instantiates.
     /// Fails for a problem that ends the check early, such as a program that does not link.
     pub(in crate::engine) fn check_inner(
         &mut self,
         program: &Program,
         reached: &mut HashSet<Vec<String>>,
+        modules: &mut Vec<ModuleDefinition>,
     ) -> Result<InferredTypes, Diagnostic> {
         tracing::debug!(statements = program.statements.len(), "checking a program");
         let linked = self.link_reaching(program.clone(), reached)?;
+        modules.extend(linked.modules.iter().cloned());
         self.check_linked(linked, program, Checked::Program)
     }
 
@@ -78,11 +86,13 @@ impl Engine {
     /// unless that block's link fails after the copy is complete,
     /// so that each block is checked once.
     /// Of blocks that only use each other, the first in the program is checked.
+    /// The modules that the checked blocks instantiate are added to `modules`.
     pub(in crate::engine) fn check_blocks(
         &mut self,
         program: &Program,
         paths: Vec<Vec<String>>,
         mut covered: HashSet<Vec<String>>,
+        modules: &mut Vec<ModuleDefinition>,
     ) {
         let unreached: Vec<Vec<String>> = paths
             .into_iter()
@@ -119,11 +129,89 @@ impl Engine {
 
             let checked = self
                 .link_block(program, &unreached[index], &mut HashSet::new())
-                .and_then(|linked| self.check_linked(linked, program, Checked::Block));
+                .and_then(|linked| {
+                    modules.extend(linked.modules.iter().cloned());
+                    self.check_linked(linked, program, Checked::Block)
+                });
             if let Err(problem) = checked {
                 self.reports.add(problem, &self.sources);
             }
         }
+    }
+
+    /// Checks each of the modules that a program instantiates on its own,
+    /// and adds the errors that the checks find to the reports
+    /// (see [module_errors](Self::module_errors)).
+    ///
+    /// A module that `modules` lists twice is checked once.
+    pub(in crate::engine) fn check_modules(
+        &mut self,
+        program: &Program,
+        modules: Vec<ModuleDefinition>,
+    ) {
+        let mut checked: Vec<ModuleDefinition> = Vec::new();
+        for module in modules {
+            if checked.contains(&module) {
+                continue;
+            }
+
+            for problem in self.module_errors(program, &module) {
+                self.reports.add(problem, &self.sources);
+            }
+            checked.push(module);
+        }
+    }
+
+    /// Checks a module that a program instantiates on its own,
+    /// and returns the errors that the check finds in the module.
+    ///
+    /// The module is linked as a program of its own (see [link_module](Self::link_module))
+    /// and validated as a check validates a program, in stores apart from the engine's.
+    /// The check reads each input as any value of its declared columns,
+    /// and each parameter of the module as any value of its declared type,
+    /// default or not, since a `@use` may give it another value.
+    /// A module whose rules and facts pass for these values passes in every program
+    /// whose `@use`s bind predicates that fit its inputs.
+    ///
+    /// The errors in the modules that it uses belong to the checks of those modules,
+    /// and are left out, and so are the warnings, which the copies of the module in the
+    /// program report with the program's data.
+    /// The errors are located in the module's text, whichever program uses the module.
+    pub(in crate::engine) fn module_errors(
+        &mut self,
+        program: &Program,
+        module: &ModuleDefinition,
+    ) -> Vec<Diagnostic> {
+        let mark = self.reports.mark();
+        let checked = self.link_module(program, module).and_then(|linked| {
+            let mut statements = linked.program;
+            for statement in &mut statements.statements {
+                if let Statement::Directive(Directive::Parameter(parameter)) = statement
+                    && !is_instance_parameter(&parameter.variable.name)
+                {
+                    parameter.value = None;
+                }
+            }
+
+            let pipeline = self.write(LoadKind::Load, statements)?;
+            self.check_written(&pipeline, Checked::Block, &linked.bindings)
+                .map(|_| ())
+        });
+        let mut problems = self.reports.take_since(mark);
+        if let Err(problem) = checked {
+            problems.push(self.sources.locate(problem));
+        }
+
+        let in_module = |problem: &Diagnostic| {
+            problem
+                .labels()
+                .first()
+                .is_none_or(|label| self.sources.instances(label.span.file).is_empty())
+        };
+        problems
+            .into_iter()
+            .filter(|problem| problem.severity() == Severity::Error && in_module(problem))
+            .collect()
     }
 
     /// Validates a linked program in stores apart from the engine's,
@@ -132,20 +220,21 @@ impl Engine {
     /// `given` is the program that the check was given, which `linked` is or is a block of.
     fn check_linked(
         &mut self,
-        mut linked: Program,
+        linked: Linked,
         given: &Program,
         checked: Checked,
     ) -> Result<InferredTypes, Diagnostic> {
+        let mut program = linked.program;
         if checked == Checked::Program {
-            self.supply_parameters(&mut linked, false)?;
+            self.supply_parameters(&mut program, false)?;
         }
-        let pipeline = self.write(LoadKind::Load, linked)?;
+        let pipeline = self.write(LoadKind::Load, program)?;
 
         // The sources that only earlier calls needed go, now that this call's program is written.
         // Those of the given program stay for the checks of its blocks.
         self.sweep_sources(&pipeline, std::slice::from_ref(given));
 
-        let (compiled, tables) = self.check_written(&pipeline, checked)?;
+        let (compiled, tables) = self.check_written(&pipeline, checked, &linked.bindings)?;
 
         let program = WrittenProgram::new(&pipeline);
         let texts = pipeline
@@ -159,4 +248,21 @@ impl Engine {
             &compiled,
         ))
     }
+}
+
+/// Returns the reports of a check without those that repeat an error of a module's own check:
+/// one of the same code at the same place, which the check of the program found in a copy of
+/// the module.
+pub(in crate::engine) fn without_repeats(
+    reports: Vec<Diagnostic>,
+    module_errors: &[Diagnostic],
+) -> Vec<Diagnostic> {
+    reports
+        .into_iter()
+        .filter(|report| {
+            !module_errors
+                .iter()
+                .any(|error| error.code() == report.code() && error.location() == report.location())
+        })
+        .collect()
 }

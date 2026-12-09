@@ -651,6 +651,9 @@ impl Engine {
     /// A module's file is looked up relative to the file that contains the `@use`,
     /// or to the working directory for a program without a file
     /// (see also [set_module_root](Self::set_module_root) and [set_module](Self::set_module)).
+    /// Each module is checked on its own,
+    /// for every value of the declared types of its inputs and parameters,
+    /// and each `@use` must bind the module's inputs to predicates that fit them.
     /// The next [reason](Self::reason) computes the program's facts.
     ///
     /// If the program replaces another, the engine keeps what both programs share:
@@ -661,6 +664,10 @@ impl Engine {
     /// # Errors
     ///
     /// - Returns the first problem of the program or of a module that it uses.
+    /// - Returns [BINDING_ARITY](crate::codes::BINDING_ARITY) or
+    ///   [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) for a `@use` that binds an
+    ///   input of a module to a predicate with another number of arguments,
+    ///   or with values of other types than the input declares.
     /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
     ///   [set](Self::set_parameter) for a parameter that the program does not declare.
     /// - Returns the problem of a row added through [add_rows](Self::add_rows) that does not fit
@@ -697,6 +704,9 @@ impl Engine {
     ///   [set](Self::set_parameter) for a parameter that neither the extension nor the program
     ///   declares.
     /// - Returns the first problem of the extension or of a module that it uses.
+    /// - Returns [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) if the extension
+    ///   gives a predicate that the program binds to an input of a module values of other types
+    ///   than the input declares.
     ///
     /// # Panics
     ///
@@ -721,11 +731,14 @@ impl Engine {
     /// A parameter without a value, which `set_program` refuses,
     /// stands for any value of its declared type.
     /// Every `@module` block of the program is checked, also one that no `@use` names.
+    /// Each module that the program uses is checked on its own, as `set_program` does,
+    /// and an error of it is reported once, in the module's text.
     pub fn check_program(&mut self, program: Program) -> CheckReport {
         let mark = self.reports.mark();
         let paths = link::block_paths(&program);
         let mut reached = HashSet::new();
-        let checked = self.check_inner(&program, &mut reached);
+        let mut modules = Vec::new();
+        let checked = self.check_inner(&program, &mut reached, &mut modules);
 
         let types = match checked {
             Ok(types) => Some(types),
@@ -735,10 +748,16 @@ impl Engine {
             }
         };
         if !paths.is_empty() {
-            self.check_blocks(&program, paths, reached);
+            self.check_blocks(&program, paths, reached, &mut modules);
         }
 
-        CheckReport::new(self.reports.take_since(mark), types)
+        let module_mark = self.reports.mark();
+        self.check_modules(&program, modules);
+        let module_errors = self.reports.take_since(module_mark);
+        let mut reports = check::without_repeats(self.reports.take_since(mark), &module_errors);
+        reports.extend(module_errors);
+
+        CheckReport::new(reports, types)
     }
 
     /// Registers a program text, parses it, and [sets](Self::set_program) it as the

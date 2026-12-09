@@ -32,6 +32,7 @@ use crate::{
         },
         evaluate::read::UnreadImports,
         imported_rows::RowBlock,
+        link::InputBinding,
         staging::{LoadKind, StagedLoad},
         stores::Registered,
         written::WrittenProgram,
@@ -290,10 +291,13 @@ impl Engine {
     /// that they have there.
     /// In an engine with a program, the validation names, in an error about a type,
     /// the types that the engine's program held in the column.
+    /// `bindings` are the inputs of modules that the program's own `@use`s bind,
+    /// whose bound predicates the validation checks.
     pub(in crate::engine) fn validate_written(
         &mut self,
         pipeline: &Pipeline,
         kind: LoadKind,
+        bindings: &[InputBinding],
     ) -> Result<(HashMap<String, DataValue>, ReferencedTypes), Diagnostic> {
         let mut state = TranslationState::default();
         if kind == LoadKind::Extend {
@@ -304,6 +308,7 @@ impl Engine {
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, mut setup, _) = self.parts(ValidationPurpose::Validate, Some(&mut scratch));
         setup.previous_types = previous.as_ref();
+        setup.bindings = bindings;
         let mut validator = Validator::new(stores, setup, state, Vec::new());
         validator.validate(pipeline, pipeline.written())?;
 
@@ -331,17 +336,22 @@ impl Engine {
     /// engine's,
     /// reporting every problem, and returns the compiled program and the predicates
     /// registered for it.
+    /// `bindings` are the inputs of modules that the program's own `@use`s bind,
+    /// whose bound predicates the validation checks.
     pub(in crate::engine) fn check_written(
         &mut self,
         pipeline: &Pipeline,
         checked: Checked,
+        bindings: &[InputBinding],
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
         // The rows given through `add_rows` are those that wait for a program,
-        // or those that the engine's program holds.
-        let held = self.loaded.is_some().then(|| self.held_added_rows());
+        // or those that the engine's program holds. A block has none.
+        let held =
+            (checked == Checked::Program && self.loaded.is_some()).then(|| self.held_added_rows());
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, mut setup, _) =
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
+        setup.bindings = bindings;
         if checked == Checked::Block {
             setup.imported = &[];
         } else if let Some(held) = &held {
@@ -426,6 +436,7 @@ impl Engine {
                 purpose,
                 written: None,
                 whole: &[],
+                bindings: &[],
                 previous_types: None,
                 context: self.context,
                 imported: self.unloaded_rows.blocks(),

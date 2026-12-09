@@ -34,6 +34,7 @@ use crate::{
         },
         compile::types,
         imported_rows::RowBlock,
+        link::InputBinding,
         reports::{Reports, quote_built_statement},
         sources::Sources,
         stores::Registered,
@@ -91,6 +92,12 @@ pub(crate) struct ValidationSetup<'a> {
     /// as constant folding removes a rule that never fires,
     /// so the predicate has no facts, and is kept in full as an empty table.
     pub(crate) whole: &'a [(String, usize)],
+    /// The inputs of modules that the program's own `@use`s bind,
+    /// in the validation of a written program and in a check.
+    ///
+    /// The validation checks that each bound predicate fits its input:
+    /// its number of arguments, and the types of the values it may hold.
+    pub(crate) bindings: &'a [InputBinding],
     /// The column types with which the loaded program was analyzed, by predicate,
     /// in the validation of a written program that changes the loaded one.
     ///
@@ -232,6 +239,9 @@ pub(crate) struct Validator<'a> {
     /// The [previous types](ValidationSetup::previous_types) by this validation's tables,
     /// which are found before the type analysis.
     previous_types: Option<HashMap<TableId, Vec<Type>>>,
+    /// The `@use`s that bind an input to a predicate with another number of arguments,
+    /// whose copies of the module are not translated.
+    pub(super) unfit_copies: Vec<Span>,
 }
 
 impl<'a> Validator<'a> {
@@ -259,6 +269,7 @@ impl<'a> Validator<'a> {
             fetch_rules: Vec::new(),
             preloaded,
             previous_types: None,
+            unfit_copies: Vec::new(),
         }
     }
 
@@ -395,6 +406,7 @@ impl<'a> Validator<'a> {
             "statements and their pipeline ids must align"
         );
 
+        self.check_binding_arities(statements)?;
         self.declaration_directives(statements)?;
         let compiled = self.translate_statements(pipeline, statements, ids)?;
 
@@ -535,6 +547,16 @@ impl<'a> Validator<'a> {
     ) -> Result<CompiledRules, Diagnostic> {
         let mut compiled = CompiledRules::default();
         for (index, &statement) in statements.iter().enumerate() {
+            // A copy of a module over a predicate of another arity than its input would only
+            // repeat the error at its `@use`.
+            if self
+                .unfit_copies
+                .iter()
+                .any(|&used| self.in_copy(statement.span(), Some(used)))
+            {
+                continue;
+            }
+
             let mark = self.stores.reports.mark();
             let outcome = match statement {
                 // A preloaded fact's rows and seeds are already stored.
@@ -629,10 +651,20 @@ impl<'a> Validator<'a> {
             &compiled.source_info(),
             &self.analysis_inputs(),
         );
+
+        // A predicate that does not fit the input it is bound to is reported at its `@use`,
+        // and what it causes in the module's copy is not reported again.
+        let unfit = self.check_binding_types(&types)?;
         for types::TypeFinding { rule, diagnostic } in findings {
             let problem = match rule {
                 Some(rule) => {
                     let stated = pipeline.statement(compiled.sources[rule].statement);
+                    if unfit
+                        .iter()
+                        .any(|&at| self.in_copy(stated.span(), Some(at)))
+                    {
+                        continue;
+                    }
                     self.about_statement(diagnostic, stated.span(), stated)
                 }
                 None => diagnostic,

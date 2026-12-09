@@ -49,7 +49,7 @@ use crate::{
         Engine, PredicateSelection,
         compile::compiled::CompiledProgram,
         evaluate::{extensional::ExtensionalOrigin, read::ReadImport},
-        link::is_instance_parameter,
+        link::{InputBinding, Linked, is_instance_parameter},
         loaded::LoadedProgram,
         reports::ReportMark,
         settings::Settings,
@@ -160,6 +160,8 @@ pub(in crate::engine) struct StagedLoad {
     ///
     /// It becomes the engine's if the method succeeds, and is dropped otherwise.
     pub(in crate::engine) pipeline: Pipeline,
+    /// The inputs of modules that the written program's own `@use`s bind.
+    pub(in crate::engine) bindings: Vec<InputBinding>,
     /// The values of the program's parameters, by name, which the parameter stage put in
     /// their place.
     pub(in crate::engine) parameters: HashMap<String, DataValue>,
@@ -213,21 +215,33 @@ impl Engine {
             }
             LoadKind::Reread => {
                 let held = self.held();
-                let written = held.pipeline.program(held.pipeline.written());
-                (held.given.clone(), Ok(written))
+                let linked = Linked {
+                    program: held.pipeline.program(held.pipeline.written()),
+                    modules: Vec::new(),
+                    bindings: held.bindings.clone(),
+                };
+                (held.given.clone(), Ok(linked))
             }
             LoadKind::Extend => {
                 let mut given = self.held().given.clone();
                 given.push(program.clone());
-                (given, self.link_program(program))
+                // An extension may give the predicates that the program binds more values.
+                let mut bindings = self.held().bindings.clone();
+                let linked = self.link_checked(program).map(|mut linked| {
+                    bindings.append(&mut linked.bindings);
+                    linked.bindings = bindings;
+                    linked
+                });
+                (given, linked)
             }
             LoadKind::Load | LoadKind::Replace => {
-                (vec![program.clone()], self.link_program(program))
+                (vec![program.clone()], self.link_checked(program))
             }
         };
-        let written = linked.and_then(|mut program| {
+        let written = linked.and_then(|linked| {
+            let mut program = linked.program;
             self.supply_parameters(&mut program, kind == LoadKind::Extend)?;
-            self.write(kind, program)
+            Ok((self.write(kind, program)?, linked.bindings))
         });
         let mut load = self.stage_for(kind, given, written, reports)?;
         load.reread = reread;
@@ -238,14 +252,40 @@ impl Engine {
         self.finish_loading(load, reports)
     }
 
-    /// Links each of the given programs, and returns their statements as one program.
-    fn link_given(&mut self, given: &[Program]) -> Result<Program, Diagnostic> {
+    /// Links each of the given programs, as [link_checked](Self::link_checked) does,
+    /// and returns their statements as one program, with the inputs that they bind.
+    fn link_given(&mut self, given: &[Program]) -> Result<Linked, Diagnostic> {
         let mut statements = Vec::new();
+        let mut modules = Vec::new();
+        let mut bindings = Vec::new();
         for program in given {
-            statements.extend(self.link_program(program.clone())?.statements);
+            let linked = self.link_checked(program.clone())?;
+            statements.extend(linked.program.statements);
+            modules.extend(linked.modules);
+            bindings.extend(linked.bindings);
         }
 
-        Ok(Program::new(statements))
+        Ok(Linked {
+            program: Program::new(statements),
+            modules,
+            bindings,
+        })
+    }
+
+    /// Links a given program, and checks each module that it instantiates on its own
+    /// (see [module_errors](Self::module_errors)).
+    ///
+    /// Fails for the first problem of linking, or the first error of a module.
+    fn link_checked(&mut self, program: Program) -> Result<Linked, Diagnostic> {
+        let given = program.clone();
+        let linked = self.link_program(program)?;
+        for module in &linked.modules {
+            if let Some(problem) = self.module_errors(&given, module).into_iter().next() {
+                return Err(problem);
+            }
+        }
+
+        Ok(linked)
     }
 
     /// Stages the engine's program again after a change of a setting that it depends on,
@@ -345,21 +385,23 @@ impl Engine {
         &mut self,
         kind: LoadKind,
         given: Vec<Program>,
-        written: Result<Pipeline, Diagnostic>,
+        written: Result<(Pipeline, Vec<InputBinding>), Diagnostic>,
         reports: ReportMark,
     ) -> Result<StagedLoad, Diagnostic> {
-        let staged = written.and_then(|mut pipeline| {
-            let (parameters, referenced_types) = self.validate_written(&pipeline, kind)?;
+        let staged = written.and_then(|(mut pipeline, bindings)| {
+            let (parameters, referenced_types) =
+                self.validate_written(&pipeline, kind, &bindings)?;
             let stages = self.stages_with(&parameters, referenced_types, &pipeline);
             pipeline.apply(&stages);
-            Ok((pipeline, parameters))
+            Ok((pipeline, bindings, parameters))
         });
 
         match staged {
-            Ok((pipeline, parameters)) => Ok(StagedLoad {
+            Ok((pipeline, bindings, parameters)) => Ok(StagedLoad {
                 kind,
                 given,
                 pipeline,
+                bindings,
                 parameters,
                 reread: Vec::new(),
             }),
@@ -424,6 +466,7 @@ impl Engine {
                     given: load.given,
                     pipeline: load.pipeline,
                     written: program.written,
+                    bindings: load.bindings,
                     compiled: Arc::new(compiled),
                 });
 

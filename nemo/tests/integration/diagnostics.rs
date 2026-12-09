@@ -392,6 +392,13 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
     };
 
     assert_eq!(problem.location(), Some(&at("lib/broken.rls", 3, 7)));
+    assert!(
+        problem.labels().iter().all(|label| label
+            .location
+            .as_ref()
+            .is_some_and(|location| { location.source.as_deref() == Some("lib/broken.rls") })),
+        "every label is in the module's text: {problem:?}"
+    );
     let rendered = engine.render_diagnostic(problem);
     assert!(rendered.contains("q(?x, ?y) :- p(?x) ."), "{rendered}");
 }

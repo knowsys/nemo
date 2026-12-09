@@ -9,14 +9,17 @@ use nemo_io::{file_format::FileFormat, sparql::SparqlQuery};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    analysis::NameScope,
+    analysis::{NameScope, PredicateArguments, arguments::placed_arguments},
     diagnostics::{AboutResource, ModuleError, TranslationError},
     engine::link::{
-        INSTANCE_SEPARATOR, InstanceRenaming, anchor_import_resources,
+        INSTANCE_SEPARATOR, InputBinding, InstanceRenaming, anchor_import_resources,
         find::{Blocks, Context},
         location::Location,
     },
-    model::{Directive, Identifier, OptionValue, Statement, Term, TermKind, UseDirective},
+    model::{
+        Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, Literal, OptionValue,
+        Span, Statement, Term, TermKind, UseDirective,
+    },
 };
 
 /// The file that a module is defined in, as one instantiation reads it.
@@ -50,6 +53,9 @@ pub(super) struct InstantiatedModule {
     pub(super) scope: NameScope,
     /// The input predicates it declares: each resolved in its scope, and as written.
     inputs: Vec<(String, Identifier)>,
+    /// The arguments of its predicates as its own statements fix them,
+    /// with the columns that it declares for its inputs.
+    pub(super) arguments: PredicateArguments,
     /// Its inputs' bindings: each resolved input, and the predicate the
     /// `@use` binds it to.
     pub(super) bindings: HashMap<String, Identifier>,
@@ -122,6 +128,7 @@ impl InstantiatedModule {
         let blocks = file.blocks.at(&path).map(Blocks::names);
         let bindings = bindings(directive, &inputs, &scope, blocks.into_iter().flatten())?;
         let types = ModuleTypes::of(&statements, types);
+        let arguments = PredicateArguments::of(&statements, |name| scope.lookup(name));
 
         Ok(Self {
             file,
@@ -129,6 +136,7 @@ impl InstantiatedModule {
             statements,
             scope,
             inputs,
+            arguments,
             bindings,
             namespace: format!("{namespace}{}{INSTANCE_SEPARATOR}", directive.alias),
             types,
@@ -194,6 +202,10 @@ impl InstantiatedModule {
     /// Its `@input`, `@output`, `@use`, `@base`, and `@prefix` directives
     /// are consumed by the instantiation and not copied into the using program,
     /// and its `@module` blocks are modules of their own.
+    /// A `@declare` of an input belongs to the module's interface, and is not copied either:
+    /// the named arguments of the module's atoms over an input are placed by it
+    /// (see [place_input_arguments](Self::place_input_arguments)),
+    /// and the `@use` checks the bound predicate against the input's types.
     /// The relative resources of the imports of a module file are made absolute
     /// (see [anchor_import_resources]),
     /// and the queries of SPARQL imports are resolved in the module's scope
@@ -216,8 +228,14 @@ impl InstantiatedModule {
             ) {
                 continue;
             }
+            if let Statement::Directive(Directive::Declare(declare)) = statement
+                && self.input_of(&declare.predicate).is_some()
+            {
+                continue;
+            }
 
             let mut statement = statement.clone();
+            self.place_input_arguments(&mut statement);
             statement.rename_identifiers(renaming)?;
             if let Some(directory) = &self.file.imports {
                 anchor_import_resources(&mut statement, directory);
@@ -350,6 +368,143 @@ impl InstantiatedModule {
     /// Returns whether a resolved name is one of the module's inputs.
     fn is_input(&self, resolved: &str) -> bool {
         self.inputs.iter().any(|(input, _)| input == resolved)
+    }
+
+    /// Returns the inputs that a `@use` binds, each with what the module declares about it.
+    ///
+    /// `type_scope` is the prefix of the module's type names in the linked program,
+    /// and `renaming` the instantiation's renaming,
+    /// which names the declared types as the linked program does.
+    pub(super) fn input_bindings(
+        &self,
+        directive: &UseDirective,
+        type_scope: &str,
+        renaming: &mut InstanceRenaming<'_>,
+    ) -> Result<Vec<InputBinding>, Diagnostic> {
+        let mut bindings = Vec::with_capacity(self.inputs.len());
+        for (resolved, written) in &self.inputs {
+            let (columns, declared_at) = match self.input_declaration(resolved) {
+                Some((columns, span)) => {
+                    let mut declaration =
+                        Statement::Directive(Directive::Declare(DeclareDirective {
+                            predicate: written.clone(),
+                            columns: columns.to_vec(),
+                            span,
+                        }));
+                    declaration.rename_identifiers(renaming)?;
+                    let Statement::Directive(Directive::Declare(declaration)) = declaration else {
+                        unreachable!("renaming keeps the kind of a statement")
+                    };
+                    (Some(declaration.columns), span)
+                }
+                None => (None, None),
+            };
+
+            bindings.push(InputBinding {
+                predicate: self.bindings[resolved].clone(),
+                input: written.clone(),
+                alias: directive.alias.clone(),
+                type_scope: type_scope.to_owned(),
+                columns,
+                arity: self.arguments.arity(resolved),
+                at: directive.span,
+                declared_at,
+            });
+        }
+
+        Ok(bindings)
+    }
+
+    /// Returns the columns that the module declares for an input, given by its resolved name,
+    /// with the span of the declaration: an `@input` with columns, or a `@declare`.
+    fn input_declaration(&self, input: &str) -> Option<(&[ColumnDeclaration], Option<Span>)> {
+        self.statements
+            .iter()
+            .find_map(|statement| match statement {
+                Statement::Directive(Directive::Input(directive))
+                    if self.scope.lookup(&directive.predicate).as_deref() == Some(input) =>
+                {
+                    let columns = directive.columns.as_deref()?;
+                    Some((columns, directive.span))
+                }
+                Statement::Directive(Directive::Declare(directive))
+                    if self.scope.lookup(&directive.predicate).as_deref() == Some(input) =>
+                {
+                    Some((directive.columns.as_slice(), directive.span))
+                }
+                _ => None,
+            })
+    }
+
+    /// Returns the resolved name of the input that a predicate written in the module names,
+    /// or `None` if it names none.
+    fn input_of(&self, predicate: &Identifier) -> Option<String> {
+        self.scope
+            .lookup(predicate)
+            .filter(|resolved| self.is_input(resolved))
+    }
+
+    /// Places the named arguments of a statement's atoms over the module's inputs at the
+    /// columns of the module's declaration of each input,
+    /// so that the names are the module's own whatever predicate the input is bound to.
+    ///
+    /// These are the facts, the atoms of rules, and the atoms of the `where` clauses of
+    /// imports.
+    /// An atom is placed only if each of its names is declared once,
+    /// and the atom of a fact or of a rule head names every column.
+    /// Any other atom is left as written, and the check of the module on its own reports it.
+    fn place_input_arguments(&self, statement: &mut Statement) {
+        let place = |atom: &mut Atom, every_column: bool| {
+            let Some(labels) = &atom.labels else {
+                return;
+            };
+            let Some(columns) = self
+                .input_of(&atom.predicate)
+                .and_then(|input| self.arguments.declared(&input))
+            else {
+                return;
+            };
+            if every_column && labels.len() != columns.len() {
+                return;
+            }
+
+            let names: Vec<Option<String>> =
+                columns.iter().map(|column| column.name.clone()).collect();
+            if let Some(placed) = placed_arguments(atom, Some(&names)) {
+                atom.terms = placed;
+                atom.labels = None;
+            }
+        };
+
+        match statement {
+            Statement::Fact(fact) => {
+                let mut atom = Atom {
+                    predicate: fact.predicate.clone(),
+                    terms: std::mem::take(&mut fact.terms),
+                    labels: fact.labels.take(),
+                    span: fact.span,
+                };
+                place(&mut atom, true);
+                fact.terms = atom.terms;
+                fact.labels = atom.labels;
+            }
+            Statement::Rule(rule) => {
+                for atom in &mut rule.head {
+                    place(atom, true);
+                }
+                for literal in &mut rule.body {
+                    if let Literal::Positive(atom) | Literal::Negative(atom) = literal {
+                        place(atom, false);
+                    }
+                }
+            }
+            Statement::Directive(Directive::Import(import)) => {
+                for atom in &mut import.bindings {
+                    place(atom, false);
+                }
+            }
+            Statement::Directive(_) | Statement::Module(_) => {}
+        }
     }
 
     /// Returns the predicates the module's facts, rule heads, and imports write,

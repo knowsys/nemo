@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use crate::{
-    engine::{Engine, compile::compiled::CompiledProgram, written::WrittenProgram},
+    engine::{
+        Engine, compile::compiled::CompiledProgram, link::InputBinding, written::WrittenProgram,
+    },
     model::Program,
     pipeline::Pipeline,
 };
@@ -25,6 +27,9 @@ pub(in crate::engine) struct LoadedProgram {
     pub(in crate::engine) pipeline: Pipeline,
     /// The written program, which results and diagnostics refer to.
     pub(in crate::engine) written: WrittenProgram,
+    /// The inputs of modules that the written program's own `@use`s bind,
+    /// which the validation of an extension or a change checks again.
+    pub(in crate::engine) bindings: Vec<InputBinding>,
     /// The compiled program.
     ///
     /// A run shares it, and nothing changes it while a run holds it.

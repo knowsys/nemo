@@ -53,7 +53,7 @@ fn link_in(directory: &Path, program: &str) -> Result<Program, Diagnostic> {
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.link_program(parsed)
+    engine.link_program(parsed).map(|linked| linked.program)
 }
 
 /// Creates a temporary directory holding the given files.
@@ -469,7 +469,7 @@ fn a_module_cannot_read_the_using_programs_globals() {
     )
     .expect_err("the module declares no `$limit` of its own");
     assert_eq!(problem.code(), codes::UNDEFINED_PARAMETER, "{problem:?}");
-    assert_eq!(problem.field("name"), Some("s::limit"));
+    assert_eq!(problem.field("name"), Some("limit"));
 }
 
 /// A module that uses itself is an error.
@@ -770,7 +770,7 @@ fn a_program_without_modules_links_to_itself() {
     let linked = engine
         .link_program(program.clone())
         .expect("nothing to link");
-    assert_eq!(linked, program);
+    assert_eq!(linked.program, program);
 }
 
 /// A warning about a rule of a nested module is labeled with every enclosing instance.
@@ -1085,6 +1085,7 @@ anc(?p) :- parent(?c, ?p) .
     let linked = engine
         .link_program(parsed)
         .expect("the module links")
+        .program
         .to_string();
 
     // The instance owns `anc` and `parent`, so no statement names them bare.
@@ -1125,6 +1126,7 @@ fn a_modules_query_is_read_in_the_modules_scope() {
     let linked = engine
         .link_program(parsed)
         .expect("the module links")
+        .program
         .to_string();
     assert!(linked.contains("<http://lib.example/Thing>"), "{linked}");
     assert!(linked.contains("<http://lib.example/base/rel>"), "{linked}");

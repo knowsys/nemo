@@ -22,6 +22,17 @@
 //! which is how data reaches a module.
 //! A value binding gives the named parameter its value, overriding a default.
 //!
+//! The columns that a module declares for an input, with an `@input` or a `@declare`,
+//! belong to the module, and are not copied.
+//! The named arguments of the module's atoms over the input are placed by them,
+//! and the linked program records each input that one of its `@use`s binds
+//! ([InputBinding]), whose validation checks that the bound predicate fits the input.
+//! Each module that a program uses is also checked on its own,
+//! for every value of the declared types of its inputs and parameters
+//! (see [module_errors](Engine::module_errors)).
+//! A module that passes, bound to predicates that fit its inputs,
+//! passes in the linked program too, so the copies of a module report no errors of its own.
+//!
 //! Copying has two consequences.
 //! A module used twice is two independent copies,
 //! so `t::reach` and `u::reach` are different predicates over different data.
@@ -57,7 +68,7 @@ use std::{
     sync::Arc,
 };
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 pub(in crate::engine) use self::{files::directory_of, sources::ModuleSources};
 use self::{
@@ -75,8 +86,8 @@ use crate::{
     diagnostics::ModuleError,
     engine::{Engine, reports::Reports, sources::Sources},
     model::{
-        Directive, Identifier, IdentifierRenaming, IdentifierRole, Program, SourceId, Span,
-        Statement, UseDirective,
+        ColumnDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole, Program,
+        SourceId, Span, Statement, UseDirective,
     },
 };
 
@@ -115,7 +126,7 @@ impl Engine {
     pub(in crate::engine) fn link_program(
         &mut self,
         program: Program,
-    ) -> Result<Program, Diagnostic> {
+    ) -> Result<Linked, Diagnostic> {
         self.link_reaching(program, &mut HashSet::new())
     }
 
@@ -126,7 +137,7 @@ impl Engine {
         &mut self,
         program: Program,
         reached: &mut HashSet<Vec<String>>,
-    ) -> Result<Program, Diagnostic> {
+    ) -> Result<Linked, Diagnostic> {
         // The module files must get source ids apart from the program's,
         // whose text need not be registered.
         self.sources.reserve_files(&program);
@@ -145,11 +156,50 @@ impl Engine {
         program: &Program,
         path: &[String],
         reached: &mut HashSet<Vec<String>>,
-    ) -> Result<Program, Diagnostic> {
+    ) -> Result<Linked, Diagnostic> {
         self.sources.reserve_files(program);
         let blocks = ProgramBlocks::of(program, &self.sources)?;
         self.linker(blocks, reached)
             .link(block_program(program, path), path)
+    }
+
+    /// Links a module that a program instantiates as a program of its own,
+    /// as [link_block](Self::link_block) does for a block of `program`.
+    ///
+    /// A module file is parsed under a source of its own, which belongs to no instance,
+    /// and its `@use`s find their modules as they do in a copy of the module.
+    pub(in crate::engine) fn link_module(
+        &mut self,
+        program: &Program,
+        module: &ModuleDefinition,
+    ) -> Result<Linked, Diagnostic> {
+        let Some(location) = &module.definition.file else {
+            return self.link_block(program, &module.definition.blocks, &mut HashSet::new());
+        };
+
+        let mut reached = HashSet::new();
+        let empty = ProgramBlocks::of(&Program::default(), &self.sources)?;
+        let mut linker = self.linker(empty, &mut reached);
+        let tree = location.tree(&module.tree, linker.roots).to_path_buf();
+        let file = linker.read(location, &tree, &module.written)?;
+        let text = linker.sources.text(file).unwrap_or_default().to_owned();
+        let (parsed, diagnostics) = Program::parse_with_file(&text, file);
+        if let Some(problem) = diagnostics
+            .into_iter()
+            .find(|diagnostic| diagnostic.severity() == Severity::Error)
+        {
+            return Err(problem);
+        }
+
+        let blocks = Blocks::of(&parsed.statements)?;
+        let context = Context {
+            file: Some(location),
+            directory: &location.directory(),
+            blocks: &blocks,
+            path: &module.definition.blocks,
+        };
+        let statements = block_program(&parsed, &module.definition.blocks);
+        linker.link_with(statements, &context, Some(&module.tree))
     }
 
     /// Returns a linker of the program whose blocks are given.
@@ -172,6 +222,8 @@ impl Engine {
             type_scopes: HashMap::new(),
             reached,
             finished: HashSet::new(),
+            modules: Vec::new(),
+            bindings: Vec::new(),
         }
     }
 }
@@ -277,11 +329,73 @@ struct Linker<'a> {
     reached: &'a mut HashSet<Vec<String>>,
     /// The paths of the program's blocks whose copies are complete.
     finished: HashSet<Vec<String>>,
+    /// The modules instantiated so far, each once, in the order their copies were completed.
+    modules: Vec<ModuleDefinition>,
+    /// The inputs that the `@use`s of the program being linked bind.
+    bindings: Vec<InputBinding>,
 }
 
 /// A module as the chain of instantiations knows it: the canonical path of its file,
 /// and the names of the blocks down to the module.
 type ModuleKey = (PathBuf, Vec<String>);
+
+/// A program as linking made it: its statements, the modules it instantiates,
+/// and the inputs that its own `@use`s bind.
+#[derive(Debug)]
+pub(in crate::engine) struct Linked {
+    /// The linked program.
+    pub(in crate::engine) program: Program,
+    /// The modules that the program instantiates, each once,
+    /// a module that another module uses before that one.
+    pub(in crate::engine) modules: Vec<ModuleDefinition>,
+    /// The inputs that the program's own `@use`s bind, in the order of the `@use`s.
+    pub(in crate::engine) bindings: Vec<InputBinding>,
+}
+
+/// A module that a program instantiates: where it is defined, and the first `@use` of it,
+/// from which [link_module](Engine::link_module) links it as a program of its own.
+#[derive(Debug, Clone)]
+pub(in crate::engine) struct ModuleDefinition {
+    /// The key by which the chain of instantiations knows the module.
+    key: ModuleKey,
+    /// The module's file, or none for a block of the program, and the blocks down to it.
+    definition: Definition,
+    /// The directory that the module's location is relative to.
+    tree: PathBuf,
+    /// The first `@use` of the module, as written.
+    pub(in crate::engine) written: UseDirective,
+}
+
+impl PartialEq for ModuleDefinition {
+    /// Returns whether two definitions are of the same module.
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+/// An input of a module that a `@use` binds to a predicate,
+/// with what the module declares about the input.
+#[derive(Debug, Clone)]
+pub(in crate::engine) struct InputBinding {
+    /// The predicate that the input is bound to, as the linked program names it.
+    pub(in crate::engine) predicate: Identifier,
+    /// The input, as the module writes it.
+    pub(in crate::engine) input: Identifier,
+    /// The alias of the `@use`.
+    pub(in crate::engine) alias: String,
+    /// The prefix of the module's type names in the linked program.
+    pub(in crate::engine) type_scope: String,
+    /// The columns that the module declares for the input,
+    /// with the module's type names as the linked program names them,
+    /// or `None` if the module declares none.
+    pub(in crate::engine) columns: Option<Vec<ColumnDeclaration>>,
+    /// The number of the input's arguments, if the module's statements fix it.
+    pub(in crate::engine) arity: Option<usize>,
+    /// The `@use`.
+    pub(in crate::engine) at: Option<Span>,
+    /// The module's declaration of the input.
+    pub(in crate::engine) declared_at: Option<Span>,
+}
 
 impl Linker<'_> {
     /// Returns the directory of the program file containing a `@use` at the given span,
@@ -298,20 +412,46 @@ impl Linker<'_> {
     ///
     /// If linking fails, the blocks whose copies are complete leave `reached`,
     /// since no check of the linked program covers them.
-    fn link(mut self, program: Program, path: &[String]) -> Result<Program, Diagnostic> {
-        let linked = self.link_statements(program, path);
+    fn link(self, program: Program, path: &[String]) -> Result<Linked, Diagnostic> {
+        let blocks = self.program.blocks.clone();
+        let context = Context {
+            file: None,
+            directory: &Location::program(),
+            blocks: &blocks,
+            path,
+        };
+        self.link_with(program, &context, None)
+    }
+
+    /// Links a program whose `@use`s are written in `context`, as [link](Self::link) does.
+    ///
+    /// `tree` is the directory that the locations of modules are relative to,
+    /// or `None` for the directory of the file that contains each `@use`.
+    fn link_with(
+        mut self,
+        program: Program,
+        context: &Context<'_>,
+        tree: Option<&Path>,
+    ) -> Result<Linked, Diagnostic> {
+        let linked = self.link_statements(program, context, tree);
         if linked.is_err() {
             let finished = std::mem::take(&mut self.finished);
             self.reached.retain(|block| !finished.contains(block));
         }
-        linked
+
+        Ok(Linked {
+            program: linked?,
+            modules: self.modules,
+            bindings: self.bindings,
+        })
     }
 
-    /// Links a program, as [link](Self::link) describes.
+    /// Links a program, as [link_with](Self::link_with) describes.
     fn link_statements(
         &mut self,
         program: Program,
-        path: &[String],
+        context: &Context<'_>,
+        tree: Option<&Path>,
     ) -> Result<Program, Diagnostic> {
         // A program without a `@use` instantiates nothing. A qualified name
         // in it belongs to no instantiation, and translation reports it.
@@ -345,13 +485,6 @@ impl Linker<'_> {
         // statements that reference it are rewritten.
         let mut instances = InstancesByAlias::default();
         let mut copies = Vec::with_capacity(aliases.len());
-        let blocks = self.program.blocks.clone();
-        let context = Context {
-            file: None,
-            directory: &Location::program(),
-            blocks: &blocks,
-            path,
-        };
         for statement in &program.statements {
             let Statement::Directive(Directive::Use(directive)) = statement else {
                 continue;
@@ -365,12 +498,23 @@ impl Linker<'_> {
                 }
             }
 
-            let directory = self.directory(directive.span);
+            let directory = match tree {
+                Some(tree) => tree.to_path_buf(),
+                None => self.directory(directive.span),
+            };
             let mut chain = Vec::new();
             let (statements, instance) =
-                self.instantiate(directive, directive, &context, &directory, "", &mut chain)?;
+                self.instantiate(directive, directive, context, &directory, "", &mut chain)?;
             instances.add(directive, instance)?;
             copies.push(statements);
+        }
+
+        // A `@use` may bind an input to a name that another instance offers,
+        // which is known once every instance is.
+        for binding in &mut self.bindings {
+            if let Identifier::Qualified { module, name } = &binding.predicate {
+                binding.predicate = instances.resolve(module, name, binding.at)?;
+            }
         }
 
         // Each copy takes the place of its `@use`, and the blocks are dropped.
@@ -597,6 +741,7 @@ impl Linker<'_> {
         chain: &mut Vec<ModuleKey>,
     ) -> Result<(Vec<Statement>, InstanceInterface), Diagnostic> {
         let definition = self.find(directive, context, program)?;
+        let found = definition.clone();
         let block = definition.file.is_none().then(|| definition.blocks.clone());
         if let Some(block) = &block {
             self.reached.insert(block.clone());
@@ -632,14 +777,28 @@ impl Linker<'_> {
         expanded.extend(module.own_statements(&mut renaming)?);
         module.parameters(&mut expanded, directive)?;
 
+        // The bindings of a `@use` inside a module are checked by the check of that module.
+        if namespace.is_empty() {
+            let bindings = module.input_bindings(directive, &types, &mut renaming)?;
+            self.bindings.extend(bindings);
+        }
+
         // A module used twice reports only once the names it offers but never writes.
-        if self.warned.insert(key)
+        if self.warned.insert(key.clone())
             && let Some(warning) = module.unwritten_names(directive, &public)
         {
             self.reports.add(warning, self.sources);
         }
         if let Some(block) = block {
             self.finished.insert(block);
+        }
+        if !self.modules.iter().any(|module| module.key == key) {
+            self.modules.push(ModuleDefinition {
+                key,
+                definition: found,
+                tree: program.to_path_buf(),
+                written: written.clone(),
+            });
         }
 
         Ok((

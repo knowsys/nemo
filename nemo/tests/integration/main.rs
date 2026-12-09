@@ -20,6 +20,7 @@ mod imports;
 mod io;
 mod keep;
 mod methods;
+mod modules;
 mod multistage;
 mod parameters;
 mod recursive_types;

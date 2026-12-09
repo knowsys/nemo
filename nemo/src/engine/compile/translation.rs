@@ -20,6 +20,7 @@
 //! The other submodules split the work by statement kind,
 //! and each of them adds an `impl` block to the validator, or to the reader, or to both.
 
+mod bindings;
 mod compiler;
 mod declarations;
 mod evaluator;

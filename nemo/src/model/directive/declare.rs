@@ -236,6 +236,9 @@ impl Display for TypeDirective {
 }
 
 /// A predicate declaration, such as `@declare person(name: string, birth: datetime) .`.
+///
+/// In a module, a declaration of an input declares it as an `@input` with columns does
+/// (see [InputDirective](crate::model::InputDirective)).
 #[derive(Debug, Clone)]
 pub struct DeclareDirective {
     /// The declared predicate.

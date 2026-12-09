@@ -178,7 +178,7 @@ fn linking_removes_the_blocks() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let linked = engine.link_program(program).expect("the program links");
-    assert_eq!(linked.to_string(), "p(1) .");
+    assert_eq!(linked.program.to_string(), "p(1) .");
 }
 
 /// A warning about a block of the program used twice names each copy,
