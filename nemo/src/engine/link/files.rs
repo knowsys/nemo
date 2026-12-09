@@ -127,8 +127,8 @@ pub(super) fn anchor_import_resources(
     }
 }
 
-/// Returns whether a resource of the given name can be a module file,
-/// which every resource is whose name ends in `.rls`.
+/// Returns whether a resource of the given name can be a module file:
+/// the name of every module file ends in `.rls`.
 pub(in crate::engine) fn is_module_file(name: &str) -> bool {
     name.ends_with(MODULE_FILE_SUFFIX)
 }

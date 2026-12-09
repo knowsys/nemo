@@ -168,7 +168,7 @@ impl Session {
     }
 
     /// Asserts that everything the server published has been read:
-    /// the next message answers a request sent now.
+    /// the next message is the answer to a request that this method sends.
     fn assert_nothing_published(&mut self) {
         let id = self.next;
         self.next += 1;

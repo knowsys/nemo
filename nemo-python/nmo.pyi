@@ -274,9 +274,15 @@ class Engine:
 
         An `@import` of a resource with that name reads `content`, a `str` or `bytes`,
         and no file or URL.
-        Providing a name again replaces its content,
-        and the next `reason()` reads the imports of the resource again.
-        Raises `TypeError` if `content` is neither a `str` nor `bytes`.
+        A name that is no URL is the path of a file, so `./data/p.csv` and `data/p.csv` name
+        one resource.
+        A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
+        resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it.
+        Providing a name again replaces its content:
+        the next `reason()` reads the imports of the resource again,
+        and a program that uses the module takes the new text at once.
+        Raises `TypeError` if `content` is neither a `str` nor `bytes`,
+        and `DiagnosticsError` if the engine's program has a problem with the text of a module.
         """
         ...
     def set_module(self, name: str, text: str) -> None:

@@ -924,9 +924,8 @@ impl NemoEngine {
     ///
     /// Without `forms`, a row has its `values` and `terms`.
     /// Throws for a form of another name.
-    ///
-    /// The TypeScript declaration of the method is written by hand in `types.rs`,
-    /// since the type of a row depends on the forms.
+    // The TypeScript declaration is written by hand, since the type of a row depends on the
+    // forms.
     #[wasm_bindgen(js_name = "readChunk", skip_typescript)]
     pub fn read_chunk(
         &mut self,

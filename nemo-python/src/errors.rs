@@ -5,9 +5,9 @@
 //! - A panic, which is a bug in Nemo, raises pyo3's `PanicException`.
 //!
 //! Diagnostics are passed to Python as structured [Diagnostic] values,
-//! with their code, severity, message, the named values of the message and the places
-//! they point at,
-//! and the string form of a diagnostic is its rendering as a terminal shows it.
+//! with their code, severity and message, the named values of the message,
+//! and the places they point at.
+//! The string form of a diagnostic is its rendering as a terminal shows it.
 
 use std::collections::HashMap;
 

@@ -249,8 +249,8 @@ mod tests {
         assert_eq!(checked, [TC, MAIN]);
         assert_eq!(codes(&workspace, MAIN), []);
 
-        // A module that no longer offers `reach` fails the program, and the module that offers
-        // it again does not.
+        // A module that does not offer `reach` fails the program, and one that offers it does
+        // not.
         let checked = workspace.set(
             TC,
             "@input edge .\n@output step .\nstep(?x, ?y) :- edge(?x, ?y) .\n".to_string(),
