@@ -8,15 +8,15 @@ use std::collections::{HashMap, HashSet};
 use nemo_io::sparql::{DEFAULT_QUERY, QueryShape, SparqlQuery};
 
 use crate::{
-    analysis::NameScope,
+    analysis::{NameScope, PredicateArguments},
     engine::transform::{
         sparql_rewrite::is_sparql,
         stem,
         uses::{ProgramUses, ReadKind},
     },
     model::{
-        DeclareDirective, Directive, Identifier, ImportDirective, Literal, OnError, OptionValue,
-        Rule, Statement, Term, TermKind,
+        Directive, Identifier, ImportDirective, Literal, OnError, OptionValue, Rule, Statement,
+        Term, TermKind,
     },
     pipeline::StatementId,
 };
@@ -67,11 +67,11 @@ pub(super) struct RewriteContext {
     pub(super) candidates: HashMap<String, CandidateImport>,
     /// How the statements use the predicates.
     pub(super) uses: ProgramUses,
-    /// The declarations by resolved predicate name.
+    /// The arguments of the predicates, with their declared columns.
     ///
     /// A fresh import copies its declaration from those of the candidate imports that it
     /// replaces.
-    pub(super) declarations: HashMap<String, DeclareDirective>,
+    pub(super) arguments: PredicateArguments,
     /// Per head predicate, the predicates that its rules read.
     ///
     /// This is the dependency graph in which a binding must not close a negative cycle.
@@ -87,8 +87,9 @@ impl RewriteContext {
         for (&id, statement) in ids.iter().zip(statements) {
             builder.statement(id, statement);
         }
+        let arguments = PredicateArguments::of(statements, |name| builder.resolve(name));
 
-        builder.finish(uses)
+        builder.finish(uses, arguments)
     }
 
     /// Returns whether the atoms at the given body positions depend on one of the rule's head
@@ -131,8 +132,6 @@ struct RewriteContextBuilder<'a> {
     scope: NameScope,
     /// The import directives, by statement.
     imports: HashMap<StatementId, &'a ImportDirective>,
-    /// The declarations by resolved predicate name.
-    declarations: HashMap<String, DeclareDirective>,
     /// Per head predicate, the predicates that its rules read.
     dependencies: HashMap<String, HashSet<String>>,
 }
@@ -143,7 +142,6 @@ impl<'a> RewriteContextBuilder<'a> {
         Self {
             scope,
             imports: HashMap::new(),
-            declarations: HashMap::new(),
             dependencies: HashMap::new(),
         }
     }
@@ -159,11 +157,6 @@ impl<'a> RewriteContextBuilder<'a> {
             Statement::Rule(rule) => self.rule(rule),
             Statement::Directive(Directive::Import(import)) => {
                 self.imports.insert(id, import);
-            }
-            Statement::Directive(Directive::Declare(declare)) => {
-                if let Some(name) = self.resolve(&declare.predicate) {
-                    self.declarations.insert(name, declare.clone());
-                }
             }
             _ => {}
         }
@@ -206,7 +199,7 @@ impl<'a> RewriteContextBuilder<'a> {
     /// solution, and a bound fetch would lose the solutions whose bound variables are unbound.
     /// A blank node, unlike an unbound value, has a label, which names one null in every
     /// response of the endpoint, so the fetches of a rewritten import agree on it.
-    fn finish(self, uses: ProgramUses) -> RewriteContext {
+    fn finish(self, uses: ProgramUses, arguments: PredicateArguments) -> RewriteContext {
         let mut candidates = HashMap::new();
         for (name, givers) in uses.imported() {
             let Some(id) = givers.sole_import() else {
@@ -245,7 +238,7 @@ impl<'a> RewriteContextBuilder<'a> {
             scope: self.scope,
             candidates,
             uses,
-            declarations: self.declarations,
+            arguments,
             dependencies: self.dependencies,
         }
     }

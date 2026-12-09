@@ -1,13 +1,12 @@
-//! The declared columns of a predicate, the placement of named arguments at them,
-//! and the columns that an import keeps of its source.
+//! The declared columns of a predicate, and the placement of named arguments at them.
 
 use std::collections::HashMap;
 
 use nemo_physical::value::Type;
 
 use crate::{
-    analysis::NameScope,
-    model::{Atom, ImportDirective, Span, Term, Variable},
+    analysis::{NameScope, arguments::placed_arguments},
+    model::{Atom, Span, Term},
 };
 
 /// A predicate's declared columns:
@@ -34,54 +33,23 @@ impl PredicateDeclaration {
 /// Returns the terms of an atom in declaration order.
 ///
 /// A named argument is placed at its declared column,
-/// and a column that the atom leaves out becomes an anonymous variable.
-/// An atom without named arguments, or of a predicate without a declaration in
-/// `declarations`, keeps its terms.
+/// and a column that the atom leaves out becomes an anonymous variable
+/// (see [placed_arguments]).
+/// An atom without named arguments, or one that the declaration in `declarations` cannot
+/// place, keeps its terms.
 /// The predicate is resolved in `scope`, and `declarations` are by resolved name.
 pub(crate) fn positional(
     atom: &Atom,
     scope: &NameScope,
     declarations: &HashMap<String, PredicateDeclaration>,
 ) -> Vec<Term> {
-    let Some(labels) = &atom.labels else {
-        return atom.terms.clone();
-    };
-    let Some(declaration) = scope
+    let declaration = scope
         .lookup(&atom.predicate)
-        .and_then(|name| declarations.get(&name))
-    else {
-        return atom.terms.clone();
-    };
+        .and_then(|name| declarations.get(&name));
 
-    let mut placed = vec![Term::variable(Variable::anonymous()); declaration.names.len()];
-    for (label, term) in labels.iter().zip(&atom.terms) {
-        if let Some(position) = declaration.position(label) {
-            placed[position] = term.clone();
-        }
-    }
-
-    placed
-}
-
-/// Returns, per column of an import's source, whether the import keeps the column,
-/// or `None` if that cannot be read off the directive.
-///
-/// The import's variables name the columns of its source, and so do the names of its `format`
-/// option, of which `skip` leaves a column out.
-/// An import with neither has `unnamed` columns, and keeps them all.
-pub(crate) fn kept_source_columns(import: &ImportDirective, unnamed: usize) -> Option<Vec<bool>> {
-    let Some(format) = import.option("format") else {
-        let width = match import.variables.len() {
-            0 => unnamed,
-            named => named,
-        };
-        return Some(vec![true; width]);
-    };
-
-    let names = format.keywords()?;
-    if !import.variables.is_empty() && import.variables.len() != names.len() {
-        return None;
-    }
-
-    Some(names.iter().map(|name| !name.is("skip")).collect())
+    placed_arguments(
+        atom,
+        declaration.map(|declaration| declaration.names.as_slice()),
+    )
+    .unwrap_or_else(|| atom.terms.clone())
 }

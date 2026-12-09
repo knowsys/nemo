@@ -9,7 +9,10 @@ use nemo_physical::{
 };
 
 use crate::{
-    analysis::{self, NameScope, NormalizationContext, PredicateDeclaration, TermResolver},
+    analysis::{
+        self, NameScope, NormalizationContext, PredicateArguments, PredicateDeclaration,
+        TermResolver,
+    },
     diagnostics::TranslationError,
     model::{Atom, Identifier, Span, Term, TypeExpression},
     pipeline::ProgramNames,
@@ -41,6 +44,9 @@ pub(crate) struct TranslationState {
     pub(crate) globals: HashMap<String, DataValue>,
     /// The declared column types, by resolved predicate name.
     pub(crate) declarations: HashMap<String, PredicateDeclaration>,
+    /// The number of arguments of each predicate and their declared columns,
+    /// as the statements of the translated revision fix them.
+    pub(crate) arguments: PredicateArguments,
     /// The `@type` definitions, by type name.
     pub(crate) type_definitions: HashMap<String, TypeExpression>,
     /// The type names, each with the type names that it fits, by type name.
@@ -69,6 +75,7 @@ impl TranslationState {
     pub(crate) fn clear_statement_state(&mut self) {
         self.scope = NameScope::default();
         self.declarations.clear();
+        self.arguments = PredicateArguments::default();
         self.type_definitions.clear();
         self.type_names.clear();
         self.referenced_types = ReferencedTypes::default();

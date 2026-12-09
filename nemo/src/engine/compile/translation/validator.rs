@@ -14,9 +14,9 @@ use nemo_physical::{
 
 use crate::{
     analysis::{
-        self, NameScope, NormalizationContext, NormalizedRule, StackProgramBuilder, TermResolver,
-        VariableScope, hidden::Hidden, is_volatile, place_fact_arguments,
-        terms::collect_blank_nodes,
+        self, NameScope, NormalizationContext, NormalizedRule, PredicateArguments,
+        StackProgramBuilder, TermResolver, VariableScope, hidden::Hidden, is_volatile,
+        place_fact_arguments, terms::collect_blank_nodes,
     },
     diagnostics::TranslationError,
     engine::{
@@ -428,8 +428,8 @@ impl<'a> Validator<'a> {
     }
 
     /// Creates the nulls of the blank nodes,
-    /// and reads the prefixes, the base, the parameters, and the `@type` definitions
-    /// before anything is resolved, typed, or evaluated.
+    /// and reads the prefixes, the base, the arguments of the predicates, the parameters,
+    /// and the `@type` definitions before anything is resolved, typed, or evaluated.
     ///
     /// So a name may be used before its declaration,
     /// and `@type` definitions may refer to each other in any order.
@@ -443,6 +443,9 @@ impl<'a> Validator<'a> {
         }
 
         self.state.scope = NameScope::of(statements.iter().copied());
+        let scope = &self.state.scope;
+        self.state.arguments =
+            PredicateArguments::of(statements.iter().copied(), |name| scope.lookup(name));
         let parameters: Vec<_> = statements
             .iter()
             .filter_map(|&statement| match statement {

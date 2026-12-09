@@ -9,7 +9,7 @@
 //! and the projection pushdown (`projection_pushdown`), which leaves out the import columns
 //! that nothing reads.
 
-use crate::model::Identifier;
+use crate::{analysis::PredicateArguments, model::Identifier, pipeline::Commit};
 
 pub(super) mod filter_pushdown;
 pub(super) mod fold;
@@ -18,6 +18,16 @@ pub(super) mod projection_pushdown;
 pub(super) mod sparql_rewrite;
 pub(super) mod unused;
 pub(super) mod uses;
+
+/// Returns the arguments of the predicates of a commit's program, as its statements fix them.
+///
+/// A stage collects them from the program that it reads, before it changes anything.
+fn arguments(commit: &Commit<'_>) -> PredicateArguments {
+    PredicateArguments::of(
+        commit.ids().into_iter().map(|id| commit.statement(id)),
+        |name| commit.resolve(name).ok(),
+    )
+}
 
 /// Returns the local part of a predicate name as the stem of a bare name.
 ///

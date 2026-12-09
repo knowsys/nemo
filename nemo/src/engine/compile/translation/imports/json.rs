@@ -51,9 +51,11 @@ impl Validator<'_> {
     /// its options, its resource, and the formats of its columns if the program gives them.
     ///
     /// - The directive's `format` option fixes them.
-    /// - Otherwise the `columns` option, the directive's column variables or a `@declare` fix
-    ///   the number of columns, and every column is read as `any`.
+    /// - Otherwise the `columns` option or the directive's column variables fix the number of
+    ///   columns, and every column is read as `any`.
     ///
+    /// Otherwise the formats are left open, and [resolve_json](Self::resolve_json) takes the
+    /// number of columns from the predicate.
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
     fn json_shape(
         &self,
@@ -70,10 +72,7 @@ impl Validator<'_> {
         } else if !import.variables.is_empty() {
             Some(terms(import.variables.len()))
         } else {
-            self.state
-                .declarations
-                .get(&import.predicate)
-                .map(|declaration| terms(declaration.types.len()))
+            None
         };
 
         Ok(PlainShape {
@@ -86,8 +85,9 @@ impl Validator<'_> {
     /// Resolves one JSON import, whose directive gives `options`:
     /// its options, its column formats and its table.
     ///
-    /// The import is unsized if neither its shape nor its predicate's registration fixes the
-    /// number of columns.
+    /// The import is unsized if neither its directive nor the number of arguments of its
+    /// predicate fixes the number of columns
+    /// (see [unnamed_import_width](Self::unnamed_import_width)).
     pub(super) fn resolve_json(
         &mut self,
         import: &PendingImport,
@@ -98,21 +98,21 @@ impl Validator<'_> {
             return self.formatted_json(import, shape);
         }
 
-        match self.registered_arity(import) {
-            Some(arity) => self.sized_json(import, shape, arity),
+        match self.unnamed_import_width(import) {
+            Some(width) => self.sized_json(import, shape, width),
             None => Ok(ImportReading::Unsized(UnsizedImport::Json(shape))),
         }
     }
 
-    /// Resolves a JSON import whose shape gives no formats, with `arity` columns,
+    /// Resolves a JSON import whose shape gives no formats, with `width` source columns,
     /// each of which is read as `any`.
     pub(super) fn sized_json(
         &mut self,
         import: &PendingImport,
         mut shape: PlainShape,
-        arity: usize,
+        width: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); arity]);
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); width]);
         self.formatted_json(import, shape)
     }
 

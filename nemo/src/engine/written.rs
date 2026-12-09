@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    analysis::NameScope,
-    model::{Atom, Directive, Identifier, Span, Statement},
+    analysis::{NameScope, PredicateArguments},
+    model::{Directive, Identifier, Span, Statement},
     pipeline::Pipeline,
 };
 
@@ -28,6 +28,8 @@ pub(crate) struct WrittenProgram {
     /// Every predicate the written statements name, by resolved name,
     /// with what they establish about it.
     predicates: HashMap<String, WrittenPredicate>,
+    /// The arguments of the predicates, as the written statements fix them.
+    arguments: PredicateArguments,
     /// The program's outputs: the predicates the written statements declare `@output` or
     /// export, in declaration order, or, if they declare none, the intensional predicates,
     /// sorted by name.
@@ -63,8 +65,6 @@ struct WrittenPredicate {
     extensional: bool,
     /// Whether a written fact gives it facts.
     facts: bool,
-    /// Its number of columns, if a written atom gives them by position.
-    arity: Option<usize>,
 }
 
 /// How a statement uses a predicate.
@@ -104,6 +104,7 @@ impl WrittenProgram {
         for statement in texts() {
             note_statement(&mut predicates, &scope, statement);
         }
+        let arguments = PredicateArguments::of(texts(), |name| scope.resolve(name, None).ok());
         let made = pipeline
             .statements(pipeline.latest())
             .filter(|&(id, _)| pipeline.written_index(id).is_none())
@@ -112,6 +113,7 @@ impl WrittenProgram {
 
         Self {
             predicates,
+            arguments,
             outputs,
             protected,
             stage_made,
@@ -193,9 +195,10 @@ impl WrittenProgram {
         &self.outputs
     }
 
-    /// Returns a predicate's number of columns, if a written atom gives them by position.
+    /// Returns a predicate's number of arguments, if the written statements fix it
+    /// (see [PredicateArguments]).
     pub(crate) fn arity(&self, predicate: &str) -> Option<usize> {
-        self.predicates.get(predicate)?.arity
+        self.arguments.arity(predicate)
     }
 
     /// Returns a diagnostic that names written predicates only
@@ -305,7 +308,7 @@ fn note_statement(
     scope: &NameScope,
     statement: &Statement,
 ) {
-    let mut note = |identifier: &Identifier, usage: PredicateUse, arity: Option<usize>| {
+    let mut note = |identifier: &Identifier, usage: PredicateUse| {
         let Ok(name) = scope.resolve(identifier, None) else {
             return;
         };
@@ -314,40 +317,36 @@ fn note_statement(
         predicate.intensional |= matches!(usage, PredicateUse::Derived | PredicateUse::Fact);
         predicate.extensional |= matches!(usage, PredicateUse::Input);
         predicate.facts |= matches!(usage, PredicateUse::Fact);
-        predicate.arity = predicate.arity.or(arity);
     };
-    let by_position = |atom: &Atom| atom.labels.is_none().then_some(atom.terms.len());
     match statement {
         Statement::Fact(fact) => {
-            let arity = fact.labels.is_none().then_some(fact.terms.len());
-            note(&fact.predicate, PredicateUse::Fact, arity);
+            note(&fact.predicate, PredicateUse::Fact);
             return;
         }
         Statement::Rule(rule) => {
             for atom in &rule.head {
-                note(&atom.predicate, PredicateUse::Derived, by_position(atom));
+                note(&atom.predicate, PredicateUse::Derived);
             }
 
             for atom in rule.body.iter().filter_map(|literal| literal.atom()) {
-                note(&atom.predicate, PredicateUse::Read, by_position(atom));
+                note(&atom.predicate, PredicateUse::Read);
             }
         }
         Statement::Directive(Directive::Import(import)) => {
-            let arity = (!import.bindings.is_empty()).then_some(import.variables.len());
-            note(&import.predicate, PredicateUse::Input, arity);
+            note(&import.predicate, PredicateUse::Input);
             for atom in &import.bindings {
-                note(&atom.predicate, PredicateUse::Read, by_position(atom));
+                note(&atom.predicate, PredicateUse::Read);
             }
         }
         Statement::Directive(Directive::Input(input)) => {
-            note(&input.predicate, PredicateUse::Input, None);
+            note(&input.predicate, PredicateUse::Input);
         }
         Statement::Directive(_) | Statement::Module(_) => {}
     }
 
     // Every other predicate the statement names, as a declaration or an
     // output does.
-    statement.visit_predicates(|predicate| note(predicate, PredicateUse::Read, None));
+    statement.visit_predicates(|predicate| note(predicate, PredicateUse::Read));
 }
 
 /// Returns the predicate that a statement gives facts:

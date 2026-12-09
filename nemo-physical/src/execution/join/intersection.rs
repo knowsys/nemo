@@ -172,11 +172,6 @@ impl<'a, C: SeekCursor> Intersection<'a, C> {
 
 /// A layer of a join: an intersection,
 /// with whatever the layout of its columns needs to produce its values.
-///
-/// The trait lets the join's driver be written once and monomorphized per kind of layer.
-/// The uniform layers work on raw payloads.
-/// They never widen a payload or read a tag,
-/// and [stamp](Self::stamp) makes a storage value only for an emitted row.
 pub(crate) trait JoinLayer<'a> {
     /// The values the layer's intersection works on.
     type Value: Copy + PartialEq;

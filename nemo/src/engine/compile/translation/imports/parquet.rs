@@ -22,9 +22,8 @@ use crate::{
 pub(crate) struct ParquetShape {
     /// The resource that the import reads.
     pub(crate) resource: String,
-    /// The predicate's arity, which is also the file's width since every column is kept,
-    /// if the predicate's declaration or the directive's column names fix it.
-    pub(crate) arity: Option<usize>,
+    /// The file's width, if the directive's column variables name its columns.
+    pub(crate) width: Option<usize>,
 }
 
 /// What reading a Parquet import takes, once its columns are known.
@@ -50,41 +49,38 @@ impl Validator<'_> {
     ) -> Result<ParquetShape, Diagnostic> {
         let directive = plain_directive(import.format, options, true)?;
         let resource = required_resource(directive.resource, import)?;
-        let arity = match self.state.declarations.get(&import.predicate) {
-            Some(declaration) => Some(declaration.types.len()),
-            None if !import.variables.is_empty() => Some(import.variables.len()),
-            None => None,
-        };
+        let width = (!import.variables.is_empty()).then_some(import.variables.len());
 
-        Ok(ParquetShape { resource, arity })
+        Ok(ParquetShape { resource, width })
     }
 
     /// Resolves one Parquet import, whose directive gives `options`:
     /// its resource, its number of columns and its table.
     ///
-    /// The import is unsized if neither its shape nor its predicate's registration fixes the
-    /// number of columns.
+    /// The import is unsized if neither its directive nor the number of arguments of its
+    /// predicate fixes the number of columns
+    /// (see [unnamed_import_width](Self::unnamed_import_width)).
     pub(super) fn resolve_parquet(
         &mut self,
         import: &PendingImport,
         options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
         let shape = self.parquet_shape(import, options)?;
-        match self.registered_arity(import).or(shape.arity) {
-            Some(arity) => self.sized_parquet(import, shape, arity),
+        match shape.width.or_else(|| self.unnamed_import_width(import)) {
+            Some(width) => self.sized_parquet(import, shape, width),
             None => Ok(ImportReading::Unsized(UnsizedImport::Parquet(shape))),
         }
     }
 
-    /// Resolves a Parquet import of arity `arity`, whose file columns are all kept:
+    /// Resolves a Parquet import of a file with `width` columns, which are all kept:
     /// registers its table, and settles the selection of its columns and rows.
     pub(super) fn sized_parquet(
         &mut self,
         import: &PendingImport,
         shape: ParquetShape,
-        arity: usize,
+        width: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        let layout = import.layout(vec![true; arity]);
+        let layout = import.layout(vec![true; width]);
         let selection = self.import_selection(import, &layout)?;
         self.register_import(import, vec![Type::ANY; layout.arity()], &layout)?;
 

@@ -61,9 +61,9 @@ impl Validator<'_> {
     /// - The directive's `format` option fixes them.
     /// - Otherwise the `columns` option or the directive's column variables fix the number of
     ///   columns, and every column is read as `any`.
-    /// - Otherwise a `@declare` gives the number of columns, and every column is read as
-    ///   `any`.
     ///
+    /// Otherwise the formats are left open, and [resolve_dsv](Self::resolve_dsv) takes the
+    /// number of columns from the predicate.
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
     fn dsv_shape(
         &self,
@@ -80,10 +80,7 @@ impl Validator<'_> {
         } else if !import.variables.is_empty() {
             Some(terms(import.variables.len()))
         } else {
-            self.state
-                .declarations
-                .get(&import.predicate)
-                .map(|declaration| terms(declaration.types.len()))
+            None
         };
 
         Ok(DsvShape {
@@ -96,8 +93,9 @@ impl Validator<'_> {
     /// Resolves one DSV import, whose directive gives `options`:
     /// its options, its column formats and its table.
     ///
-    /// The import is unsized if neither its shape nor its predicate's registration fixes the
-    /// number of columns.
+    /// The import is unsized if neither its directive nor the number of arguments of its
+    /// predicate fixes the number of columns
+    /// (see [unnamed_import_width](Self::unnamed_import_width)).
     pub(super) fn resolve_dsv(
         &mut self,
         import: &PendingImport,
@@ -108,21 +106,21 @@ impl Validator<'_> {
             return self.formatted_dsv(import, shape);
         }
 
-        match self.registered_arity(import) {
-            Some(arity) => self.sized_dsv(import, shape, arity),
+        match self.unnamed_import_width(import) {
+            Some(width) => self.sized_dsv(import, shape, width),
             None => Ok(ImportReading::Unsized(UnsizedImport::Dsv(shape))),
         }
     }
 
-    /// Resolves a DSV import whose shape gives no formats, with `arity` columns,
+    /// Resolves a DSV import whose shape gives no formats, with `width` source columns,
     /// each of which is read as `any`.
     pub(super) fn sized_dsv(
         &mut self,
         import: &PendingImport,
         mut shape: DsvShape,
-        arity: usize,
+        width: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); arity]);
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); width]);
         self.formatted_dsv(import, shape)
     }
 

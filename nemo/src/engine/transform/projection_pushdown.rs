@@ -42,16 +42,16 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     analysis::{
-        kept_source_columns,
+        PredicateArguments, kept_source_columns,
         terms::{counts_matches, variables_used_outside},
     },
     engine::transform::{
-        stem,
+        arguments, stem,
         uses::{Givers, ProgramUses},
     },
     model::{
         Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, ImportDirective, Literal,
-        Rule, Statement, Term, TermKind, Variable, VariableKind, Walk,
+        Rule, Statement, Term, TermKind, VariableKind, Walk,
     },
     pipeline::{
         Commit, Justification, ProofCell, ProofDag, ProofNode, ProofNodeId, RecoveredNodes,
@@ -126,7 +126,7 @@ impl Transformation for ProjectionPushdown {
         }
 
         let uses = ProgramUses::of(commit);
-        let declarations = declarations(commit);
+        let arguments = arguments(commit);
         let mut imported: Vec<(&String, &Givers)> = uses.imported().collect();
         imported.sort_by_key(|(name, _)| *name);
         for (name, givers) in imported {
@@ -136,7 +136,7 @@ impl Transformation for ProjectionPushdown {
             {
                 continue;
             }
-            let Some(read) = read_arguments(commit, &uses, name, givers, &declarations) else {
+            let Some(read) = read_arguments(commit, &uses, name, givers, &arguments) else {
                 continue;
             };
             if !read.contains(&true) || !read.contains(&false) {
@@ -163,7 +163,7 @@ impl Transformation for ProjectionPushdown {
 
         let rewrite = Rewrite {
             narrowed: &record.narrowed,
-            declarations: &declarations,
+            arguments: &arguments,
         };
         for id in commit.ids() {
             let statement = commit.statement(id).clone();
@@ -304,94 +304,51 @@ impl Widened {
     }
 }
 
-/// The declarations of a commit's input, by the resolved name of their predicate.
-fn declarations(commit: &Commit<'_>) -> HashMap<String, DeclareDirective> {
-    commit
-        .ids()
-        .into_iter()
-        .filter_map(|id| match commit.statement(id) {
-            Statement::Directive(Directive::Declare(declare)) => {
-                let name = commit.resolve(&declare.predicate).ok()?;
-                Some((name, declare.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// Returns the terms of an atom in the order of its predicate's columns,
-/// or `None` if it names an argument that the declaration does not declare.
-///
-/// A named argument is placed at its declared column,
-/// and a column that the atom leaves out becomes an anonymous variable.
-fn placed(atom: &Atom, declaration: Option<&DeclareDirective>) -> Option<Vec<Term>> {
-    let Some(labels) = &atom.labels else {
-        return Some(atom.terms.clone());
-    };
-    let columns = &declaration?.columns;
-
-    let mut placed = vec![Term::variable(Variable::anonymous()); columns.len()];
-    for (label, term) in labels.iter().zip(&atom.terms) {
-        let position = columns
-            .iter()
-            .position(|column| column.name.as_deref() == Some(label.as_str()))?;
-        placed[position] = term.clone();
-    }
-
-    Some(placed)
-}
-
 /// Returns, per argument of an imported predicate, whether an atom or one of its imports
 /// reads it, or `None` if the stage leaves the predicate alone.
 ///
-/// It is left alone if nothing reads it, if its atoms or its declaration disagree on its
-/// number of arguments, if an atom names an argument that its declaration does not declare,
-/// or if the columns of one of its imports cannot be read off the directive.
+/// It is left alone if the statements do not fix its number of arguments or disagree on it
+/// (see [PredicateArguments]), if an atom names an argument that its declaration does not
+/// declare, or if the columns of one of its imports cannot be read off the directive.
 fn read_arguments(
     commit: &Commit<'_>,
     uses: &ProgramUses,
     predicate: &str,
     givers: &Givers,
-    declarations: &HashMap<String, DeclareDirective>,
+    arguments: &PredicateArguments,
 ) -> Option<Vec<bool>> {
-    let declaration = declarations.get(predicate);
-    let mut read: Option<Vec<bool>> = None;
+    let arity = arguments.arity(predicate)?;
+    let mut read = vec![false; arity];
     for reader in uses.readers(predicate) {
         let rule = applied_rule(commit.statement(reader.statement));
         let atom = rule.body[reader.position].atom()?;
         let reads = AtomReads::of(&rule, reader.position, atom);
-        let terms = placed(atom, declaration)?;
+        let terms = arguments.placed(atom, predicate)?;
         add_read(
             &mut read,
             terms.iter().map(|term| !reads.unread(term)).collect(),
         )?;
     }
 
-    let arity = read.as_ref()?.len();
     for &id in givers.imports() {
         let Statement::Directive(Directive::Import(import)) = commit.statement(id) else {
             return None;
         };
         add_read(&mut read, read_by_import(import, arity)?)?;
     }
-    if declaration.is_some_and(|declaration| declaration.columns.len() != arity) {
-        return None;
-    }
 
-    read
+    Some(read)
 }
 
 /// Adds to `read`, per argument, whether one more atom or import reads it,
-/// or returns `None` if they disagree on the number of arguments.
-fn add_read(read: &mut Option<Vec<bool>>, flags: Vec<bool>) -> Option<()> {
-    match read {
-        None => *read = Some(flags),
-        Some(read) if read.len() == flags.len() => {
-            for (read, flag) in read.iter_mut().zip(flags) {
-                *read |= flag;
-            }
-        }
-        Some(_) => return None,
+/// or returns `None` if it reads another number of arguments.
+fn add_read(read: &mut [bool], flags: Vec<bool>) -> Option<()> {
+    if read.len() != flags.len() {
+        return None;
+    }
+
+    for (read, flag) in read.iter_mut().zip(flags) {
+        *read |= flag;
     }
 
     Some(())
@@ -403,7 +360,7 @@ fn add_read(read: &mut Option<Vec<bool>>, flags: Vec<bool>) -> Option<()> {
 /// `arity` is the predicate's number of arguments,
 /// which the import keeps of its source's columns.
 fn read_by_import(import: &ImportDirective, arity: usize) -> Option<Vec<bool>> {
-    let kept = kept_source_columns(import, arity)?;
+    let kept = kept_source_columns(import, Some(arity))?;
     if kept.iter().filter(|&&kept| kept).count() != arity {
         return None;
     }
@@ -486,8 +443,8 @@ impl<'a> AtomReads<'a> {
 struct Rewrite<'a> {
     /// The narrowed predicates, by resolved name.
     narrowed: &'a HashMap<String, Narrowing>,
-    /// The declarations, by the resolved name of their predicate.
-    declarations: &'a HashMap<String, DeclareDirective>,
+    /// The arguments of the predicates of the stage's input.
+    arguments: &'a PredicateArguments,
 }
 
 impl Rewrite<'_> {
@@ -506,7 +463,9 @@ impl Rewrite<'_> {
     /// or `None` if the stage did not narrow its predicate.
     fn atom(&self, commit: &Commit<'_>, atom: &Atom) -> Option<Atom> {
         let (narrowing, name) = self.narrowing(commit, &atom.predicate)?;
-        let terms = placed(atom, self.declarations.get(&name))
+        let terms = self
+            .arguments
+            .placed(atom, &name)
             .expect("the atoms of a narrowed predicate are placed");
 
         Some(Atom {

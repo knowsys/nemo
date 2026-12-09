@@ -50,6 +50,7 @@ use self::{
     sparql::SparqlReading,
 };
 use crate::{
+    analysis::unnamed_source_width,
     diagnostics::{AboutPredicate, AboutResource, TranslationError, TypeError},
     engine::{
         compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
@@ -437,19 +438,21 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// Returns the number of columns that an import keeps if its predicate is registered,
-    /// by a fact, a rule or another import.
+    /// Returns the number of source columns of an import whose directive names none
+    /// (see [unnamed_source_width]),
+    /// or `None` if the number of arguments of its predicate is not known yet.
     ///
-    /// The predicate's table has the delivered columns,
-    /// and the import keeps these and the ones that it only checks.
-    pub(super) fn registered_arity(&self, import: &PendingImport) -> Option<usize> {
-        let &Registered { width, .. } = self.stores.predicates.get(&import.predicate)?;
-        let checked = import
-            .checked_only
-            .iter()
-            .filter(|&&checked| checked)
-            .count();
-        Some(width + checked)
+    /// The statements of the program fix that number
+    /// (see [PredicateArguments](crate::analysis::PredicateArguments)),
+    /// or else the table that the engine registered for the predicate,
+    /// such as for the rows of an earlier import of it.
+    pub(super) fn unnamed_import_width(&self, import: &PendingImport) -> Option<usize> {
+        let arity = self.state.arguments.arity(&import.predicate).or_else(|| {
+            let &Registered { width, .. } = self.stores.predicates.get(&import.predicate)?;
+            Some(width)
+        })?;
+
+        Some(unnamed_source_width(arity, &import.checked_only))
     }
 
     /// Returns the table that resolving an import registered for its predicate.
@@ -924,34 +927,39 @@ impl InputReader<'_> {
         shape: UnsizedImport,
         fetched: Option<&Arc<[u8]>>,
     ) -> Result<SizedImport, Diagnostic> {
-        let registered = self.validator.registered_arity(import);
+        let registered = self
+            .validator
+            .stores
+            .predicates
+            .contains_key(&import.predicate);
+        let known = self.validator.unnamed_import_width(import);
         let reading = match shape {
-            UnsizedImport::Dsv(shape) => match registered {
-                Some(arity) => Some(self.validator.sized_dsv(import, shape, arity)?),
+            UnsizedImport::Dsv(shape) => match known {
+                Some(width) => Some(self.validator.sized_dsv(import, shape, width)?),
                 None => match self.sniff_dsv(import, &shape, fetched)? {
-                    Some(arity) => Some(self.validator.sized_dsv(import, shape, arity)?),
+                    Some(width) => Some(self.validator.sized_dsv(import, shape, width)?),
                     None => None,
                 },
             },
-            UnsizedImport::Json(shape) => match registered {
-                Some(arity) => Some(self.validator.sized_json(import, shape, arity)?),
+            UnsizedImport::Json(shape) => match known {
+                Some(width) => Some(self.validator.sized_json(import, shape, width)?),
                 None => match self.sniff_json(import, &shape, fetched)? {
-                    Some(arity) => Some(self.validator.sized_json(import, shape, arity)?),
+                    Some(width) => Some(self.validator.sized_json(import, shape, width)?),
                     None => None,
                 },
             },
             #[cfg(feature = "parquet")]
             UnsizedImport::Parquet(shape) => {
-                let arity = match registered {
-                    Some(arity) => arity,
+                let width = match known {
+                    Some(width) => width,
                     None => self.sniff_parquet(import, &shape, fetched)?,
                 };
-                Some(self.validator.sized_parquet(import, shape, arity)?)
+                Some(self.validator.sized_parquet(import, shape, width)?)
             }
         };
 
         // Resolving the import with a number of columns registers its predicate.
-        let registers_predicate = registered.is_none() && reading.is_some();
+        let registers_predicate = !registered && reading.is_some();
         let open = &mut self.validator.state.open;
         let reading = match reading {
             Some(reading) => {

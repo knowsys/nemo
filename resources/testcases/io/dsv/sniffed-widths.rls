@@ -3,4 +3,4 @@
 
 @import people from csv { resource: "sources/narrow-header.csv", ignore_headers: true } .
 
-person(?n, ?a) :- people(?n, ?a) .
+@output people .

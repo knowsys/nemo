@@ -1,2 +1,2 @@
-person(alice, 30) .
-person(bob, 40) .
+people(alice, 30) .
+people(bob, 40) .

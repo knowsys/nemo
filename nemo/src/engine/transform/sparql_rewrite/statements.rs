@@ -126,7 +126,7 @@ impl RuleRewriter<'_, '_> {
         }
 
         import.predicate = head.predicate.clone();
-        let head_declared = self.context.declarations.contains_key(&name);
+        let head_declared = self.context.arguments.declared(&name).is_some();
         if head_declared {
             replacement.declaration = None;
         } else if let Some(declaration) = &mut replacement.declaration {
@@ -160,11 +160,7 @@ impl RewriteContext {
                         continue;
                     }
 
-                    let declared = self
-                        .declarations
-                        .get(&atom.candidate)?
-                        .columns
-                        .get(position)?;
+                    let declared = self.arguments.declared(&atom.candidate)?.get(position)?;
                     match column {
                         Some(column) if column.datatype != declared.datatype => return None,
                         _ => column = Some(declared),

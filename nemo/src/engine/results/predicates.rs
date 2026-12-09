@@ -130,22 +130,24 @@ enum StoredExtent {
 impl Engine {
     /// Returns the arity of a predicate of the program,
     /// or `None` for a name the program never used.
+    ///
+    /// It is the number of arguments that the written statements fix (see
+    /// [WrittenProgram::arity](crate::engine::written::WrittenProgram::arity)),
+    /// or else the width of the predicate's table,
+    /// such as for an import whose resource gave its number of columns.
     pub(crate) fn arity_of(&self, predicate: &str) -> Option<usize> {
         if !self.names(predicate) {
             return None;
         }
 
-        // A predicate whose imports leave out arguments has a table only if it is declared,
-        // with every argument.
-        match self.stores.predicates.get(predicate) {
-            Some(&Registered { width, .. }) => Some(width),
-            None => self.loaded.as_ref()?.written.arity(predicate).or_else(|| {
-                self.translation
-                    .declarations
-                    .get(predicate)
-                    .map(|declaration| declaration.types.len())
-            }),
-        }
+        let written = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.written.arity(predicate));
+        written.or_else(|| {
+            let &Registered { width, .. } = self.stores.predicates.get(predicate)?;
+            Some(width)
+        })
     }
 
     /// Returns the program's [outputs](crate::engine#outputs).

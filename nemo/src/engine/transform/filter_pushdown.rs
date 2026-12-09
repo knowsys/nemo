@@ -30,7 +30,10 @@ use nemo_physical::function::StackProgram;
 
 use crate::{
     analysis::{is_volatile, kept_source_columns},
-    engine::transform::uses::{ProgramUses, ReadKind},
+    engine::transform::{
+        arguments,
+        uses::{ProgramUses, ReadKind},
+    },
     model::{
         Atom, Directive, ImportDirective, Literal, Operation, Operator, Rule, Statement,
         Substitution, Term, TermKind, Variable, VariableKind, Walk,
@@ -66,9 +69,10 @@ impl Transformation for FilterPushdown {
 
     fn apply(&self, commit: &mut Commit<'_>) -> NarrowedImports {
         let mut record = NarrowedImports::default();
+        let arguments = arguments(commit);
         let program = Readers::of(commit);
         for (predicate, readers) in program.constrained() {
-            let Some(arity) = readers.first().map(|reader| reader.arity) else {
+            let Some(arity) = arguments.arity(predicate) else {
                 continue;
             };
             let conjunctions = readers.iter().map(Reader::conjunction).collect();
@@ -111,8 +115,6 @@ impl Transformation for FilterPushdown {
 
 /// What the readers of one positive body atom constrain.
 struct Reader {
-    /// The number of columns of the atom.
-    arity: usize,
     /// The constraints, over the [placeholders](placeholder) of the atom's columns.
     constraints: Vec<Operation>,
 }
@@ -206,7 +208,6 @@ impl Readers {
         comparisons: &HashMap<String, Vec<&Operation>>,
     ) {
         let reader = Reader {
-            arity: atom.terms.len(),
             constraints: constraints(atom, comparisons),
         };
         let entry = self
@@ -222,19 +223,13 @@ impl Readers {
     /// Returns the predicates that the stage narrows, with their readers,
     /// in the order of their names.
     ///
-    /// Every reader of such a predicate constrains some column,
-    /// and the readers agree on the number of columns.
+    /// Every reader of such a predicate constrains some column.
     fn constrained(&self) -> Vec<(&String, &Vec<Reader>)> {
         let mut constrained: Vec<(&String, &Vec<Reader>)> = self
             .readers
             .iter()
             .filter(|(name, _)| !self.kept.contains(*name))
             .filter_map(|(name, readers)| Some((name, readers.as_ref()?)))
-            .filter(|(_, readers)| {
-                readers
-                    .iter()
-                    .all(|reader| reader.arity == readers[0].arity)
-            })
             .collect();
         constrained.sort_by_key(|(name, _)| *name);
         constrained
@@ -298,7 +293,7 @@ fn narrowed(
     arity: usize,
     condition: &Operation,
 ) -> Option<ImportDirective> {
-    let kept = kept_source_columns(import, arity)?;
+    let kept = kept_source_columns(import, Some(arity))?;
     if kept.iter().filter(|&&kept| kept).count() != arity {
         return None;
     }

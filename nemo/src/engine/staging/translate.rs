@@ -71,7 +71,7 @@ pub(super) struct StagedProgram {
     /// The pipeline stages that changed the written program, in order.
     pub(super) stages: Vec<&'static str>,
     /// The written predicates that every pipeline stage kept whole,
-    /// each with the number of columns that a written atom gives it by position.
+    /// each with its number of arguments, as the written statements fix it.
     pub(super) whole: Vec<(String, usize)>,
     /// Whether the engine wrote the program to answer a node query,
     /// so that no validation of its own preceded the stages.
