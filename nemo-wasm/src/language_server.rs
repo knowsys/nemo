@@ -24,7 +24,10 @@ use wasm_bindgen_futures::future_to_promise;
 /// Creates a language server, and returns its three handles as an array
 /// `[channel, requests, responses]`
 /// of an `LspClientChannel`, an `LspServerRequests` and an `LspServerResponses`.
-#[wasm_bindgen(js_name = "createNemoLanguageServer")]
+#[wasm_bindgen(
+    js_name = "createNemoLanguageServer",
+    unchecked_return_type = "[LspClientChannel, LspServerRequests, LspServerResponses]"
+)]
 pub fn create_language_server() -> Array {
     let (channel, requests, responses) = language_server_handles();
     let handles = Array::new();

@@ -111,17 +111,15 @@ fn cursors_page_through_the_rows() {
     let mut engine = reasoned();
     let mut cursor = engine.cursor("ancestor").expect("the predicate exists");
     assert_eq!(cursor.remaining(), 3);
+    // A read returns as many rows as its budget, until the rows run out.
     let mut delivered = Vec::new();
-    loop {
+    for expected in [2, 1, 0] {
         let rows = engine
-            .read_chunk(&mut cursor, Some(2))
+            .read_chunk(&mut cursor, Some(2), None)
             .expect("the read succeeds");
-        if rows.length() == 0 {
-            break;
-        }
+        assert_eq!(rows.length(), expected);
         delivered.extend(rows.iter());
     }
-    assert_eq!(delivered.len(), 3);
     assert!(cursor.done());
 
     // Each row carries its entry id, its tagged values, and the same
@@ -137,6 +135,127 @@ fn cursors_page_through_the_rows() {
     let text = terms.get(0).as_string().expect("a term");
     // A bare name is written without angle brackets.
     assert!(["alice", "bob"].contains(&text.as_str()), "{text}");
+    // Without `forms`, a row has no parts.
+    assert!(field(&delivered[0], "parts").is_undefined());
+}
+
+/// The kind of a dateTime, a date and a duration is the name of its type,
+/// as `columnTypes` writes it.
+#[wasm_bindgen_test]
+fn the_kind_of_a_temporal_value_is_the_name_of_its_type() {
+    let typed = |lexical: &str, datatype: &str| {
+        format!("\"{lexical}\"^^<http://www.w3.org/2001/XMLSchema#{datatype}>")
+    };
+    let mut engine = NemoEngine::new();
+    engine
+        .set_program_text(
+            format!(
+                "p({}, {}, {}, {}) .",
+                typed("2024-03-01", "date"),
+                typed("2024-03-01T12:00:00Z", "dateTime"),
+                typed("PT1H", "dayTimeDuration"),
+                typed("P1Y", "yearMonthDuration"),
+            ),
+            None,
+        )
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let types = engine
+        .column_types("p")
+        .expect("the predicate is an output");
+    let row: Array = engine
+        .rows("p")
+        .expect("the predicate exists")
+        .get(0)
+        .into();
+    let kinds: Vec<String> = row
+        .iter()
+        .map(|value| {
+            Reflect::get(&value, &"kind".into())
+                .expect("a kind")
+                .as_string()
+                .expect("a string")
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["date", "datetime", "daytimeduration", "yearmonthduration"]
+    );
+    assert_eq!(types, kinds);
+
+    // A value is given to the engine under the same kinds.
+    engine
+        .set_program_text(String::from("@input q . r(?x) :- q(?x) ."), None)
+        .expect("the program is set");
+    engine
+        .add_rows("q", &Array::of1(&row.slice(2, 3)))
+        .expect("the duration converts");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let derived: Array = engine
+        .rows("r")
+        .expect("the predicate exists")
+        .get(0)
+        .into();
+    let kind = Reflect::get(&derived.get(0), &"kind".into()).expect("a kind");
+    assert_eq!(kind.as_string().as_deref(), Some("daytimeduration"));
+}
+
+/// A row read with the form `parts` has each value as the parts of its term, with the IRIs
+/// under the prefixes of the program, and only the forms that were asked for.
+#[wasm_bindgen_test]
+fn rows_have_the_parts_of_their_values_on_request() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_program_text(
+            String::from("@prefix ex: <http://example.org/> . p(ex:stop(\"Hbf\", ex:a)) ."),
+            None,
+        )
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let mut cursor = engine.cursor("p").expect("the predicate exists");
+    let rows = engine
+        .read_chunk(&mut cursor, None, Some(vec![String::from("parts")]))
+        .expect("the read succeeds");
+    let row = rows.get(0);
+    let field = |object: &JsValue, name: &str| Reflect::get(object, &name.into()).expect("a field");
+    assert!(field(&row, "values").is_undefined());
+    assert!(field(&row, "terms").is_undefined());
+
+    let values: Array = field(&row, "parts").into();
+    let parts: Array = values.get(0).into();
+    let described: Vec<(String, String)> = parts
+        .iter()
+        .map(|part| {
+            let text = |name: &str| field(&part, name).as_string().expect("a string");
+            (text("kind"), text("text"))
+        })
+        .collect();
+    let part = |kind: &str, text: &str| (kind.to_owned(), text.to_owned());
+    assert_eq!(
+        described,
+        [
+            part("label", "ex:stop"),
+            part("punctuation", "("),
+            part("string", "\"Hbf\""),
+            part("punctuation", ", "),
+            part("iri", "ex:a"),
+            part("punctuation", ")"),
+        ]
+    );
+    // A part that names an IRI has the IRI, and any other part has none.
+    assert_eq!(
+        field(&parts.get(0), "iri").as_string().as_deref(),
+        Some("http://example.org/stop")
+    );
+    assert!(field(&parts.get(1), "iri").is_undefined());
+
+    // A form of another name is refused.
+    let mut cursor = engine.cursor("p").expect("the predicate exists");
+    engine
+        .read_chunk(&mut cursor, None, Some(vec![String::from("cells")]))
+        .expect_err("`cells` is no form");
 }
 
 #[wasm_bindgen_test]
@@ -232,7 +351,8 @@ fn imported_rows_round_trip() {
         r#"{kind:"datetime",lexical:"2024-03-01T12:30:00Z"}"#,
         r#"{kind:"date",lexical:"2024-03-01+05:30"}"#,
         r#"{kind:"time",lexical:"12:30:00.25"}"#,
-        r#"{kind:"duration",lexical:"P1Y2M"}"#,
+        // A duration of months only has the kind of its type.
+        r#"{kind:"yearmonthduration",lexical:"P1Y2M"}"#,
         r#"{kind:"literal",lexical:"5cm",datatype:"http://example.org/unit"}"#,
         r#"{kind:"tuple",label:"point",elements:[1,2]}"#,
         r#"{kind:"map",pairs:[[{kind:"iri",value:"port"},8080]]}"#,
@@ -510,7 +630,7 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
     let mut cursor = engine.cursor("reach").expect("the predicate exists");
     assert_eq!(cursor.position(), 0);
     engine
-        .read_chunk(&mut cursor, Some(1))
+        .read_chunk(&mut cursor, Some(1), None)
         .expect("the read succeeds");
     assert_eq!(cursor.position(), 1);
 }
@@ -631,16 +751,79 @@ fn program_failures_throw_structured_diagnostics() {
         .into();
     let code = Reflect::get(&diagnostics.get(0), &JsValue::from_str("code")).expect("a code");
     assert_eq!(code.as_string().as_deref(), Some("N2101"));
+    // The values of the message are fields of a plain object.
+    let fields = Reflect::get(&diagnostics.get(0), &JsValue::from_str("fields")).expect("fields");
+    let variable = Reflect::get(&fields, &JsValue::from_str("variable")).expect("a field");
+    assert_eq!(variable.as_string().as_deref(), Some("y"));
 }
 
-/// A label gives where its range starts and ends, in characters:
-/// the `ä` before `?y` is one character, though two bytes.
+/// An import of a resource that was not provided throws with the resource as a field,
+/// and with a hint that names the method that provides it.
 #[wasm_bindgen_test]
-fn labels_give_their_range_in_characters() {
+fn an_import_of_a_resource_that_was_not_provided_names_it() {
     let mut engine = NemoEngine::new();
-    let program = NemoProgram::parse(String::from("p(\"ä\") . q(?x, ?y) :- p(?x) ."), None);
+    engine
+        .set_program_text(
+            String::from(
+                "@import edge from csv { resource: \"data/edges.csv\", format: (int) } . \
+                 @output edge .",
+            ),
+            None,
+        )
+        .expect("the program is set");
+    let thrown = engine.reason().expect_err("the resource was not provided");
+    assert_eq!(thrown_code(&thrown).as_deref(), Some("N5513"));
+
+    let diagnostics: Array = Reflect::get(&thrown, &JsValue::from_str("diagnostics"))
+        .expect("the error carries diagnostics")
+        .into();
+    let field = |name: &str| Reflect::get(&diagnostics.get(0), &name.into()).expect("a field");
+    let resource = Reflect::get(&field("fields"), &"resource".into()).expect("a field");
+    assert_eq!(resource.as_string().as_deref(), Some("data/edges.csv"));
+    let hints: Array = field("hints").into();
+    assert!(
+        hints
+            .get(0)
+            .as_string()
+            .is_some_and(|hint| hint.contains("setResource"))
+    );
+}
+
+/// A text that does not parse is refused with the diagnostics of parsing,
+/// under the name that the text was given.
+#[wasm_bindgen_test]
+fn a_program_text_is_set_under_its_name() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_program_text(String::from(ANCESTORS), None)
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 3);
+
     let thrown = engine
-        .set_program(&program)
+        .set_program_text(String::from("p(1"), Some(String::from("main.rls")))
+        .expect_err("the text does not parse");
+    let diagnostics: Array = Reflect::get(&thrown, &JsValue::from_str("diagnostics"))
+        .expect("the error carries diagnostics")
+        .into();
+    let labels: Array = Reflect::get(&diagnostics.get(0), &JsValue::from_str("labels"))
+        .expect("labels")
+        .into();
+    let range = Reflect::get(&labels.get(0), &JsValue::from_str("range")).expect("a range");
+    let source = Reflect::get(&range, &JsValue::from_str("source")).expect("a source");
+    assert_eq!(source.as_string().as_deref(), Some("main.rls"));
+    // The engine keeps the program that it had.
+    assert_eq!(engine.row_count("ancestor").expect("registered"), 3);
+}
+
+/// A label gives its range in UTF-16 code units:
+/// the `𝄞` before `?y` is two of them, though one character and four bytes.
+#[wasm_bindgen_test]
+fn labels_give_their_range_in_utf16_code_units() {
+    let text = "p(\"𝄞\") .\nq(\"𝄞\", ?y) :- p(?x) .";
+    let mut engine = NemoEngine::new();
+    let thrown = engine
+        .set_program_text(String::from(text), None)
         .expect_err("the rule is unsafe");
     let diagnostics: Array = Reflect::get(&thrown, &JsValue::from_str("diagnostics"))
         .expect("the error carries diagnostics")
@@ -648,21 +831,18 @@ fn labels_give_their_range_in_characters() {
     let labels: Array = Reflect::get(&diagnostics.get(0), &JsValue::from_str("labels"))
         .expect("labels")
         .into();
-    let label = labels.get(0);
-    let field = |name: &str| {
-        Reflect::get(&label, &JsValue::from_str(name))
-            .expect("the field")
-            .as_f64()
-    };
-    // `?y` is at columns 16 and 17 of line 1.
+    let range = Reflect::get(&labels.get(0), &JsValue::from_str("range")).expect("a range");
+    let field = |name: &str| Reflect::get(&range, &JsValue::from_str(name)).expect("the field");
+
+    // `?y` is at columns 9 and 10 of line 2.
     assert_eq!(
-        [
-            field("line"),
-            field("column"),
-            field("endLine"),
-            field("endColumn")
-        ],
-        [Some(1.0), Some(16.0), Some(1.0), Some(18.0)]
+        ["line", "column", "endLine", "endColumn"].map(|name| field(name).as_f64()),
+        [Some(2.0), Some(9.0), Some(2.0), Some(11.0)]
+    );
+    assert_eq!(field("source").as_string().as_deref(), Some("<program>"));
+    assert_eq!(
+        field("lineText").as_string().as_deref(),
+        Some("q(\"𝄞\", ?y) :- p(?x) .")
     );
 }
 

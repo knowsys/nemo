@@ -20,6 +20,7 @@ mod fetch;
 #[cfg(target_arch = "wasm32")]
 mod language_server;
 mod program;
+mod types;
 mod values;
 
 pub use engine::{NemoCursor, NemoEngine};

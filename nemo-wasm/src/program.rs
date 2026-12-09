@@ -7,6 +7,9 @@ use nemo::diagnostics::render::SourceTexts;
 
 use crate::diagnostics::{self, Diagnostic};
 
+/// The name that diagnostics show for a program that was given without a name.
+pub(crate) const UNNAMED: &str = "<program>";
+
 /// A parsed program, with its text and the diagnostics of parsing.
 ///
 /// Parsing never fails: a statement that does not parse becomes a diagnostic,
@@ -34,7 +37,7 @@ impl NemoProgram {
     /// and `ok` says whether parsing found no errors.
     #[wasm_bindgen(js_name = "parse")]
     pub fn parse(text: String, name: Option<String>) -> NemoProgram {
-        let name = name.unwrap_or_else(|| String::from("<program>"));
+        let name = name.unwrap_or_else(|| String::from(UNNAMED));
         let (model, diagnostics) = nemo::model::Program::parse(&text);
         let sources = SourceTexts::detached(name.clone(), text.clone());
         let diagnostics = diagnostics
@@ -50,7 +53,7 @@ impl NemoProgram {
     }
 
     /// Returns the diagnostics of parsing, as plain objects.
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "Diagnostic[]")]
     pub fn diagnostics(&self) -> JsValue {
         diagnostics::to_js(&self.diagnostics)
     }
@@ -67,7 +70,7 @@ impl NemoProgram {
     /// sorted.
     ///
     /// A predicate written with two numbers of arguments is listed twice.
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "[string, number][]")]
     pub fn predicates(&self) -> Array {
         self.model
             .predicates()

@@ -54,7 +54,8 @@ impl Engine {
         })
     }
 
-    /// Returns the next rows of a cursor, at most `budget` of them, as a [RowChunk].
+    /// Returns the next `budget` rows of a cursor, or all that are left if they are fewer,
+    /// as a [RowChunk].
     ///
     /// The chunk is empty once the cursor has delivered every row, and for a `budget` of 0.
     /// The cursor holds no borrow of the engine, and each read borrows the engine only while it

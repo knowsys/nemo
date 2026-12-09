@@ -38,7 +38,8 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 - Input: `setResource` provides the bytes or text of an `@import` resource, `addRows` gives
   rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`, and `setModule`
   provides a module for `@use`. Each of them can be called before or after `setProgram`.
-- Running: `setProgram`, `extendProgram`, `checkProgram` and `reason`, which reads the imports and
+- Running: `setProgram`, `setProgramText` (the same for a text that is not parsed yet),
+  `extendProgram`, `checkProgram` and `reason`, which reads the imports and
   applies the rules, and the forms of `reason` described below. `checkProgram` reports the
   diagnostics of a program without reading any data.
   `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
@@ -100,20 +101,37 @@ Strings, booleans and doubles are JS strings, booleans and numbers. Integers are
 {kind: "time", lexical}              {kind: "duration", lexical}
 ```
 
+A duration without months has the kind `"daytimeduration"`, and one of months only the kind
+`"yearmonthduration"`. These kinds are the names of the types, as `columnTypes` writes them.
+
 The same forms are accepted as input, except nulls. A number with an integral value is read as an
 integer, so an integral double is written `{kind: "double", value}`.
 
 A cursor row is `{entryId, values, terms}`: the entry id by which the explanation view's queries
 select the fact, the values in these forms, and the values in Nemo syntax.
+`readChunk(cursor, budget, forms)` returns `budget` rows, or all that are left if they are fewer.
+Its `forms` choose what a row has, among `"values"`, `"terms"` and `"parts"`.
+
+The `parts` of a row are for showing its values: each value is an array of the parts of its Nemo
+syntax, `{kind, text, iri?}`. A part's `kind` says what it is, such as `"iri"`, `"string"` or
+`"punctuation"`, its `text` is the part as written, and an IRI, a label and a datatype have the
+`iri` that they name. Each IRI is written as short as the program's `@base` and `@prefix`
+declarations allow, so `<http://example.org/a>` is `ex:a` in a program that declares `ex:`.
 
 ## Errors
 
 Methods throw an `Error` whose message is the rendered diagnostics and whose `diagnostics`
-property lists them with `code`, `severity`, `message`, `labels`, `notes` and `hints`. A label
-has a `message` and, when it is known, the range it points at: `source`, `line` and `column` where
-the range starts, and `endLine` and `endColumn` just after it. Lines and columns count from 1,
-and columns count characters. `NemoProgram.parse` does not throw: it reports problems in
+property lists them with `code`, `severity`, `message`, `fields`, `labels`, `notes` and `hints`.
+The `fields` are the named values of the message, such as the `resource` or the `predicate` that
+the problem is about. A label has a `message`, which is empty if the label only marks its place,
+and, when it is known, the `range` it points at: `source`, `line` and `column` where the range
+starts, `endLine` and `endColumn` just after it, and `lineText`, the content of the line at
+which it starts. Lines and columns count from 1, and columns count UTF-16 code units, as the
+strings of JavaScript do. `NemoProgram.parse` does not throw: it reports problems in
 `program.diagnostics`.
+
+The module's TypeScript declarations describe these objects (`Diagnostic`, `Row`, `Value`,
+`TermPart` and the others).
 
 Running out of memory throws a `RuntimeError` (`unreachable`), after which the module cannot be
 used. `setPanicHook()` logs panics to the console.

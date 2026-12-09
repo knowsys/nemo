@@ -1,10 +1,6 @@
 //! The `NemoEngine` class, which holds a program, reasons, and returns the results.
 
-use std::{
-    cell::RefCell,
-    collections::{HashSet, VecDeque},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use serde::Serialize;
@@ -18,7 +14,7 @@ use nemo::{
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
-    values::DataValue,
+    values::{DataValue, TermPart},
 };
 
 use crate::{
@@ -104,10 +100,16 @@ impl Inner {
 /// While reasoning is suspended, the methods that change the program, its facts or a setting
 /// throw with code N6304.
 #[wasm_bindgen]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NemoEngine {
     /// The engine and its sources, shared with the async methods in progress.
     inner: Rc<RefCell<Inner>>,
+}
+
+impl Default for NemoEngine {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl NemoEngine {
@@ -407,9 +409,19 @@ impl NemoEngine {
     /// Creates an empty engine.
     ///
     /// Every `NOW()` in the engine's programs returns the instant at which the engine was created.
+    /// The engine reads no files: an `@import` reads a resource that `setResource` provided,
+    /// or a remote one, and throws with code N5513 for any other.
     #[wasm_bindgen(constructor)]
     pub fn new() -> NemoEngine {
-        NemoEngine::default()
+        let mut inner = Inner::default();
+        inner
+            .engine
+            .forbid_file_access()
+            .expect("a new engine is not suspended");
+
+        NemoEngine {
+            inner: Rc::new(RefCell::new(inner)),
+        }
     }
 
     /// Adds facts to a predicate that the program declares with `@input`.
@@ -423,7 +435,11 @@ impl NemoEngine {
     /// Throws for a value that does not convert, for a row that does not fit the predicate,
     /// and with code N6202 for a predicate without `@input`.
     #[wasm_bindgen(js_name = "addRows")]
-    pub fn add_rows(&mut self, predicate: &str, rows: &JsValue) -> Result<(), JsValue> {
+    pub fn add_rows(
+        &mut self,
+        predicate: &str,
+        #[wasm_bindgen(unchecked_param_type = "Value[][]")] rows: &JsValue,
+    ) -> Result<(), JsValue> {
         let rows = rows
             .clone()
             .dyn_into::<Array>()
@@ -465,7 +481,11 @@ impl NemoEngine {
     /// and the next `reason()` reads the imports of the resource again.
     /// Throws if `content` is neither a `Uint8Array` nor a string.
     #[wasm_bindgen(js_name = "setResource")]
-    pub fn set_resource(&mut self, name: &str, content: &JsValue) -> Result<(), JsValue> {
+    pub fn set_resource(
+        &mut self,
+        name: &str,
+        #[wasm_bindgen(unchecked_param_type = "Uint8Array | string")] content: &JsValue,
+    ) -> Result<(), JsValue> {
         let bytes = bytes_of(content, "setResource")?;
         self.state_mut()?
             .change_setting(|engine| engine.set_resource(name, bytes))
@@ -483,7 +503,11 @@ impl NemoEngine {
     /// with code N6006 if it does not declare the parameter.
     /// `setProgram` throws with the same code for a program that does not declare it.
     #[wasm_bindgen(js_name = "setParameter")]
-    pub fn set_parameter(&mut self, name: &str, value: &JsValue) -> Result<(), JsValue> {
+    pub fn set_parameter(
+        &mut self,
+        name: &str,
+        #[wasm_bindgen(unchecked_param_type = "Value")] value: &JsValue,
+    ) -> Result<(), JsValue> {
         let value = to_value(value)?;
         let term = nemo::model::Term::value(&value)
             .ok_or_else(|| js_sys::Error::new("a null cannot be the value of a parameter"))?;
@@ -539,7 +563,13 @@ impl NemoEngine {
     /// Throws for a string that is not a role,
     /// and for anything but a string or an array of strings.
     #[wasm_bindgen(js_name = "keepPredicates")]
-    pub fn keep_predicates(&mut self, predicates: &JsValue) -> Result<(), JsValue> {
+    pub fn keep_predicates(
+        &mut self,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"intensional\" | \"extensional\" | \"all\" | string[]"
+        )]
+        predicates: &JsValue,
+    ) -> Result<(), JsValue> {
         let selection = selection_of(predicates)?;
         self.state_mut()?
             .change_setting(|engine| engine.keep_predicates(selection))
@@ -551,7 +581,10 @@ impl NemoEngine {
     /// Each request is a plain object
     /// `{id, url, method, headers: [[name, value]…], accept, parameters: [[name, value]…],
     /// form: [[name, value]…] | null}`, where `id` is a `BigInt` and `accept` may be `null`.
-    #[wasm_bindgen(js_name = "pendingRequests")]
+    #[wasm_bindgen(
+        js_name = "pendingRequests",
+        unchecked_return_type = "PendingRequest[]"
+    )]
     pub fn pending_requests(&self) -> Result<Array, JsValue> {
         requests_js(&self.state().engine.pending_requests())
     }
@@ -574,7 +607,11 @@ impl NemoEngine {
     /// Throws, and passes on no response, for a response with an id that `pendingRequests`
     /// does not list, or for two responses with the same id.
     /// Otherwise it throws what `startReason` throws.
-    pub fn resume(&mut self, responses: &JsValue) -> Result<JsValue, JsValue> {
+    #[wasm_bindgen(unchecked_return_type = "PendingRequest[] | null")]
+    pub fn resume(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "RequestResponse[]")] responses: &JsValue,
+    ) -> Result<JsValue, JsValue> {
         let responses = responses_of(responses)?;
         let mut inner = self.state_mut()?;
         check_ids(&responses, &inner.engine.pending_requests())?;
@@ -609,6 +646,17 @@ impl NemoEngine {
         let text = program.text.clone();
         self.state_mut()?
             .with_program_text(&program.name, text, nemo::engine::Engine::set_program)
+    }
+
+    /// Sets the engine's program from its text, as `setProgram` does for a parsed program.
+    ///
+    /// Diagnostics refer to the text as `name`, or as `<program>` without a name.
+    /// Throws for a text that does not parse, and otherwise as `setProgram` does.
+    #[wasm_bindgen(js_name = "setProgramText")]
+    pub fn set_program_text(&mut self, text: String, name: Option<String>) -> Result<(), JsValue> {
+        let name = name.unwrap_or_else(|| String::from(crate::program::UNNAMED));
+        self.state_mut()?
+            .with_program_text(&name, text, nemo::engine::Engine::set_program)
     }
 
     /// Adds the statements of `program` to the engine's program.
@@ -649,7 +697,7 @@ impl NemoEngine {
     /// It uses the engine's settings and the rows added through `addRows`,
     /// as `setProgram` does.
     /// Every `@module` block of the program is checked, also one that no `@use` names.
-    #[wasm_bindgen(js_name = "checkProgram")]
+    #[wasm_bindgen(js_name = "checkProgram", unchecked_return_type = "Diagnostic[]")]
     pub fn check_program(&mut self, program: &NemoProgram) -> Result<JsValue, JsValue> {
         let mut inner = self.state_mut()?;
         let Inner {
@@ -692,7 +740,10 @@ impl NemoEngine {
     /// Returns `null` at the fixpoint, or the requests that reasoning is suspended for,
     /// in the form that `pendingRequests` returns.
     /// Passing their responses to `resume` continues it.
-    #[wasm_bindgen(js_name = "startReason")]
+    #[wasm_bindgen(
+        js_name = "startReason",
+        unchecked_return_type = "PendingRequest[] | null"
+    )]
     pub fn start_reason(&mut self) -> Result<JsValue, JsValue> {
         let mut inner = self.state_mut()?;
         let progress = inner
@@ -709,7 +760,7 @@ impl NemoEngine {
     /// It sends up to five requests at once, and retries a request up to five times if the
     /// server asks to wait (status 429 or 503) or is overloaded (status 502 or 504).
     /// The engine can still be read while requests are out.
-    #[wasm_bindgen(js_name = "reasonAsync")]
+    #[wasm_bindgen(js_name = "reasonAsync", unchecked_return_type = "Promise<void>")]
     pub fn reason_async(&self) -> Result<Promise, JsValue> {
         self.drive(|inner| {
             inner
@@ -800,7 +851,10 @@ impl NemoEngine {
     /// its number, its text as written, its `#[name]`, where it is written, and, for a rule of
     /// a module, the `@use` directives through which the module is used, outermost first,
     /// each `{text, source?}`.
-    #[wasm_bindgen(js_name = "writtenRule")]
+    #[wasm_bindgen(
+        js_name = "writtenRule",
+        unchecked_return_type = "WrittenRule | undefined"
+    )]
     pub fn written_rule(&self, id: usize) -> Result<JsValue, JsValue> {
         match self.state().engine.written_rule(id) {
             Some(rule) => protocol_value(&rule),
@@ -813,6 +867,7 @@ impl NemoEngine {
     /// For large results, read them chunk by chunk through `cursor` and `readChunk` instead.
     /// Throws for a predicate that the program does not have,
     /// or that is not kept in full (see `NemoEngine`).
+    #[wasm_bindgen(unchecked_return_type = "Value[][]")]
     pub fn rows(&mut self, predicate: &str) -> Result<Array, JsValue> {
         let mut inner = self.inner.borrow_mut();
         let rows = inner
@@ -840,43 +895,51 @@ impl NemoEngine {
             .engine
             .cursor(predicate)
             .map_err(|diagnostic| inner.throw(diagnostic))?;
-        Ok(NemoCursor {
-            cursor,
-            buffered: VecDeque::new(),
-        })
+        Ok(NemoCursor { cursor })
     }
 
-    /// Returns the next rows of a cursor, or an empty array once all rows have been read.
+    /// Returns the next `budget` rows of a cursor, or all that are left if they are fewer,
+    /// which is an empty array once all rows have been read.
     ///
-    /// At most `budget` rows are returned, or 65536 without a budget.
-    /// A row is a plain object `{entryId, values, terms}`, with the row's entry id, the number
-    /// by which the explanation view's queries select the row,
-    /// its values converted to JavaScript values, and the same values in Nemo syntax.
-    #[wasm_bindgen(js_name = "readChunk")]
+    /// Without a budget, it returns up to 65536 rows.
+    /// A row is a plain object with its `entryId`, the number by which the explanation
+    /// view's queries select the row, and its values in the forms that `forms` names:
+    /// - `"values"`: converted to JavaScript values;
+    /// - `"terms"`: each in Nemo syntax, as one string;
+    /// - `"parts"`: each as the parts of its Nemo syntax, an array of `{kind, text, iri?}`,
+    ///   with each IRI as short as the program's `@base` and `@prefix` declarations write
+    ///   it. `kind` says what the part is (`"iri"`, `"label"`, `"string"`, `"language"`,
+    ///   `"number"`, `"boolean"`, `"null"`, `"lexical"`, `"datatype"` or `"punctuation"`),
+    ///   `text` is the part as written, and an IRI, a label and a datatype have the `iri`
+    ///   that they name. The texts of a value's parts, one after the other, are a term that
+    ///   the program reads back as the value, unless the value contains a null.
+    ///
+    /// Without `forms`, a row has its `values` and `terms`.
+    /// Throws for a form of another name.
+    ///
+    /// The TypeScript declaration of the method is written by hand in `types.rs`,
+    /// since the type of a row depends on the forms.
+    #[wasm_bindgen(js_name = "readChunk", skip_typescript)]
     pub fn read_chunk(
         &mut self,
         cursor: &mut NemoCursor,
         budget: Option<usize>,
+        forms: Option<Vec<String>>,
     ) -> Result<Array, JsValue> {
+        let forms = RowForms::of(forms.as_deref())?;
         let budget = budget.unwrap_or(PredicateCursor::BUDGET);
-        if cursor.buffered.is_empty() && !cursor.cursor.is_done() {
-            let mut inner = self.inner.borrow_mut();
-            let chunk = inner
-                .engine
-                .read_chunk(&mut cursor.cursor, budget)
-                .map_err(|diagnostic| inner.throw(diagnostic))?;
-            cursor.buffered.extend(chunk.rows());
-        }
-        let rows = Array::new();
-        let budget = u32::try_from(budget).unwrap_or(u32::MAX);
-        while rows.length() < budget {
-            let entry = cursor.position();
-            let Some(row) = cursor.buffered.pop_front() else {
-                break;
-            };
-            rows.push(&row_object(entry, &row)?);
-        }
-        Ok(rows)
+        let mut inner = self.inner.borrow_mut();
+        let first = cursor.cursor.position();
+        let chunk = inner
+            .engine
+            .read_chunk(&mut cursor.cursor, budget)
+            .map_err(|diagnostic| inner.throw(diagnostic))?;
+
+        chunk
+            .rows()
+            .enumerate()
+            .map(|(index, row)| row_object(&inner.engine, first + index, &row, forms))
+            .collect()
     }
 
     /// Returns the number of rows of a predicate.
@@ -896,6 +959,7 @@ impl NemoEngine {
     /// They are the predicates that the program declares `@output` or exports,
     /// in declaration order.
     /// If it declares neither, they are the predicates that have rules or facts, sorted by name.
+    #[wasm_bindgen(unchecked_return_type = "string[]")]
     pub fn outputs(&self) -> Array {
         self.state()
             .engine
@@ -916,6 +980,7 @@ impl NemoEngine {
     /// or an `@input`, and `"extensional"` for any other.
     /// An imported predicate whose number of arguments only its data shows is listed once
     /// `reason()` has read the import.
+    #[wasm_bindgen(unchecked_return_type = "[string, number, PredicateRole][]")]
     pub fn predicates(&self) -> Array {
         self.state()
             .engine
@@ -955,7 +1020,10 @@ impl NemoEngine {
     ///
     /// Returns an object that maps the file name of each export to its content as a
     /// `Uint8Array`, which is compressed if the export says so.
-    #[wasm_bindgen(js_name = "exportFiles")]
+    #[wasm_bindgen(
+        js_name = "exportFiles",
+        unchecked_return_type = "Record<string, Uint8Array>"
+    )]
     pub fn export_files(&mut self) -> Result<Object, JsValue> {
         let mut inner = self.inner.borrow_mut();
         let specs = inner.engine.exports().to_vec();
@@ -993,6 +1061,7 @@ impl NemoEngine {
 
     /// Returns the diagnostics that the methods reported so far,
     /// such as the warnings about the program and its imports, as plain diagnostic objects.
+    #[wasm_bindgen(unchecked_return_type = "Diagnostic[]")]
     pub fn reports(&self) -> JsValue {
         let inner = self.state();
         let resolved: Vec<diagnostics::Diagnostic> = inner
@@ -1009,8 +1078,12 @@ impl NemoEngine {
     /// `"division by zero"`. Kinds without errors are left out.
     ///
     /// An *evaluation error* is an operation whose result has no value,
-    /// such as a division by zero. The fact that needs the value is not inferred.
-    #[wasm_bindgen(js_name = "evaluationErrorCounts")]
+    /// such as a division by zero. The fact that needs the value is not inferred,
+    /// and `reports()` has a warning with code N2503 for each kind after reasoning.
+    #[wasm_bindgen(
+        js_name = "evaluationErrorCounts",
+        unchecked_return_type = "EvaluationErrorCount[]"
+    )]
     pub fn evaluation_error_counts(&self) -> Result<JsValue, JsValue> {
         #[derive(Serialize)]
         struct ErrorCount {
@@ -1057,22 +1130,108 @@ impl NemoEngine {
     }
 }
 
-/// Returns a cursor row as a plain object `{entryId, values, terms}`,
-/// with `entry` as its entry id, its values converted to JavaScript,
-/// and its values in Nemo syntax.
-fn row_object(entry: usize, row: &[DataValue]) -> Result<JsValue, JsValue> {
+/// The forms in which `readChunk` returns the values of a row.
+#[derive(Debug, Clone, Copy)]
+struct RowForms {
+    /// Whether a row has its values converted to JavaScript values.
+    values: bool,
+    /// Whether a row has its values in Nemo syntax.
+    terms: bool,
+    /// Whether a row has its values as the parts of their Nemo syntax.
+    parts: bool,
+}
+
+impl RowForms {
+    /// Returns the forms that the argument of `readChunk` names,
+    /// which are the values and the terms without an argument.
+    ///
+    /// Fails for a name that is not a form.
+    fn of(names: Option<&[String]>) -> Result<Self, JsValue> {
+        let Some(names) = names else {
+            return Ok(Self {
+                values: true,
+                terms: true,
+                parts: false,
+            });
+        };
+
+        let mut forms = Self {
+            values: false,
+            terms: false,
+            parts: false,
+        };
+        for name in names {
+            match name.as_str() {
+                "values" => forms.values = true,
+                "terms" => forms.terms = true,
+                "parts" => forms.parts = true,
+                _ => {
+                    return Err(js_sys::Error::new(&format!(
+                        "`{name}` is not a form of a row (`values`, `terms` or `parts`)"
+                    ))
+                    .into());
+                }
+            }
+        }
+
+        Ok(forms)
+    }
+}
+
+/// Returns a cursor row as a plain object with `entry` as its `entryId`,
+/// and with its values in each of the given forms.
+fn row_object(
+    engine: &nemo::engine::Engine,
+    entry: usize,
+    row: &[DataValue],
+    forms: RowForms,
+) -> Result<JsValue, JsValue> {
     let object = Object::new();
+    let set = |key: &str, value: &JsValue| Reflect::set(&object, &JsValue::from_str(key), value);
+
     #[allow(clippy::cast_precision_loss)]
-    let entry = JsValue::from_f64(entry as f64);
-    let values: Array = row.iter().map(|value| to_js(value.as_ref())).collect();
-    let terms: Array = row
-        .iter()
-        .map(|value| JsValue::from_str(&value.to_string()))
-        .collect();
-    Reflect::set(&object, &JsValue::from_str("entryId"), &entry)?;
-    Reflect::set(&object, &JsValue::from_str("values"), &values)?;
-    Reflect::set(&object, &JsValue::from_str("terms"), &terms)?;
+    set("entryId", &JsValue::from_f64(entry as f64))?;
+    if forms.values {
+        let values: Array = row.iter().map(|value| to_js(value.as_ref())).collect();
+        set("values", &values)?;
+    }
+    if forms.terms {
+        let terms: Array = row
+            .iter()
+            .map(|value| JsValue::from_str(&value.to_string()))
+            .collect();
+        set("terms", &terms)?;
+    }
+    if forms.parts {
+        let parts = row
+            .iter()
+            .map(|value| parts_js(&engine.term_parts(value.as_ref())).map(JsValue::from))
+            .collect::<Result<Array, JsValue>>()?;
+        set("parts", &parts)?;
+    }
+
     Ok(object.into())
+}
+
+/// Returns the parts of a term as plain objects `{kind, text, iri?}`.
+fn parts_js(parts: &[TermPart]) -> Result<Array, JsValue> {
+    parts
+        .iter()
+        .map(|part| {
+            let object = Object::new();
+            let set = |key: &str, value: &str| {
+                Reflect::set(&object, &JsValue::from_str(key), &JsValue::from_str(value))
+            };
+
+            set("kind", part.kind.name())?;
+            set("text", &part.text)?;
+            if let Some(iri) = &part.iri {
+                set("iri", iri)?;
+            }
+
+            Ok(JsValue::from(object))
+        })
+        .collect()
 }
 
 /// A cursor over a predicate's rows, which the engine's `readChunk` reads.
@@ -1081,8 +1240,6 @@ fn row_object(entry: usize, row: &[DataValue]) -> Result<JsValue, JsValue> {
 pub struct NemoCursor {
     /// The engine's cursor.
     cursor: PredicateCursor,
-    /// The rows read but not yet returned.
-    buffered: VecDeque<Vec<DataValue>>,
 }
 
 #[wasm_bindgen]
@@ -1090,19 +1247,19 @@ impl NemoCursor {
     /// Returns the number of rows not yet returned.
     #[wasm_bindgen(getter)]
     pub fn remaining(&self) -> usize {
-        self.cursor.remaining() + self.buffered.len()
+        self.cursor.remaining()
     }
 
     /// Returns the position of the next row to return,
     /// which is the entry id by which a query selects that row.
     #[wasm_bindgen(getter)]
     pub fn position(&self) -> usize {
-        self.cursor.position() - self.buffered.len()
+        self.cursor.position()
     }
 
     /// Returns whether every row has been returned.
     #[wasm_bindgen(getter)]
     pub fn done(&self) -> bool {
-        self.cursor.is_done() && self.buffered.is_empty()
+        self.cursor.is_done()
     }
 }

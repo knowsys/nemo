@@ -6,6 +6,9 @@
 //! The objects are plain because results are sent between workers with `postMessage`,
 //! which can clone plain objects but not class instances.
 //! The tags keep different terms apart: an IRI is never the string with its characters.
+//! The kind of a dateTime, a date, a time and a duration is the name of its type,
+//! as `columnTypes` writes the type of a column that holds only such values:
+//! `datetime`, `date`, `time`, and `daytimeduration`, `yearmonthduration` or `duration`.
 //!
 //! Values passed to the engine use the same forms, with one difference that JavaScript forces:
 //! a `number` with an integral value within ±2⁵³ is an *integer*,
@@ -17,7 +20,7 @@ use wasm_bindgen::prelude::*;
 
 use nemo::values::{
     DataValue, Date, DecimalRef, Duration, MapRef, MapValue, NumberRef, Time, TupleRef, TupleValue,
-    ValueRef,
+    Type, TypeSyntax, ValueRef,
 };
 
 /// The magnitude up to which a JavaScript `number` holds every integer exactly.
@@ -59,22 +62,12 @@ pub(crate) fn to_js(value: ValueRef<'_>) -> JsValue {
             "decimal",
             &[("lexical", JsValue::from_str(&value.to_string()))],
         ),
-        ValueRef::DateTime(value) => tagged(
-            "datetime",
-            &[("lexical", JsValue::from_str(&value.to_string()))],
-        ),
-        ValueRef::Date(value) => tagged(
-            "date",
-            &[("lexical", JsValue::from_str(&value.to_string()))],
-        ),
-        ValueRef::Time(value) => tagged(
-            "time",
-            &[("lexical", JsValue::from_str(&value.to_string()))],
-        ),
-        ValueRef::Duration(value) => tagged(
-            "duration",
-            &[("lexical", JsValue::from_str(&value.to_string()))],
-        ),
+        ValueRef::DateTime(_) | ValueRef::Date(_) | ValueRef::Time(_) | ValueRef::Duration(_) => {
+            // The kind is the name of the value's type, such as `date` or `daytimeduration`.
+            let kind = TypeSyntax::of(&Type::of_value(value)).to_string();
+            let lexical = value.lexical_form().unwrap_or_default();
+            tagged(&kind, &[("lexical", JsValue::from_str(&lexical))])
+        }
         ValueRef::Null(_) => tagged(
             "null",
             &[(
@@ -223,9 +216,11 @@ fn tagged_to_value(any: &JsValue) -> Result<DataValue, JsValue> {
         "time" => lexical_value(any, "time", |lexical| {
             Time::from_lexical(lexical).map(DataValue::time)
         }),
-        "duration" => lexical_value(any, "duration", |lexical| {
-            Duration::from_lexical(lexical).map(DataValue::duration)
-        }),
+        "duration" | "daytimeduration" | "yearmonthduration" => {
+            lexical_value(any, "duration", |lexical| {
+                Duration::from_lexical(lexical).map(DataValue::duration)
+            })
+        }
         "literal" => {
             let lexical = field(any, "lexical")?;
             let datatype = field(any, "datatype")?;
