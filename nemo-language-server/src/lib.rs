@@ -17,7 +17,6 @@ mod completion;
 mod document;
 mod format;
 mod hover;
-mod position;
 mod server;
 mod symbols;
 mod workspace;

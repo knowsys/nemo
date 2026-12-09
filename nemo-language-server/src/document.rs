@@ -9,6 +9,7 @@ use std::{
 };
 
 use nemo::{
+    diagnostics::Utf16Lines,
     engine::{Engine, InferredTypes},
     model::{
         Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
@@ -20,7 +21,7 @@ use nemo_physical::{
     value::Type,
 };
 
-use crate::{position::Lines, symbols::Symbols};
+use crate::symbols::Symbols;
 
 /// The source id of a document's spans.
 ///
@@ -50,7 +51,7 @@ pub(crate) struct Document {
     /// The text as the editor has it.
     text: String,
     /// The index of where the text's lines begin.
-    lines: Lines,
+    lines: Utf16Lines,
     /// The diagnostics of parsing and of the engine's check.
     diagnostics: Vec<Diagnostic>,
     /// The source ids of the copies of the text that the check made for the `@use`s of the
@@ -145,7 +146,7 @@ impl Document {
     /// `open` contains the paths and texts of the other open documents.
     /// A `@use` of one of them reads its open text rather than the file on disk.
     pub(crate) fn new(text: String, path: Option<PathBuf>, open: &[(PathBuf, &str)]) -> Self {
-        let lines = Lines::of(&text);
+        let lines = Utf16Lines::of(&text);
         let (program, mut diagnostics) = Program::parse_with_file(&text, DOCUMENT);
         let symbols = Symbols::of(&program, &text);
 

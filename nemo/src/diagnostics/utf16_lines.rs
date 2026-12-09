@@ -1,31 +1,28 @@
-//! Converting between byte offsets and the protocol's positions.
+//! Positions in a text by line and UTF-16 code unit.
 //!
 //! Spans contain byte offsets.
-//! A position of the protocol is a line and a character *counted in UTF-16 code units*,
+//! A position is a line and a character *counted in UTF-16 code units*,
 //! which differ from bytes outside ASCII, and from characters outside the Basic Multilingual
 //! Plane.
-//! [Lines] converts both ways, and every conversion in the server goes through it.
-//!
-//! A line's terminator is not part of the line, since the protocol addresses a line's content.
-//! So a position never falls between a `\r` and its `\n`,
-//! and an offset between them is reported at the end of the line's content.
+//! [Utf16Lines] converts both ways.
+//! [Span::line_column](crate::diagnostics::Span::line_column) counts characters instead.
 
 /// An index of where each line of a text begins,
 /// for converting between offsets and positions in that text.
 ///
 /// Every method takes the indexed text as `text`.
 #[derive(Debug, Clone)]
-pub(crate) struct Lines {
+pub struct Utf16Lines {
     /// The byte offset at which each line begins, starting with 0.
     starts: Vec<usize>,
 }
 
-impl Lines {
+impl Utf16Lines {
     /// Returns the index of `text`.
     ///
     /// A line ends at `\n`, at `\r\n`, or at a `\r` on its own,
     /// the three line endings that a file can use.
-    pub(crate) fn of(text: &str) -> Self {
+    pub fn of(text: &str) -> Self {
         let bytes = text.as_bytes();
         let mut starts = vec![0];
         let mut index = 0;
@@ -49,11 +46,11 @@ impl Lines {
 
     /// Returns the line and UTF-16 character of a byte offset.
     ///
-    /// The position is always one at which the editor can place a cursor:
+    /// The position always lies in the content of a line:
     /// - an offset past the end of the text is at the text's end;
     /// - an offset inside a character is at the character's start;
     /// - an offset inside a line terminator is at the end of the line's content.
-    pub(crate) fn position(&self, text: &str, offset: usize) -> (u32, u32) {
+    pub fn position(&self, text: &str, offset: usize) -> (u32, u32) {
         let mut offset = offset.min(text.len());
         while !text.is_char_boundary(offset) {
             offset -= 1;
@@ -72,10 +69,9 @@ impl Lines {
     /// Returns the byte offset of a line and UTF-16 character.
     ///
     /// A character past the end of its line gives the end of the line's *content*,
-    /// and a line past the end of the text gives the text's end,
-    /// since the protocol allows a client to ask about either.
+    /// and a line past the end of the text gives the text's end.
     /// A character inside a surrogate pair gives the offset after the pair's character.
-    pub(crate) fn offset(&self, text: &str, line: u32, character: u32) -> usize {
+    pub fn offset(&self, text: &str, line: u32, character: u32) -> usize {
         let Some(&start) = self.starts.get(line as usize) else {
             return text.len();
         };
@@ -90,6 +86,16 @@ impl Lines {
             offset += symbol.len_utf8();
         }
         offset
+    }
+
+    /// Returns the content of a line, without its terminator,
+    /// or an empty text for a line past the end of the text.
+    pub fn content<'a>(&self, text: &'a str, line: u32) -> &'a str {
+        let Some(&start) = self.starts.get(line as usize) else {
+            return "";
+        };
+
+        text.get(start..self.end(text, line as usize)).unwrap_or("")
     }
 
     /// Returns the byte offset at which a line's content ends, before its terminator.
@@ -112,7 +118,7 @@ impl Lines {
     }
 }
 
-/// Returns a count as the protocol's 32-bit number.
+/// Returns a count as a 32-bit number.
 ///
 /// A count beyond `u32::MAX` is clamped to it rather than wrapped.
 fn narrow(value: usize) -> u32 {
@@ -146,7 +152,7 @@ mod tests {
     ];
 
     /// Returns whether an offset is between a `\r` and its `\n`,
-    /// a place that no position of the protocol names.
+    /// a place that no position names.
     fn inside_terminator(text: &str, offset: usize) -> bool {
         let bytes = text.as_bytes();
         if offset == 0 || offset >= bytes.len() {
@@ -160,7 +166,7 @@ mod tests {
     #[test]
     fn offsets_and_positions_are_inverse() {
         for text in CORPUS {
-            let lines = Lines::of(text);
+            let lines = Utf16Lines::of(text);
             for offset in 0..=text.len() {
                 if !text.is_char_boundary(offset) || inside_terminator(text, offset) {
                     continue;
@@ -178,11 +184,9 @@ mod tests {
     /// The character of a position is the number of UTF-16 code units before the offset
     /// on its line.
     #[test]
-    fn characters_are_counted_as_the_protocol_counts_them() {
-        // The protocol's definition: the UTF-16 code units of the line's text before the
-        // offset.
+    fn characters_are_counted_in_utf16_code_units() {
         for text in CORPUS {
-            let lines = Lines::of(text);
+            let lines = Utf16Lines::of(text);
             for offset in 0..=text.len() {
                 if !text.is_char_boundary(offset) || inside_terminator(text, offset) {
                     continue;
@@ -202,7 +206,7 @@ mod tests {
         // `ä` is one UTF-16 unit and two bytes. `𝄞` is two units and four bytes,
         // where counting characters would go wrong.
         let text = "p(\"ä𝄞\") .";
-        let lines = Lines::of(text);
+        let lines = Utf16Lines::of(text);
         let offset = text.find('𝄞').expect("the text holds it");
         assert_eq!(lines.position(text, offset), (0, 4));
         assert_eq!(lines.offset(text, 0, 4), offset);
@@ -215,7 +219,7 @@ mod tests {
     #[test]
     fn an_offset_inside_a_character_reports_where_it_starts() {
         let text = "p(\"𝄞\") .";
-        let lines = Lines::of(text);
+        let lines = Utf16Lines::of(text);
         let start = text.find('𝄞').expect("the text holds it");
         for inside in 1..'𝄞'.len_utf8() {
             assert_eq!(
@@ -233,7 +237,7 @@ mod tests {
     #[test]
     fn a_line_ends_before_its_terminator() {
         let text = "abc\r\ndef\r\n";
-        let lines = Lines::of(text);
+        let lines = Utf16Lines::of(text);
         // The line contains three characters, and a position past them gives the offset
         // after the third.
         assert_eq!(lines.offset(text, 0, 3), 3);
@@ -248,7 +252,7 @@ mod tests {
     #[test]
     fn positions_past_the_end_stay_inside_the_text() {
         let text = "p(1) .\n";
-        let lines = Lines::of(text);
+        let lines = Utf16Lines::of(text);
         assert_eq!(lines.offset(text, 99, 0), text.len());
         assert_eq!(
             lines.offset(text, 0, 99),
@@ -262,7 +266,7 @@ mod tests {
     #[test]
     fn every_convention_starts_a_line() {
         for (text, breaks) in [("a\nb\nc", 3), ("a\r\nb\r\nc", 3), ("a\rb\rc", 3)] {
-            let lines = Lines::of(text);
+            let lines = Utf16Lines::of(text);
             assert_eq!(lines.starts.len(), breaks, "{text:?}");
             let last = text.rfind('c').expect("the text ends in c");
             assert_eq!(lines.position(text, last), (2, 0), "{text:?}");

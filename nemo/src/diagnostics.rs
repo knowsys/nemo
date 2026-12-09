@@ -4,7 +4,8 @@
 //! so that a dependency on this crate suffices to handle them.
 //! The codes are constants in [codes](crate::codes),
 //! and [codes::REGISTRY](crate::codes::REGISTRY) documents every code an engine reports.
-//! [render] renders diagnostics as text for people.
+//! [render] renders diagnostics as text for people,
+//! and [Utf16Lines] gives the place of a span by line and UTF-16 code unit.
 //!
 //! ```
 //! use nemo::diagnostics::{Diagnostic, SourceId, Severity, Span};
@@ -31,12 +32,15 @@ pub mod render;
 pub(crate) mod trace;
 pub(crate) mod translation;
 pub(crate) mod types;
+mod utf16_lines;
 
 pub use nemo_io::AboutResource;
 pub use nemo_physical::diagnostics::{
     Code, CodeEntry, Diagnostic, DiagnosticKind, Field, Label, Location, Registry, Severity,
     SourceId, Span,
 };
+
+pub use self::utf16_lines::Utf16Lines;
 
 pub(crate) use self::{
     engine::EngineError, modules::ModuleError, parse::ParseError, trace::TraceError,

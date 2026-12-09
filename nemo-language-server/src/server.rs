@@ -137,7 +137,7 @@ impl LanguageServer for Server {
                 version: Some(String::from(env!("CARGO_PKG_VERSION"))),
             }),
             // Left unset, which means the protocol's default of UTF-16,
-            // in which `position::Lines` counts.
+            // in which [Utf16Lines](nemo::diagnostics::Utf16Lines) counts.
             offset_encoding: None,
         })
     }
