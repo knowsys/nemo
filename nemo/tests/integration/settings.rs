@@ -726,3 +726,49 @@ fn a_module_reads_the_bytes_registered_for_standard_input() {
     engine.reason().expect("the bytes are registered");
     assert_eq!(rows(&mut engine, "q"), ["4"]);
 }
+
+/// Forbidding file access links the engine's program again:
+/// a program whose module is a file is refused and keeps its access,
+/// and one whose modules are registered goes on.
+#[test]
+fn forbidding_file_access_links_the_program_again() {
+    let directory = TempDirectory::new();
+    std::fs::create_dir(directory.path().join("lib")).expect("the temp directory is made");
+    std::fs::write(directory.path().join("lib/m.rls"), "@output p . p(1) .")
+        .expect("the temp file writes");
+    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
+    let main = directory.path().join("main.rls");
+    let name = main.to_str().expect("the temp path is UTF-8");
+
+    let mut engine = Engine::new();
+    let file = engine.add_source(name, &source).expect("the text is small");
+    let (program, diagnostics) = engine.parse_source(file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    engine.set_program(program).expect("the module is a file");
+
+    let refused = engine
+        .forbid_file_access()
+        .expect_err("the module is only a file");
+    assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
+
+    // The engine still reads files, so its program can be staged again.
+    engine
+        .keep_import_columns()
+        .expect("the module is still found");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    // With the module registered, the program needs no file.
+    let module = directory.path().join("lib/m.rls");
+    engine
+        .set_resource(
+            module.to_str().expect("the temp path is UTF-8"),
+            b"@output p . p(2) .".to_vec(),
+        )
+        .expect("the program takes the text");
+    engine
+        .forbid_file_access()
+        .expect("the module is registered");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2"]);
+}

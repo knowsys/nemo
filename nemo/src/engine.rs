@@ -576,16 +576,24 @@ impl Engine {
     /// registered through [set_module](Self::set_module).
     /// This suits an engine that has no files to read,
     /// and one that must not read the files of its machine.
-    /// What the engine's program has read from files stays.
+    /// It cannot be taken back.
+    ///
+    /// The engine's program is linked again, so each of its modules must be registered.
+    /// The rows that its imports have read from files stay.
     ///
     /// # Errors
     ///
-    /// Returns only the errors that [every change](crate::engine#changes) can return.
+    /// Returns the first problem of the engine's program without files, such as
+    /// [NO_SUCH_MODULE](crate::codes::NO_SUCH_MODULE) for a module that is only a file.
+    /// The engine then reads files as before.
     pub fn forbid_file_access(&mut self) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("forbidding file access")?;
-        self.settings.forbids_files = true;
+        if self.settings.forbids_files {
+            return Ok(());
+        }
 
-        Ok(())
+        self.settings.forbids_files = true;
+        self.restage(|settings| settings.forbids_files = false)
     }
 
     /// Makes imports keep every column, also the columns that no rule reads.
