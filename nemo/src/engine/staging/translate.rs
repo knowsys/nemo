@@ -449,6 +449,7 @@ impl Engine {
             },
             ReadingSetup {
                 import_directory: self.settings.import_directory.as_deref(),
+                forbids_files: self.settings.forbids_files,
                 telemetry: &self.settings.telemetry,
                 errors,
             },

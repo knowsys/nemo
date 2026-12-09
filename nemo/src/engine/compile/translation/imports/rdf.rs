@@ -163,7 +163,7 @@ impl InputReader<'_> {
             width,
         } = reading;
         let reader = RdfReader::new(options).with_blank_node_scope(self.document_scope(&resource));
-        let input = self.import_input(import, &resource, fetched);
+        let input = self.import_input(import, &resource, fetched)?;
 
         // The batch parses the statements on worker threads, and a large line-based resource
         // on several of them.

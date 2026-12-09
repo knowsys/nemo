@@ -546,6 +546,25 @@ impl Engine {
         Ok(true)
     }
 
+    /// Makes imports read no files.
+    ///
+    /// An import of a resource that is neither remote nor registered through
+    /// [set_resource](Self::set_resource) then fails with
+    /// [NO_SUCH_RESOURCE](crate::codes::NO_SUCH_RESOURCE), which names the resource.
+    /// This suits an engine that has no files to read,
+    /// and one that must not read the files of its machine.
+    /// The rows that imports have read from files stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns only the errors that [every change](crate::engine#changes) can return.
+    pub fn forbid_file_access(&mut self) -> Result<(), Diagnostic> {
+        self.refuse_while_suspended("forbidding file access")?;
+        self.settings.forbids_files = true;
+
+        Ok(())
+    }
+
     /// Makes imports keep every column, also the columns that no rule reads.
     ///
     /// By default, an import leaves out the columns and the rows that no rule can use,

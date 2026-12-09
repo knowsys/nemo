@@ -188,7 +188,7 @@ impl InputReader<'_> {
                 )
                 .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
             None => reader.read_path(
-                self.resource_path(import.span, &resource),
+                self.resource_path(import.span, &resource)?,
                 self.validator.stores.dictionary,
                 self.validator.setup.context,
             ),
@@ -225,7 +225,7 @@ impl InputReader<'_> {
             Some(source) => JsonReader::sniff_width_from(source, lines, pointer)
                 .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
             None => JsonReader::sniff_width(
-                self.resource_path(import.span, resource),
+                self.resource_path(import.span, resource)?,
                 lines,
                 pointer,
                 directive.compression,

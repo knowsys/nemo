@@ -26,6 +26,9 @@ pub(crate) struct ReadingSetup<'a> {
     /// The directory against which relative import resources are resolved,
     /// if the engine sets one.
     pub(crate) import_directory: Option<&'a Path>,
+    /// Whether imports read no files, so that a resource without registered or fetched bytes
+    /// cannot be found.
+    pub(crate) forbids_files: bool,
     /// The slot of the installed telemetry sink, which receives a report of each import's read.
     pub(crate) telemetry: &'a SinkSlot,
     /// The failed evaluations of import conditions, counted per error kind.

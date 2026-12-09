@@ -314,3 +314,50 @@ fn a_resource_that_is_read_again_ends_the_fixpoint() {
     assert!(engine.is_at_fixpoint());
     assert_eq!(rows(&mut engine, "q"), ["2"]);
 }
+
+/// An engine that reads no files refuses an import of a resource that it was not given,
+/// with the resource as a field, and reads the resource once it is registered.
+#[test]
+fn an_engine_without_file_access_reads_only_registered_resources() {
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+
+    let refused = engine
+        .reason()
+        .expect_err("the resource `p.csv` was not given");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("p.csv"));
+    assert_eq!(refused.message(), "cannot find resource `p.csv`");
+
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the resource is registered");
+    engine.reason().expect("both resources are registered");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+}
+
+/// An import whose number of arguments only its data shows is refused in the same way.
+#[test]
+fn an_engine_without_file_access_does_not_look_for_the_width_of_a_file() {
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "wide.csv" } . @output p ."#,
+        ))
+        .expect("the program is set");
+
+    let refused = engine.reason().expect_err("the resource was not given");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("wide.csv"));
+}

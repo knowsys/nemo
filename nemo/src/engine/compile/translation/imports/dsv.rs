@@ -208,7 +208,7 @@ impl InputReader<'_> {
             )
             .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
             None => DsvReaderOptions::sniff_width(
-                self.resource_path(import.span, resource),
+                self.resource_path(import.span, resource)?,
                 directive.delimiter,
                 directive.quoting,
                 directive.ignore_headers,
@@ -219,25 +219,27 @@ impl InputReader<'_> {
 
     /// Returns a resolved DSV import with its source opened, for the
     /// [batched load](Self::load_dsv_batch).
+    ///
+    /// Fails if the import has no bytes to read and the engine reads no files.
     pub(super) fn dsv_source(
         &self,
         import: &PendingImport,
         reading: DsvReading,
         fetched: Option<Arc<[u8]>>,
-    ) -> PreparedDsv {
+    ) -> Result<PreparedDsv, Diagnostic> {
         let DsvReading {
             options,
             resource,
             width,
         } = reading;
-        let input = self.import_input(import, &resource, fetched);
+        let input = self.import_input(import, &resource, fetched)?;
 
-        PreparedDsv {
+        Ok(PreparedDsv {
             source: DsvResource { input, options },
             table: self.validator.import_table(import),
             width,
             resource,
-        }
+        })
     }
 
     /// Loads prepared DSV imports as one batch, each given with the position of its

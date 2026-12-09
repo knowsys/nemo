@@ -110,7 +110,7 @@ impl InputReader<'_> {
             source_width,
             width,
         } = reading;
-        let input = self.import_input(import, &resource, fetched);
+        let input = self.import_input(import, &resource, fetched)?;
         let resource_width = ParquetReader::width(&input)?;
 
         // The resource has a column per argument of the predicate, whether the directive names
@@ -150,6 +150,6 @@ impl InputReader<'_> {
         shape: &ParquetShape,
         fetched: Option<&Arc<[u8]>>,
     ) -> Result<usize, Diagnostic> {
-        ParquetReader::width(&self.import_input(import, &shape.resource, fetched.cloned()))
+        ParquetReader::width(&self.import_input(import, &shape.resource, fetched.cloned())?)
     }
 }

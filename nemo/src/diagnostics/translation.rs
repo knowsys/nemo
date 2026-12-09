@@ -524,6 +524,11 @@ diagnostic_kinds! {
                         for example because a new program or a setting changed the import. \
                         Standard input was read to its end the first time, so the import \
                         gets no rows.";
+        NoSuchResource { resource: String }
+            => NO_SUCH_RESOURCE = 5513, error, "cannot find resource `{resource}`",
+               explain "An import reads a resource that is not a remote resource and that \
+                        was not given to the engine. The engine is set to read no files, \
+                        so it reads only the resources that it was given.";
     }
 }
 

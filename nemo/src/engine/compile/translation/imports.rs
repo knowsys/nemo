@@ -883,7 +883,7 @@ impl InputReader<'_> {
                 unreachable!("an unsized import was resolved with its resource's width")
             }
             ImportReading::Dsv(reading) => {
-                return Ok(Some(self.dsv_source(&import, reading, fetched)));
+                return Ok(Some(self.dsv_source(&import, reading, fetched)?));
             }
             ImportReading::Json(reading) => self.read_json(&import, reading, fetched)?,
             ImportReading::Rdf(reading) => self.read_rdf(&import, reading, fetched)?,
@@ -977,12 +977,26 @@ impl InputReader<'_> {
         })
     }
 
-    /// Returns the path that a relative resource names, for a directive at `span`.
+    /// Returns the path of the file that a resource names, for a directive at `span`.
     ///
-    /// The resource is relative to the engine's import directory if one is set.
+    /// A relative resource is relative to the engine's import directory if one is set.
     /// Otherwise it is relative to the directory of the file that contains the directive,
     /// or to the working directory for a directive without a file.
-    pub(super) fn resource_path(&self, span: Option<Span>, resource: &str) -> PathBuf {
+    ///
+    /// Fails with [NoSuchResource](TranslationError::NoSuchResource) if the engine reads no
+    /// files.
+    pub(super) fn resource_path(
+        &self,
+        span: Option<Span>,
+        resource: &str,
+    ) -> Result<PathBuf, Diagnostic> {
+        if self.reading.forbids_files {
+            return Err(TranslationError::NoSuchResource {
+                resource: source_name(resource),
+            }
+            .at(span));
+        }
+
         let directory = match self.reading.import_directory {
             Some(directory) => directory.to_path_buf(),
             None => span
@@ -993,10 +1007,10 @@ impl InputReader<'_> {
         // A resource in the working directory keeps the name it was written with,
         // which is how diagnostics name it.
         if directory.as_path() == Path::new(".") {
-            return PathBuf::from(resource);
+            return Ok(PathBuf::from(resource));
         }
 
-        directory.join(resource)
+        Ok(directory.join(resource))
     }
 
     /// Returns the bytes registered under a resource name, opened as a stream,
@@ -1027,12 +1041,14 @@ impl InputReader<'_> {
     /// Returns where an import reads the bytes of its resource:
     /// the bytes registered under the resource name, or else the `fetched` bytes,
     /// or else the file of that name.
+    ///
+    /// Fails if there are no such bytes and the engine reads no files.
     fn import_input(
         &self,
         import: &PendingImport,
         resource: &str,
         fetched: Option<Arc<[u8]>>,
-    ) -> Resource {
+    ) -> Result<Resource, Diagnostic> {
         match self
             .validator
             .setup
@@ -1041,11 +1057,11 @@ impl InputReader<'_> {
             .cloned()
             .or(fetched)
         {
-            Some(bytes) => Resource::Bytes {
+            Some(bytes) => Ok(Resource::Bytes {
                 name: source_name(resource),
                 bytes,
-            },
-            None => Resource::Path(self.resource_path(import.span, resource)),
+            }),
+            None => Ok(Resource::Path(self.resource_path(import.span, resource)?)),
         }
     }
 
