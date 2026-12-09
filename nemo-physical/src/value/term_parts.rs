@@ -272,8 +272,26 @@ impl TermSink for TermText<'_, '_> {
         text: impl fmt::Display,
         _iri: Option<IriRef<'_>>,
     ) -> fmt::Result {
-        write!(self.0, "{text}")
+        // A part is written without the options of the formatter, such as a width,
+        // which are for the term as a whole. A formatter without options writes the part
+        // itself, which saves a formatter per part.
+        if has_options(self.0) {
+            write!(self.0, "{text}")
+        } else {
+            text.fmt(self.0)
+        }
     }
+}
+
+/// Returns whether a formatter has an option that changes how a text is written:
+/// a width, a precision, a sign or an alternate form.
+fn has_options(formatter: &fmt::Formatter<'_>) -> bool {
+    formatter.width().is_some()
+        || formatter.precision().is_some()
+        || formatter.sign_plus()
+        || formatter.sign_minus()
+        || formatter.alternate()
+        || formatter.sign_aware_zero_pad()
 }
 
 /// The sink that keeps the parts.
@@ -402,6 +420,21 @@ mod tests {
                 joined(&value, IriForm::Bracketed),
                 value.as_ref().bracketed().to_string()
             );
+        }
+    }
+
+    /// The options of a formatter, such as a width or a sign, do not change how a value is
+    /// written.
+    #[test]
+    fn a_value_is_written_the_same_under_the_options_of_a_formatter() {
+        for value in samples() {
+            let written = value.to_string();
+            assert_eq!(format!("{value:>60}"), written);
+            assert_eq!(format!("{value:+.2}"), written);
+            assert_eq!(format!("{value:#}"), written);
+            assert_eq!(format!("{:08}", value.as_ref().bracketed()), {
+                value.as_ref().bracketed().to_string()
+            });
         }
     }
 
