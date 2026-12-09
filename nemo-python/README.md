@@ -83,7 +83,8 @@ with the same text: `Iri("a") != "a"`. `str()` of these classes gives the value 
 ## Errors
 
 The engine raises `NemoError`, or its subclass `DiagnosticsError` for errors in the program or its
-data. Its `diagnostics` list each diagnostic with `code`, `severity`, `message`, `labels`, `notes`
+data. Its `diagnostics` list each diagnostic with `code`, `severity`, `message`, `fields` (the
+named values of the message, such as the `resource` that a problem is about), `labels`, `notes`
 and `hints`, and its message is the rendered diagnostics. `Program.parse` does not raise: it
 reports problems in `program.diagnostics`. A value that cannot be converted raises `ValueError` or
 `TypeError`, and a bug in Nemo raises pyo3's `PanicException`.

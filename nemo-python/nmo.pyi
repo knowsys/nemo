@@ -40,6 +40,7 @@ class Diagnostic:
     code: str
     severity: str
     message: str
+    fields: dict[str, str]
     labels: list[Label]
     notes: list[str]
     hints: list[str]

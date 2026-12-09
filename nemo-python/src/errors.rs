@@ -5,8 +5,11 @@
 //! - A panic, which is a bug in Nemo, raises pyo3's `PanicException`.
 //!
 //! Diagnostics are passed to Python as structured [Diagnostic] values,
-//! with their code, severity, message and the places they point at,
+//! with their code, severity, message, the named values of the message and the places
+//! they point at,
 //! and the string form of a diagnostic is its rendering as a terminal shows it.
+
+use std::collections::HashMap;
 
 use pyo3::{create_exception, exceptions::PyValueError, prelude::*};
 
@@ -71,6 +74,9 @@ pub struct Diagnostic {
     pub severity: String,
     /// The main message.
     pub message: String,
+    /// The named values of the problem, such as the `resource` or the `predicate` that it is
+    /// about. A kind of diagnostic has the same names every time.
+    pub fields: HashMap<String, String>,
     /// The labels, with the places they point at.
     pub labels: Vec<Label>,
     /// Additional notes.
@@ -105,6 +111,11 @@ pub(crate) fn resolve(
         code: diagnostic.code().to_string(),
         severity: diagnostic.severity().to_string(),
         message: diagnostic.message().to_owned(),
+        fields: diagnostic
+            .fields()
+            .iter()
+            .map(|field| (field.name.to_owned(), field.value.clone()))
+            .collect(),
         labels: diagnostic
             .labels()
             .iter()

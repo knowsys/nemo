@@ -69,6 +69,7 @@ def test_setting_a_broken_program_raises_diagnostics():
     report = raised.value.diagnostics[0]
     assert report.code == "N2101"
     assert "not bound" in report.message
+    assert report.fields["variable"] == "y"
     label = report.labels[0]
     assert (label.line, label.column) == (1, 7)
 
