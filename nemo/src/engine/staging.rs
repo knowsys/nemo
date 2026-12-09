@@ -316,11 +316,22 @@ impl Engine {
         &mut self,
         undo: impl FnOnce(&mut Settings),
     ) -> Result<(), Diagnostic> {
+        self.restage_and_reread(Vec::new(), undo)
+    }
+
+    /// Stages the engine's program again as [restage](Self::restage) does,
+    /// and rebuilds the given predicates as [reread](Self::reread) does,
+    /// after a change that the linking of the program and the data of its imports depend on.
+    pub(in crate::engine) fn restage_and_reread(
+        &mut self,
+        predicates: Vec<String>,
+        undo: impl FnOnce(&mut Settings),
+    ) -> Result<(), Diagnostic> {
         if self.loaded.is_none() {
             return Ok(());
         }
 
-        let staged = self.start_loading(LoadKind::Restage, Program::default(), Vec::new());
+        let staged = self.start_loading(LoadKind::Restage, Program::default(), predicates);
         if staged.is_err() {
             undo(&mut self.settings);
         }

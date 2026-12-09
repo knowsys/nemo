@@ -12,8 +12,7 @@ use crate::{
     analysis::{NameScope, PredicateArguments, arguments::placed_arguments},
     diagnostics::{AboutResource, ModuleError, TranslationError},
     engine::link::{
-        INSTANCE_SEPARATOR, InputBinding, InstanceRenaming, RegisteredResources,
-        anchor_import_resources,
+        INSTANCE_SEPARATOR, InputBinding, InstanceRenaming,
         find::{Blocks, Context},
         location::Location,
     },
@@ -35,10 +34,6 @@ pub(super) struct ModuleFile {
     /// The `@module` blocks that the module's own `@use`s find by name:
     /// those of the module file, or those of the program being linked.
     pub(super) blocks: Blocks,
-    /// The directory that the module's own `@import`s are resolved against,
-    /// or `None` for a block of the program being linked,
-    /// whose imports are resolved as the program's own are.
-    pub(super) imports: Option<PathBuf>,
     /// The file's name in diagnostics,
     /// or `None` for a file of the program whose text is not registered.
     pub(super) name: Option<String>,
@@ -210,14 +205,11 @@ impl InstantiatedModule {
     /// the named arguments of the module's atoms over an input are placed by it
     /// (see [place_input_arguments](Self::place_input_arguments)),
     /// and the `@use` checks the bound predicate against the input's types.
-    /// The relative resources of the imports of a module file are resolved next to the file
-    /// (see [anchor_import_resources]),
-    /// and the queries of SPARQL imports are resolved in the module's scope
+    /// The queries of SPARQL imports are resolved in the module's scope
     /// (see [resolve_sparql_query]).
     pub(super) fn own_statements(
         &self,
         renaming: &mut InstanceRenaming<'_>,
-        resources: RegisteredResources<'_>,
     ) -> Result<Vec<Statement>, Diagnostic> {
         let mut renamed = Vec::new();
         for statement in &self.statements {
@@ -242,9 +234,6 @@ impl InstantiatedModule {
             let mut statement = statement.clone();
             self.place_input_arguments(&mut statement);
             statement.rename_identifiers(renaming)?;
-            if let Some(directory) = &self.file.imports {
-                anchor_import_resources(&mut statement, directory, resources);
-            }
             resolve_sparql_query(&mut statement, &self.scope)?;
             renamed.push(statement);
         }

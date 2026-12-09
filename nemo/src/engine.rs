@@ -85,6 +85,7 @@ mod link;
 mod loaded;
 pub mod remote;
 mod reports;
+mod resources;
 mod results;
 mod settings;
 mod sources;
@@ -134,7 +135,8 @@ use crate::{
         loaded::LoadedProgram,
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
         reports::Reports,
-        settings::{Resources, Settings},
+        resources::Resources,
+        settings::Settings,
         sources::Sources,
         stores::Stores,
     },
@@ -415,25 +417,25 @@ impl Engine {
         }
 
         let previous = self.settings.import_directory.replace(directory);
-        let resources = &self.settings.resources;
-        let predicates = self.read_predicates(|read| {
-            read.relative
-                && read
-                    .resource
-                    .as_ref()
-                    .is_some_and(|resource| !resources.contains_key(resource))
-        });
+        let predicates = self.read_predicates(|read| read.follows_import_directory);
         self.reread(predicates, |settings| settings.import_directory = previous)
     }
 
     /// Registers bytes in memory as the resource with the given name.
     ///
-    /// An import of a resource with that name reads these bytes, and no file or URL.
-    /// A name that is no URL is the path of a file, so two writings of one path,
-    /// as `./data/p.csv` and `data/p.csv`, name one resource.
-    /// A `@use` reads them as the text of the module whose file has that name,
-    /// as `lib/tc.rls` is the file of `lib::tc` beside the program
-    /// ([resource_name] returns the name of a file's path).
+    /// The resource stands in for the file or the URL of that name:
+    /// an `@import` that would read the file or fetch the URL reads these bytes,
+    /// and a `@use` reads them as the text of its module's file.
+    /// A name that is no URL is the path of the file, relative to the working directory
+    /// unless it is absolute.
+    /// So `lib/tc.rls` is the file of `lib::tc` for a program in the working directory,
+    /// and `lib/numbers.csv` is the resource `numbers.csv` of an import in that module
+    /// ([set_import_directory](Self::set_import_directory) says which directory the relative
+    /// resource of an import lies in).
+    /// Two writings of one path, as `./data/p.csv` and `data/p.csv`, name one resource.
+    /// The empty name stands for standard input.
+    /// A text registered through [set_module](Self::set_module) takes precedence over the
+    /// resource of the module's file.
     /// This serves data and modules that exist only in memory.
     /// Registering a name again replaces its bytes:
     /// the next [reason](Self::reason) reads the imports of the resource again,
@@ -479,7 +481,7 @@ impl Engine {
 
         // The program is linked with the text of a module file, so another text links it again.
         if is_module {
-            return self.restage(undo);
+            return self.restage_and_reread(predicates, undo);
         }
 
         self.reread(predicates, undo)
@@ -565,7 +567,7 @@ impl Engine {
         Ok(true)
     }
 
-    /// Makes the engine read no files.
+    /// Makes the engine read no files, and not standard input.
     ///
     /// An import of a resource that is neither remote nor registered through
     /// [set_resource](Self::set_resource) then fails with
@@ -1463,25 +1465,6 @@ impl Engine {
     pub fn evaluation_error_counts(&self) -> ErrorCounts {
         self.run.errors
     }
-}
-
-/// Returns the name under which the engine looks for a file among its registered resources:
-/// the file's path with `/` between its parts, without `.` steps,
-/// and with each `..` step taken that follows a part.
-///
-/// # Example
-///
-/// ```
-/// use std::path::Path;
-///
-/// use nemo::engine::resource_name;
-///
-/// assert_eq!(resource_name(Path::new("./lib/tc.rls")), "lib/tc.rls");
-/// assert_eq!(resource_name(Path::new("app/../lib/tc.rls")), "lib/tc.rls");
-/// assert_eq!(resource_name(Path::new("../lib/tc.rls")), "../lib/tc.rls");
-/// ```
-pub fn resource_name(path: &Path) -> String {
-    link::resource_name(path)
 }
 
 /// Returns the name of a parameter without the `$` that it is written with in a program.

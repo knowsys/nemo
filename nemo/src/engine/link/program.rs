@@ -6,7 +6,7 @@
 //! the copy's spans are moved to a source of the copy's own, an instance of the block's file,
 //! and the `@use`s inside the copy find their modules beside that file.
 
-use std::{fs, path::PathBuf};
+use std::path::{Path, PathBuf};
 
 use nemo_physical::diagnostics::Diagnostic;
 
@@ -87,7 +87,7 @@ impl Linker<'_> {
         self.program
             .file(path)
             .and_then(|file| self.sources.file_name(file))
-            .map(|name| fs::canonicalize(name).unwrap_or_else(|_| PathBuf::from(name)))
+            .map(|name| self.file_key(Path::new(name)))
             .unwrap_or_default()
     }
 
@@ -120,7 +120,6 @@ impl Linker<'_> {
             directory: Location::program(),
             tree: self.directory(file),
             blocks: self.program.blocks.clone(),
-            imports: None,
             name: file
                 .and_then(|file| self.sources.file_name(file))
                 .map(str::to_owned),

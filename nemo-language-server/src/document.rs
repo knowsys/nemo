@@ -10,7 +10,7 @@ use std::{
 
 use nemo::{
     diagnostics::Utf16Lines,
-    engine::{Engine, InferredTypes, resource_name},
+    engine::{Engine, InferredTypes},
     model::{
         Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
     },
@@ -180,7 +180,8 @@ impl Document {
                     .extension()
                     .is_some_and(|extension| extension == "rls")
                 {
-                    let _ = engine.set_resource(resource_name(other), buffer.as_bytes().to_vec());
+                    let name = other.display().to_string();
+                    let _ = engine.set_resource(name, buffer.as_bytes().to_vec());
                 }
             }
             // The check reads the modules relative to the document's path.

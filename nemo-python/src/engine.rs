@@ -255,10 +255,10 @@ impl Engine {
 
     /// Provides a resource in memory under `name`.
     ///
-    /// An `@import` of a resource with that name reads `content`, a `str` or `bytes`,
-    /// and no file or URL.
-    /// A name that is no URL is the path of a file, so `./data/p.csv` and `data/p.csv` name
-    /// one resource.
+    /// The resource stands in for the file or the URL of that name:
+    /// an `@import` that would read it reads `content`, a `str` or `bytes`.
+    /// A name that is no URL is the path of the file, so `./data/p.csv` and `data/p.csv` name
+    /// one resource, which an import of `p.csv` reads under the import directory `data`.
     /// A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
     /// resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it.
     /// Providing a name again replaces its content:

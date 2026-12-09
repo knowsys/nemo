@@ -61,19 +61,24 @@ fn a_resource_registered_after_the_program_is_read_again() {
 }
 
 /// An import directory set after the program moves the imports that read a relative path,
-/// as one set before does, and leaves those that registered bytes serve.
+/// as one set before does, and leaves those that read a URL.
 #[test]
 fn an_import_directory_set_after_the_program_moves_its_imports() {
+    const SOURCE: &str = r#"@import p from csv { resource: "p.csv", format: (int) } .
+@import r from csv { resource: "https://example.org/r.csv", format: (int) } .
+q(?x) :- p(?x) .
+s(?x) :- r(?x) .
+@output q, s ."#;
     let first = TempDirectory::new();
     let second = TempDirectory::new();
     std::fs::write(first.path().join("p.csv"), "1\n").expect("the temp file writes");
     std::fs::write(second.path().join("p.csv"), "2\n3\n").expect("the temp file writes");
     let load = |engine: &mut Engine| {
         engine
-            .set_resource("r.csv", b"5\n".to_vec())
+            .set_resource("https://example.org/r.csv", b"5\n".to_vec())
             .expect("the engine has no program");
         engine
-            .set_program(parse(TWO_IMPORTS))
+            .set_program(parse(SOURCE))
             .expect("the program is set");
         engine.reason().expect("reasoning reaches the fixpoint");
     };
@@ -539,4 +544,185 @@ fn a_resource_is_found_under_any_writing_of_its_path() {
         .expect("the program is set");
     engine.reason().expect("the resource is registered");
     assert_eq!(rows(&mut engine, "p"), ["3"]);
+}
+
+/// The import of a module reads a resource that is registered after the program,
+/// and reads it again once other bytes are registered.
+#[test]
+fn a_module_reads_a_resource_registered_after_the_program() {
+    let source = "@use lib::data {} as d .\nq(?x) :- d::p(?x) .\n@output q .";
+    let module =
+        br#"@import p from csv { resource: "numbers.csv", format: (int) } . @output p ."#.to_vec();
+    let mut engine = Engine::new();
+    engine
+        .set_resource("lib/data.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+
+    engine
+        .set_resource("lib/numbers.csv", b"1\n2\n".to_vec())
+        .expect("the resource is registered");
+    engine.reason().expect("the data is registered");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+
+    engine
+        .set_resource("lib/numbers.csv", b"3\n".to_vec())
+        .expect("the resource is replaced");
+    engine.reason().expect("the data is read again");
+    assert_eq!(rows(&mut engine, "q"), ["3"]);
+}
+
+/// A file has one resource name, whichever file imports it:
+/// a program in `app` and its module in `app/lib` both read the resource `app/p.csv`.
+#[test]
+fn a_program_and_its_module_read_one_file_as_one_resource() {
+    let source = "@import p from csv { resource: \"p.csv\", format: (int) } .\n\
+                  @use lib::data {} as d .\n\
+                  q(?x) :- p(?x), d::p(?x) .\n\
+                  @output q .";
+    let module =
+        br#"@import p from csv { resource: "../p.csv", format: (int) } . @output p ."#.to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("app/lib/data.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_resource("app/p.csv", b"1\n2\n".to_vec())
+        .expect("the engine has no program");
+
+    let file = engine
+        .add_source("app/main.rls", source)
+        .expect("the text is small");
+    let (program, diagnostics) = engine.parse_source(file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    engine.set_program(program).expect("the module is found");
+    engine.reason().expect("both imports find the resource");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+}
+
+/// A resource stands in for the file that an import reads,
+/// so under an import directory its name is the path of the file in that directory.
+#[test]
+fn a_resource_under_an_import_directory_is_named_by_its_path_there() {
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_import_directory("data")
+        .expect("the engine has no program");
+    engine
+        .set_resource("data/p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("data/r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    engine.reason().expect("both resources are registered");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+    assert_eq!(rows(&mut engine, "s"), ["5"]);
+
+    // In another directory the imports read other files, which no resource stands in for.
+    engine
+        .set_import_directory("other")
+        .expect("the program takes the directory");
+    let refused = engine.reason().expect_err("the resources lie in `data`");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("other/p.csv"));
+}
+
+/// A resource whose name ends as the name of a module file does is data to an import of it,
+/// which reads it again once other bytes are registered.
+#[test]
+fn a_resource_named_as_a_module_file_is_read_again_as_data() {
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.rls", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "p.rls", format: (int) } . @output p ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("the resource is registered");
+    assert_eq!(rows(&mut engine, "p"), ["1"]);
+
+    engine
+        .set_resource("p.rls", b"2\n".to_vec())
+        .expect("the resource is replaced");
+    engine.reason().expect("the resource is read again");
+    assert_eq!(rows(&mut engine, "p"), ["2"]);
+}
+
+/// A module file from a resource is one module under every writing of its path,
+/// so its instances share its type names.
+#[test]
+fn a_module_from_a_resource_is_one_module_under_any_writing_of_its_path() {
+    let source = "@use lib::lists { item: small } as a .\n\
+                  @use super::app::lib::lists { item: large } as b .\n\
+                  small(1) . large(2) .\n\
+                  @declare kept(a::list) .\n\
+                  kept(?l) :- b::built(?l) .\n\
+                  @output kept .";
+    let module = b"@type list = nil() | cons(int, list) .\n\
+                   @input item(int) .\n\
+                   @declare built(list) .\n\
+                   built(nil()) .\n\
+                   built(cons(?x, nil())) :- item(?x) .\n\
+                   @output built ."
+        .to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("app/lib/lists.rls", module)
+        .expect("the engine has no program");
+
+    let file = engine
+        .add_source("app/main.rls", source)
+        .expect("the text is small");
+    let (program, diagnostics) = engine.parse_source(file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    engine
+        .set_program(program)
+        .expect("both names are of one module");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "kept").len(), 2);
+}
+
+/// The empty resource stands for standard input, also in a module,
+/// and the bytes registered under the empty name are read in its place.
+#[test]
+fn a_module_reads_the_bytes_registered_for_standard_input() {
+    let source = "@use lib::data {} as d .\nq(?x) :- d::p(?x) .\n@output q .";
+    let module = br#"@import p from csv { resource: "", format: (int) } . @output p ."#.to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("lib/data.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+
+    // Standard input is not read where no file is.
+    let refused = engine.reason().expect_err("no bytes are registered");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("<stdin>"));
+
+    engine
+        .set_resource("", b"4\n".to_vec())
+        .expect("the resource is registered");
+    engine.reason().expect("the bytes are registered");
+    assert_eq!(rows(&mut engine, "q"), ["4"]);
 }

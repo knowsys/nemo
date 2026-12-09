@@ -6,7 +6,7 @@
 //! It reads by what the validation resolved, and checks no statement.
 //! Its methods for one format are in the format's file, beside the validator's.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use nemo_physical::{
     diagnostics::Diagnostic, dictionary::LabelScope, management::TableId, trie::RowBuffer,
@@ -17,18 +17,15 @@ use crate::{
     engine::{
         compile::translation::{TranslationState, Validator, imports::SizedPredicate},
         remote::FetchedResource,
+        resources::FileAccess,
     },
     telemetry::SinkSlot,
 };
 
 /// What reading the input of a program takes besides its validated program.
 pub(crate) struct ReadingSetup<'a> {
-    /// The directory against which relative import resources are resolved,
-    /// if the engine sets one.
-    pub(crate) import_directory: Option<&'a Path>,
-    /// Whether imports read no files, so that a resource without registered or fetched bytes
-    /// cannot be found.
-    pub(crate) forbids_files: bool,
+    /// How the engine reads files, by which the imports read theirs.
+    pub(crate) access: FileAccess<'a>,
     /// The slot of the installed telemetry sink, which receives a report of each import's read.
     pub(crate) telemetry: &'a SinkSlot,
     /// The failed evaluations of import conditions, counted per error kind.

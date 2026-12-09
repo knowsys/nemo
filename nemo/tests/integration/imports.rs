@@ -172,9 +172,13 @@ fn limits_and_term_column_formats_apply() {
     engine
         .keep_import_columns()
         .expect("the engine has no program");
+    // The resource stands in for a file in the import directory.
     engine
         .set_resource(
-            "graph.nt",
+            directory
+                .join("graph.nt")
+                .to_str()
+                .expect("the temp path is UTF-8"),
             "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/b> <http://x/p> <http://x/2> .
 <http://x/c> <http://x/p> <http://x/3> .
@@ -1186,4 +1190,58 @@ fn an_import_of_standard_input_read_again_warns() {
         .filter(|report| report.code() == codes::STDIN_READ_AGAIN)
         .count();
     assert_eq!(warnings, 1);
+}
+
+/// Bytes registered under the empty name are read in place of standard input,
+/// which is left for the next import that reads it.
+///
+/// The test runs again as a child process, which reads the standard input that it is given.
+#[test]
+fn bytes_registered_for_standard_input_leave_it_unread() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    const CHILD: &str = "NEMO_TEST_REGISTERED_STANDARD_INPUT";
+    const NAME: &str = "imports::bytes_registered_for_standard_input_leave_it_unread";
+    const SOURCE: &str = r#"@import p from csv { resource: "", format: (int) } . @output p ."#;
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = Command::new(std::env::current_exe().expect("the test has its binary"))
+            .args([NAME, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the test runs as a child");
+        child
+            .stdin
+            .take()
+            .expect("standard input is piped")
+            .write_all(b"8\n9\n")
+            .expect("the child takes its input");
+        let output = child.wait_with_output().expect("the child ends");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+
+    let mut registered = Engine::new();
+    registered
+        .set_resource("", b"1\n".to_vec())
+        .expect("the engine has no program");
+    registered
+        .set_program(parse(SOURCE))
+        .expect("the program is set");
+    registered.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut registered, "p"), ["1"]);
+
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse(SOURCE))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "p"), ["8", "9"]);
 }

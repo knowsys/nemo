@@ -81,9 +81,8 @@ pub(in crate::engine) struct ReadImport {
     /// The name under which registered bytes serve the import,
     /// or `None` for an import that reads no resource.
     pub(in crate::engine) resource: Option<String>,
-    /// Whether the import read a file by a relative path,
-    /// which the import directory resolves.
-    pub(in crate::engine) relative: bool,
+    /// Whether the import read a file whose path depends on the engine's import directory.
+    pub(in crate::engine) follows_import_directory: bool,
 }
 
 impl ReadImport {
@@ -93,7 +92,11 @@ impl ReadImport {
             statement: resolved.import.statement,
             predicate: resolved.import.predicate.clone(),
             resource: resolved.resource_name(),
-            relative: resolved.reads_relative_path(),
+            follows_import_directory: resolved
+                .import
+                .file
+                .as_ref()
+                .is_some_and(|file| file.follows_import_directory),
         }
     }
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use nemo_io::{
     dsv::{DsvBatch, DsvReaderOptions, DsvResource},
+    load::Resource,
     value_format::{ColumnFormat, ValueFormat},
 };
 use nemo_physical::{diagnostics::Diagnostic, management::TableId, value::Type};
@@ -199,16 +200,16 @@ impl InputReader<'_> {
             resource,
             ..
         } = shape;
-        match self.source_stream(resource, directive.compression, fetched.cloned()) {
-            Some(source) => DsvReaderOptions::sniff_width_from(
-                source,
+        match self.import_input(import, resource, fetched.cloned())? {
+            Resource::Bytes { bytes, .. } => DsvReaderOptions::sniff_width_from(
+                directive.compression.open_bytes(bytes, resource),
                 directive.delimiter,
                 directive.quoting,
                 directive.ignore_headers,
             )
             .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
-            None => DsvReaderOptions::sniff_width(
-                self.resource_path(import.span, resource)?,
+            Resource::Path(path) => DsvReaderOptions::sniff_width(
+                path,
                 directive.delimiter,
                 directive.quoting,
                 directive.ignore_headers,
@@ -220,7 +221,7 @@ impl InputReader<'_> {
     /// Returns a resolved DSV import with its source opened, for the
     /// [batched load](Self::load_dsv_batch).
     ///
-    /// Fails if the import has no bytes to read and the engine reads no files.
+    /// Fails if the import's resource is read from nowhere.
     pub(super) fn dsv_source(
         &self,
         import: &PendingImport,

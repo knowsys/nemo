@@ -7,7 +7,7 @@ use nemo_io::{
     compression::Compression,
     file_format::FileFormat,
     json::{JsonReader, JsonReaderOptions},
-    load::Reader,
+    load::{Reader, Resource},
     value_format::{ColumnFormat, ValueFormat},
 };
 use nemo_physical::{diagnostics::Diagnostic, value::Type};
@@ -179,16 +179,16 @@ impl InputReader<'_> {
         } = reading;
         let compression = options.compression;
         let reader = JsonReader::new(options);
-        let loaded = match self.source_stream(&resource, compression, fetched) {
-            Some(source) => reader
+        let loaded = match self.import_input(import, &resource, fetched)? {
+            Resource::Bytes { bytes, .. } => reader
                 .read(
-                    source,
+                    compression.open_bytes(bytes, &resource),
                     self.validator.stores.dictionary,
                     self.validator.setup.context,
                 )
                 .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
-            None => reader.read_path(
-                self.resource_path(import.span, &resource)?,
+            Resource::Path(path) => reader.read_path(
+                path,
                 self.validator.stores.dictionary,
                 self.validator.setup.context,
             ),
@@ -221,15 +221,16 @@ impl InputReader<'_> {
         } = shape;
         let lines = import.format == FileFormat::Jsonl;
         let pointer = directive.path.as_deref();
-        match self.source_stream(resource, Compression::Auto, fetched.cloned()) {
-            Some(source) => JsonReader::sniff_width_from(source, lines, pointer)
-                .map_err(|diagnostic| diagnostic.with_resource(resource.clone())),
-            None => JsonReader::sniff_width(
-                self.resource_path(import.span, resource)?,
-                lines,
-                pointer,
-                directive.compression,
-            ),
+        match self.import_input(import, resource, fetched.cloned())? {
+            Resource::Bytes { bytes, .. } => {
+                let source = Compression::Auto.open_bytes(bytes, resource);
+
+                JsonReader::sniff_width_from(source, lines, pointer)
+                    .map_err(|diagnostic| diagnostic.with_resource(resource.clone()))
+            }
+            Resource::Path(path) => {
+                JsonReader::sniff_width(path, lines, pointer, directive.compression)
+            }
         }
     }
 }

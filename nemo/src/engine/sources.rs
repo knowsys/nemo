@@ -73,6 +73,8 @@ struct SourceText {
     text: Arc<str>,
     /// The byte offsets at which the text's lines start, computed when first needed.
     lines: Arc<OnceLock<Box<[usize]>>>,
+    /// Whether the text is that of a module file, which a `@use` read.
+    module_file: bool,
 }
 
 impl SourceText {
@@ -103,7 +105,7 @@ impl Sources {
     /// for the spans of a program whose text is not registered.
     /// The source stays registered.
     pub(crate) fn add(&mut self, name: impl Into<String>, text: impl Into<String>) -> SourceId {
-        self.register(name.into(), text.into(), false)
+        self.register(name.into(), text.into(), false, false)
     }
 
     /// Registers a source text for one call, as [add](Self::add) does,
@@ -113,16 +115,36 @@ impl Sources {
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> SourceId {
-        self.register(name.into(), text.into(), true)
+        self.register(name.into(), text.into(), true, false)
+    }
+
+    /// Registers the text of a module file for one call, under the path of the file,
+    /// as [add_transient](Self::add_transient) does.
+    ///
+    /// The source and its [instances](Self::add_instance) are then known as
+    /// [module files](Self::module_file_name).
+    pub(crate) fn add_module_file(
+        &mut self,
+        path: impl Into<String>,
+        text: impl Into<String>,
+    ) -> SourceId {
+        self.register(path.into(), text.into(), true, true)
     }
 
     /// Registers a source text under a name, and returns the source id for its spans.
-    fn register(&mut self, name: String, text: String, transient: bool) -> SourceId {
+    fn register(
+        &mut self,
+        name: String,
+        text: String,
+        transient: bool,
+        module_file: bool,
+    ) -> SourceId {
         self.push(SourceFile {
             text: Some(SourceText {
                 name: Arc::from(name),
                 text: Arc::from(text),
                 lines: Arc::default(),
+                module_file,
             }),
             instance: None,
             transient,
@@ -240,6 +262,14 @@ impl Sources {
     /// Returns the name of a source file, or `None` if the file has no registered text.
     pub(crate) fn file_name(&self, file: SourceId) -> Option<&str> {
         self.text_of(file).map(|source| &*source.name)
+    }
+
+    /// Returns the path of the module file that a source is the text of or an instance of,
+    /// or `None` for any other source.
+    pub(crate) fn module_file_name(&self, file: SourceId) -> Option<&str> {
+        self.text_of(file)
+            .filter(|source| source.module_file)
+            .map(|source| &*source.name)
     }
 
     /// Returns the text of a source file, or `None` if the file has no registered text.

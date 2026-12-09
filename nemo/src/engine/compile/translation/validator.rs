@@ -1,7 +1,7 @@
 //! The validator: its stores and settings, the order in which it goes through a program's
 //! statements, and what the statement kinds share: names, tables, problems and warnings.
 
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::HashMap, fmt::Display, path::Path};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Severity},
@@ -36,7 +36,7 @@ use crate::{
         imported_rows::RowBlock,
         link::InputBinding,
         reports::{Reports, quote_built_statement},
-        settings::Resources,
+        resources::Resources,
         sources::Sources,
         stores::Registered,
         written::WrittenProgram,
@@ -78,6 +78,9 @@ pub(crate) struct ValidationSetup<'a> {
     /// An import of a resource with one of these names reads its bytes from here
     /// instead of the file system, and asks for no request.
     pub(crate) resources: &'a Resources,
+    /// The directory against which the relative resources of the program's imports are
+    /// resolved, if the engine sets one.
+    pub(crate) import_directory: Option<&'a Path>,
     /// What the validation is for.
     pub(crate) purpose: ValidationPurpose<'a>,
     /// The written program that the statements were made from,

@@ -1,6 +1,8 @@
 //! Tests of linking: modules that compute over their inputs, compose, and keep their
 //! names private.
 
+use std::fs;
+
 use super::{files::identity, *};
 
 use nemo_physical::diagnostics::Severity;

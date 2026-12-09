@@ -72,19 +72,14 @@ mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use nemo_physical::diagnostics::Diagnostic;
 
-pub(in crate::engine) use self::{
-    files::{ModuleFiles, RegisteredResources, directory_of, is_module_file, resource_name},
-    sources::ModuleSources,
-};
 use self::{
-    files::{anchor_import_resources, identity},
+    files::identity,
     find::{Context, Definition},
     instances::{InstanceInterface, InstancesByAlias},
     location::Location,
@@ -92,11 +87,15 @@ use self::{
     program::{ProgramBlocks, take_blocks},
     renaming::InstanceRenaming,
 };
+pub(in crate::engine) use self::{
+    files::{ModuleFiles, directory_of, is_module_file, resource_name},
+    sources::ModuleSources,
+};
 
 use crate::{
     analysis::NameScope,
     diagnostics::ModuleError,
-    engine::{Engine, reports::Reports, sources::Sources},
+    engine::{Engine, reports::Reports, resources::FileAccess, sources::Sources},
     model::{
         ColumnDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole,
         InputDirective, PrefixDirective, Program, SourceId, Span, Statement, UseDirective,
@@ -249,10 +248,7 @@ impl Engine {
             reports: &mut self.reports,
             roots: &self.settings.modules.roots,
             texts: self.settings.modules.texts(),
-            resources: RegisteredResources {
-                bytes: &self.settings.resources,
-                forbids_files: self.settings.forbids_files,
-            },
+            access: self.settings.access(),
             program,
             files,
             warned: HashSet::new(),
@@ -326,8 +322,8 @@ struct Linker<'a> {
     roots: &'a HashMap<String, PathBuf>,
     /// The registered module texts by location, read instead of the files.
     texts: HashMap<Location, Arc<str>>,
-    /// The registered resources, read instead of the files of their names.
-    resources: RegisteredResources<'a>,
+    /// How the engine reads files, by which the module files are read.
+    access: FileAccess<'a>,
     /// The program being linked, as far as the copies of its blocks need it.
     program: ProgramBlocks<'a>,
     /// The module files that the linkings of this call of the engine read so far.
@@ -754,13 +750,10 @@ fn forbid_owned_name(
 
 impl Linker<'_> {
     /// Returns the key by which the chain of instantiations knows a module:
-    /// the canonical path of its file, and the names of its blocks.
+    /// the path by which its file is [known](Self::file_key), and the names of its blocks.
     fn key(&self, definition: &Definition, program: &Path) -> ModuleKey {
         let path = match &definition.file {
-            Some(location) => {
-                let path = location.file(location.tree(program, self.roots));
-                fs::canonicalize(&path).unwrap_or(path)
-            }
+            Some(location) => self.file_key(&location.file(location.tree(program, self.roots))),
             None => self.program_block_file(&definition.blocks),
         };
 
@@ -853,7 +846,6 @@ impl Linker<'_> {
             directory: location.directory(),
             tree: program.to_path_buf(),
             blocks,
-            imports: Some(directory_of(&file_path)),
             name: Some(identity(&file_path)),
         };
 
@@ -915,7 +907,7 @@ impl Linker<'_> {
         let (nested, mut expanded) = nested?;
 
         let mut renaming = InstanceRenaming::new(&module, &nested);
-        expanded.extend(module.own_statements(&mut renaming, self.resources)?);
+        expanded.extend(module.own_statements(&mut renaming)?);
         module.parameters(&mut expanded, directive)?;
 
         // The bindings of a `@use` inside a module are checked by the check of that module.

@@ -26,24 +26,10 @@ use crate::{
             find::Blocks,
             location::{Location, MODULE_FILE_SUFFIX},
         },
-        settings::Resources,
+        resources::FileOrigin,
     },
-    model::{
-        Directive, Identifier, OptionValue, Program, SourceId, Statement, TermKind, UseDirective,
-    },
+    model::{Program, SourceId, UseDirective},
 };
-
-/// The resources that are read in place of files: the bytes registered with
-/// [set_resource](crate::engine::Engine::set_resource) under the path of a file,
-/// and whether no file is read at all
-/// (see [forbid_file_access](crate::engine::Engine::forbid_file_access)).
-#[derive(Debug, Clone, Copy)]
-pub(in crate::engine) struct RegisteredResources<'a> {
-    /// The registered bytes, by the name of their resource.
-    pub(in crate::engine) bytes: &'a Resources,
-    /// Whether no file is read.
-    pub(in crate::engine) forbids_files: bool,
-}
 
 /// The module files that one call of the engine read, for every linking of the call.
 #[derive(Default)]
@@ -71,62 +57,6 @@ pub(super) struct ParsedFile {
     pub(super) blocks: Blocks,
 }
 
-/// Resolves the relative resource of a module's `@import` against the directory
-/// the module was read from, so that a module can ship the data it reads.
-///
-/// The resource becomes the name under which bytes are registered for the file next to the
-/// module, if there are such bytes or if no file is read.
-/// Otherwise it becomes the *absolute* path of that file.
-/// The linked program is translated against the import directory of the using program.
-/// That directory would otherwise be joined onto a relative path a second time,
-/// and the import would read a file next to the using program rather than next to the
-/// module, or none at all.
-/// Joining leaves an absolute path unchanged, and registered bytes are found by their name.
-///
-/// Absolute paths and URLs are left unchanged, and so is a statement that is not an import.
-pub(super) fn anchor_import_resources(
-    statement: &mut Statement,
-    directory: &Path,
-    resources: RegisteredResources<'_>,
-) {
-    let Statement::Directive(Directive::Import(import)) = statement else {
-        return;
-    };
-
-    for option in &mut import.options {
-        if option.name != "resource" {
-            continue;
-        }
-        let OptionValue::Term(value) = &mut option.value else {
-            continue;
-        };
-
-        // A resource is written as a string or as an IRI, and the
-        // engine accepts both.
-        let resource = match &value.kind {
-            TermKind::String(resource) => resource.clone(),
-            TermKind::Constant(Identifier::Iri(resource)) => resource.clone(),
-            _ => continue,
-        };
-        if Path::new(&resource).is_absolute() || resource.contains("://") {
-            continue;
-        }
-
-        let joined = directory.join(&resource);
-        let name = resource_name(&joined);
-        if resources.forbids_files || resources.bytes.contains_key(&name) {
-            value.kind = TermKind::String(name);
-            continue;
-        }
-
-        let Ok(absolute) = std::path::absolute(&joined) else {
-            continue;
-        };
-
-        value.kind = TermKind::String(identity(&absolute));
-    }
-}
-
 /// Returns whether a resource of the given name can be a module file:
 /// the name of every module file ends in `.rls`.
 pub(in crate::engine) fn is_module_file(name: &str) -> bool {
@@ -152,11 +82,11 @@ impl Linker<'_> {
         let tree = location.tree(program, self.roots);
 
         self.texts.contains_key(location)
-            || self
-                .resources
-                .bytes
-                .contains_key(&resource_name(&location.file(tree)))
-            || (!self.resources.forbids_files && find_exactly(location, tree).is_ok())
+            || match self.access.origin(&location.file(tree)) {
+                FileOrigin::Registered(_) => true,
+                FileOrigin::Disk => find_exactly(location, tree).is_ok(),
+                FileOrigin::Nowhere => false,
+            }
     }
 
     /// Returns whether a directory lies at a location:
@@ -170,18 +100,10 @@ impl Linker<'_> {
                 && text.segments.len() > location.segments.len()
                 && text.segments.starts_with(&location.segments)
         });
-        // The program's own directory has the name `.`, which no resource name begins with.
-        let directory = resource_name(&location.path(tree));
-        let of_resource = self.resources.bytes.names().any(|name| {
-            directory == "."
-                || name
-                    .strip_prefix(directory.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        });
 
         of_text
-            || of_resource
-            || (!self.resources.forbids_files && directory_exactly(location, tree))
+            || self.access.registers_inside(&location.path(tree))
+            || (self.access.reads_disk() && directory_exactly(location, tree))
     }
 
     /// Returns the `@module` blocks of the module file at a location,
@@ -224,7 +146,7 @@ impl Linker<'_> {
         }
         .at(directive.span)
         .with_note(format!("looked for `{}`", identity(&path)));
-        if !self.resources.forbids_files
+        if self.access.reads_disk()
             && let Err(missing) = find_exactly(location, tree)
             && let Some(note) = self.missing_note(missing, directive)
         {
@@ -256,18 +178,22 @@ impl Linker<'_> {
             return Ok(file);
         }
 
-        let registered = self.resources.bytes.get(&resource_name(&path));
-        let text = match (self.texts.get(location), registered) {
+        let text = match (self.texts.get(location), self.access.origin(&path)) {
             (Some(text), _) => text.to_string(),
-            (None, Some(bytes)) => String::from_utf8(bytes.to_vec()).map_err(|error| {
-                ModuleError::ModuleUnreadable {
-                    module: directive.module.to_string(),
-                    reason: error.utf8_error().to_string(),
-                }
-                .at(directive.span)
-                .with_resource(name.clone())
-            })?,
-            (None, None) => self.read_file(location, tree, &path, directive)?,
+            (None, FileOrigin::Registered(bytes)) => {
+                String::from_utf8(bytes.to_vec()).map_err(|error| {
+                    ModuleError::ModuleUnreadable {
+                        module: directive.module.to_string(),
+                        reason: error.utf8_error().to_string(),
+                    }
+                    .at(directive.span)
+                    .with_resource(name.clone())
+                })?
+            }
+            (None, FileOrigin::Disk) => self.read_file(location, tree, &path, directive)?,
+            (None, FileOrigin::Nowhere) => {
+                return Err(self.missing(location, tree, directive, None));
+            }
         };
 
         // Spans address a source by 32-bit offsets, as for the program itself.
@@ -277,15 +203,13 @@ impl Linker<'_> {
                 .with_resource(name));
         }
 
-        let file = self.sources.add_transient(name.clone(), text);
+        let file = self.sources.add_module_file(name.clone(), text);
         self.files.sources.insert(name, file);
         Ok(file)
     }
 
     /// Reads a module's file from disk, after checking that every part of the module's name
     /// matches its directory or file name exactly.
-    ///
-    /// The file is missing if no file is read.
     fn read_file(
         &self,
         location: &Location,
@@ -293,7 +217,7 @@ impl Linker<'_> {
         path: &Path,
         directive: &UseDirective,
     ) -> Result<String, Diagnostic> {
-        if self.resources.forbids_files || find_exactly(location, tree).is_err() {
+        if find_exactly(location, tree).is_err() {
             return Err(self.missing(location, tree, directive, None));
         }
 
@@ -305,6 +229,18 @@ impl Linker<'_> {
             .at(directive.span)
             .with_resource(identity(path))
         })
+    }
+
+    /// Returns the path by which a module file is known, which is the same for every writing
+    /// of the file's path: the canonical path of a file that is read from disk,
+    /// and otherwise the path with each `..` step taken.
+    pub(super) fn file_key(&self, path: &Path) -> PathBuf {
+        let canonical = match self.access.origin(path) {
+            FileOrigin::Disk => fs::canonicalize(path).ok(),
+            FileOrigin::Registered(_) | FileOrigin::Nowhere => None,
+        };
+
+        canonical.unwrap_or_else(|| PathBuf::from(resource_name(path)))
     }
 
     /// Returns a note that explains why a module file is missing, if there is one.

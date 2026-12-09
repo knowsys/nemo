@@ -9,7 +9,7 @@
 //! and is resolved when it is read, once its resource says how wide it is.
 //!
 //! Each format has its own submodule, and this module has what they share:
-//! - opening the bytes registered or fetched under a resource name;
+//! - deciding where an import reads the bytes of its resource;
 //! - registering the table that an import loads into, and recording its column types;
 //! - reporting the rows that a load dropped.
 //!
@@ -24,15 +24,9 @@ mod prefetch;
 mod rdf;
 mod sparql;
 
-use std::{
-    collections::hash_map::Entry,
-    io::Read,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::hash_map::Entry, sync::Arc};
 
 use nemo_io::{
-    compression::Compression,
     file_format::FileFormat,
     load::{Loaded, Resource, RowCounts},
     selection::RowCondition,
@@ -59,9 +53,10 @@ use crate::{
             exports::{ResolvedExport, export_arity_problems},
             options::{DirectiveOptions, distinct_options, named_format},
         },
-        link::directory_of,
+        link::resource_name,
         remote::ResourceRequest,
         reports::quote_built_statement,
+        resources::{FileOrigin, ImportFile},
         stores::Registered,
     },
     model::{
@@ -97,6 +92,9 @@ pub(crate) struct PendingImport {
     /// The position of the directive among the translated statements,
     /// by which its remote resource is fetched, if it reads one.
     pub(crate) statement: usize,
+    /// The file that the import's resource names, which resolving the import finds,
+    /// or `None` for a resource that names no file.
+    pub(crate) file: Option<ImportFile>,
     /// Whether the import reads nothing: a run read its data already,
     /// or the fetch of its resource failed under `on_error: warn`.
     ///
@@ -134,27 +132,11 @@ impl ResolvedImport {
     /// [set_resource](crate::engine::Engine::set_resource) serve the import,
     /// or `None` for an import that reads no resource.
     pub(crate) fn resource_name(&self) -> Option<String> {
-        match &self.reading {
-            ImportReading::Sparql(reading) => Some(reading.spec().resource()),
-            _ => self.options.resource().map(str::to_owned),
+        match (&self.reading, &self.import.file) {
+            (ImportReading::Sparql(reading), _) => Some(reading.spec().resource()),
+            (_, Some(file)) => Some(file.path.display().to_string()),
+            (_, None) => self.options.resource().map(str::to_owned),
         }
-    }
-
-    /// Returns whether the import reads a file by a relative path,
-    /// which is resolved against the [import directory](crate::engine::Engine::set_import_directory)
-    /// if one is set.
-    ///
-    /// The empty resource, which stands for standard input, and a URL are not paths.
-    pub(crate) fn reads_relative_path(&self) -> bool {
-        if self.import.format == FileFormat::Sparql {
-            return false;
-        }
-
-        self.options.resource().is_some_and(|resource| {
-            !resource.is_empty()
-                && !nemo_io::remote::Request::is_remote(resource)
-                && Path::new(resource).is_relative()
-        })
     }
 }
 
@@ -292,19 +274,26 @@ fn source_name(resource: &str) -> String {
     }
 }
 
-/// Returns the resource that an import names, or fails if it names none.
+/// Returns the name of the resource that a resolved import reads: the path of its file,
+/// or the `resource` that its directive names if that names no file.
+/// Fails if the directive names none.
 ///
 /// Every format except SPARQL needs a resource.
 fn required_resource(
     resource: Option<String>,
     import: &PendingImport,
 ) -> Result<String, Diagnostic> {
-    resource.ok_or_else(|| {
+    let resource = resource.ok_or_else(|| {
         TranslationError::OptionMissing {
             format: import.format.name().to_owned(),
             option: String::from("resource"),
         }
         .at(import.span)
+    })?;
+
+    Ok(match &import.file {
+        Some(file) => file.path.display().to_string(),
+        None => resource,
     })
 }
 
@@ -352,6 +341,7 @@ impl<'a> Validator<'a> {
             checked_only: import.checked_only.clone(),
             span: import.span,
             statement: index,
+            file: None,
             reads_nothing: self.is_preloaded(index),
             rule_index,
         })
@@ -385,11 +375,19 @@ impl<'a> Validator<'a> {
     }
 
     /// Resolves one import: passes the checks of every import, reads the options of its
-    /// directive, passes the checks of its format,
+    /// directive, finds the file that its resource names, passes the checks of its format,
     /// and gets the request for its resource if that is remote.
-    fn resolve_import(&mut self, import: PendingImport) -> Result<ResolvedImport, Diagnostic> {
+    fn resolve_import(&mut self, mut import: PendingImport) -> Result<ResolvedImport, Diagnostic> {
         self.admissible(&import)?;
         let options = self.import_options(&import)?;
+        import.file = options.resource().and_then(|resource| {
+            ImportFile::of(
+                resource,
+                import.span,
+                self.stores.sources,
+                self.setup.import_directory,
+            )
+        });
         let reading = match import.format {
             FileFormat::Rdf(_) => self.resolve_rdf(&import, &options),
             FileFormat::Json | FileFormat::Jsonl => self.resolve_json(&import, &options),
@@ -977,91 +975,37 @@ impl InputReader<'_> {
         })
     }
 
-    /// Returns the path of the file that a resource names, for a directive at `span`.
+    /// Returns where an import reads the bytes of its `resource`.
     ///
-    /// A relative resource is relative to the engine's import directory if one is set.
-    /// Otherwise it is relative to the directory of the file that contains the directive,
-    /// or to the working directory for a directive without a file.
+    /// A resource that names a file is read from where the engine reads that file:
+    /// the bytes registered under its path, or else the disk.
+    /// Any other resource is read from the bytes registered under its name,
+    /// or else from the `fetched` bytes.
     ///
-    /// Fails with [NoSuchResource](TranslationError::NoSuchResource) if the engine reads no
-    /// files.
-    pub(super) fn resource_path(
-        &self,
-        span: Option<Span>,
-        resource: &str,
-    ) -> Result<PathBuf, Diagnostic> {
-        if self.reading.forbids_files {
-            return Err(TranslationError::NoSuchResource {
-                resource: source_name(resource),
-            }
-            .at(span));
-        }
-
-        let directory = match self.reading.import_directory {
-            Some(directory) => directory.to_path_buf(),
-            None => span
-                .and_then(|span| self.validator.stores.sources.file_name(span.file))
-                .map_or_else(|| PathBuf::from("."), |name| directory_of(Path::new(name))),
-        };
-
-        // A resource in the working directory keeps the name it was written with,
-        // which is how diagnostics name it.
-        if directory.as_path() == Path::new(".") {
-            return Ok(PathBuf::from(resource));
-        }
-
-        Ok(directory.join(resource))
-    }
-
-    /// Returns the bytes registered under a resource name, opened as a stream,
-    /// or `None` if no bytes are registered under it.
-    ///
-    /// The stream is decompressed according to `compression` and the name.
-    fn registered_stream(&self, resource: &str, compression: Compression) -> Option<Box<dyn Read>> {
-        self.validator
-            .setup
-            .resources
-            .get(resource)
-            .map(|bytes| compression.open_bytes(bytes.clone(), resource))
-    }
-
-    /// Returns the bytes that an import reads, opened as a stream,
-    /// if they are registered under the resource name or were `fetched`,
-    /// and `None` for a file.
-    fn source_stream(
-        &self,
-        resource: &str,
-        compression: Compression,
-        fetched: Option<Arc<[u8]>>,
-    ) -> Option<Box<dyn Read>> {
-        self.registered_stream(resource, compression)
-            .or_else(|| fetched.map(|bytes| compression.open_bytes(bytes, resource)))
-    }
-
-    /// Returns where an import reads the bytes of its resource:
-    /// the bytes registered under the resource name, or else the `fetched` bytes,
-    /// or else the file of that name.
-    ///
-    /// Fails if there are no such bytes and the engine reads no files.
+    /// Fails with [NoSuchResource](TranslationError::NoSuchResource) for a resource that is
+    /// read from nowhere.
     fn import_input(
         &self,
         import: &PendingImport,
         resource: &str,
         fetched: Option<Arc<[u8]>>,
     ) -> Result<Resource, Diagnostic> {
-        match self
-            .validator
-            .setup
-            .resources
-            .get(resource)
-            .cloned()
-            .or(fetched)
-        {
-            Some(bytes) => Ok(Resource::Bytes {
-                name: source_name(resource),
-                bytes,
-            }),
-            None => Ok(Resource::Path(self.resource_path(import.span, resource)?)),
+        let access = self.reading.access;
+        let (bytes, name) = match &import.file {
+            Some(file) => match access.origin(&file.path) {
+                FileOrigin::Registered(bytes) => (Some(bytes.clone()), resource.to_owned()),
+                FileOrigin::Disk => return Ok(Resource::Path(file.path.clone())),
+                FileOrigin::Nowhere => (None, resource_name(&file.path)),
+            },
+            None => (
+                access.registered(resource).cloned().or(fetched),
+                source_name(resource),
+            ),
+        };
+
+        match bytes {
+            Some(bytes) => Ok(Resource::Bytes { name, bytes }),
+            None => Err(TranslationError::NoSuchResource { resource: name }.at(import.span)),
         }
     }
 

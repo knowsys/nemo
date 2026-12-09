@@ -438,6 +438,7 @@ impl Engine {
             },
             ValidationSetup {
                 resources: &self.settings.resources,
+                import_directory: self.settings.import_directory.as_deref(),
                 purpose,
                 written: None,
                 whole: &[],
@@ -448,8 +449,7 @@ impl Engine {
                 imported: self.unloaded_rows.blocks(),
             },
             ReadingSetup {
-                import_directory: self.settings.import_directory.as_deref(),
-                forbids_files: self.settings.forbids_files,
+                access: self.settings.access(),
                 telemetry: &self.settings.telemetry,
                 errors,
             },

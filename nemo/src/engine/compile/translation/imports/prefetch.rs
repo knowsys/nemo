@@ -107,6 +107,8 @@ impl InputReader<'_> {
     /// Returns the bytes that were fetched for an import whose directive gives `options`,
     /// the bytes of standard input for the empty resource, and `None` for any other import.
     ///
+    /// Standard input is not read if bytes are registered under the empty name,
+    /// which stand in for it, or if the engine does not read the disk.
     /// A failed fetch fails the import,
     /// or, with `on_error: warn`, leaves the import reading nothing, with a warning.
     /// The imports of standard input that one reader reads share its bytes. Standard input
@@ -140,6 +142,11 @@ impl InputReader<'_> {
             "an import is read with the response to its request"
         );
         if !options.resource().is_some_and(str::is_empty) {
+            return Ok(None);
+        }
+
+        let access = self.reading.access;
+        if access.registered("").is_some() || !access.reads_disk() {
             return Ok(None);
         }
 
