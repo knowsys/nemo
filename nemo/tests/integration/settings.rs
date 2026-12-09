@@ -494,3 +494,49 @@ fn a_registered_resource_is_found_across_steps_up() {
     engine.reason().expect("the data is found");
     assert_eq!(rows(&mut engine, "q"), ["4"]);
 }
+
+/// The name of a resource is the path of a file, so an import and a registration that write
+/// one path in two ways name one resource.
+#[test]
+fn a_resource_is_found_under_any_writing_of_its_path() {
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    // The program imports `p.csv` and `r.csv`.
+    engine
+        .set_resource("./p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("data/../r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    engine.reason().expect("both resources are registered");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+    assert_eq!(rows(&mut engine, "s"), ["5"]);
+
+    // Registering the path in another writing replaces the bytes, which are read again.
+    engine
+        .set_resource("p.csv", b"2\n".to_vec())
+        .expect("the resource is replaced");
+    engine.reason().expect("the resource is read again");
+    assert_eq!(rows(&mut engine, "q"), ["2"]);
+
+    // An import may write the path with a step that leads nowhere, too.
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("p.csv", b"3\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "./p.csv", format: (int) } . @output p ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("the resource is registered");
+    assert_eq!(rows(&mut engine, "p"), ["3"]);
+}

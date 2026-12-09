@@ -68,7 +68,7 @@ impl Validator<'_> {
         // Bytes registered under the resource name take precedence over the network,
         // so data added through set_resource is not fetched again.
         let resource = options.resource().filter(|resource| {
-            Request::is_remote(resource) && !self.setup.resources.contains_key(*resource)
+            Request::is_remote(resource) && !self.setup.resources.contains_key(resource)
         })?;
         let mut request = Request::get(resource);
         request.accept = import.format.media_type();

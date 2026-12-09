@@ -478,6 +478,8 @@ impl NemoEngine {
     /// Provides a resource in memory under `name`.
     ///
     /// An `@import` of a resource with that name reads `content`, a `Uint8Array` or a string.
+    /// A name that is no URL is the path of a file, so `./data/p.csv` and `data/p.csv` name
+    /// one resource.
     /// A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
     /// resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it,
     /// such as `lib/edges.csv`.

@@ -1,14 +1,18 @@
 //! The settings of an engine: what its user sets it up with.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use crate::{
     engine::{
-        PredicateSelection, cancel::CancelToken, link::ModuleSources, remote::ClientSlot,
+        PredicateSelection,
+        cancel::CancelToken,
+        link::{ModuleSources, resource_name},
+        remote::ClientSlot,
         staging::EngineStages,
     },
     model::Term,
@@ -38,7 +42,7 @@ pub(in crate::engine) struct Settings {
     ///
     /// An import of a resource with one of these names reads the bytes from here
     /// instead of the filesystem.
-    pub(in crate::engine) resources: HashMap<String, Arc<[u8]>>,
+    pub(in crate::engine) resources: Resources,
     /// The values set through [set_parameter](crate::engine::Engine::set_parameter),
     /// by the name of their parameter without its `$`.
     ///
@@ -64,4 +68,56 @@ pub(in crate::engine) struct Settings {
     /// The client through which the plain methods send their requests
     /// (see [set_client](crate::engine::Engine::set_client)).
     pub(in crate::engine) client: ClientSlot,
+}
+
+/// The resources registered in memory, by name.
+///
+/// The name of a resource is the path of a file, unless it is a URL or empty,
+/// so two writings of one path name one resource, as `./data/p.csv` and `data/p.csv` do.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Resources {
+    /// The bytes of each resource, by the name it is [kept under](Self::kept_name).
+    bytes: HashMap<String, Arc<[u8]>>,
+}
+
+impl Resources {
+    /// Returns the name that a resource is kept under: the [name](resource_name) of its path,
+    /// or the name as it is for a URL and for the empty name, which stands for standard input.
+    fn kept_name(name: &str) -> Cow<'_, str> {
+        if name.is_empty() || name.contains("://") {
+            Cow::Borrowed(name)
+        } else {
+            Cow::Owned(resource_name(Path::new(name)))
+        }
+    }
+
+    /// Returns whether two names name one resource.
+    pub(crate) fn same(one: &str, other: &str) -> bool {
+        Self::kept_name(one) == Self::kept_name(other)
+    }
+
+    /// Returns the bytes registered under a name, if there are any.
+    pub(crate) fn get(&self, name: &str) -> Option<&Arc<[u8]>> {
+        self.bytes.get(Self::kept_name(name).as_ref())
+    }
+
+    /// Returns whether bytes are registered under a name.
+    pub(crate) fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Registers bytes under a name, and returns the bytes that were registered under it.
+    pub(crate) fn insert(&mut self, name: &str, bytes: Arc<[u8]>) -> Option<Arc<[u8]>> {
+        self.bytes.insert(Self::kept_name(name).into_owned(), bytes)
+    }
+
+    /// Removes the bytes registered under a name, and returns them.
+    pub(crate) fn remove(&mut self, name: &str) -> Option<Arc<[u8]>> {
+        self.bytes.remove(Self::kept_name(name).as_ref())
+    }
+
+    /// Returns the names that the resources are kept under.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.bytes.keys().map(String::as_str)
+    }
 }

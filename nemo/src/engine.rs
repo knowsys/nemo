@@ -134,7 +134,7 @@ use crate::{
         loaded::LoadedProgram,
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
         reports::Reports,
-        settings::Settings,
+        settings::{Resources, Settings},
         sources::Sources,
         stores::Stores,
     },
@@ -429,6 +429,8 @@ impl Engine {
     /// Registers bytes in memory as the resource with the given name.
     ///
     /// An import of a resource with that name reads these bytes, and no file or URL.
+    /// A name that is no URL is the path of a file, so two writings of one path,
+    /// as `./data/p.csv` and `data/p.csv`, name one resource.
     /// A `@use` reads them as the text of the module whose file has that name,
     /// as `lib/tc.rls` is the file of `lib::tc` beside the program
     /// ([resource_name] returns the name of a file's path).
@@ -459,12 +461,16 @@ impl Engine {
             return Ok(());
         }
 
-        let previous = self.settings.resources.insert(name.clone(), bytes);
-        let predicates = self.read_predicates(|read| read.resource.as_ref() == Some(&name));
+        let previous = self.settings.resources.insert(&name, bytes);
+        let predicates = self.read_predicates(|read| {
+            read.resource
+                .as_deref()
+                .is_some_and(|resource| Resources::same(resource, &name))
+        });
         let is_module = link::is_module_file(&name);
         let undo = |settings: &mut Settings| match previous {
             Some(previous) => {
-                settings.resources.insert(name, previous);
+                settings.resources.insert(&name, previous);
             }
             None => {
                 settings.resources.remove(&name);

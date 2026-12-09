@@ -14,17 +14,19 @@ use std::{
     collections::{HashMap, hash_map},
     fs,
     path::{Component, Path, PathBuf},
-    sync::Arc,
 };
 
 use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 use crate::{
     diagnostics::{AboutResource, EngineError, ModuleError},
-    engine::link::{
-        Linker,
-        find::Blocks,
-        location::{Location, MODULE_FILE_SUFFIX},
+    engine::{
+        link::{
+            Linker,
+            find::Blocks,
+            location::{Location, MODULE_FILE_SUFFIX},
+        },
+        settings::Resources,
     },
     model::{
         Directive, Identifier, OptionValue, Program, SourceId, Statement, TermKind, UseDirective,
@@ -38,7 +40,7 @@ use crate::{
 #[derive(Debug, Clone, Copy)]
 pub(in crate::engine) struct RegisteredResources<'a> {
     /// The registered bytes, by the name of their resource.
-    pub(in crate::engine) bytes: &'a HashMap<String, Arc<[u8]>>,
+    pub(in crate::engine) bytes: &'a Resources,
     /// Whether no file is read.
     pub(in crate::engine) forbids_files: bool,
 }
@@ -170,7 +172,7 @@ impl Linker<'_> {
         });
         // The program's own directory has the name `.`, which no resource name begins with.
         let directory = resource_name(&location.path(tree));
-        let of_resource = self.resources.bytes.keys().any(|name| {
+        let of_resource = self.resources.bytes.names().any(|name| {
             directory == "."
                 || name
                     .strip_prefix(directory.as_str())
