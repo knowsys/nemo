@@ -18,8 +18,8 @@ use pyo3::{
 };
 
 use nemo::values::{
-    DataValue, Date, DateTime, DecimalRef, Duration, Float, MapRef, MapValue, NumberRef, Time,
-    TupleRef, TupleValue, ValueRef,
+    DataValue, Date, DateTime, DecimalRef, DomainSet, Duration, Float, MapRef, MapValue, NumberRef,
+    Time, TupleRef, TupleValue, Type, TypeSyntax, ValueRef,
 };
 
 use crate::errors::value_error;
@@ -94,6 +94,52 @@ impl Iri {
 impl std::fmt::Display for Iri {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", DataValue::iri(self.value.as_str()))
+    }
+}
+
+/// A part of a value written in Nemo syntax.
+///
+/// The texts of the parts of a value, one after the other, are the value in Nemo syntax.
+/// A part of an element of a tuple or a map belongs to the element: in `stop("Hbf", 1)`,
+/// `stop` is the label of a tuple, and `"Hbf"` is the content of a string.
+#[pyclass(frozen, get_all, module = "nmo")]
+#[derive(Debug, Clone)]
+pub struct TermPart {
+    /// What the part is in the value that it belongs to: its `"content"`, a `"language"` tag,
+    /// a `"datatype"`, the `"label"` of a tuple or a map, or `"punctuation"`.
+    pub role: String,
+    /// The type of that value, as `column_types` writes the type of a column that holds only
+    /// such values, such as `"int"`, `"string"` or `"date"`.
+    #[pyo3(name = "type")]
+    pub datatype: String,
+    /// The part as it is written.
+    pub text: String,
+    /// The IRI that the part names, if it is the content of an IRI, a label or a datatype.
+    pub iri: Option<String>,
+}
+
+impl From<nemo::values::TermPart> for TermPart {
+    /// Returns a part as plain data, with the name of the type of its value's domain.
+    fn from(part: nemo::values::TermPart) -> Self {
+        let datatype = Type::of_domains(DomainSet::of(part.domain));
+
+        Self {
+            role: part.role.name().to_owned(),
+            datatype: TypeSyntax::of(&datatype).to_string(),
+            text: part.text,
+            iri: part.iri,
+        }
+    }
+}
+
+#[pymethods]
+impl TermPart {
+    /// Returns the part as `TermPart(role, type, text)`.
+    fn __repr__(&self) -> String {
+        format!(
+            "TermPart({:?}, {:?}, {:?})",
+            self.role, self.datatype, self.text
+        )
     }
 }
 

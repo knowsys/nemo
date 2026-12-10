@@ -19,7 +19,7 @@ use pyo3::prelude::*;
 pub use engine::{Cursor, Engine};
 pub use errors::{Diagnostic, Label};
 pub use program::Program;
-pub use values::{Float32, Iri, Labeled, LanguageString, Literal, Null};
+pub use values::{Float32, Iri, Labeled, LanguageString, Literal, Null, TermPart};
 
 /// Python bindings for the Nemo rule engine.
 ///
@@ -33,6 +33,7 @@ fn nemo_python(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Cursor>()?;
     module.add_class::<Diagnostic>()?;
     module.add_class::<Label>()?;
+    module.add_class::<TermPart>()?;
     module.add_class::<Iri>()?;
     module.add_class::<LanguageString>()?;
     module.add_class::<Float32>()?;

@@ -24,7 +24,7 @@ use nemo::{
 use crate::{
     errors::{Diagnostic, NemoError, raise, resolve, value_error},
     program::Program,
-    values::{to_python, to_value},
+    values::{TermPart, to_python, to_value},
 };
 
 /// How often a running call checks for Ctrl-C.
@@ -331,6 +331,19 @@ impl Engine {
         self.change_setting(py, |engine| engine.set_import_directory(directory))
     }
 
+    /// Makes the engine read no files, and not standard input.
+    ///
+    /// An `@import` then reads only a resource that is remote or that `set_resource` provided,
+    /// and `reason` raises `DiagnosticsError` with code N5513 for any other, which names the
+    /// resource.
+    /// A `@use` finds a module only among what `set_resource` and `set_module` provided.
+    /// This cannot be taken back.
+    /// Raises `DiagnosticsError` if a module of the engine's program is only a file,
+    /// and the engine then reads files as before.
+    fn forbid_file_access(&self, py: Python<'_>) -> PyResult<()> {
+        self.change_setting(py, nemo::engine::Engine::forbid_file_access)
+    }
+
     /// Makes imports keep every column, also the columns that no rule reads.
     ///
     /// By default, an import leaves out the columns and the rows that no rule can use,
@@ -608,6 +621,25 @@ impl Engine {
         })
     }
 
+    /// Returns the parts of a value written in Nemo syntax, in order,
+    /// with each IRI abbreviated by the program's `@prefix` and `@base` declarations.
+    ///
+    /// The texts of the parts, one after the other, are a term that the program reads back as
+    /// the value, unless the value contains a null.
+    /// `value` is converted as a value of `add_rows` is.
+    /// Raises `TypeError` or `ValueError` for a value that does not convert.
+    fn term_parts(&self, value: &Bound<'_, PyAny>) -> PyResult<Vec<TermPart>> {
+        let value = to_value(value)?;
+        let inner = self.lock()?;
+
+        Ok(inner
+            .engine
+            .term_parts(value.as_ref())
+            .into_iter()
+            .map(TermPart::from)
+            .collect())
+    }
+
     /// Returns the number of rows of a predicate.
     ///
     /// Raises `DiagnosticsError` as `rows` does.
@@ -805,6 +837,24 @@ impl Cursor {
             .try_lock()
             .map_err(|_| NemoError::new_err("the cursor is busy in another thread"))?;
         Ok(state.0.remaining() + state.1.len())
+    }
+
+    /// Moves the cursor past the next `rows` rows without reading them,
+    /// or past all that are left if they are fewer.
+    ///
+    /// Raises `NemoError` while another thread uses the cursor.
+    fn skip(&self, rows: usize) -> PyResult<()> {
+        let mut state = self
+            .cursor
+            .try_lock()
+            .map_err(|_| NemoError::new_err("the cursor is busy in another thread"))?;
+        let (cursor, buffered) = &mut *state;
+
+        // The rows read but not yet returned come first.
+        let buffered_rows = rows.min(buffered.len());
+        buffered.drain(..buffered_rows);
+        cursor.skip(rows - buffered_rows);
+        Ok(())
     }
 
     /// Returns the cursor itself.

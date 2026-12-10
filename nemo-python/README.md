@@ -40,12 +40,15 @@ run against the built module, for example `python examples/quickstart.py`.
   `set_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `set_module` and `set_module_root` provide the modules of `@use`.
   Each of them can be called before or after `set_program`.
+  `forbid_file_access` makes the engine read only what it is given, and no file.
 - Running: `set_program`, `extend_program`, `check_program` and `reason`. `reason` reads the
   imports and applies the rules, and releases the GIL. Ctrl-C, or `cancel()` from another thread,
   stops it, and `reason()` continues where it stopped.
   `discard_derived_facts` drops the derived facts, so that `reason()` derives them again.
-- Results: `rows`, `cursor` (in bounded memory), `row_count`, `predicates`, and
-  `export(directory)` for the program's exports. `arrow_stream` returns a predicate as an Arrow
+- Results: `rows`, `cursor` (in bounded memory, with `skip` to read any range of the rows),
+  `row_count`, `predicates`, and `export(directory)` for the program's exports.
+  `term_parts` returns a value as the parts of its Nemo syntax, with each IRI abbreviated by
+  the program's `@prefix` and `@base` declarations, for showing it. `arrow_stream` returns a predicate as an Arrow
   stream, `to_arrow` as a `pyarrow.Table` and `to_pandas` as a `pandas.DataFrame`; columns of only
   integers, doubles or booleans are native arrays, and all other columns are text.
 - Tracing: `trace`, `trace_ascii`, `tree_for_table` and `table_entries_for_tree_nodes`.

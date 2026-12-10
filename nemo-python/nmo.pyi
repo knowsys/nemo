@@ -47,6 +47,27 @@ class Diagnostic:
     rendered: str
 
 @final
+class TermPart:
+    """A part of a value written in Nemo syntax.
+
+    The texts of the parts of a value, one after the other, are the value in Nemo syntax.
+    A part of an element of a tuple or a map belongs to the element: in `stop("Hbf", 1)`,
+    `stop` is the label of a tuple, and `"Hbf"` is the content of a string.
+
+    `role` says what the part is in the value that it belongs to: its `"content"`,
+    a `"language"` tag, a `"datatype"`, the `"label"` of a tuple or a map, or `"punctuation"`.
+    `type` is the type of that value, as `column_types` writes the type of a column that holds
+    only such values, such as `"int"`, `"string"` or `"date"`.
+    `text` is the part as it is written, and `iri` the IRI that it names, if it is the content
+    of an IRI, a label or a datatype.
+    """
+
+    role: str
+    type: str
+    text: str
+    iri: str | None
+
+@final
 class Iri:
     """An IRI, which is a term different from the string with the same characters."""
 
@@ -180,6 +201,13 @@ class Cursor(Iterator[tuple[Value, ...]]):
     @property
     def remaining(self) -> int:
         """Returns the number of rows not yet returned.
+
+        Raises `NemoError` while another thread uses the cursor.
+        """
+        ...
+    def skip(self, rows: int) -> None:
+        """Moves the cursor past the next `rows` rows without reading them,
+        or past all that are left if they are fewer.
 
         Raises `NemoError` while another thread uses the cursor.
         """
@@ -332,6 +360,18 @@ class Engine:
         the import, or the working directory for a program parsed from text.
         The next `reason()` reads the imports with a relative resource again,
         in the new directory.
+        """
+        ...
+    def forbid_file_access(self) -> None:
+        """Makes the engine read no files, and not standard input.
+
+        An `@import` then reads only a resource that is remote or that `set_resource` provided,
+        and `reason` raises `DiagnosticsError` with code N5513 for any other, which names the
+        resource.
+        A `@use` finds a module only among what `set_resource` and `set_module` provided.
+        This cannot be taken back.
+        Raises `DiagnosticsError` if a module of the engine's program is only a file,
+        and the engine then reads files as before.
         """
         ...
     def keep_import_columns(self) -> None:
@@ -498,6 +538,16 @@ class Engine:
         at a time, however large the predicate is.
 
         Raises `DiagnosticsError` as `rows` does.
+        """
+        ...
+    def term_parts(self, value: Value) -> list[TermPart]:
+        """Returns the parts of a value written in Nemo syntax, in order,
+        with each IRI abbreviated by the program's `@prefix` and `@base` declarations.
+
+        The texts of the parts, one after the other, are a term that the program reads back as
+        the value, unless the value contains a null.
+        `value` is converted as a value of `add_rows` is.
+        Raises `TypeError` or `ValueError` for a value that does not convert.
         """
         ...
     def row_count(self, predicate: str) -> int:

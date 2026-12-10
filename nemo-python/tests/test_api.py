@@ -62,6 +62,64 @@ def test_cursors_page_and_report_progress():
     assert set(engine.rows("ancestor")) == set(cursor)
 
 
+def test_a_cursor_skips_rows_without_reading_them():
+    engine = reasoned("n(1) . n(2) . n(3) . n(4) . n(5) .")
+    rows = list(engine.cursor("n"))
+    cursor = engine.cursor("n")
+    assert next(cursor) == rows[0]
+    cursor.skip(2)
+    assert cursor.remaining == 2
+    assert list(cursor) == rows[3:]
+
+    # Skipping more rows than are left ends the cursor.
+    cursor = engine.cursor("n")
+    cursor.skip(7)
+    assert cursor.remaining == 0
+    assert list(cursor) == []
+
+
+def test_a_value_has_the_parts_of_its_term():
+    engine = reasoned(
+        "@prefix ex: <http://example.org/> .\n"
+        'p(ex:stop("Hbf", 1)) .'
+    )
+    ((value,),) = engine.rows("p")
+    parts = engine.term_parts(value)
+    assert [(part.role, part.type, part.text) for part in parts] == [
+        ("label", "tuple", "ex:stop"),
+        ("punctuation", "tuple", "("),
+        ("content", "string", '"Hbf"'),
+        ("punctuation", "tuple", ", "),
+        ("content", "int", "1"),
+        ("punctuation", "tuple", ")"),
+    ]
+    assert parts[0].iri == "http://example.org/stop"
+    assert parts[1].iri is None
+    assert "".join(part.text for part in parts) == 'ex:stop("Hbf", 1)'
+
+    # Any value has its parts under the program's declarations, such as an IRI.
+    (name,) = engine.term_parts(nmo.Iri("http://example.org/a"))
+    assert (name.role, name.type, name.text) == ("content", "iri", "ex:a")
+
+
+def test_an_engine_without_file_access_reads_only_what_it_is_given(tmp_path):
+    (tmp_path / "data.csv").write_text("1\n2\n")
+    path = tmp_path / "program.rls"
+    path.write_text('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x) .')
+    engine = nmo.Engine()
+    engine.forbid_file_access()
+    engine.set_program(nmo.Program.parse_file(str(path)))
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.reason()
+    report = refused.value.diagnostics[0]
+    assert report.code == "N5513"
+
+    # The resource stands in for the file that the import would read.
+    engine.set_resource(report.fields["resource"], "7\n")
+    engine.reason()
+    assert engine.rows("q") == [(7,)]
+
+
 def test_setting_a_broken_program_raises_diagnostics():
     engine = nmo.Engine()
     with pytest.raises(nmo.DiagnosticsError) as raised:
