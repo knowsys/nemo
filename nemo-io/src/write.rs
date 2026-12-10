@@ -184,7 +184,7 @@ pub(crate) fn create(path: &Path) -> Result<File, Diagnostic> {
 /// The outcome of one write: how many rows were written, and how many were dropped.
 ///
 /// A row is dropped if one of its values does not fit its column's format,
-/// or if the serialization has no form for the value.
+/// or if the serialization has no form for the value or for the row as a whole.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Written {
     /// The number of rows written.

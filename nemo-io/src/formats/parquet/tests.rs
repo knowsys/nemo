@@ -149,3 +149,23 @@ fn a_file_without_rows_keeps_its_columns() {
     let selected = read(ParquetReader::with_selection(selection));
     assert_eq!((selected.rows.len(), selected.rows.arity()), (0, 1));
 }
+
+/// A file cannot hold a row without columns, so such a row is dropped and counted.
+#[test]
+fn a_row_without_columns_is_dropped_and_counted() {
+    let rows: Vec<Vec<DataValue>> = vec![Vec::new()];
+    let mut target = Vec::new();
+    let written = ParquetWriter::new(0)
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the file writes");
+    assert_eq!((written.rows, written.dropped), (0, 1));
+
+    let resource = Resource::Bytes {
+        name: String::from("nullary.parquet"),
+        bytes: target.into(),
+    };
+    let loaded = ParquetReader::new()
+        .read(&resource, &mut Dictionary::new(), EvaluationContext::now())
+        .expect("the file reads back");
+    assert_eq!(loaded.rows.len(), 0);
+}

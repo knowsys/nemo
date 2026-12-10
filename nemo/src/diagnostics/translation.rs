@@ -514,9 +514,10 @@ diagnostic_kinds! {
                "skipped {dropped} fact{dropped:#} of `{predicate}` that the export format \
                 cannot write",
                explain "An export left out facts that its format cannot write: a value \
-                        outside the column format a CSV export declares for it, or a term \
+                        outside the column format a CSV export declares for it, a term \
                         that RDF does not allow in its position, such as a literal as a \
-                        subject.";
+                        subject, or the fact of a predicate without arguments, which a \
+                        Parquet file cannot hold.";
         StdinReadAgain
             => STDIN_READ_AGAIN = 5512, warning,
                "`<stdin>` can be read only once, so this import is empty",

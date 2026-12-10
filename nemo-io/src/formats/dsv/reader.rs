@@ -29,6 +29,8 @@ use super::{
 /// A malformed row is counted and skipped.
 /// A row is malformed if it has the wrong width, if a cell's format rejects the cell,
 /// or if the dictionary cannot hold one of its values.
+/// In a resource of width 0, a record of one empty cell is the row without cells,
+/// since an empty line is no record.
 /// A row with an empty cell in a column that does not admit a missing value is counted apart,
 /// unless the column's format reads the empty text.
 /// If the options name the [columns](DsvReaderOptions::columns), the first record is the header,

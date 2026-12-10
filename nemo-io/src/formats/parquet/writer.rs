@@ -22,6 +22,7 @@ use crate::{
 /// Each column's type is inferred from all rows written,
 /// and a column with values of different kinds becomes text.
 /// All rows are written as one record batch.
+/// A file cannot hold a row without columns, so such rows are dropped and counted.
 #[derive(Debug, Clone, Default)]
 pub struct ParquetWriter {
     /// The number of columns of the rows, which the schema of a file without rows still
@@ -174,9 +175,19 @@ impl<W: Write + Send> RowSink for ParquetSink<W> {
             .and_then(|()| writer.close().map(|_| ()))
             .map_err(IoError::output_unwritable)?;
 
-        Ok(Written {
-            rows: rows.len() as u64,
-            dropped: 0,
+        // A row group takes its number of rows from its first column,
+        // so a file without columns holds no rows.
+        let count = rows.len() as u64;
+        Ok(if self.arity == 0 {
+            Written {
+                rows: 0,
+                dropped: count,
+            }
+        } else {
+            Written {
+                rows: count,
+                dropped: 0,
+            }
         })
     }
 }

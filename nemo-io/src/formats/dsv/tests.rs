@@ -17,7 +17,7 @@ use crate::{
     write::Writer,
 };
 
-use super::{DsvReader, DsvReaderOptions, DsvWriter, DsvWriterOptions};
+use super::{DsvBatch, DsvReader, DsvReaderOptions, DsvResource, DsvWriter, DsvWriterOptions};
 
 /// CSV rows in term syntax are read as their values.
 #[test]
@@ -693,6 +693,37 @@ fn a_record_of_one_missing_value_is_read_back() {
     assert_eq!((read.len(), counts.malformed), (2, 0));
     assert!(matches!(read[0][0].as_ref(), ValueRef::Null(_)));
     assert_eq!(read[1][0], DataValue::string("a"));
+}
+
+/// A row without cells is written as one empty cell,
+/// and a reader without columns reads that record back as the row,
+/// in a batch as in a streaming read.
+/// Any other record is malformed for a reader without columns.
+#[test]
+fn a_row_without_cells_is_read_back() {
+    let rows: Vec<Vec<DataValue>> = vec![Vec::new()];
+    let mut target = Vec::new();
+    let written = DsvWriter::new(DsvWriterOptions::csv(Vec::<ValueFormat>::new()))
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the row writes");
+    assert_eq!(written.rows, 1);
+    let text = String::from_utf8(target).expect("the output is text");
+    assert_eq!(text, "\"\"\n");
+
+    let (read, counts) = read_csv(&[], &text);
+    assert_eq!((read, counts.malformed), (rows, 0));
+    let (read, counts) = read_csv(&[], "x\n");
+    assert_eq!((read.len(), counts.malformed), (0, 1));
+
+    let options = DsvReaderOptions::csv(Vec::<ValueFormat>::new());
+    let batched = DsvBatch::new(vec![
+        DsvResource::bytes("row.csv", text.as_bytes(), options.clone()),
+        DsvResource::bytes("other.csv", "x\n".as_bytes(), options),
+    ])
+    .load(&mut Dictionary::new(), EvaluationContext::now())
+    .expect("the batch loads");
+    assert_eq!((batched[0].rows.len(), batched[0].counts.malformed), (1, 0));
+    assert_eq!((batched[1].rows.len(), batched[1].counts.malformed), (0, 1));
 }
 
 /// A sink takes its rows one at a time, and a row that fails ends the write with its error.

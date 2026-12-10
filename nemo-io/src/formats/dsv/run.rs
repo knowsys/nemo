@@ -183,7 +183,9 @@ impl DsvRun {
         record: &csv::StringRecord,
         line: u64,
     ) {
-        if record.len() != layout.width() {
+        // A row without cells is written as one empty cell, since an empty line is no record.
+        let without_cells = layout.width() == 0 && record.len() == 1 && record[0].is_empty();
+        if record.len() != layout.width() && !without_cells {
             self.rows.counts.count_malformed(line);
             return;
         }
