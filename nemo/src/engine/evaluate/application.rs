@@ -241,7 +241,8 @@ pub(crate) fn apply(
 
     // A delta window starts at the table's block boundary at or before
     // the rule's last application. The rows it reads again are derived again
-    // and removed by the head deduplication, so consolidation need not
+    // and removed by the head deduplication, or found satisfied by the check
+    // of an existential head, so consolidation need not
     // keep a block boundary at every rule's last application. A rule
     // that calls a nondeterministic function (such as `RAND()`) would
     // compute new values for the rows it reads again. So it reads exact
@@ -707,7 +708,7 @@ impl<'r> PlanSkeletonBuilder<'r> {
     ///
     /// The body result is projected to the frontier,
     /// and one existence-only join checks against the stored rows
-    /// whether the whole head is already satisfied for each frontier tuple.
+    /// whether the existential head is already satisfied for each frontier tuple.
     /// An empty frontier has the empty tuple if the body has a match.
     fn existential_probe(&mut self, derived: NodeId) -> Option<usize> {
         let head = self.rule.existential.as_ref()?;
@@ -722,8 +723,8 @@ impl<'r> PlanSkeletonBuilder<'r> {
 
     /// Returns the frontier tuples of `delta` for which the existential head is satisfied.
     ///
-    /// The check atoms are joined after `delta`, in the order of the frontier markers
-    /// and then the existential markers,
+    /// The atoms of the existential head are joined after `delta`,
+    /// in the order of the frontier markers and then the existential markers,
     /// and the result is projected to the frontier markers.
     fn satisfaction(
         &mut self,
@@ -740,7 +741,7 @@ impl<'r> PlanSkeletonBuilder<'r> {
         let mut order: Vec<Marker> = frontier_markers.to_vec();
         order.extend(existential_markers.iter().copied());
         let mut filters = Vec::new();
-        for atom in &head.check {
+        for atom in &head.inserts {
             inputs.push(self.check_load(
                 atom,
                 frontier_markers,

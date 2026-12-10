@@ -32,7 +32,8 @@ pub(crate) struct CompiledRule {
     pub(crate) computed: Vec<ComputedColumn>,
     /// The negated body atoms.
     pub(crate) negated: Vec<NegatedAtom>,
-    /// The head atoms.
+    /// The ordinary head atoms: those without aggregates and,
+    /// in a rule with existential variables, without existential variables.
     pub(crate) heads: Vec<HeadAtom>,
     /// The aggregate head, if the rule has one.
     pub(crate) aggregate: Option<CompiledAggregate>,

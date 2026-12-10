@@ -1,5 +1,5 @@
 //! Fetch rules: the rules of bound SPARQL imports, applied once per iteration like the other
-//! rules.
+//! rules without an existential head.
 //!
 //! A bound import `@import q(?x, ?y) from sparql { … } where b(?x), c(?y)`
 //! compiles to a rule whose body atoms are the *binding atoms* and whose head is `q`.

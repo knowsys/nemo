@@ -1,0 +1,8 @@
+% The nulls of a mixed head are created per combination of values of the
+% universal variables of its atoms with existential variables. A variable
+% that only the datalog atom has does not multiply them.
+
+a(1, u) .
+a(1, v) .
+
+d(?x, ?w), r(?x, !z) :- a(?x, ?w) .

@@ -55,6 +55,8 @@ pub enum EngineEvent {
     /// An iteration over a stratum finished.
     ///
     /// An iteration is one pass over the stratum's rules, each applied in turn.
+    /// The pass ends before the rules with an existential head, which come last,
+    /// if the other rules derived rows.
     IterationFinished {
         /// The stratum's index, in evaluation order.
         stratum: usize,

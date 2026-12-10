@@ -43,7 +43,8 @@ uncounted(#count()) :- missing() .
 twice(#count(), #count()) :- found() .
 
 % An existential rule without frontier variables creates one null if its
-% body holds, unless a fact already satisfies its head.
+% body holds, unless facts already satisfy its atoms with existential
+% variables.
 fresh(!n) :- found() .
 taken(!n) :- found() .
 taken(5) .

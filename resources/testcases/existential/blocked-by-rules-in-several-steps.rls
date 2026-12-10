@@ -1,0 +1,12 @@
+% An existential rule fires only once the other rules of its recursion
+% derive nothing more. Here they satisfy its head in two steps, of which
+% the second is written first.
+% The rule fires for the elements of `start` only, so that a null does not
+% fire it again.
+
+p(a) .
+start(a) .
+
+q(?x, ?x) :- h(?x) .
+h(?x) :- p(?x) .
+q(?x, !y), p(!y) :- p(?x), start(?x) .

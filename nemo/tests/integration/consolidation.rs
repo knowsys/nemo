@@ -30,3 +30,35 @@ fn a_seed_fact_does_not_make_consolidation_quadratic() {
         "consolidation rewrote {rewritten} rows for {n} derived, above {ceiling}"
     );
 }
+
+/// A recursion of `n` rounds: an existential rule derives one null,
+/// and two other rules derive a row each from it before the existential rule fires again.
+fn rounds(n: usize) -> String {
+    format!(
+        "node(0, a) .
+         seen(?n) :- node(?i, ?n) .
+         done(?n) :- seen(?n) .
+         step(?n, !m), node(?j, !m) :- node(?i, ?n), done(?n), ?i < {}, ?j = ?i + 1 .",
+        n - 1
+    )
+}
+
+/// An existential rule is not applied in the iterations in which the other rules of its
+/// stratum derive rows, and its next application reads only the rows since its last.
+/// Reading again from an earlier block boundary in each round would collect many times as
+/// many result rows.
+#[test]
+fn an_existential_rule_that_waited_reads_no_earlier_rows_again() {
+    let n = 2048;
+    let engine = run(&rounds(n));
+    assert_eq!(engine.derived_fact_count(), 4 * n - 2);
+
+    // Reading only the new rows collects about 5 rows per round (10 k here);
+    // reading from an earlier block boundary measures 262 k.
+    let collected = engine.timings().counts.rows;
+    let ceiling = (16 * n) as u64;
+    assert!(
+        collected <= ceiling,
+        "the joins collected {collected} rows for {n} rounds, above {ceiling}"
+    );
+}

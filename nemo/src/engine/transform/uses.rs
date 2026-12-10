@@ -214,9 +214,11 @@ impl ProgramUses {
     ///
     /// A predicate is needed if it is protected, or if a needed statement reads it.
     /// A statement is needed if it gives a needed predicate facts,
-    /// and every predicate that a needed rule gives facts is then needed too:
-    /// the restricted chase checks a rule's whole head before the rule fires,
-    /// so what the rule derives depends on every head predicate's facts.
+    /// and every predicate that a needed rule gives facts is then needed too.
+    /// This includes what the restricted chase reads:
+    /// before it instantiates a rule's head atoms with existential variables for a match,
+    /// it tests whether they already hold,
+    /// so what the rule derives depends on the facts of their predicates.
     fn needed(&self, giving: &[Giving]) -> HashSet<StatementId> {
         let mut predicates: HashSet<&str> = self.protected.iter().map(String::as_str).collect();
         let mut statements: HashSet<StatementId> = HashSet::new();

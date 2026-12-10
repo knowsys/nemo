@@ -50,7 +50,7 @@ pub(crate) struct CompiledProgram {
     pub(crate) rules: Vec<CompiledRule>,
     /// The source of each rule.
     pub(crate) sources: Vec<RuleSource>,
-    /// The strata in dependency order, each a list of rule indices.
+    /// The strata in evaluation order, each a list of rule indices.
     ///
     /// Every predicate that a stratum's rules negate is complete before the stratum is
     /// evaluated.

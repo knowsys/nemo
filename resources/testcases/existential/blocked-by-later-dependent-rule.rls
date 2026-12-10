@@ -1,0 +1,8 @@
+% An existential rule that reads what it derives does not fire where a
+% datalog rule satisfies its head, even if the datalog rule is written
+% after it and reads what it derives.
+
+p(a) .
+
+q(?x, !y), p(!y) :- p(?x) .
+q(?x, ?x) :- p(?x) .

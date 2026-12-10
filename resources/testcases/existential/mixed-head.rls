@@ -1,4 +1,6 @@
-% A head combining a datalog atom with an existential one.
+% A head combining a datalog atom with an atom with an existential
+% variable: the datalog atom receives a fact for every match, and takes no
+% part in the test of whether the other atom already holds.
 
 @import data from csv { resource: "sources/data.csv" }.
 

@@ -5,9 +5,11 @@
 //! A predicate is needed if it is [protected](Commit::is_protected),
 //! or if a needed rule or a needed import reads it.
 //! A rule is needed if it derives a needed predicate,
-//! and every predicate of its head is then needed too:
-//! the restricted chase checks a rule's whole head before the rule fires,
-//! so what the rule derives depends on every head predicate's facts.
+//! and every predicate of its head is then needed too.
+//! This includes what the restricted chase reads:
+//! before it instantiates a rule's head atoms with existential variables for a match,
+//! it tests whether they already hold,
+//! so what the rule derives depends on the facts of their predicates.
 //! An import is needed if its predicate is needed,
 //! and it reads the predicates of the binding atoms of its `where` clause.
 //!

@@ -16,8 +16,9 @@
 //! - A *run* is one call of [reason](crate::engine::Engine::reason) to its end.
 //!   It evaluates the rules in *strata*, groups of rules that are evaluated one after
 //!   another.
-//!   An *iteration* applies every rule of a stratum once; the stratum is done after an
-//!   iteration that derives nothing.
+//!   An *iteration* applies each rule of a stratum without an existential head once,
+//!   and then, if these derived nothing, each rule with an existential head once;
+//!   the stratum is done after an iteration that derives nothing.
 //! - A *step* numbers the rule applications of an engine in order; step 0 is the input facts.
 //! - A rule application runs a *plan*, the joins and computations of one rule.
 //!   *Plan execution* is the time inside the plan, by phase; the *glue* is the time between

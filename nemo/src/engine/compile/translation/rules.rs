@@ -10,8 +10,7 @@ use crate::{
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{
-            CompiledAggregate, CompiledRule, ExistentialHead, ExistentialTerm, HeadAtom,
-            NegatedAtom,
+            CompiledAggregate, CompiledRule, ExistentialHead, HeadAtom, NegatedAtom,
         },
         compile::translation::{
             Validator,
@@ -187,10 +186,11 @@ impl RuleCompiler<'_> {
 
     /// Compiles a rule's head.
     ///
-    /// In a rule with existential variables, every head atom joins the satisfaction check of
-    /// the whole head.
-    /// The atoms without existential variables are also ordinary head atoms,
-    /// which receive a row for every new body match.
+    /// In a rule with existential variables, the head atoms that have one are the existential
+    /// head.
+    /// The other atoms are ordinary head atoms, which receive a row for every new body match,
+    /// and take only the terms that an atom of the existential head takes.
+    /// No atom of such a rule may have aggregates.
     /// In any other rule, at most one atom may have aggregates.
     fn head(&mut self, atoms: &[Atom]) -> Result<CompiledHead, Diagnostic> {
         let mut head = CompiledHead {
@@ -201,7 +201,6 @@ impl RuleCompiler<'_> {
         if atoms.iter().any(creates_values) {
             let mut frontier = Vec::new();
             let mut existentials: HashMap<String, usize> = HashMap::new();
-            let mut check = Vec::new();
             let mut inserts = Vec::new();
             for atom in atoms {
                 if aggregates(atom) {
@@ -211,24 +210,19 @@ impl RuleCompiler<'_> {
                     ));
                 }
 
-                let compiled = self.existential_atom(atom, &mut frontier, &mut existentials)?;
-                if compiled
-                    .columns
-                    .iter()
-                    .any(|column| matches!(column, ExistentialTerm::Existential(_)))
-                {
-                    inserts.push(compiled.clone());
+                if creates_values(atom) {
+                    inserts.push(self.existential_atom(atom, &mut frontier, &mut existentials)?);
                 } else {
+                    // Compiled like an atom of the existential head, into a frontier of its
+                    // own that is dropped, so that it refuses what such an atom refuses.
+                    self.existential_atom(atom, &mut Vec::new(), &mut HashMap::new())?;
                     head.atoms.push(self.head_atom(atom)?);
                 }
-
-                check.push(compiled);
             }
 
             head.existential = Some(ExistentialHead {
                 frontier,
                 existentials: existentials.len(),
-                check,
                 inserts,
             });
         } else {

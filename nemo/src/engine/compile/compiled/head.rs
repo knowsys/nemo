@@ -15,28 +15,32 @@ pub(crate) struct HeadAtom {
     pub(crate) columns: Vec<VariableId>,
 }
 
-/// The existential head of a rule with `!`-variables, evaluated by the restricted chase.
+/// The existential head of a rule with `!`-variables: its head atoms that have one,
+/// evaluated by the restricted chase.
 ///
-/// The *frontier tuple* of a body match is its values for the universal head variables.
+/// The *frontier tuple* of a body match is its values for the universal variables of these
+/// atoms.
 /// A frontier tuple is *satisfied* if some values for the existential variables make every
-/// head atom hold in the stored tables.
+/// one of the atoms hold in the stored tables.
 /// For an unsatisfied tuple, each existential variable gets a fresh null,
 /// and the [inserts](Self::inserts) are instantiated with these nulls.
 ///
-/// The head atoms without existential variables are also ordinary [HeadAtom]s of the rule.
-/// So they receive a row for every new body match, whether its frontier tuple is satisfied or
-/// not.
+/// The head atoms without existential variables are no part of it.
+/// They are ordinary [HeadAtom]s of the rule, which receive a row for every new body match,
+/// whether its frontier tuple is satisfied or not.
+/// A frontier tuple is tested against the tables as stored before the application,
+/// so the rows that these atoms receive in the same application do not satisfy it.
 #[derive(Debug)]
 pub(crate) struct ExistentialHead {
-    /// The rule columns of the universal head variables, in order of first mention.
+    /// The rule columns of the universal variables of the [inserts](Self::inserts),
+    /// in order of first mention.
     pub(crate) frontier: Vec<VariableId>,
     /// The number of distinct existential variables,
     /// which are numbered in order of first mention.
     pub(crate) existentials: usize,
-    /// Every head atom, for the test of whether a frontier tuple is satisfied.
-    pub(crate) check: Vec<ExistentialAtom>,
-    /// The head atoms with existential variables,
-    /// which are instantiated for each unsatisfied frontier tuple.
+    /// The head atoms with existential variables.
+    /// They are tested together for whether a frontier tuple is satisfied,
+    /// and instantiated for each unsatisfied one.
     pub(crate) inserts: Vec<ExistentialAtom>,
 }
 

@@ -1,9 +1,12 @@
 //! Semi-naive evaluation to the fixpoint.
 //!
 //! A run first [reads](super::read) the imports that no run has read yet.
-//! Each stratum is then evaluated in iterations.
-//! An iteration applies every *active* rule of the stratum once,
-//! which is every rule that can fire in the stratum.
+//! Each stratum is then evaluated in iterations over its *active* rules,
+//! which are the rules that can fire in the stratum.
+//! An iteration applies each active rule without an existential head once,
+//! and then, if these derived nothing, each active rule with an existential head once.
+//! So the rules with an existential head are applied only when the other rules derive
+//! nothing more from the rows stored before the iteration.
 //! The stratum is done after an iteration that derives nothing.
 //! Between iterations, the tables' revision blocks are consolidated.
 //!
@@ -131,7 +134,7 @@ enum StoreOutcome {
 
 /// How an iteration over a stratum's active rules ended.
 enum IterationOutcome {
-    /// Every rule was applied.
+    /// The iteration ended, after its last rule or before its rules with an existential head.
     Completed,
     /// The run was cancelled before the iteration's last rule.
     Cancelled,
@@ -503,8 +506,8 @@ impl Engine {
                     }
                     None => (0, self.run.step, 0, None),
                 };
-                let (stored, outcome) = self.run_iteration(program, &active, next, suspended)?;
-                let derived = before + stored;
+                let (derived, outcome) =
+                    self.run_iteration(program, &active, next, before, suspended)?;
                 match outcome {
                     IterationOutcome::Completed => {}
                     IterationOutcome::Cancelled => return Ok(RunOutcome::Cancelled),
@@ -566,32 +569,49 @@ impl Engine {
         finished
     }
 
-    /// Returns the active rules of a stratum, which are the rules that can fire in it.
+    /// Returns the active rules of a stratum, which are the rules that can fire in it,
+    /// with the rules that have an existential head last.
     fn activate(program: &CompiledProgram, stratum: &[usize]) -> Vec<usize> {
-        stratum
+        let mut active: Vec<usize> = stratum
             .iter()
             .copied()
             .filter(|&index| !program.rules[index].never_fires)
-            .collect()
+            .collect();
+        active.sort_by_key(|&index| program.rules[index].existential.is_some());
+
+        active
     }
 
     /// Runs one iteration over a stratum's active rules from the given position on.
     ///
-    /// The first application continues the suspended fetch in `suspended`, if given.
-    /// Returns the number of rows that the iteration stored, and how it ended.
+    /// The rules with an existential head are the last of `active`.
+    /// The iteration ends before them if it has stored rows,
+    /// so that they are applied only when the other rules derive nothing more from the rows
+    /// stored before the iteration.
+    /// The first application continues the suspended fetch in `suspended`, if given,
+    /// and `before` is the number of rows that the iteration stored before it was suspended.
+    /// Returns the number of rows that the iteration has stored, and how it ended.
     fn run_iteration(
         &mut self,
         program: &CompiledProgram,
         active: &[usize],
         from: usize,
+        before: usize,
         mut suspended: Option<Box<PendingFetch>>,
     ) -> Result<(usize, IterationOutcome), Diagnostic> {
         let CompiledProgram { rules, types, .. } = program;
+        let first_existential = active
+            .iter()
+            .position(|&index| rules[index].existential.is_some());
 
-        let mut stored = 0usize;
+        let mut stored = before;
         for (position, &index) in active.iter().enumerate().skip(from) {
             if self.settings.cancel.is_cancelled() {
                 return Ok((stored, IterationOutcome::Cancelled));
+            }
+
+            if Some(position) == first_existential && stored > 0 {
+                break;
             }
 
             let rule = &rules[index];
@@ -795,8 +815,11 @@ impl Engine {
     /// A [wall](nemo_physical::management::MergePolicy) is a revision that no merge crosses.
     /// Delta windows start at block boundaries,
     /// so besides the walls of [exact_walls](Self::exact_walls),
-    /// only the start of the iteration that just ran must stay a wall.
-    /// Every rule's next delta begins at or after it,
+    /// two revisions must stay walls: the start of the iteration that just ran,
+    /// and the earliest last application of the active rules with an existential head,
+    /// which are not applied in an iteration in which the other rules derive rows.
+    /// The next delta of a rule without an existential head begins at or after the first,
+    /// and that of a rule with one at or after the second,
     /// so at most the rows of one iteration are derived again,
     /// and the blocks that the iteration added may merge freely.
     ///
@@ -808,6 +831,13 @@ impl Engine {
         let begun = Stopwatch::start();
         let mut walls = self.exact_walls(program);
         walls.push(Revision(iteration_start));
+        walls.extend(
+            active
+                .iter()
+                .filter(|&&index| program.rules[index].existential.is_some())
+                .map(|&index| Revision(self.run.last_applied[index]))
+                .min(),
+        );
         let tables: HashSet<TableId> = active
             .iter()
             .flat_map(|&index| {
