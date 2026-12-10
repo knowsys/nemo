@@ -131,7 +131,7 @@ impl JsonReader {
     }
 
     /// Returns the number of elements of the first record of a file,
-    /// or `None` if the file has no record or its first record is not an array.
+    /// or `None` if the file has no record.
     ///
     /// `lines` and `pointer` are the [lines](JsonReaderOptions::lines) and the
     /// [path](JsonReaderOptions::path) of the options.
@@ -139,7 +139,9 @@ impl JsonReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be opened or read, or is not JSON.
+    /// Returns an error if the file cannot be opened or read, or is not JSON,
+    /// and [RECORD_NOT_AN_ARRAY](crate::codes::RECORD_NOT_AN_ARRAY) if its first record is not
+    /// an array.
     pub fn sniff_width(
         path: impl AsRef<Path>,
         lines: bool,
@@ -153,11 +155,14 @@ impl JsonReader {
     }
 
     /// Returns the number of elements of the first record of a stream,
-    /// as [sniff_width](Self::sniff_width) does for a file.
+    /// as [sniff_width](Self::sniff_width) does for a file,
+    /// or `None` if the stream has no record.
     ///
     /// # Errors
     ///
-    /// Returns an error if the stream cannot be read or is not JSON.
+    /// Returns an error if the stream cannot be read or is not JSON,
+    /// and [RECORD_NOT_AN_ARRAY](crate::codes::RECORD_NOT_AN_ARRAY) if its first record is not
+    /// an array.
     pub fn sniff_width_from(
         mut source: impl Read,
         lines: bool,
@@ -179,7 +184,13 @@ impl JsonReader {
         let first = match (lines, path) {
             (true, _) if text.is_empty() => None,
             (true, _) => Some(Parser::document(text).map_err(not_json)?),
-            (false, None) => Parser::new(text).first_element().map_err(not_json)?,
+            (false, None) => {
+                if !text.trim_start().starts_with('[') {
+                    return Err(not_an_array(text));
+                }
+
+                Parser::new(text).first_element().map_err(not_json)?
+            }
             (false, Some(path)) => {
                 let document = Parser::document(text).map_err(not_json)?;
 
@@ -187,10 +198,19 @@ impl JsonReader {
             }
         };
 
-        Ok(match first {
-            Some(Json::Array(elements)) => Some(elements.len()),
-            _ => None,
-        })
+        match first {
+            None => Ok(None),
+            Some(Json::Array(elements)) => Ok(Some(elements.len())),
+            Some(_) => {
+                // Only the first record of a document without a path is parsed,
+                // and a document that is not JSON after it is reported as that.
+                if !lines && path.is_none() {
+                    Parser::document(text).map_err(not_json)?;
+                }
+
+                Err(IoError::RecordNotAnArray.diagnostic())
+            }
+        }
     }
 
     /// Reads the records of a document.
@@ -204,10 +224,7 @@ impl JsonReader {
             // The records are read one at a time, so the document is never held as a whole.
             None => {
                 if !text.trim_start().starts_with('[') {
-                    return Err(match Parser::document(text) {
-                        Ok(_) => not_records("the document"),
-                        Err(error) => not_json(error),
-                    });
+                    return Err(not_an_array(text));
                 }
 
                 let mut parser = Parser::new(text);
@@ -389,6 +406,15 @@ fn not_json(error: ParseError) -> Diagnostic {
         reason: format!("{} at byte {}", error.reason, error.position),
     }
     .diagnostic()
+}
+
+/// Returns the error of a document that does not begin an array:
+/// that it holds no array of records, or that it is not JSON.
+fn not_an_array(text: &str) -> Diagnostic {
+    match Parser::document(text) {
+        Ok(_) => not_records("the document"),
+        Err(error) => not_json(error),
+    }
 }
 
 /// Returns the error of a place in a document that holds no array of records.

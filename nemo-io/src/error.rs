@@ -102,6 +102,13 @@ diagnostic_kinds! {
                explain "A JSON import reads an array of records, one record per row. The \
                         document is not an array, or the value that the `path` option names \
                         inside it is not one.";
+        RecordNotAnArray
+            => RECORD_NOT_AN_ARRAY = 5514, error, "the first record is not an array",
+               explain "A JSON import whose predicate has no known number of arguments takes \
+                        that number from the first record of the resource, which must then be \
+                        an array with one element per argument. The first record is not an \
+                        array, for example because it is an object.",
+               hint "name the keys of the columns with `columns`";
         NotABaseIri { base: String, reason: String }
             => NOT_A_BASE_IRI = 5507, error, "`{base}` is not a valid base IRI: {reason}",
                explain "The `base` option of an import is not an absolute IRI that \

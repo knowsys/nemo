@@ -978,6 +978,29 @@ fn a_header_without_a_named_column_fails_the_import() {
     assert_eq!(failure.field("resource"), Some("p.csv"));
 }
 
+/// A JSON import whose predicate has no known number of arguments takes that number from the
+/// first record, so a first record that is not an array fails the import.
+#[test]
+fn a_json_import_of_unknown_arity_needs_an_array_as_its_first_record() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    std::fs::write(directory.join("person.json"), r#"[{"id": 1, "name": "a"}]"#)
+        .expect("the temp file writes");
+
+    let mut engine = Engine::new();
+    engine
+        .set_import_directory(directory)
+        .expect("the engine has no program");
+    let failure = engine
+        .set_program(parse(
+            "@import person from json { resource: \"person.json\" } . @output person .",
+        ))
+        .and_then(|()| engine.reason())
+        .expect_err("the first record is an object");
+
+    assert_eq!(failure.code(), codes::RECORD_NOT_AN_ARRAY, "{failure:?}");
+}
+
 /// The `text` format only writes, so an import refuses it and points at `string`.
 #[test]
 fn the_text_format_is_refused_on_an_import() {

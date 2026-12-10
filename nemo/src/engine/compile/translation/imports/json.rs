@@ -207,7 +207,9 @@ impl InputReader<'_> {
     /// Returns the number of kept columns that the resource of an unsized JSON import has,
     /// read from its first record.
     ///
-    /// Returns `None` for a resource without a record, or whose first record is no array.
+    /// Returns `None` for a resource without a record,
+    /// and fails with [RECORD_NOT_AN_ARRAY](crate::codes::RECORD_NOT_AN_ARRAY) for one whose
+    /// first record is no array.
     pub(super) fn sniff_json(
         &self,
         import: &PendingImport,

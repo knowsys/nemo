@@ -401,11 +401,41 @@ fn the_width_is_the_length_of_the_first_record() {
 
     assert_eq!(width(r#"[[1, 2, 3], [4]]"#, false, None), Some(3));
     assert_eq!(width(r#"[]"#, false, None), None);
-    assert_eq!(width(r#"[{"a": 1}]"#, false, None), None);
     assert_eq!(
         width(r#"{"items": [[1, 2]]}"#, false, Some("/items")),
         Some(2)
     );
     assert_eq!(width("\n[1, 2]\n[3]\n", true, None), Some(2));
     assert_eq!(width("", true, None), None);
+}
+
+/// A first record that is not an array gives no width, which fails the sniff,
+/// unless the document is not JSON at all.
+/// A resource without a record has no width.
+#[test]
+fn a_first_record_that_is_no_array_has_no_width() {
+    let sniff = |text: &str, lines: bool, path: Option<&str>| {
+        JsonReader::sniff_width_from(text.as_bytes(), lines, path)
+    };
+
+    let objects = r#"[{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]"#;
+    let broken = r#"[{"id": 1}, this is not JSON at all"#;
+    let in_place = r#"{"items": [{"id": 1}, {"id": 2}]}"#;
+    let not_an_array = crate::codes::RECORD_NOT_AN_ARRAY;
+    for (text, lines, path, code) in [
+        (objects, false, None, not_an_array),
+        (broken, false, None, crate::codes::NOT_JSON),
+        // A document that is no array holds no records, and is JSON all the same.
+        (in_place, false, None, crate::codes::NOT_RECORDS),
+        ("{ this is not JSON", false, None, crate::codes::NOT_JSON),
+        ("{\"id\": 1}\n[2]\n", true, None, not_an_array),
+        (in_place, false, Some("/items"), not_an_array),
+    ] {
+        let problem = sniff(text, lines, path).expect_err(text);
+        assert_eq!(problem.code(), code, "{text}");
+    }
+
+    let width = |text| sniff(text, false, None).expect("the text is JSON");
+    assert_eq!(width("[]"), None);
+    assert_eq!(width("[[1, 2], [3]]"), Some(2));
 }
