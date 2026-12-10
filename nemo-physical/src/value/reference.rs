@@ -690,7 +690,10 @@ impl Hash for ValueRef<'_> {
 mod tests {
     use super::*;
 
-    use crate::{testing::number, value::datatype::xsd};
+    use crate::{
+        testing::number,
+        value::{MapValue, TupleValue, datatype::xsd},
+    };
 
     use EvaluationError::{DivisionByZero, Incomparable, Malformed, Overflow, TypeMismatch};
 
@@ -725,8 +728,6 @@ mod tests {
     /// including labels and map keys, where `Display` writes bare names without them.
     #[test]
     fn bracketed_values_write_every_iri_in_brackets() {
-        use crate::value::{MapValue, TupleValue};
-
         let map = MapValue::new([(DataValue::iri("k"), DataValue::iri("v"))]).expect("one key");
         let value = DataValue::tuple(TupleValue::labeled(
             "pt",
@@ -748,8 +749,6 @@ mod tests {
     /// A label named like a builtin in another case is written bare.
     #[test]
     fn a_label_that_names_a_builtin_is_written_in_brackets() {
-        use crate::value::{MapValue, TupleValue};
-
         let tuple = DataValue::tuple(TupleValue::labeled("YEAR", vec![DataValue::iri("YEAR")]));
         assert_eq!(tuple.to_string(), "<YEAR>(YEAR)");
         let tuple = DataValue::tuple(TupleValue::labeled("isInteger", vec![]));

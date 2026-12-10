@@ -5,8 +5,8 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::{
     testing::assert_panics,
     value::{
-        DataValue, DecimalRef, EvaluationError, NumberRef, ReferencedTypes, ValueRef,
-        number::decimal,
+        DataValue, DecimalRef, DomainSet, EvaluationError, LabelBound, MapValue, NumberRef,
+        ReferencedTypes, TupleShape, TupleValue, Type, ValueDomain, ValueRef, number::decimal,
     },
 };
 
@@ -50,8 +50,6 @@ fn dec(mantissa: i128, exponent: i64) -> DataValue {
 /// a key given twice is malformed, and an error among the operands is the result.
 #[test]
 fn structures_are_built_from_the_stack() {
-    use crate::value::{MapValue, TupleValue};
-
     // (?0, ?1)
     let compiled = program(
         vec![OpCode::Input(0), OpCode::Input(1), OpCode::Tuple(2)],
@@ -129,8 +127,6 @@ fn structures_are_built_from_the_stack() {
 /// and fail for a value that is not one.
 #[test]
 fn accessors_read_components() {
-    use crate::value::{DomainSet, MapValue, TupleValue};
-
     let tuple = DataValue::tuple(TupleValue::labeled(
         "point",
         vec![int(7), DataValue::string("x")],
@@ -253,8 +249,6 @@ fn accessors_read_components() {
 /// and an empty separator is malformed.
 #[test]
 fn strings_split_into_tuples_and_join_back() {
-    use crate::value::TupleValue;
-
     let text = DataValue::string("a, b");
     let separator = DataValue::string(", ");
     let parts = apply(OpCode::SplitString, &text, &separator);
@@ -286,8 +280,6 @@ fn strings_split_into_tuples_and_join_back() {
 /// and a known shape makes a length exact.
 #[test]
 fn accessor_inference_follows_the_operand_types() {
-    use crate::value::{DomainSet, LabelBound, TupleShape, Type, ValueDomain};
-
     // A string key never indexes a tuple,
     // and an element of a tuple without shapes may be any value.
     // With a shape, an exact key selects the type of one element.
@@ -383,8 +375,6 @@ fn accessor_inference_follows_the_operand_types() {
 /// A domain test is exactly true or false where the operand's domains decide it.
 #[test]
 fn domain_tests_are_exact_where_the_kinds_decide() {
-    use crate::value::{DomainSet, Type};
-
     let is_numeric = program(
         vec![OpCode::Input(0), OpCode::InDomains(DomainSet::NUMERIC)],
         vec![],
@@ -407,8 +397,6 @@ fn domain_tests_are_exact_where_the_kinds_decide() {
 /// connectives and identities.
 #[test]
 fn a_holding_condition_narrows_its_inputs() {
-    use crate::value::{DomainSet, Type};
-
     let holds = |operations: Vec<OpCode>, constants: Vec<DataValue>, inputs: &[Type]| {
         program(operations, constants, inputs.len()).narrow(
             inputs,
@@ -477,8 +465,6 @@ fn a_holding_condition_narrows_its_inputs() {
 /// A required result type narrows the inputs of an evaluation.
 #[test]
 fn an_evaluation_narrows_its_inputs_to_the_result() {
-    use crate::value::{DomainSet, Type};
-
     // A sum that is an integer has exact numbers as operands.
     let add = program(
         vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Add],
@@ -496,8 +482,6 @@ fn an_evaluation_narrows_its_inputs_to_the_result() {
 /// A required label or length narrows a structure to the shapes that have it.
 #[test]
 fn structure_reads_narrow_by_label_and_length() {
-    use crate::value::{DomainSet, LabelBound, TupleShape, Type, ValueDomain};
-
     let labeled = |label: &str, arity: usize| {
         Type::tuple(TupleShape {
             label: LabelBound::Exactly(Some(label.into())),
@@ -545,8 +529,6 @@ fn structure_reads_narrow_by_label_and_length() {
 /// The extrema accept only numbers, in evaluation and in inference.
 #[test]
 fn extrema_are_numeric() {
-    use crate::value::{DomainSet, Type, ValueDomain};
-
     let maximum = program(
         vec![OpCode::Input(0), OpCode::Input(1), OpCode::Maximum(2)],
         vec![],
@@ -583,8 +565,6 @@ fn extrema_are_numeric() {
 /// and their result does not depend on the order of the operands.
 #[test]
 fn extrema_promote_to_the_smallest_common_type() {
-    use crate::value::{DomainSet, Type};
-
     let (maximum, minimum) = (OpCode::Maximum(2), OpCode::Minimum(2));
     let (float, double) = (DataValue::float, DataValue::double);
 
@@ -931,8 +911,6 @@ fn compact_workspace_overflow_upgrades_to_wide_numbers() {
 /// Wide numbers round, cast and test their domain as compact numbers do.
 #[test]
 fn wide_numbers_round_and_cast_like_compact_ones() {
-    use crate::value::DomainSet;
-
     let half = big("123456789012345678901.5");
     assert_eq!(
         apply_unary(OpCode::Round, &half),
@@ -1109,8 +1087,6 @@ fn datetime_comparison_uses_the_instant_only() {
 /// and inference gives the domains of its results.
 #[test]
 fn temporal_arithmetic_evaluates_and_infers_its_kinds() {
-    use crate::value::{DomainSet, Type, ValueDomain};
-
     let typed = |datatype: &str, lexical: &str| {
         DataValue::typed_literal(
             &format!("http://www.w3.org/2001/XMLSchema#{datatype}"),
@@ -1349,8 +1325,6 @@ fn string_operations_work_on_characters() {
 /// Inference accepts the same pairs of strings as evaluation.
 #[test]
 fn string_pairs_infer_as_the_evaluator_takes_them() {
-    use crate::value::{DomainSet, Type, ValueDomain};
-
     let kinds = |operation, left: ValueDomain, right: ValueDomain| {
         program(
             vec![OpCode::Input(0), OpCode::Input(1), operation],
@@ -1632,8 +1606,7 @@ fn identities_and_draws_are_no_bindings() {
 ///
 /// Among them are values whose effective boolean value is false, a tuple of strings,
 /// and the strings and IRIs that a cast, a language tag and a datatype need.
-fn samples(domain: crate::value::ValueDomain) -> Vec<DataValue> {
-    use crate::value::ValueDomain;
+fn samples(domain: ValueDomain) -> Vec<DataValue> {
     let xsd = |name: &str, lexical: &str| {
         DataValue::typed_literal(&format!("http://www.w3.org/2001/XMLSchema#{name}"), lexical)
             .expect("the lexical form is valid")
@@ -1936,8 +1909,6 @@ fn for_each_combination(count: usize, bound: usize, mut visit: impl FnMut(&[usiz
 /// and a decimal, which is never zero, never makes a conjunction false.
 #[test]
 fn signatures_admit_what_evaluation_takes() {
-    use crate::value::{Type, ValueDomain};
-
     let sampled: Vec<Vec<DataValue>> = ValueDomain::ALL.into_iter().map(samples).collect();
     let mut wrong = Vec::new();
     for operation in instructions_with_operands() {
