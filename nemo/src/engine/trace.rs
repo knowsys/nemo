@@ -14,7 +14,7 @@ use crate::{
     analysis::{TermResolver, terms::collect_blank_nodes},
     diagnostics::{EngineError, TraceError},
     engine::{Engine, compile::translation::TermEvaluator, stores::Registered},
-    model::{Fact, Identifier, Term, TermKind, Walk},
+    model::{Fact, Identifier, Term, Walk},
 };
 
 /// Returns a fact as it is written, without its closing ` .`.
@@ -201,11 +201,13 @@ impl Engine {
             let (_, values) = grounded.pop().expect("one fact grounds to one row");
             return Ok(values);
         }
-        if let Some(label) = fact.terms.iter().find_map(|term| match &term.kind {
-            TermKind::BlankNode(label) => Some(label.clone()),
-            _ => None,
-        }) {
-            return Err(TraceError::UnknownBlankNode { label }.diagnostic());
+        let mut labels = Vec::new();
+        collect_blank_nodes(&fact, &mut labels);
+        if let Some(label) = labels.first() {
+            return Err(TraceError::UnknownBlankNode {
+                label: (*label).to_owned(),
+            }
+            .diagnostic());
         }
 
         let evaluator = self.term_evaluator();

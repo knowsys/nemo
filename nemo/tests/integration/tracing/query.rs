@@ -21,7 +21,7 @@ use nemo::{
     },
 };
 
-use crate::common::{parse, run};
+use crate::common::{TempDirectory, parse, run};
 
 /// A chain program: three edges, reach as their closure.
 fn chain() -> Engine {
@@ -373,6 +373,46 @@ fn selections_that_do_not_fit_are_refused() {
         .tree_for_table(tree("edge", vec![EntryQuery::Entry(99)]))
         .expect_err("no such entry");
     assert_eq!(refusal.code(), codes::UNKNOWN_ENTRY);
+}
+
+/// A selection of facts that are derived anew names no null,
+/// at the top of a term or inside a structure.
+#[test]
+fn a_selection_of_facts_that_are_read_again_refuses_a_blank_node() {
+    let temporary = TempDirectory::new();
+    std::fs::write(temporary.path().join("p.csv"), "1,a\n2,b\n").expect("the file writes");
+
+    // The rule's condition narrows the import, so a query reads it again.
+    let mut engine = Engine::new();
+    engine
+        .set_import_directory(temporary.path())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "@import p from csv { resource: \"p.csv\" } .
+             q(?y) :- p(1, ?y) .
+             @output q .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    for terms in ["1, _:zz", "1, (_:zz, b)"] {
+        let refusal = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "q".into(),
+                table_entries: None,
+                child_information: Some(QueryChildren {
+                    rule: 1,
+                    head_index: 0,
+                    children: vec![QueryNode {
+                        table_entries: selecting(vec![EntryQuery::Terms(terms.into())]),
+                        child_information: None,
+                    }],
+                }),
+            })
+            .expect_err("the selection names a null");
+        assert_eq!(refusal.code(), codes::UNKNOWN_BLANK_NODE, "{terms}");
+    }
 }
 
 #[test]
