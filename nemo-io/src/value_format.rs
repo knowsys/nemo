@@ -293,6 +293,7 @@ impl ValueFormat {
     /// - [Text](Self::Text) writes any value, as its lexical form if it has one.
     /// - A typed format writes only values of its own domains,
     ///   as their lexical forms without a datatype.
+    ///   [Iri](Self::Iri) writes only an IRI that it reads back, a [valid](Iri::is_valid) one.
     /// - No value fits [Skip](Self::Skip).
     ///
     /// Nothing is appended for a value that does not fit.
@@ -310,7 +311,11 @@ impl ValueFormat {
                 cell.push_str(text);
                 Ok(())
             }
-            (ValueFormat::Iri, ValueRef::Iri(iri)) => write!(cell, "{iri}"),
+            (ValueFormat::Iri, ValueRef::Iri(iri))
+                if Iri::is_valid(iri.namespace()) && Iri::is_valid(iri.local()) =>
+            {
+                write!(cell, "{iri}")
+            }
             (ValueFormat::Integer, ValueRef::Number(value)) if value.is_integral() => {
                 write!(cell, "{value}")
             }
@@ -649,6 +654,21 @@ mod tests {
         assert_eq!(read(ValueFormat::Iri, "http://e/a"), iri("http://e/a"));
         assert_eq!(read(ValueFormat::Iri, "a{b}"), None);
         assert_eq!(read(ValueFormat::Iri, "<http://e/a>"), None);
+    }
+
+    /// The IRI format writes only an IRI that it reads back, and appends nothing for another.
+    #[test]
+    fn the_iri_format_writes_only_valid_iris() {
+        let valid = DataValue::iri("http://example.org/a");
+        assert_eq!(
+            ValueFormat::Iri.write(valid.as_ref()).as_deref(),
+            Some("http://example.org/a")
+        );
+
+        let mut cell = "earlier".to_owned();
+        let invalid = DataValue::iri("a\"b");
+        assert!(!ValueFormat::Iri.write_into(invalid.as_ref(), &mut cell));
+        assert_eq!(cell, "earlier");
     }
 
     /// A typed format reads every lexical form of its type, canonical or not,

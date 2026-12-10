@@ -316,7 +316,8 @@ fn write_term(value: ValueRef<'_>, out: &mut String) {
         ValueRef::Number(NumberRef::Double(_)) => tagged("double", ValueFormat::Double, out),
         ValueRef::Number(NumberRef::Float(_)) => tagged("float", ValueFormat::Float, out),
         ValueRef::Number(_) => tagged("decimal", ValueFormat::Decimal, out),
-        ValueRef::Iri(_) => tagged("iri", ValueFormat::Iri, out),
+        // Every text is read as an IRI, so the text of every IRI is written.
+        ValueRef::Iri(_) => tagged("iri", ValueFormat::Text, out),
         ValueRef::DateTime(_) => tagged("datetime", ValueFormat::DateTime, out),
         ValueRef::Date(_) => tagged("date", ValueFormat::Date, out),
         ValueRef::Time(_) => tagged("time", ValueFormat::Time, out),
