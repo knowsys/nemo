@@ -13,14 +13,14 @@ r3(?X1, #sum(?X2, ?X4)) :- sourceB(?X1, ?X2, ?X3, ?X4).
 r4(#count(?X, ?X)) :- sourceA(?X, ?Y, ?Z).
 r5(?X, #count(?Y, ?Z, ?X)) :- sourceA(?X, ?Y, ?Z).
 
-% Expect r6(3). and a duplicate variable warning
+% Expect r6(3).
 r6(#max(?x, ?x)) :- sourceC(?x).
 
-% Expect r7(8).  and a duplicate variable warning
+% Expect r7(8).
 r7(#sum(?a + ?b, ?a, ?a)) :- sourceD(?a,?b).
 
-% Expect r8(4).  and a duplicate variable warning
+% Expect r8(4).
 r8(#max(?b, ?a, ?a)) :- sourceD(?a,?b).
 
-% Expect r9(1).  and a duplicate variable warning
+% Expect r9(1).
 r9(#max(?a, ?a)) :- sourceD(?a,?b).

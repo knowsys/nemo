@@ -1353,3 +1353,47 @@ out(conf{host: \"a\"}) .
     .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(count(&engine, "seen"), 1);
 }
+
+/// A type name that cannot be found is shown where it is written:
+/// in a module's file, behind an alias, and with an alias that no `@use` has.
+#[test]
+fn an_unknown_type_name_is_shown_where_it_is_written() {
+    let wit = "@output typed .\n@type wrapped = wrap(int) .\n@declare typed(wrapped) .\ntyped(wrap(1)) .\n";
+
+    // The module names a type that only the program around it defines.
+    let user = "@input e .\n@output o .\n@declare o(point) .\no(?x) :- e(?x) .\n";
+    let problem = run(
+        "@type point = point(int, int) .\ne(point(1, 2)) .\n@use lib::user { e: e } as m .\nr(?x) :- m::o(?x) .",
+        &[("lib::user", user)],
+    )
+    .expect_err("the module does not see the type");
+    assert_eq!(problem.code(), codes::UNKNOWN_TYPE, "{problem:?}");
+    assert!(!problem.labels().is_empty(), "{problem:?}");
+
+    // The program names a type that the module does not define.
+    let problem = run(
+        "@use lib::wit {} as w .\n@declare mine(w::nope) .",
+        &[("lib::wit", wit)],
+    )
+    .expect_err("the module has no such type");
+    assert_eq!(problem.code(), codes::UNKNOWN_TYPE, "{problem:?}");
+    assert_eq!(problem.labels().len(), 1, "{problem:?}");
+    assert_eq!(
+        problem.labels()[0].location.as_ref().map(|at| at.line),
+        Some(2),
+        "{problem:?}"
+    );
+
+    // The program names a type behind an alias that no `@use` has.
+    let problem = run(
+        "@use lib::wit {} as w .\nl(1) .\nr(?x) :- l(?x), isType(?x, v::wrapped) .",
+        &[("lib::wit", wit)],
+    )
+    .expect_err("no `@use` has the alias");
+    assert_eq!(problem.code(), codes::UNKNOWN_MODULE, "{problem:?}");
+    assert_eq!(
+        problem.labels()[0].location.as_ref().map(|at| at.line),
+        Some(3),
+        "{problem:?}"
+    );
+}

@@ -12,6 +12,7 @@
 //! the line and column at which its span starts in the input, without the name of a source.
 //!
 //! [tokenize] splits a text into its tokens, whether or not it parses,
+//! [ends_with_terminator] tells whether a text has the `.` that ends a statement,
 //! and [DIRECTIVE_NAMES] lists the names that may follow `@`.
 
 // A hand-written lexer first turns the whole input into a buffer of tokens.
@@ -69,6 +70,19 @@ pub const DIRECTIVE_NAMES: [&str; 13] = [
 /// The spans have the source id 0, as those of [Program::parse] do.
 pub fn tokenize(source: &str) -> Vec<Token> {
     lexer::tokenize(source, SourceId::new(0)).0
+}
+
+/// Returns whether the last token of a source text is the `.` that ends a statement.
+///
+/// Whitespace and comments after the `.` are no tokens,
+/// and a `.` inside a comment or a string is none either.
+pub fn ends_with_terminator(source: &str) -> bool {
+    let tokens = tokenize(source);
+    tokens
+        .iter()
+        .rev()
+        .nth(1)
+        .is_some_and(|last| last.kind == TokenKind::Dot)
 }
 
 impl Program {
@@ -138,7 +152,7 @@ impl Fact {
 
     /// Parses one fact spanning the whole input, with or without its closing ` .`.
     ///
-    /// Whitespace around the fact is ignored.
+    /// Whitespace around the fact is ignored, and a comment may follow the fact.
     /// A fact written outside a program, such as on a command line,
     /// often leaves out the closing ` .`.
     ///
@@ -149,10 +163,11 @@ impl Fact {
     /// If the input ends where the parser expected more, the error says so.
     pub fn parse_loose(source: &str) -> Result<Self, Diagnostic> {
         let text = source.trim();
-        let statement = if text.ends_with('.') {
+        let statement = if ends_with_terminator(text) {
             Statement::parse(text)?
         } else {
-            Statement::parse(&format!("{text} ."))
+            // The `.` is added on a line of its own, where no comment of the text reaches it.
+            Statement::parse(&format!("{text}\n."))
                 .map_err(|problem| at_end_of_text(problem, text.len()))?
         };
         match statement {
@@ -173,11 +188,11 @@ fn other_statement(expected: &str, source: &str) -> Diagnostic {
     .diagnostic()
 }
 
-/// Returns the error for a text that was parsed with ` .` appended to it.
+/// Returns the error for a text that was parsed with a `.` appended to it on a new line.
 ///
 /// `problem` is the error of the parse, and `length` is the length of the text before
-/// the ` .` was appended.
-/// If the parser found the appended ` .` where it expected something else,
+/// the `.` was appended.
+/// If the parser found the appended `.` where it expected something else,
 /// the returned error says that it found the end of the input instead, without a location.
 /// Any other error is returned unchanged.
 fn at_end_of_text(problem: Diagnostic, length: usize) -> Diagnostic {

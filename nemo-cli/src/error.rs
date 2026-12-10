@@ -72,7 +72,8 @@ diagnostic_kinds! {
             => PRINT_FAILED = 9108, error, "could not print the results: {reason}",
                explain "The results could not be written to standard output.";
         InputUnsupplied { predicate: String }
-            => INPUT_UNSUPPLIED = 9203, warning, "input `{predicate}` gets no facts in this run",
+            => INPUT_UNSUPPLIED = 9203, warning,
+               "input `{predicate}` gets no facts from outside the program in this run",
                explain "A predicate declared with `@input` gets its facts from a `@use` of the \
                         file, or from an application that gives them to the engine. \
                         `nmo` runs the file on its own, so the predicate holds only the facts \

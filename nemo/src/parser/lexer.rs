@@ -455,7 +455,7 @@ impl<'a> Lexer<'a> {
     /// `<` starts an IRI if a `>` follows before any whitespace,
     /// unless it follows an operand, as in `?x<?y`.
     /// An IRI that contains the character U+0000, written directly or as an escape,
-    /// becomes an error token.
+    /// becomes an error token, and so does an [IRI with whitespace](Self::spaced_iri).
     fn less_or_iri(&mut self, start: usize) {
         let rest = &self.bytes[start + 1..];
         let closes = if self.follows_operand() {
@@ -476,11 +476,37 @@ impl<'a> Lexer<'a> {
                     self.push(TokenKind::Iri, start);
                 }
             }
-            None => {
-                self.position += 1;
-                self.either(b'=', TokenKind::LessEq, TokenKind::Less, start);
-            }
+            None => match self.spaced_iri(rest) {
+                Some(length) => {
+                    self.position = start + 1 + length + 1;
+                    self.error(start, ParseError::WhitespaceInIri);
+                }
+                None => {
+                    self.position += 1;
+                    self.either(b'=', TokenKind::LessEq, TokenKind::Less, start);
+                }
+            },
         }
+    }
+
+    /// Returns the length of the text between a `<` and the next `>` on its line,
+    /// if the two can only be meant as an IRI with whitespace in it.
+    ///
+    /// `rest` is the input after the `<`.
+    /// The two are meant as an IRI where a term starts:
+    /// a `<` compares only after an operand, a name or a closing bracket.
+    fn spaced_iri(&self, rest: &[u8]) -> Option<usize> {
+        let after_name = self
+            .tokens
+            .last()
+            .is_some_and(|token| token.kind == TokenKind::Ident);
+        if after_name || self.follows_term() {
+            return None;
+        }
+
+        rest.iter()
+            .take_while(|&&byte| byte != b'\n')
+            .position(|&byte| byte == b'>')
     }
 
     /// Emits a token from `start` to the current position.

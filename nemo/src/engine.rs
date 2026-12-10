@@ -1240,6 +1240,8 @@ impl Engine {
     /// in the types of [trace](crate::trace).
     /// The facts are ground atoms over the program's predicates,
     /// and their named arguments are resolved as in the program text.
+    /// They are written outside the program, so an error about a fact has no label,
+    /// and a note quotes the fact where a label would mark a place in it.
     /// The engine must be [at the fixpoint](Self::is_at_fixpoint).
     ///
     /// # Errors

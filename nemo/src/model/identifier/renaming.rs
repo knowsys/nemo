@@ -302,7 +302,7 @@ fn term(term: &mut Term, rename: &mut impl IdentifierRenaming) -> Result<(), Dia
                 *label = renamed;
             }
         }
-        TermKind::Type(written) => datatype(written, rename)?,
+        TermKind::Type(written) => datatype(written, rename, span)?,
         TermKind::String(_)
         | TermKind::LanguageString { .. }
         | TermKind::Boolean(_)
@@ -431,7 +431,7 @@ fn directive(
         }) => {
             set(predicate, rename, IdentifierRole::Predicate, *span)?;
             for column in columns {
-                self::column(column, rename)?;
+                self::column(column, rename, *span)?;
             }
         }
         Directive::Type(TypeDirective {
@@ -440,7 +440,7 @@ fn directive(
             span,
         }) => {
             set(name, rename, IdentifierRole::TypeName, *span)?;
-            datatype(definition, rename)?;
+            datatype(definition, rename, *span)?;
         }
         Directive::Input(InputDirective {
             predicate,
@@ -449,7 +449,7 @@ fn directive(
         }) => {
             set(predicate, rename, IdentifierRole::Predicate, *span)?;
             for column in columns.iter_mut().flatten() {
-                self::column(column, rename)?;
+                self::column(column, rename, *span)?;
             }
         }
         // The parameters are universal variables of the body, which are not renamed.
@@ -470,22 +470,22 @@ fn directive(
         }) => {
             set(name, rename, IdentifierRole::Predicate, *span)?;
             for parameter in parameters {
-                datatype(parameter, rename)?;
+                datatype(parameter, rename, *span)?;
             }
 
-            datatype(result, rename)?;
+            datatype(result, rename, *span)?;
         }
         Directive::Parameter(ParameterDirective {
             variable,
             datatype,
             value,
-            span: _,
+            span,
         }) => {
             if let Some(renamed) = rename.global(&variable.name) {
                 variable.name = renamed;
             }
             if let Some(datatype) = datatype {
-                self::datatype(datatype, rename)?;
+                self::datatype(datatype, rename, *span)?;
             }
             if let Some(value) = value {
                 term(value, rename)?;
@@ -515,16 +515,18 @@ fn directive(
     Ok(())
 }
 
-/// Renames the names inside the type of a declared column.
+/// Renames the names inside the type of a declared column, which is written in the
+/// directive at `span`.
 ///
 /// The column's name is matched by its spelling, as the label of a named argument is,
 /// and is not renamed.
 fn column(
     column: &mut ColumnDeclaration,
     rename: &mut impl IdentifierRenaming,
+    span: Option<Span>,
 ) -> Result<(), Diagnostic> {
     let ColumnDeclaration { name: _, datatype } = column;
-    self::datatype(datatype, rename)
+    self::datatype(datatype, rename, span)
 }
 
 /// Renames the names inside the value of a directive's option, if the value is a term.
@@ -547,31 +549,35 @@ fn option(
 /// the names of declared types, which are [type names](IdentifierRole::TypeName),
 /// and the labels of tuple and map types and the names of the fields of map types,
 /// which are [values](IdentifierRole::Value).
+///
+/// A type expression has no position of its own,
+/// so `span` is that of the directive or the term that it is written in.
 fn datatype(
     datatype: &mut TypeExpression,
     rename: &mut impl IdentifierRenaming,
+    span: Option<Span>,
 ) -> Result<(), Diagnostic> {
     match datatype {
         TypeExpression::Base(_) => {}
         TypeExpression::Named(name) => {
-            set(name, rename, IdentifierRole::TypeName, None)?;
+            set(name, rename, IdentifierRole::TypeName, span)?;
         }
         TypeExpression::Tuple { label, fields } => {
-            type_label(label, rename)?;
+            type_label(label, rename, span)?;
             for field in fields {
-                self::datatype(field, rename)?;
+                self::datatype(field, rename, span)?;
             }
         }
         TypeExpression::Map { label, fields } => {
-            type_label(label, rename)?;
+            type_label(label, rename, span)?;
             for (name, value) in fields {
-                set(name, rename, IdentifierRole::Value, None)?;
-                self::datatype(value, rename)?;
+                set(name, rename, IdentifierRole::Value, span)?;
+                self::datatype(value, rename, span)?;
             }
         }
         TypeExpression::Union(members) => {
             for member in members {
-                self::datatype(member, rename)?;
+                self::datatype(member, rename, span)?;
             }
         }
     }
@@ -579,13 +585,15 @@ fn datatype(
     Ok(())
 }
 
-/// Renames the label of a tuple or map type, if the label is a name.
+/// Renames the label of a tuple or map type, if the label is a name,
+/// which is written in the directive or the term at `span`.
 fn type_label(
     label: &mut TypeLabel,
     rename: &mut impl IdentifierRenaming,
+    span: Option<Span>,
 ) -> Result<(), Diagnostic> {
     if let TypeLabel::Named(name) = label {
-        set(name, rename, IdentifierRole::Value, None)?;
+        set(name, rename, IdentifierRole::Value, span)?;
     }
 
     Ok(())

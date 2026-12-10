@@ -241,3 +241,45 @@ fn an_existential_variable_in_the_body_is_refused() {
         .expect_err("refused");
     assert_eq!(problem.code(), codes::UNSUPPORTED, "{problem:?}");
 }
+
+/// Returns the variable that the normalization of the last rule of a program refuses as
+/// unbound.
+fn unbound(source: &str) -> String {
+    let problem =
+        normalized_with(source, HashMap::new(), HashMap::new()).expect_err("a variable is unbound");
+    assert_eq!(
+        problem.code(),
+        codes::UNSAFE_VARIABLE,
+        "{source}: {problem:?}"
+    );
+    let variable = problem.field("variable").expect("the error names it");
+    variable.to_owned()
+}
+
+/// An operation that reads a variable that nothing binds is an error about that variable,
+/// and not about the variable that the operation would assign, in whatever order the
+/// operations are written, and also if a negated atom has the variable.
+#[test]
+fn the_unbound_variable_is_the_one_that_no_operation_assigns() {
+    for source in [
+        "r(?x) :- a(?x), ?y > 3 .",
+        "r(?x, ?z) :- a(?x), ?z = ?y + 1 .",
+        "r(?x, ?z) :- a(?x), ?y + 1 = ?z .",
+        "r(?x, ?w) :- a(?x), ?z = ?y + 1, ?w = ?z + 1 .",
+        "r(?x, ?w) :- a(?x), ?w = ?z + 1, ?z = ?y + 1 .",
+        "r(?x) :- a(?x, ?y + 1) .",
+        "r(?x, ?z) :- a(?x), ~e(?x, ?y), ?z = ?y + 1 .",
+    ] {
+        assert_eq!(unbound(source), "y", "{source}");
+    }
+}
+
+/// Equalities that would assign each other's variables are an error about the first of the
+/// variables.
+#[test]
+fn equalities_that_would_assign_each_other_leave_the_first_variable_unbound() {
+    assert_eq!(
+        unbound("r(?x, ?a) :- a(?x), ?a = ?b + 1, ?b = ?a + 1 ."),
+        "a"
+    );
+}

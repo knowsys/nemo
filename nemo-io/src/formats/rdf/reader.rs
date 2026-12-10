@@ -286,6 +286,9 @@ impl RdfReader {
 
             run.consumed_lines = number;
         } else {
+            // The parser reports every term of a statement that does not parse,
+            // so the errors on one line are one malformed row.
+            let mut malformed_line = None;
             for quad in parser.for_reader(source) {
                 if passed + run.counts.well_formed >= limit {
                     break;
@@ -293,7 +296,14 @@ impl RdfReader {
 
                 match quad {
                     Ok(quad) => self.push_statement(&mut run, context, &quad, 0),
-                    Err(RdfParseError::Syntax(_)) => run.counts.count_malformed(0),
+                    Err(RdfParseError::Syntax(error)) => {
+                        let line = error.location().map(|range| range.start.line + 1);
+                        if line.is_none() || line != malformed_line {
+                            run.counts.count_malformed(line.unwrap_or(0));
+                        }
+
+                        malformed_line = line;
+                    }
                     // The stream itself broke, and the error would repeat for
                     // every further statement, so the read ends.
                     Err(RdfParseError::Io(error)) => {

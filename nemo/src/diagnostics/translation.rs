@@ -248,7 +248,7 @@ diagnostic_kinds! {
             => UNKNOWN_FORMAT = 5001, error, "unknown format `{name}`",
                explain "A directive names a data format that Nemo does not know.",
                hint "name one of the formats csv, tsv, dsv, rdf, ntriples, nquads, turtle, \
-                     trig, rdfxml, json, parquet, or sparql";
+                     trig, rdfxml, json, jsonl, parquet, or sparql";
         FeatureUnavailable { what: String, feature: String }
             => FEATURE_UNAVAILABLE = 5002, error,
                "{what} requires the `{feature}` feature, which this build does not have",

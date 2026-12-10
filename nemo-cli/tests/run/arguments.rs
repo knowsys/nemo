@@ -291,3 +291,17 @@ fn a_module_root_names_modules_in_its_directory() {
         );
     }
 }
+
+/// The value of a parameter may be followed by a comment.
+#[test]
+fn a_comment_after_a_parameter_value_is_no_part_of_it() {
+    let directory = workspace("param-comment");
+    write(&directory, "program.rls", "@parameter $v .\nout($v) .\n");
+
+    let outcome = run(
+        &directory,
+        &["program.rls", "-P", "--report", "none", "-p", "v=1 % c"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "out(1) .\n");
+}

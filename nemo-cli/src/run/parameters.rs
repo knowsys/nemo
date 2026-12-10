@@ -6,6 +6,7 @@ use nemo::{
     codes::PARAMETER_WITHOUT_VALUE,
     engine::Engine,
     model::{Directive, SourceId, Statement},
+    parser::ends_with_terminator,
 };
 use nemo_physical::diagnostics::Diagnostic;
 
@@ -72,10 +73,16 @@ impl Run<'_> {
         if name.is_empty() {
             return Err(malformed_setting(setting));
         }
-        let file = engine.add_source(
-            format!("--param {name}"),
-            format!("@parameter ${name} = {value} ."),
-        )?;
+
+        let mut declaration = format!("@parameter ${name} = {value} .");
+
+        // A comment at the end of the value hides the declaration's ` .`,
+        // which then goes on a line of its own.
+        if !ends_with_terminator(&declaration) {
+            declaration = format!("@parameter ${name} = {value}\n.");
+        }
+
+        let file = engine.add_source(format!("--param {name}"), declaration)?;
         Ok(Parameter {
             setting: setting.to_string(),
             name: name.to_string(),

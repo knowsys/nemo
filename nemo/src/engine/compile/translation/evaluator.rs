@@ -9,10 +9,7 @@ use nemo_physical::{
 
 use crate::{
     analysis::{self, TermResolver, place_fact_arguments},
-    engine::{
-        compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
-        sources::Sources,
-    },
+    engine::compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
     model::{Fact, Identifier, Span, Term, TypeExpression},
 };
 
@@ -29,27 +26,23 @@ pub(crate) struct TermEvaluator<'a> {
     /// The label scope of the program's blank nodes,
     /// or `None` if no program has created one.
     program_blanks: Option<LabelScope>,
-    /// The registered source texts, which a hint can quote.
-    sources: &'a Sources,
     /// The context in which ground expressions are evaluated.
     context: EvaluationContext,
 }
 
 impl<'a> TermEvaluator<'a> {
-    /// Creates an evaluator over the translation state of the loaded program,
-    /// the dictionary and the source texts of its engine,
+    /// Creates an evaluator over the translation state of the loaded program
+    /// and the dictionary of its engine,
     /// which evaluates ground expressions in `context`.
     pub(crate) fn new(
         state: &'a TranslationState,
         dictionary: &'a Dictionary,
-        sources: &'a Sources,
         context: EvaluationContext,
     ) -> Self {
         Self {
             state,
             dictionary,
             program_blanks: dictionary.find_shared_label_scope(PROGRAM_BLANK_NODES),
-            sources,
             context,
         }
     }
@@ -61,8 +54,11 @@ impl<'a> TermEvaluator<'a> {
 
     /// Returns the fact with named arguments placed at their declared positions,
     /// or `None` if the fact has no named arguments.
+    ///
+    /// The fact is given from outside the program, so its positions lie in no source text,
+    /// and a hint quotes its terms as the model writes them.
     pub(crate) fn positional_fact(&self, fact: &Fact) -> Result<Option<Fact>, Diagnostic> {
-        let text = |span: Span| self.sources.span_text(span).map(str::to_owned);
+        let text = |_: Span| None;
         place_fact_arguments(fact, &self.state.normalization_context(self, &text))
     }
 

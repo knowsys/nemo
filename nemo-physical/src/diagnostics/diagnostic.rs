@@ -193,6 +193,12 @@ impl Diagnostic {
         self
     }
 
+    /// Removes the labels, so that the diagnostic points into no source text.
+    pub fn without_labels(mut self) -> Self {
+        self.0.labels.clear();
+        self
+    }
+
     /// Rewrites every sentence of the diagnostic:
     /// its message, the messages of its labels, its notes and its hints.
     ///
@@ -376,5 +382,24 @@ mod tests {
             .without_hints()
             .with_hint("call `cancelSuspended`");
         assert_eq!(diagnostic.hints(), ["call `cancelSuspended`"]);
+    }
+
+    /// Removing the labels keeps the message, the notes and the hints.
+    #[test]
+    fn a_diagnostic_without_labels_keeps_its_texts() {
+        let span = Span {
+            file: SourceId::new(0),
+            start: 2,
+            end: 4,
+        };
+        let diagnostic = Diagnostic::error(Code::new(1), "refused")
+            .with_label(span, "here")
+            .with_note("a note")
+            .with_hint("a hint")
+            .without_labels();
+        assert!(diagnostic.labels().is_empty());
+        assert_eq!(diagnostic.message(), "refused");
+        assert_eq!(diagnostic.notes(), ["a note"]);
+        assert_eq!(diagnostic.hints(), ["a hint"]);
     }
 }

@@ -19,7 +19,8 @@
 //! an equality between an unbound variable and an expression over bound variables is an
 //! *assignment*, which binds the variable, and the operations are passed over in order until a
 //! pass finds no further assignment.
-//! Every operation that is left is a *filter*.
+//! Every operation that is left is a *filter*, which reads bound variables only:
+//! an operation with a variable that nothing binds is an error.
 //!
 //! The conditions of a normalized body are in the order in which they are compiled:
 //! the conditions of the atoms' columns, then the bindings, the assignments and the filters.
@@ -249,7 +250,8 @@ fn variable_term(name: &str, span: Option<Span>) -> Term {
 ///
 /// Fails for a named argument that its predicate's declaration does not allow,
 /// for an existential variable in the body, for a constant that is not valid,
-/// and for a pattern that cannot be destructured.
+/// for a pattern that cannot be destructured,
+/// and for an operation that reads a variable which nothing binds.
 pub(crate) fn normalize(
     rule: &Rule,
     context: &NormalizationContext<'_>,
@@ -280,7 +282,8 @@ pub(crate) fn normalize(
 /// whose atoms have their named arguments placed.
 ///
 /// Fails for an existential variable in an atom, for a constant that is not valid,
-/// and for a pattern that cannot be destructured.
+/// for a pattern that cannot be destructured,
+/// and for an operation that reads a variable which nothing binds.
 pub(crate) fn normalize_body(
     atoms: &[&Atom],
     operations: Vec<&Operation>,
@@ -485,6 +488,10 @@ impl BodyNormalizer<'_> {
             }
         }
 
+        if let Some(problem) = self.unbound_variable(&pending) {
+            return Err(problem);
+        }
+
         conditions.extend(
             pending
                 .into_iter()
@@ -525,6 +532,60 @@ impl BodyNormalizer<'_> {
         }
 
         None
+    }
+
+    /// Returns the error for an unbound variable that the operations read which the binding
+    /// fixpoint left over, or `None` if they read bound variables only.
+    ///
+    /// The error is about the first unbound variable that none of the operations would assign.
+    /// An equality with an unbound variable on one side would assign the variable if its other
+    /// side were bound, so such a variable is unbound only because another one is.
+    /// If there is no other one, as for equalities that would assign each other's variables,
+    /// the error is about the first unbound variable.
+    fn unbound_variable(&self, pending: &[(Operation, FilterOrigin)]) -> Option<Diagnostic> {
+        let assigned: HashSet<&str> = pending
+            .iter()
+            .filter(|(operation, _)| {
+                operation.operator == Operator::Equal && operation.arguments.len() == 2
+            })
+            .flat_map(|(operation, _)| &operation.arguments)
+            .filter_map(|side| self.unbound_name(side))
+            .collect();
+
+        let mut unbound: Vec<(&Term, &str)> = Vec::new();
+        for (operation, _) in pending {
+            operation.walk(&mut |term| {
+                if let Some(name) = self.unbound_name(term) {
+                    unbound.push((term, name));
+                }
+            });
+        }
+
+        let (term, name) = unbound
+            .iter()
+            .find(|(_, name)| !assigned.contains(name))
+            .or(unbound.first())?;
+        Some(
+            TranslationError::UnsafeVariable {
+                role: String::from("variable"),
+                variable: (*name).to_owned(),
+            }
+            .at(term.span),
+        )
+    }
+
+    /// Returns the name of a term that is a universal variable which nothing binds,
+    /// or `None` for any other term.
+    fn unbound_name<'t>(&self, term: &'t Term) -> Option<&'t str> {
+        match &term.kind {
+            TermKind::Variable(variable)
+                if variable.kind == VariableKind::Universal
+                    && !self.bound.contains(&variable.name) =>
+            {
+                Some(&variable.name)
+            }
+            _ => None,
+        }
     }
 
     /// Returns whether every variable of a term is bound.

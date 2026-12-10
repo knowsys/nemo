@@ -925,3 +925,83 @@ fn blank_nodes_the_program_never_created_are_refused_by_name() {
     let problem = engine.trace(&[fact]).expect_err("no such blank node");
     assert_eq!(problem.code(), codes::UNKNOWN_BLANK_NODE, "{problem:?}");
 }
+
+/// An error about a traced fact has no label, since the fact is written outside the program.
+/// A note quotes the term that a label would mark, with the fact around it.
+#[test]
+fn an_error_about_a_traced_fact_quotes_the_fact() {
+    let mut engine = run("@prefix wd: <http://example.org/wd/> .
+        @declare p(name: any) .
+        p(wd:42) .");
+    for (text, code, note) in [
+        ("p(?x)", codes::NOT_GROUND, "at `?x` in the fact `p(?x)`"),
+        (
+            "p(nme: 1)",
+            codes::UNKNOWN_ARGUMENT,
+            "at `1` in the fact `p(nme: 1)`",
+        ),
+        (
+            "p((1, 1 / 0))",
+            codes::CONSTANT_EXPRESSION_ERRORS,
+            "at `1 / 0` in the fact `p((1, 1 / 0))`: division by zero",
+        ),
+        (
+            "p(ex:a)",
+            codes::UNDECLARED_PREFIX,
+            "at `ex:a` in the fact `p(ex:a)`",
+        ),
+        ("ex:p(1)", codes::UNDECLARED_PREFIX, "in the fact `ex:p(1)`"),
+    ] {
+        let fact = Fact::parse_loose(text).expect("the text is a fact");
+        for problem in [
+            engine
+                .check_traceable(std::slice::from_ref(&fact))
+                .expect_err("the fact does not fit the program"),
+            engine
+                .trace(&[fact])
+                .expect_err("the fact does not fit the program"),
+        ] {
+            assert_eq!(problem.code(), code, "{text}: {problem:?}");
+            assert!(problem.labels().is_empty(), "{text}: {problem:?}");
+            assert_eq!(problem.notes(), [note], "{text}: {problem:?}");
+        }
+    }
+
+    // A hint quotes the terms of the fact too.
+    let fact = Fact::parse_loose("p(wd: 42)").expect("the text is a fact");
+    let problem = engine
+        .trace(&[fact])
+        .expect_err("the argument has no such name");
+    assert_eq!(
+        problem.hints(),
+        ["write `wd:42` without spaces for the prefixed name"],
+        "{problem:?}"
+    );
+}
+
+/// A traced fact that names a predicate of a module as the program does gets a hint to name
+/// it as the results print it, which traces.
+#[test]
+fn a_qualified_predicate_in_a_traced_fact_gets_a_hint() {
+    let mut engine = run("@module tc {
+            @input edge .
+            @output reach .
+            reach(?x, ?y) :- edge(?x, ?y) .
+        }
+        e(1, 2) .
+        @use tc { edge: e } as a .
+        @output a::reach .");
+    let fact = Fact::parse_loose("a::reach(1, 2)").expect("the text is a fact");
+    let problem = engine
+        .trace(&[fact])
+        .expect_err("the fact names its predicate as the program does");
+    assert_eq!(problem.code(), codes::UNKNOWN_PREDICATE, "{problem:?}");
+    assert_eq!(problem.field("predicate"), Some("a::reach"));
+    assert_eq!(
+        problem.hints(),
+        ["write the predicate of a module as the results print it, as in `<a::reach>(1, 2)`"]
+    );
+
+    let response = trace(&mut engine, "<a::reach>(1, 2) .");
+    assert!(response.proof(0).is_some(), "{response:?}");
+}

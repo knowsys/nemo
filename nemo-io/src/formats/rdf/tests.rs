@@ -153,6 +153,28 @@ fn a_malformed_line_is_one_malformed_row() {
     );
 }
 
+/// A Turtle statement with several terms that do not parse is one malformed row,
+/// on the line of the statement.
+///
+/// The parser reports each of the terms, and a statement on another line counts on its own.
+#[test]
+fn a_statement_with_several_errors_is_one_malformed_row() {
+    let triples = "<http://x/s1> <http://x/p> <http://x/o> .\n\
+                       <rel> <p> <o> .\n\
+                       <http://x/s2> <http://x/p> <http://x/o> .\n\
+                       <other> <http://x/p> <http://x/o> .\n";
+    let mut dictionary = Dictionary::new();
+    let loaded = RdfReader::new(RdfReaderOptions::new(RdfVariant::Turtle))
+        .read(
+            triples.as_bytes(),
+            &mut dictionary,
+            EvaluationContext::now(),
+        )
+        .expect("the triples read");
+    assert_eq!((loaded.rows.len(), loaded.counts.malformed), (2, 2));
+    assert_eq!(loaded.counts.first_malformed, Some(2));
+}
+
 /// The limit counts statements before the condition, so a condition reduces the rows of a
 /// read with a limit, and never makes it read further into the resource.
 #[test]

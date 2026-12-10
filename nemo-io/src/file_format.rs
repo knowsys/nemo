@@ -403,14 +403,15 @@ mod tests {
     use super::*;
 
     /// The name of every format.
-    const NAMES: [&str; 12] = [
+    const NAMES: [&str; 13] = [
         "csv", "tsv", "dsv", "rdf", "ntriples", "nquads", "turtle", "trig", "rdfxml", "json",
-        "parquet", "sparql",
+        "jsonl", "parquet", "sparql",
     ];
 
     /// Every format's name maps back to the format, and an unknown name maps to none.
     #[test]
     fn names_round_trip() {
+        assert_eq!(FileFormat::ALL.map(FileFormat::name), NAMES);
         for name in NAMES {
             let format = FileFormat::from_name(name).expect("a known name");
             assert_eq!(format.name(), name);

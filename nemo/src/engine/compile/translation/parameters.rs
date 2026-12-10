@@ -78,16 +78,20 @@ impl Validator<'_> {
         &mut self,
         parameters: Vec<&ParameterDirective>,
     ) -> Result<(), Diagnostic> {
-        for parameter in &parameters {
+        for (position, parameter) in parameters.iter().enumerate() {
             let name = &parameter.variable.name;
-            let declarations = parameters
+            let first = parameters[..position]
                 .iter()
-                .filter(|other| other.variable.name == *name)
-                .count();
-            if declarations > 1 && !self.unvalued.contains(name) {
-                self.report_or_fail(
-                    TranslationError::DuplicateParameter { name: name.clone() }.at(parameter.span),
-                )?;
+                .find(|earlier| earlier.variable.name == *name);
+            if let Some(first) = first
+                && !self.unvalued.contains(name)
+            {
+                let problem =
+                    TranslationError::DuplicateParameter { name: name.clone() }.at(parameter.span);
+                self.report_or_fail(match first.span {
+                    Some(span) => problem.with_label(span, "first declared here"),
+                    None => problem,
+                })?;
                 self.unvalued.insert(name);
             }
         }
@@ -222,7 +226,7 @@ impl Validator<'_> {
                 }
             };
             if !declared.admits(grounded.as_ref(), &self.state.referenced_types) {
-                let supplied = Type::of_value(grounded.as_ref());
+                let supplied = Type::of_whole_value(grounded.as_ref());
                 return Err(TypeError::ParameterOutsideType {
                     name: parameter.variable.name.clone(),
                     declared: TypeSyntax::of(&declared).to_string(),

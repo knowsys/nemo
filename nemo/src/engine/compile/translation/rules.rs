@@ -6,6 +6,7 @@ use nemo_physical::{diagnostics::Diagnostic, function::StackProgram};
 
 use crate::{
     analysis::{NormalizedRule, terms::collect_aggregates},
+    codes,
     diagnostics::TranslationError,
     engine::{
         compile::compiled::{
@@ -18,7 +19,7 @@ use crate::{
             unsupported,
         },
     },
-    model::{Atom, Rule, Span, TermKind, VariableKind, Walk},
+    model::{Atom, Literal, Rule, Span, TermKind, VariableKind, Walk},
 };
 
 /// A rule's compiled head: its ordinary atoms,
@@ -55,6 +56,32 @@ fn creates_values(atom: &Atom) -> bool {
     })
 }
 
+/// Returns the error about a variable that the body of a rule does not bind with a note,
+/// if the variable occurs in a negated atom of the rule, which does not bind it.
+///
+/// Any other error is returned as it is.
+fn note_negated_variable(problem: Diagnostic, rule: &Rule) -> Diagnostic {
+    let Some(name) = problem
+        .field("variable")
+        .filter(|_| problem.code() == codes::UNSAFE_VARIABLE)
+    else {
+        return problem;
+    };
+    let negated = rule.body.iter().any(|literal| match literal {
+        Literal::Negative(atom) => atom
+            .variables()
+            .iter()
+            .any(|variable| variable.kind == VariableKind::Universal && variable.name == name),
+        _ => false,
+    });
+    if !negated {
+        return problem;
+    }
+
+    let note = format!("`?{name}` occurs in a negated atom, which does not bind it");
+    problem.with_note(note)
+}
+
 impl<'a> Validator<'a> {
     /// Compiles one rule for execution, from its normal form,
     /// and returns it with the written names of its rule columns.
@@ -62,8 +89,9 @@ impl<'a> Validator<'a> {
         &mut self,
         rule: &Rule,
     ) -> Result<(CompiledRule, Vec<Option<String>>), Diagnostic> {
-        let normalized = self.normalize(rule)?;
-        compile_rule(&normalized, self)
+        self.normalize(rule)
+            .and_then(|normalized| compile_rule(&normalized, self))
+            .map_err(|problem| note_negated_variable(problem, rule))
     }
 }
 

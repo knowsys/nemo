@@ -11,7 +11,7 @@ mod sources;
 
 pub use sources::{SourceLookup, SourceTexts};
 
-use std::{io::IsTerminal, ops::Range};
+use std::{borrow::Cow, io::IsTerminal, ops::Range};
 
 use ariadne::{Color, Config, IndexType, Report, ReportKind};
 
@@ -47,6 +47,39 @@ fn subject_notes(diagnostic: &Diagnostic) -> Vec<String> {
     }
 
     notes
+}
+
+/// Returns a source text for the snippet writer, in which a line ends at a line feed only,
+/// as [Span::line_starts] counts the lines.
+///
+/// The writer also ends a line at a carriage return without a line feed, at a vertical tab,
+/// at a form feed, and at the characters U+0085, U+2028 and U+2029.
+/// Each of these is replaced by a space of the same length in bytes,
+/// so that the byte ranges of the labels stay valid.
+fn with_line_feeds_only(text: &str) -> Cow<'_, str> {
+    let space_for = |(character, next): (char, Option<char>)| match character {
+        // The carriage return of a `\r\n` belongs to the line break.
+        '\r' if next == Some('\n') => None,
+        '\r' | '\u{b}' | '\u{c}' => Some(' '),
+        '\u{85}' => Some('\u{a0}'),
+        '\u{2028}' | '\u{2029}' => Some('\u{2002}'),
+        _ => None,
+    };
+
+    // Each character with the one after it.
+    let pairs = || {
+        let following = text.chars().skip(1).map(Some).chain([None]);
+        text.chars().zip(following)
+    };
+    if !pairs().any(|pair| space_for(pair).is_some()) {
+        return Cow::Borrowed(text);
+    }
+
+    Cow::Owned(
+        pairs()
+            .map(|pair| space_for(pair).unwrap_or(pair.0))
+            .collect(),
+    )
 }
 
 /// Returns the text that the rendering shows for a label:
@@ -274,6 +307,9 @@ impl<'a> Renderer<'a> {
             .collect();
         quoted.sort_unstable();
         quoted.dedup();
+        let quoted = quoted
+            .into_iter()
+            .map(|(name, text)| (name, with_line_feeds_only(text)));
 
         let mut rendered = Vec::new();
         report
@@ -524,5 +560,48 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(rendered, expected);
+    }
+
+    /// A snippet counts lines as the locations of the labels do: only a line feed ends a line.
+    ///
+    /// A character that other tools take for a line break adds no line and moves no column.
+    #[test]
+    fn only_a_line_feed_ends_a_line() {
+        for unusual in ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let text = format!("p(\"a{unusual}b\") .\nq(?x) :- .\n");
+            let at = |position: usize| {
+                let start = u32::try_from(position).expect("the text is short");
+                Span {
+                    file: SourceId::new(0),
+                    start,
+                    end: start + 1,
+                }
+            };
+            let sources = SourceTexts::detached("test.rls", text.as_str());
+            let show = |span: Span| {
+                Renderer::plain(&sources).show(
+                    &Diagnostic::error(Code::new(1001), "expected a term").with_label(span, ""),
+                )
+            };
+
+            // The `.` that ends the second line.
+            let second = at(text.rfind('.').expect("the rule ends"));
+            assert_eq!(second.line_column(&text), (2, 10), "{unusual:?}");
+            let rendered = show(second);
+            assert!(
+                rendered.contains("test.rls:2:10"),
+                "{unusual:?}:\n{rendered}"
+            );
+            assert!(rendered.contains("q(?x) :- ."), "{unusual:?}:\n{rendered}");
+
+            // The `b` after the character, on the first line.
+            let first = at(text.find('b').expect("the string holds it"));
+            assert_eq!(first.line_column(&text), (1, 6), "{unusual:?}");
+            let rendered = show(first);
+            assert!(
+                rendered.contains("test.rls:1:6"),
+                "{unusual:?}:\n{rendered}"
+            );
+        }
     }
 }

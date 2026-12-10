@@ -13,6 +13,7 @@ use nemo::{
     },
     rule,
 };
+use nemo_io::file_format::FileFormat;
 use nemo_physical::diagnostics::{Code, Diagnostic, Location};
 
 use crate::common::parse;
@@ -727,4 +728,194 @@ fn arguments_built_in_code_are_all_named_or_none_is() {
             .expect_err("one argument has no name");
         assert_eq!(refused.code(), codes::MIXED_ARGUMENTS, "{refused:?}");
     }
+}
+
+/// Returns the text of a source that a label of a problem covers.
+fn labelled<'s>(source: &'s str, problem: &Diagnostic, label: usize) -> &'s str {
+    let span = problem.labels()[label].span;
+    &source[span.start as usize..span.end as usize]
+}
+
+/// An expression or a structure with variables is refused in a negated atom and in the head of
+/// a rule with existential variables.
+///
+/// If the body binds its variables, a hint says how to assign it in the body, which loads.
+#[test]
+fn a_term_with_variables_is_unsupported_where_only_constants_are_computed() {
+    let hint = |term: &str| {
+        vec![format!(
+            "assign it to a variable in the body, as in `?v = {term}`, and write `?v` in its place"
+        )]
+    };
+    let negated = "in a negated atom";
+    let existential = "in the head of a rule with existential variables";
+    for (source, what, hints) in [
+        (
+            "a(1) . r(2) . q(?x) :- a(?x), ~r(?x + 1) .",
+            format!("an expression with variables {negated}"),
+            hint("?x + 1"),
+        ),
+        (
+            "a(1) . e((1, 2)) . q(?x) :- a(?x), ~e((?x, 2)) .",
+            format!("a tuple or map with variables {negated}"),
+            hint("(?x, 2)"),
+        ),
+        (
+            "a(1) . r(?x + 1, !z) :- a(?x) .",
+            format!("an expression with variables {existential}"),
+            hint("?x + 1"),
+        ),
+        (
+            "a(1) . h((?x, ?x), !z) :- a(?x) .",
+            format!("a tuple or map with variables {existential}"),
+            hint("(?x, ?x)"),
+        ),
+        // The body does not bind `?y`, so assigning the term would not help.
+        (
+            "a(1) . e((1, 2)) . q(?x) :- a(?x), ~e((?x, ?y)) .",
+            format!("a tuple or map with variables {negated}"),
+            Vec::new(),
+        ),
+        (
+            "a(1) . e((1, 2)) . q(?x) :- a(?x), ~e((?x, _)) .",
+            format!("a tuple or map with variables {negated}"),
+            Vec::new(),
+        ),
+    ] {
+        let problem = refusal(source);
+        assert_eq!(problem.code(), codes::UNSUPPORTED, "{source}: {problem:?}");
+        assert_eq!(problem.field("what"), Some(what.as_str()), "{source}");
+        assert_eq!(problem.hints(), hints, "{source}");
+        assert_eq!(problem.labels().len(), 1, "{source}: {problem:?}");
+    }
+
+    for source in [
+        "a(1) . r(2) . q(?x) :- a(?x), ?v = ?x + 1, ~r(?v) .",
+        "a(1) . e((1, 2)) . q(?x) :- a(?x), ?v = (?x, 2), ~e(?v) .",
+        "a(1) . r(?v, !z) :- a(?x), ?v = ?x + 1 .",
+        // A constant is computed once, with or without an expression.
+        "a(1) . r(2) . q(?x) :- a(?x), ~r(1 + 1) .",
+        "a(1) . r(1 + 1, ?x, !z) :- a(?x) .",
+    ] {
+        Engine::new()
+            .set_program(parse(source))
+            .unwrap_or_else(|problem| panic!("{source}: {problem:?}"));
+    }
+}
+
+/// The error about an unbound variable names the variable that nothing binds, where a
+/// condition reads it.
+#[test]
+fn an_unbound_variable_is_named_where_a_condition_reads_it() {
+    let source = "a(1) . e(1, 2) . r(?x, ?z) :- a(?x), ~e(?x, ?y), ?z = ?y + 1 .";
+    let problem = refusal(source);
+    assert_eq!(problem.code(), codes::UNSAFE_VARIABLE, "{problem:?}");
+    assert_eq!(
+        problem.message(),
+        "variable `?y` is not bound in the rule body"
+    );
+    assert_eq!(labelled(source, &problem, 0), "?y");
+    assert!(
+        problem.labels()[0].span.start as usize > source.find('=').expect("an assignment"),
+        "the label is in the condition: {problem:?}"
+    );
+}
+
+/// The error about an unbound variable has a note if a negated atom of the rule has the
+/// variable, wherever the rule needs the variable bound.
+#[test]
+fn an_unbound_variable_of_a_negated_atom_gets_a_note() {
+    let note = ["`?y` occurs in a negated atom, which does not bind it"];
+    for (source, message) in [
+        (
+            "a(1) . e(1, 2) . r(?x, ?y) :- a(?x), ~e(?x, ?y) .",
+            "head variable `?y` is not bound in the rule body",
+        ),
+        (
+            "a(1) . e(1, 2) . r(?x) :- a(?x), ~e(?x, ?y), ?y > 3 .",
+            "variable `?y` is not bound in the rule body",
+        ),
+        (
+            "a(1) . e(1, 2) . r(?x, #sum(?y)) :- a(?x), ~e(?x, ?y) .",
+            "aggregated variable `?y` is not bound in the rule body",
+        ),
+    ] {
+        let problem = refusal(source);
+        assert_eq!(problem.message(), message, "{source}: {problem:?}");
+        assert_eq!(problem.notes(), note, "{source}: {problem:?}");
+    }
+
+    // A variable that no atom has gets no note.
+    let problem = refusal("a(1) . e(1, 2) . r(?x, ?y) :- a(?x), ~e(?x, _) .");
+    assert_eq!(problem.code(), codes::UNSAFE_VARIABLE, "{problem:?}");
+    assert!(problem.notes().is_empty(), "{problem:?}");
+}
+
+/// An unbound variable after `per` is named as a `per` variable.
+#[test]
+fn an_unbound_variable_after_per_is_named_as_one() {
+    let problem = refusal("v(g, 1) . r(?g, #sum(?x per ?y)) :- v(?g, ?x) .");
+    assert_eq!(problem.code(), codes::UNSAFE_VARIABLE, "{problem:?}");
+    assert_eq!(
+        problem.message(),
+        "`per` variable `?y` is not bound in the rule body"
+    );
+}
+
+/// A parameter that is declared twice is reported at its second declaration,
+/// and the first one is shown too.
+#[test]
+fn a_parameter_declared_twice_shows_both_declarations() {
+    let source = "@parameter $p = 1 .\n@parameter $p = 2 .\nq($p) .";
+    let problem = refusal(source);
+    assert_eq!(problem.code(), codes::DUPLICATE_PARAMETER, "{problem:?}");
+    assert_eq!(problem.labels().len(), 2, "{problem:?}");
+    assert_eq!(labelled(source, &problem, 0), "@parameter $p = 2 .");
+    assert_eq!(labelled(source, &problem, 1), "@parameter $p = 1 .");
+    assert_eq!(problem.labels()[1].message, "first declared here");
+}
+
+/// The type of a value that a declaration excludes is printed through every level,
+/// so that the message shows where the value differs.
+#[test]
+fn the_type_of_an_excluded_value_is_printed_whole() {
+    let problem =
+        refusal("@declare p((int, (int, (int, {k: iri})))) .\np((1, (2, (3, {k: \"z\"})))) .");
+    assert_eq!(
+        problem.code(),
+        codes::FACT_OUTSIDE_DECLARATION,
+        "{problem:?}"
+    );
+    assert_eq!(
+        problem.field("value"),
+        Some("(int, (int, (int, {k: string})))"),
+        "{problem:?}"
+    );
+
+    let problem = refusal(
+        "@parameter $p: (int, (int, (int, {k: iri}))) = (1, (2, (3, {k: \"z\"}))) .\nq($p) .",
+    );
+    assert_eq!(problem.code(), codes::PARAMETER_OUTSIDE_TYPE, "{problem:?}");
+    assert_eq!(
+        problem.field("supplied"),
+        Some("(int, (int, (int, {k: string})))"),
+        "{problem:?}"
+    );
+}
+
+/// The hint for an unknown format lists every format, in the order of the formats.
+#[test]
+fn the_hint_for_an_unknown_format_lists_every_format() {
+    let problem = refusal("@import p from xls { resource: \"a.csv\" } .");
+    assert_eq!(problem.code(), codes::UNKNOWN_FORMAT, "{problem:?}");
+    let [hint] = problem.hints() else {
+        panic!("one hint: {problem:?}");
+    };
+    let listed: Vec<&str> = hint
+        .strip_prefix("name one of the formats ")
+        .expect("the hint lists the formats")
+        .split(", ")
+        .map(|name| name.trim_start_matches("or "))
+        .collect();
+    assert_eq!(listed, FileFormat::ALL.map(FileFormat::name));
 }

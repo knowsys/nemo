@@ -82,7 +82,7 @@ impl<'a> Validator<'a> {
             return Ok(());
         }
 
-        let typed = Type::of_value(value);
+        let typed = Type::of_whole_value(value);
         let mut problem = TypeError::FactOutsideDeclaration {
             name: name.to_owned(),
             column: position + 1,

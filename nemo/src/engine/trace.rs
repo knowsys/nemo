@@ -14,8 +14,53 @@ use crate::{
     analysis::{TermResolver, terms::collect_blank_nodes},
     diagnostics::{EngineError, TraceError},
     engine::{Engine, compile::translation::TermEvaluator, stores::Registered},
-    model::{Fact, Identifier, Term, TermKind},
+    model::{Fact, Identifier, Term, TermKind, Walk},
 };
+
+/// Returns a fact as it is written, without its closing ` .`.
+fn written(fact: &Fact) -> String {
+    let written = fact.to_string();
+    written.strip_suffix(" .").unwrap_or(&written).to_owned()
+}
+
+/// Returns an error about a fact that was given from outside the program,
+/// with a note in place of each of its labels.
+///
+/// The positions of such a fact lie in no registered source,
+/// so a label would point into the text of another one.
+/// The note quotes the term of the fact that the label marks, or the fact alone if the label
+/// marks no single term, and ends with the label's message if it has one.
+fn about_given_fact(problem: Diagnostic, fact: &Fact) -> Diagnostic {
+    let fact_text = written(fact);
+    let notes: Vec<String> = problem
+        .labels()
+        .iter()
+        .map(|label| {
+            let mut marked = None;
+            fact.walk(&mut |term| {
+                if marked.is_none() && term.span == Some(label.span) {
+                    marked = Some(term);
+                }
+            });
+
+            let place = match marked {
+                Some(term) => format!("at `{term}` in the fact `{fact_text}`"),
+                None => format!("in the fact `{fact_text}`"),
+            };
+            if label.message.is_empty() {
+                place
+            } else {
+                format!("{place}: {}", label.message)
+            }
+        })
+        .collect();
+
+    notes
+        .into_iter()
+        .fold(problem.without_labels(), |problem, note| {
+            problem.with_note(note)
+        })
+}
 
 impl Engine {
     /// Returns the wall time in nanoseconds of the rule applications that stored facts of a
@@ -36,6 +81,8 @@ impl Engine {
     /// A fact is an error if its predicate is unknown, was introduced by a pipeline stage,
     /// or is not stored with all its facts.
     /// The first error is returned.
+    /// The facts are given from outside the program, so an error has no label,
+    /// and [quotes the fact](about_given_fact) where a label would mark a place in it.
     pub(super) fn ground_facts(
         &self,
         facts: &[Fact],
@@ -49,7 +96,10 @@ impl Engine {
         let evaluator = self.term_evaluator();
         facts
             .iter()
-            .map(|fact| self.ground_fact(&evaluator, fact))
+            .map(|fact| {
+                self.ground_fact(&evaluator, fact)
+                    .map_err(|problem| about_given_fact(problem, fact))
+            })
             .collect()
     }
 
@@ -62,6 +112,23 @@ impl Engine {
         evaluator: &TermEvaluator<'_>,
         fact: &Fact,
     ) -> Result<(TableId, Vec<DataValue>), Diagnostic> {
+        // Linking gave the predicate of a module a name of its own,
+        // which is not the qualified name that the program writes.
+        if let Identifier::Qualified { module, name } = &fact.predicate {
+            let printed = Fact {
+                predicate: Identifier::Iri(format!("{module}::{name}")),
+                ..fact.clone()
+            };
+            return Err(EngineError::UnknownPredicate {
+                predicate: fact.predicate.to_string(),
+            }
+            .diagnostic()
+            .with_hint(format!(
+                "write the predicate of a module as the results print it, as in `{}`",
+                written(&printed)
+            )));
+        }
+
         let positional = evaluator.positional_fact(fact)?;
         let fact = positional.as_ref().unwrap_or(fact);
         let name = evaluator.resolve(&fact.predicate, fact.span)?;
@@ -71,11 +138,10 @@ impl Engine {
 
         // A predicate kept in full has a table column for each argument.
         if fact.terms.len() != width {
-            let written = fact.to_string();
             return Err(TraceError::FactArity {
                 predicate: name,
                 arity: width.into(),
-                fact: written.strip_suffix(" .").unwrap_or(&written).to_owned(),
+                fact: written(fact),
                 found: fact.terms.len().into(),
             }
             .diagnostic());
@@ -110,18 +176,20 @@ impl Engine {
     /// The terms of any other selection are evaluated as the program's constants are,
     /// and a blank node is refused, since it names a stored null and such a predicate's facts
     /// are derived anew.
+    /// The terms are given from outside the program, as the facts of
+    /// [ground_facts](Self::ground_facts) are, and an error quotes them as a fact.
     pub(super) fn ground_selection(
         &self,
         predicate: &str,
         terms: Vec<Term>,
     ) -> Result<Vec<DataValue>, Diagnostic> {
+        let fact = Fact::new(Identifier::Iri(predicate.to_owned()), terms);
         if self.whole_predicate(predicate).is_ok() {
-            let fact = Fact::new(Identifier::Iri(predicate.to_owned()), terms);
-            let mut grounded = self.ground_facts(&[fact])?;
+            let mut grounded = self.ground_facts(std::slice::from_ref(&fact))?;
             let (_, values) = grounded.pop().expect("one fact grounds to one row");
             return Ok(values);
         }
-        if let Some(label) = terms.iter().find_map(|term| match &term.kind {
+        if let Some(label) = fact.terms.iter().find_map(|term| match &term.kind {
             TermKind::BlankNode(label) => Some(label.clone()),
             _ => None,
         }) {
@@ -129,7 +197,11 @@ impl Engine {
         }
 
         let evaluator = self.term_evaluator();
-        terms.iter().map(|term| evaluator.evaluate(term)).collect()
+        fact.terms
+            .iter()
+            .map(|term| evaluator.evaluate(term))
+            .collect::<Result<_, _>>()
+            .map_err(|problem| about_given_fact(problem, &fact))
     }
 
     /// Returns the text of written ground terms, as the engine writes their values,
@@ -169,11 +241,6 @@ impl Engine {
     /// It evaluates in the engine's context, as the runs do,
     /// and reports problems as the validation of a written program does.
     fn term_evaluator(&self) -> TermEvaluator<'_> {
-        TermEvaluator::new(
-            &self.translation,
-            &self.stores.dictionary,
-            &self.sources,
-            self.context,
-        )
+        TermEvaluator::new(&self.translation, &self.stores.dictionary, self.context)
     }
 }

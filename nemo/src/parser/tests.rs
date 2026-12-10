@@ -1493,3 +1493,69 @@ fn the_marker_of_a_missing_value_belongs_to_column_formats() {
     let (_, diagnostics) = Program::parse("p(int?) .");
     assert_eq!(diagnostics[0].code(), codes::MARKER_WITHOUT_NAME);
 }
+
+/// A fact that is parsed with or without its ` .` may be followed by a comment.
+#[test]
+fn a_comment_may_follow_a_loose_fact() {
+    for source in [
+        "e(1, 2) % why",
+        "e(1, 2) . % why",
+        "e(1, 2) /* why */",
+        "e(1, 2) .",
+        "e(1, 2)",
+    ] {
+        let fact =
+            Fact::parse_loose(source).unwrap_or_else(|problem| panic!("{source}: {problem:?}"));
+        assert_eq!(fact.to_string(), "e(1, 2) .", "{source}");
+    }
+
+    // A text that ends before the fact does is an error about the end of the input.
+    let problem = Fact::parse_loose("e(1, 2 % why").expect_err("the atom is not closed");
+    assert_eq!(
+        problem.field("found"),
+        Some("the end of the input"),
+        "{problem:?}"
+    );
+}
+
+/// An IRI with whitespace in it, where a term starts, is one error over the whole of it,
+/// and the statements around it still parse.
+#[test]
+fn whitespace_in_an_iri_is_one_error() {
+    for source in [
+        "p(<http://example.org/a b>) .\ngood(1) .",
+        "p(1, <http://example.org/a\tb>) .\ngood(1) .",
+        "<http://example.org/a b>(1) .\ngood(1) .",
+        "@prefix ex: <http://exa mple.org/> .\ngood(1) .",
+        "q(?x) :- p(?x), ?x = <http://example.org/a b> .\ngood(1) .",
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].code(),
+            codes::WHITESPACE_IN_IRI,
+            "{source}: {diagnostics:?}"
+        );
+
+        let span = diagnostics[0].labels()[0].span;
+        let written = &source[span.start as usize..span.end as usize];
+        assert!(
+            written.starts_with("<http://exa") && written.ends_with('>'),
+            "{source}: {written}"
+        );
+        assert_eq!(program.to_string(), "good(1) .", "{source}");
+    }
+}
+
+/// A `<` after an operand or a name compares, also if a `>` follows later on its line.
+#[test]
+fn a_comparison_before_a_later_greater_than_is_no_iri() {
+    for source in [
+        "p(?x) :- q(?x, ?y), ?x < 3, 4 > ?y .",
+        "p(?x) :- q(?x, ?y), a < b, c > d .",
+        "p(?x) :- q(?x, ?y), (?x) < 3, 4 > ?y .",
+        "p(?x) :- q(?x, ?y), \"a\" < ?x, ?y > 1 .",
+    ] {
+        Rule::parse(source).unwrap_or_else(|problem| panic!("{source}: {problem:?}"));
+    }
+}

@@ -27,7 +27,7 @@ use crate::{
         },
         compile::translation::unsupported,
     },
-    model::{Aggregate, Atom, Identifier, Operation, Span, Term, TermKind, VariableKind},
+    model::{Aggregate, Atom, Identifier, Operation, Span, Term, TermKind, VariableKind, Walk},
 };
 
 /// Returns the diagnostic of an unsafe rule, for a variable that the body does not bind.
@@ -286,6 +286,7 @@ impl RuleCompiler<'_> {
     /// A variable that the positive body binds becomes a shared column,
     /// and every other column is private to the atom.
     /// Constants and repeated variables become filters over the atom's own columns.
+    /// An expression or a structure with variables in it is refused.
     /// A variable that the positive body does not bind is local to one negated atom,
     /// so using it in two of them is an error.
     /// `foreign` contains the local variables of the earlier negated atoms,
@@ -374,6 +375,10 @@ impl RuleCompiler<'_> {
                 unsupported("an existential variable in a negated atom", term.span),
             ),
             _ => {
+                if computes_with_variables(term) {
+                    return Err(self.unsupported_computation(term, "a negated atom"));
+                }
+
                 // A ground term, or a parameter, becomes a private column constrained to its
                 // value.
                 let Some(value) = constant_value(self.context.resolver(), term)? else {
@@ -396,7 +401,8 @@ impl RuleCompiler<'_> {
     ///
     /// Universal variables join the frontier, existential variables are numbered in order of
     /// first mention, and every other term is a constant.
-    /// A term that calls a nondeterministic function is refused, since it is no constant.
+    /// A term that computes with variables or calls a nondeterministic function is refused,
+    /// since it is no constant.
     /// The head's atoms share `frontier` and `existentials`, the numbers of the existential
     /// variables by name.
     pub(super) fn existential_atom(
@@ -427,6 +433,13 @@ impl RuleCompiler<'_> {
                     return Err(TranslationError::AnonymousAsValue.at(term.span));
                 }
                 _ => {
+                    if computes_with_variables(term) {
+                        return Err(self.unsupported_computation(
+                            term,
+                            "the head of a rule with existential variables",
+                        ));
+                    }
+
                     let Some(value) = constant_value(self.context.resolver(), term)? else {
                         return Err(unsupported_nondeterministic(
                             "a nondeterministic function in the head of a rule with \
@@ -447,6 +460,33 @@ impl RuleCompiler<'_> {
         }
 
         Ok(ExistentialAtom { table, columns })
+    }
+
+    /// Returns the error for a term that computes with variables at a column that takes only
+    /// a variable or a constant.
+    ///
+    /// `place` names where the column is, such as a negated atom.
+    /// If the body binds every variable of the term, a hint says how to assign the term's
+    /// value to a variable in the body.
+    fn unsupported_computation(&self, term: &Term, place: &str) -> Diagnostic {
+        let what = match &term.kind {
+            TermKind::Operation(_) => "an expression with variables",
+            _ => "a tuple or map with variables",
+        };
+        let problem = unsupported(&format!("{what} in {place}"), term.span);
+
+        let bound = term.variables().into_iter().all(|variable| {
+            variable.kind == VariableKind::Global
+                || (variable.kind == VariableKind::Universal
+                    && self.names.contains_key(&variable.name))
+        });
+        if !bound {
+            return problem;
+        }
+
+        problem.with_hint(format!(
+            "assign it to a variable in the body, as in `?v = {term}`, and write `?v` in its place"
+        ))
     }
 
     /// Compiles a head atom with aggregates.
@@ -634,7 +674,7 @@ impl RuleCompiler<'_> {
             }
             let Some(&id) = self.names.get(&variable.name) else {
                 return Err(unsafe_variable(
-                    "variable after `per`",
+                    "`per` variable",
                     &variable.name,
                     aggregate.span,
                 ));
@@ -817,6 +857,14 @@ struct NegatedColumns {
     shared_at: HashMap<VariableId, usize>,
     /// Per local variable of the atom, the delivered position of its first occurrence.
     local: HashMap<String, usize>,
+}
+
+/// Returns whether a term computes a value from variables of its rule:
+/// it has a variable other than a parameter, and no aggregate, which is an error of its own.
+fn computes_with_variables(term: &Term) -> bool {
+    let mut aggregates = Vec::new();
+    collect_aggregates(term, &mut aggregates);
+    aggregates.is_empty() && !term.is_ground()
 }
 
 /// Returns the error for a call of a nondeterministic function at a column that takes no

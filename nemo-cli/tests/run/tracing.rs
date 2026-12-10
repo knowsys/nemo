@@ -549,3 +549,80 @@ fn trace_queries_follow_the_explanation_views_protocol() {
     );
     assert_eq!(outcome.status, Some(2), "{}", outcome.stderr);
 }
+
+/// An error about a traced fact quotes the fact, and no line of the program file.
+#[test]
+fn an_error_about_a_traced_fact_quotes_the_fact() {
+    let directory = workspace("trace-fact-error");
+    write(
+        &directory,
+        "program.rls",
+        "% a comment line that a label would land on\n@declare p(name: int) .\np(1) .\n",
+    );
+
+    for (fact, message, note) in [
+        (
+            "p(?x)",
+            "[N2104] Error: a variable cannot occur here",
+            "Note: at `?x` in the fact `p(?x)`",
+        ),
+        (
+            "p(nme: 1)",
+            "[N3003] Error: `p` has no argument named `nme`",
+            "Note: at `1` in the fact `p(nme: 1)`",
+        ),
+    ] {
+        let outcome = run(&directory, &["program.rls", "-e", "none", "--trace", fact]);
+        assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+        assert!(outcome.stderr.contains(message), "{}", outcome.stderr);
+        assert!(outcome.stderr.contains(note), "{}", outcome.stderr);
+        assert!(
+            !outcome.stderr.contains("program.rls:"),
+            "{}",
+            outcome.stderr
+        );
+    }
+
+    // A comment after the fact is no part of it.
+    let outcome = run(
+        &directory,
+        &["program.rls", "-e", "none", "--trace", "p(1) % why"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert!(outcome.stdout.contains("p(1)"), "{}", outcome.stdout);
+}
+
+/// A traced fact that names a predicate of a module as the program does is answered with
+/// the name that the results print, which traces.
+#[test]
+fn a_qualified_predicate_in_a_traced_fact_is_answered_with_its_printed_name() {
+    let directory = workspace("trace-qualified");
+    write(
+        &directory,
+        "program.rls",
+        "@module tc {\n    @input edge .\n    @output reach .\n    reach(?x, ?y) :- edge(?x, ?y) .\n}\n\
+         e(1, 2) .\n@use tc { edge: e } as a .\n@output a::reach .\n",
+    );
+
+    let outcome = run(
+        &directory,
+        &["program.rls", "-e", "none", "--trace", "a::reach(1, 2)"],
+    );
+    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+    assert!(
+        outcome.stderr.contains("as in `<a::reach>(1, 2)`"),
+        "{}",
+        outcome.stderr
+    );
+    assert!(
+        !outcome.stderr.contains("uses no modules"),
+        "{}",
+        outcome.stderr
+    );
+
+    let outcome = run(
+        &directory,
+        &["program.rls", "-e", "none", "--trace", "<a::reach>(1, 2)"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+}

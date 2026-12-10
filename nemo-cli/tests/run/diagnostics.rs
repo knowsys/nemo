@@ -152,21 +152,22 @@ fn warnings_set_the_exit_code_unless_silenced() {
     );
 }
 
+/// An input of the program that is run gets a warning, also if the program states facts for it.
 #[test]
 fn an_input_of_the_run_file_is_warned_about() {
     let directory = workspace("input");
     write(
         &directory,
         "reach.rls",
-        "@input edge .\nreach(?x, ?y) :- edge(?x, ?y) .\n@output reach .\n",
+        "@input edge .\nedge(1, 2) .\nreach(?x, ?y) :- edge(?x, ?y) .\n@output reach .\n",
     );
 
     let outcome = run(&directory, &["reach.rls", "-e", "none"]);
     assert_eq!(outcome.status, Some(3), "{}", outcome.stderr);
     assert!(
-        outcome
-            .stderr
-            .contains("[N9203] Warning: input `edge` gets no facts in this run"),
+        outcome.stderr.contains(
+            "[N9203] Warning: input `edge` gets no facts from outside the program in this run"
+        ),
         "{}",
         outcome.stderr
     );
@@ -226,6 +227,50 @@ fn an_error_after_the_summary_is_set_apart_from_it() {
     );
     assert!(
         outcome.stderr.contains("\n\n[N9106] Error"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+/// The line of a diagnostic is the line that an editor shows,
+/// also after a character that some tools take for a line break.
+#[test]
+fn a_line_number_counts_line_feeds_only() {
+    let directory = workspace("line-numbers");
+    for (name, text) in [
+        ("ff.rls", "p(1) .\u{c}\nq(?x) :- .\n"),
+        ("ls.rls", "p(\"a\u{2028}b\") .\nq(?x) :- .\n"),
+        ("nel.rls", "% caf\u{85} note\nq(?x) :- .\n"),
+    ] {
+        write(&directory, name, text);
+        let outcome = run(&directory, &[name, "-e", "none"]);
+        assert_eq!(outcome.status, Some(1), "{name}: {}", outcome.stderr);
+        assert!(
+            outcome.stderr.contains(&format!("{name}:2:10")),
+            "{name}: {}",
+            outcome.stderr
+        );
+    }
+}
+
+/// An IRI with a space in it is one error, which names the IRI's problem.
+#[test]
+fn an_iri_with_a_space_is_one_error() {
+    let directory = workspace("iri-space");
+    write(&directory, "program.rls", "p(<http://example.org/a b>) .\n");
+
+    let outcome = run(&directory, &["program.rls", "-e", "none"]);
+    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+    assert!(
+        outcome
+            .stderr
+            .contains("[N1108] Error: an IRI cannot contain whitespace"),
+        "{}",
+        outcome.stderr
+    );
+    assert_eq!(
+        outcome.stderr.matches("] Error:").count(),
+        1,
         "{}",
         outcome.stderr
     );

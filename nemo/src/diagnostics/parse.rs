@@ -60,6 +60,11 @@ diagnostic_kinds! {
                explain "An IRI written between angle brackets contains the character U+0000, \
                         as written or as the character escape `\\u0000`. No IRI contains it.",
                hint "percent-encode it as `%00`";
+        WhitespaceInIri
+            => WHITESPACE_IN_IRI = 1108, error, "an IRI cannot contain whitespace",
+               explain "An IRI written between angle brackets contains a space or a tab. \
+                        No IRI contains whitespace.",
+               hint "percent-encode a space as `%20`";
         ExpectedAtom
             => EXPECTED_ATOM = 1201, error, "expected an atom",
                explain "Something other than an atom appears where a head or body atom is \
