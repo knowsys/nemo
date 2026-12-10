@@ -10,8 +10,8 @@ use std::{
 use crate::{
     dictionary::{TermId, TermLane},
     value::{
-        DataValue, Date, DateTime, Duration, EvaluationError, IriRef, LanguageStringRef, MapRef,
-        NumberRef, OtherLiteralRef, Time, TupleRef, ValueDomain,
+        DataValue, Date, DateTime, DomainSet, Duration, EvaluationError, IriRef, LanguageStringRef,
+        MapRef, NumberRef, OtherLiteralRef, Time, TupleRef, ValueDomain,
         term_parts::{CollectedParts, IriForm, Quoted, TermPart, TermPartRole, TermSink, TermText},
     },
 };
@@ -141,18 +141,23 @@ impl<'a> ValueRef<'a> {
     /// - Numbers of all numeric domains are compared by value, so `1` equals `1.0d`.
     /// - DateTimes, dates and times are compared by value, across timezone offsets.
     /// - Durations are equal if they are the same value, whatever their domains.
-    /// - Any other two values of the same domain are equal if they are the same term.
-    ///   Two distinct ones are unequal, except two literals of a datatype without native
-    ///   support, which cannot be compared.
-    /// - Two values of different domains are unequal if one of them is an IRI or a null.
+    /// - Tuples with the same label and length are compared element by element,
+    ///   and maps with the same label and keys value by value.
+    ///   They are equal if every pair is, and unequal if some pair is.
+    /// - Any other two values are equal if they are the same term, and unequal otherwise,
+    ///   except two literals of which one has a datatype without native support:
+    ///   whether such a literal has the value of another literal cannot be told.
     ///
-    /// This follows SPARQL's `sameValue`.
+    /// This follows the `=` operator of SPARQL 1.2 and its
+    /// [`sameValue`](https://www.w3.org/TR/sparql12-query/#func-sameValue),
+    /// with tuples and maps compared as it compares triple terms.
     ///
     /// # Errors
     ///
     /// Returns [Incomparable](EvaluationError::Incomparable)
-    /// for any other two values of different domains,
-    /// and for two distinct literals of datatypes without native support.
+    /// for two literals that are different terms, if one of them has a datatype without
+    /// native support,
+    /// and for two tuples or maps with such a pair of elements and no unequal pair.
     pub fn value_eq(self, other: Self) -> Result<bool, EvaluationError> {
         match (self, other) {
             (ValueRef::Number(left), ValueRef::Number(right)) => return Ok(left.value_eq(right)),
@@ -163,26 +168,47 @@ impl<'a> ValueRef<'a> {
             (ValueRef::Time(left), ValueRef::Time(right)) => return Ok(left.value_eq(right)),
             // A duration is its own value, whichever of the three domains it is in.
             (ValueRef::Duration(left), ValueRef::Duration(right)) => return Ok(left == right),
+            (ValueRef::Tuple(left), ValueRef::Tuple(right)) => {
+                if left.label() != right.label() || left.len() != right.len() {
+                    return Ok(false);
+                }
+
+                let elements = left.elements().zip(right.elements());
+
+                return all_equal(elements.map(|(left, right)| left.value_eq(right)));
+            }
+            // The pairs of both maps are sorted by key in term order, so they are walked in step.
+            (ValueRef::Map(left), ValueRef::Map(right)) => {
+                if left.label() != right.label() || left.len() != right.len() {
+                    return Ok(false);
+                }
+
+                let pairs = left.pairs().zip(right.pairs());
+
+                return all_equal(pairs.map(|((left_key, left), (right_key, right))| {
+                    if left_key == right_key {
+                        left.value_eq(right)
+                    } else {
+                        Ok(false)
+                    }
+                }));
+            }
             _ => {}
         }
 
-        let (left, right) = (self.domain(), other.domain());
-        if left == right {
-            if self == other {
-                return Ok(true);
-            }
-            return if left == ValueDomain::Other {
-                Err(EvaluationError::Incomparable)
-            } else {
-                Ok(false)
-            };
+        if self == other {
+            return Ok(true);
         }
 
-        let non_literal = |domain| matches!(domain, ValueDomain::Iri | ValueDomain::Null);
-        if non_literal(left) || non_literal(right) {
-            return Ok(false);
+        // Two literals that are different terms have different values,
+        // unless one has a datatype without native support, whose values are not known.
+        let (left, right) = (self.domain(), other.domain());
+        let literals = DomainSet::LITERAL.contains(left) && DomainSet::LITERAL.contains(right);
+        if literals && (left == ValueDomain::Other || right == ValueDomain::Other) {
+            return Err(EvaluationError::Incomparable);
         }
-        Err(EvaluationError::Incomparable)
+
+        Ok(false)
     }
 
     /// Returns the order of two values by value, as XPath's `op:numeric-less-than` and its kin
@@ -227,6 +253,25 @@ impl<'a> ValueRef<'a> {
             _ => Err(EvaluationError::Incomparable),
         }
     }
+}
+
+/// Returns whether every one of the given comparisons holds,
+/// as a conjunction in SPARQL's three-valued logic:
+/// a comparison that does not hold decides, also beside one that fails,
+/// and otherwise the first failure is the result.
+fn all_equal(
+    comparisons: impl Iterator<Item = Result<bool, EvaluationError>>,
+) -> Result<bool, EvaluationError> {
+    let mut failure = None;
+    for comparison in comparisons {
+        match comparison {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(error) => failure = failure.or(Some(error)),
+        }
+    }
+
+    failure.map_or(Ok(true), Err)
 }
 
 /// Returns the two values as numbers,
@@ -1017,10 +1062,11 @@ mod tests {
         );
     }
 
-    /// Value equality compares numbers and dateTimes by value, finds an IRI unequal to a literal,
-    /// and cannot compare literals of unrelated domains.
+    /// Value equality compares numbers and dateTimes by value,
+    /// finds values of different domains unequal,
+    /// and cannot compare a literal of a datatype without native support with another literal.
     #[test]
-    fn equality_follows_rdf_term_equal() {
+    fn equality_follows_same_value() {
         let int = DataValue::integer;
         let datetime =
             |lexical| DataValue::datetime(DateTime::from_lexical(lexical).expect("well-formed"));
@@ -1036,12 +1082,73 @@ mod tests {
             Ok(false)
         );
         assert_eq!(DataValue::iri("a").value_eq(&int(1)), Ok(false));
-        assert_eq!(DataValue::string("1").value_eq(&int(1)), Err(Incomparable));
-        // Literals of a datatype without native support are equal if they are the same term,
-        // and cannot be compared otherwise.
+
+        // Values of different domains with native support are different values.
+        assert_eq!(DataValue::string("1").value_eq(&int(1)), Ok(false));
+        assert_eq!(DataValue::boolean(true).value_eq(&int(1)), Ok(false));
+        let tagged = DataValue::language_string("a", "en").expect("a well-formed tag");
+        assert_eq!(DataValue::string("a").value_eq(&tagged), Ok(false));
+
+        // A literal of a datatype without native support equals the same term.
+        // Whether it has the value of another literal cannot be told.
         let other = |lexical| DataValue::other("http://example.org/t", lexical).expect("other");
         assert_eq!(other("a").value_eq(&other("a")), Ok(true));
         assert_eq!(other("a").value_eq(&other("b")), Err(Incomparable));
+        assert_eq!(other("1").value_eq(&int(1)), Err(Incomparable));
+        assert_eq!(int(1).value_eq(&other("1")), Err(Incomparable));
+        assert_eq!(other("a").value_eq(&DataValue::iri("a")), Ok(false));
+    }
+
+    /// Tuples and maps with the same label and length are compared by value element by element,
+    /// and a pair of elements that is not equal decides.
+    #[test]
+    fn structures_are_equal_by_value_element_by_element() {
+        let int = DataValue::integer;
+        let one = DataValue::double(1.0);
+        let tuple = |elements: Vec<DataValue>| DataValue::tuple(TupleValue::new(elements));
+        let map = |key: &str, value: DataValue| {
+            DataValue::map(MapValue::new([(DataValue::iri(key), value)]).expect("one key"))
+        };
+
+        let pair = tuple(vec![int(1), int(2)]);
+        assert_eq!(pair.value_eq(&tuple(vec![one.clone(), int(2)])), Ok(true));
+        assert_eq!(
+            pair.value_eq(&tuple(vec![int(1), int(2), int(3)])),
+            Ok(false)
+        );
+        let labeled = DataValue::tuple(TupleValue::labeled("p", vec![int(1), int(2)]));
+        assert_eq!(pair.value_eq(&labeled), Ok(false));
+
+        // Elements of different domains are unequal, and so are a structure and a scalar.
+        let mixed = tuple(vec![int(1), DataValue::string("a")]);
+        assert_eq!(mixed.value_eq(&pair), Ok(false));
+        assert_eq!(pair.value_eq(&int(1)), Ok(false));
+        assert_eq!(pair.value_eq(&map("k", int(1))), Ok(false));
+
+        // A pair of elements that cannot be compared is an error,
+        // unless a pair is unequal, before it or after it.
+        let other = |lexical| DataValue::other("http://example.org/t", lexical).expect("other");
+        let undecided = tuple(vec![other("a"), int(2)]);
+        assert_eq!(
+            undecided.value_eq(&tuple(vec![other("b"), int(2)])),
+            Err(Incomparable)
+        );
+        assert_eq!(
+            undecided.value_eq(&tuple(vec![other("b"), int(3)])),
+            Ok(false)
+        );
+        assert_eq!(
+            tuple(vec![int(2), other("a")]).value_eq(&tuple(vec![int(3), other("b")])),
+            Ok(false)
+        );
+
+        // Keys are compared as terms, and values by value.
+        assert_eq!(map("k", int(1)).value_eq(&map("k", one)), Ok(true));
+        assert_eq!(map("k", int(1)).value_eq(&map("j", int(1))), Ok(false));
+        assert_eq!(
+            map("k", other("a")).value_eq(&map("k", other("b"))),
+            Err(Incomparable)
+        );
     }
 
     /// Values are ordered by value within numbers, strings and booleans,

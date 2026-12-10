@@ -149,6 +149,8 @@ impl Tree<'_> {
     /// - An input node narrows its input to the type that the requirement allows.
     /// - The negation, the connectives, the domain test and the identity narrow their operands
     ///   by the truth that the requirement fixes, if it fixes one.
+    /// - A value equality that is required to hold narrows each operand to the values that
+    ///   can equal the other.
     /// - Every other node narrows its operands to the overloads of its
     ///   [signature](OpCode::signature) that can meet the requirement.
     ///   A node that builds a structure also narrows each operand to the matching field
@@ -234,6 +236,17 @@ impl Tree<'_> {
                 }
                 _ => inputs,
             },
+            // Equal values lie in one domain, or are both numbers, or both durations.
+            OpCode::Equal if required.truth() == Some(true) => {
+                let (left, right) = (operands[0], operands[1]);
+                let equal_to = |other: usize| {
+                    let domains = equatable(self.known[other].domains());
+
+                    Required::within(Type::of_domains(domains))
+                };
+                let inputs = self.narrow(left, &equal_to(right), inputs);
+                self.narrow(right, &equal_to(left), inputs)
+            }
             operation => {
                 let inputs = self.generic(node, operation, required, inputs);
                 if let Some(fields) = self.fields(node, operation, required) {
@@ -511,4 +524,13 @@ impl Tree<'_> {
         }
         selected
     }
+}
+
+/// Returns the domains of the values that can be equal by value to a value of the given
+/// domains: these domains, with every number for a number and every duration for a duration.
+fn equatable(domains: DomainSet) -> DomainSet {
+    [DomainSet::NUMERIC, DomainSet::DURATION]
+        .into_iter()
+        .filter(|kind| domains.intersects(*kind))
+        .fold(domains, DomainSet::union)
 }

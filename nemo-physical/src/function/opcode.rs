@@ -41,7 +41,9 @@ pub enum OpCode {
     /// as [value_eq](crate::value::ValueRef::value_eq) decides.
     ///
     /// Unlike for [Same](Self::Same), numbers are equal if they have the same value,
-    /// so that the integer `1` equals the double `1.0d`.
+    /// so that the integer `1` equals the double `1.0d`,
+    /// and the result can be an [Incomparable](crate::value::EvaluationError::Incomparable)
+    /// error.
     Equal,
     /// Pops two values and pushes whether the first is smaller.
     ///
@@ -347,15 +349,13 @@ impl OpCode {
             OpCode::Constant(_) | OpCode::Input(_) => Push,
 
             OpCode::Same => Fixed(&[Plain(&[D::ANY, D::ANY], D::BOOLEAN)]),
-            // Values of one domain compare with each other.
-            // Numbers also compare across their domains, and so do durations.
-            // An IRI or a null is unequal to a value of any other domain.
+            // Any two values compare, except a literal of a datatype without native support
+            // with a literal of another domain.
             OpCode::Equal => Fixed(&[
                 Shared(&[D::ANY, D::ANY], D::BOOLEAN),
-                Plain(&[D::NUMERIC, D::NUMERIC], D::BOOLEAN),
-                Plain(&[D::DURATION, D::DURATION], D::BOOLEAN),
-                Plain(&[IRI_OR_NULL, D::ANY], D::BOOLEAN),
-                Plain(&[D::ANY, IRI_OR_NULL], D::BOOLEAN),
+                Plain(&[NATIVE, NATIVE], D::BOOLEAN),
+                Plain(&[NO_LITERAL, D::ANY], D::BOOLEAN),
+                Plain(&[D::ANY, NO_LITERAL], D::BOOLEAN),
             ]),
             OpCode::Less | OpCode::LessOrEqual | OpCode::Greater | OpCode::GreaterOrEqual => {
                 Fixed(&[
@@ -624,9 +624,11 @@ const INTEGER_OR_DOUBLE: DomainSet = DomainSet::INTEGER.union(DomainSet::DOUBLE)
 /// The exact numbers and the doubles.
 const EXACT_OR_DOUBLE: DomainSet = DomainSet::EXACT.union(DomainSet::DOUBLE);
 
-/// The IRIs and the nulls, which [Equal](OpCode::Equal) finds unequal to a value of any other
-/// domain.
-const IRI_OR_NULL: DomainSet = DomainSet::IRI.with(ValueDomain::Null);
+/// The values of every domain but the literals of datatypes without native support.
+const NATIVE: DomainSet = DomainSet::ANY.without(ValueDomain::Other);
+
+/// The values that are no literals: the IRIs, the nulls, the tuples and the maps.
+const NO_LITERAL: DomainSet = DomainSet::LITERAL.complement();
 
 /// The IRIs and the plain strings.
 const IRI_OR_STRING: DomainSet = DomainSet::IRI.with(ValueDomain::String);

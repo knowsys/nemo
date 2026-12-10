@@ -43,8 +43,10 @@ impl Operator {
             Operator::ValueEqual => doc(
                 &["any == any -> bool"],
                 "Whether two values are equal as values: numbers compare across their types \
-                 (`1 == 1.0`), points in time by their instant, and durations by their length. \
-                 Comparing values of types without a common order is an error.",
+                 (`1 == 1.0`), points in time by their instant, durations by their length, \
+                 and tuples and maps element by element. \
+                 Values of different types are unequal, never an error, \
+                 except a literal of an unknown datatype beside another literal.",
             ),
             Operator::ValueUnequal => doc(
                 &["any !== any -> bool"],

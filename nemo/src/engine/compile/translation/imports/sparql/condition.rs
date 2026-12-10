@@ -199,9 +199,30 @@ impl Validator<'_> {
                     Expression::Not(Box::new(Expression::Equal(Box::new(left), Box::new(right))))
                 })
             }
-            Operator::ValueEqual => binary(Expression::Equal, arguments),
-            Operator::ValueUnequal => {
-                binary(Expression::Equal, arguments).map(|equal| Expression::Not(Box::new(equal)))
+            // SPARQL's `=` holds wherever Nemo's value equality does.
+            // Two literals of different datatypes are unequal to Nemo,
+            // and an endpoint may fail on them instead, as SPARQL 1.1 has it.
+            // So a value equality is used only in a positive position,
+            // and its negation only in a negative one.
+            // With an IRI, `=` is the identity, in any position.
+            Operator::ValueEqual | Operator::ValueUnequal => {
+                let [left, right] = <[Expression; 2]>::try_from(arguments).ok()?;
+                let negated = operation.operator == Operator::ValueUnequal;
+                let covered = if negated {
+                    Polarity::Negative
+                } else {
+                    Polarity::Positive
+                };
+                let covering = polarity == covered;
+                let exact = is_iri(&left) || is_iri(&right);
+                let equal = Expression::Equal(Box::new(left), Box::new(right));
+                (exact || covering).then(|| {
+                    if negated {
+                        Expression::Not(Box::new(equal))
+                    } else {
+                        equal
+                    }
+                })
             }
             Operator::Greater => binary(Expression::Greater, arguments),
             Operator::GreaterEq => binary(Expression::GreaterOrEqual, arguments),
@@ -209,9 +230,14 @@ impl Validator<'_> {
             Operator::LessEq => binary(Expression::LessOrEqual, arguments),
             Operator::And => fold(Expression::And, arguments),
             Operator::Or => fold(Expression::Or, arguments),
+            // SPARQL 1.1 cannot write the negation of a negation.
+            // It is the negated operand itself, if that is a truth value.
             Operator::Not => {
                 let [inner] = <[Expression; 1]>::try_from(arguments).ok()?;
-                Some(Expression::Not(Box::new(inner)))
+                match inner {
+                    Expression::Not(negated) => yields_truth_value(&negated).then_some(*negated),
+                    inner => Some(Expression::Not(Box::new(inner))),
+                }
             }
             Operator::Add => binary(Expression::Add, arguments),
             Operator::Subtract => binary(Expression::Subtract, arguments),
@@ -342,6 +368,22 @@ fn column_number(term: &Term) -> Option<DeliveredColumn> {
 /// Returns whether an expression is an IRI constant.
 fn is_iri(expression: &Expression) -> bool {
     matches!(expression, Expression::NamedNode(_))
+}
+
+/// Returns whether an expression is a comparison, a connective or a negation,
+/// which yield a truth value wherever they yield a value.
+fn yields_truth_value(expression: &Expression) -> bool {
+    matches!(
+        expression,
+        Expression::Equal(..)
+            | Expression::Greater(..)
+            | Expression::GreaterOrEqual(..)
+            | Expression::Less(..)
+            | Expression::LessOrEqual(..)
+            | Expression::And(..)
+            | Expression::Or(..)
+            | Expression::Not(_)
+    )
 }
 
 /// Returns whether an expression is a constant.

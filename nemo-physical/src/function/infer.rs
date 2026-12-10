@@ -211,6 +211,7 @@ fn refined(
         OpCode::And => connective(arguments, false),
         OpCode::Or => connective(arguments, true),
         OpCode::Same => same_term(&arguments[0], &arguments[1]),
+        OpCode::Equal => equal_value(&arguments[0], &arguments[1]),
         OpCode::InDomains(domains) => domain_test(&arguments[0], domains),
         OpCode::InType(index) => type_test(
             &arguments[0],
@@ -264,6 +265,28 @@ fn exactly_boolean(argument: &Inferred, wanted: bool) -> bool {
 fn same_term(left: &Inferred, right: &Inferred) -> Option<Inferred> {
     (!left.domains().intersects(right.domains()))
         .then(|| Inferred::Exact(DataValue::boolean(false)))
+}
+
+/// Returns that a value equality is exactly false if no value of one operand can equal a
+/// value of the other, and `None` otherwise.
+///
+/// Values of different domains are unequal, except that numbers are compared across their
+/// domains, and so are durations.
+/// The comparison of a literal of a datatype without native support with another literal
+/// fails, so the domains do not decide a result that may be such a comparison.
+fn equal_value(left: &Inferred, right: &Inferred) -> Option<Inferred> {
+    let (left, right) = (left.domains(), right.domains());
+    let both_in = |domains: DomainSet| left.intersects(domains) && right.intersects(domains);
+    let may_fail = |one: DomainSet, other: DomainSet| {
+        one.intersects(DomainSet::OTHER) && other.intersects(DomainSet::LITERAL)
+    };
+    let unequal = !left.intersects(right)
+        && !both_in(DomainSet::NUMERIC)
+        && !both_in(DomainSet::DURATION)
+        && !may_fail(left, right)
+        && !may_fail(right, left);
+
+    unequal.then(|| Inferred::Exact(DataValue::boolean(false)))
 }
 
 /// Returns the result of a domain test if the operand's domains decide it, and `None` otherwise.

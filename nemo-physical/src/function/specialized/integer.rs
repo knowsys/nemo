@@ -163,9 +163,8 @@ impl IntegerProgram {
                         (IntegerValue::Boolean(l), IntegerValue::Boolean(r)) => {
                             IntegerValue::Boolean(l == r)
                         }
-                        // An integer and a boolean are distinct terms but incomparable values,
-                        // so the generic interpreter decides.
-                        _ => return None,
+                        // An integer and a boolean are different terms and different values.
+                        _ => IntegerValue::Boolean(false),
                     }
                 }
                 IntOp::Less => comparison(stack, |l, r| l < r)?,

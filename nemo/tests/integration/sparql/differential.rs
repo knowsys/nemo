@@ -1152,6 +1152,47 @@ fn a_negated_identity_with_a_literal_stays_local() {
     );
 }
 
+/// A value inequality with a literal stays local, and so does a negated value equality:
+/// Nemo finds a value of another datatype unequal to the literal and keeps it,
+/// where an endpoint may fail to compare the two and drop it.
+#[test]
+fn a_value_inequality_with_a_literal_stays_local() {
+    let queries = compare_condition("value", "?v !== 3");
+    assert!(
+        queries
+            .iter()
+            .all(|text| !text.contains("FILTER") && !text.contains("VALUES")),
+        "{queries:#?}"
+    );
+    for condition in ["?v !== 3", "NOT(?v == 3)"] {
+        let queries = compare_import_condition(condition);
+        assert!(!queries[0].contains("FILTER"), "{condition}: {queries:#?}");
+    }
+}
+
+/// A value equality with a literal is pushed as SPARQL's `=`,
+/// and a negated value inequality as its negation.
+#[test]
+fn a_value_equality_with_a_literal_is_pushed() {
+    let three = "(?v = \"3\"^^<http://www.w3.org/2001/XMLSchema#integer>)";
+    let queries = check_condition("?v == 3");
+    assert!(queries[0].contains(three), "{queries:#?}");
+    for condition in ["?v == 3", "NOT(?v !== 3)"] {
+        let queries = compare_import_condition(condition);
+        assert!(queries[0].contains(three), "{condition}: {queries:#?}");
+    }
+}
+
+/// With an IRI, SPARQL's `=` is the identity, so a value inequality is pushed.
+#[test]
+fn a_value_inequality_with_an_iri_is_pushed() {
+    let queries = check_condition_on("value", "?x !== ex:m1");
+    assert!(
+        queries[0].contains("!(?x = <http://ex.org/m1>)"),
+        "{queries:#?}"
+    );
+}
+
 #[test]
 fn a_negated_identity_with_an_iri_is_pushed() {
     let queries = compare_import_condition("NOT(?x = ex:m1)");

@@ -19,7 +19,11 @@ pub enum Operator {
     ///
     /// Numbers are compared across domains, so `1 == 1.0d` holds.
     /// DateTimes, dates and times are compared as instants, and durations by their length.
-    /// Comparing two literals that cannot be compared is an evaluation error, as in SPARQL.
+    /// Tuples and maps are compared element by element, so `(1, 2) == (1.0d, 2)` holds.
+    /// Any other two values are equal exactly if they are the same term,
+    /// so `1 == "1"` does not hold.
+    /// Comparing a literal of a datatype that Nemo does not know with another literal is an
+    /// evaluation error, as in SPARQL 1.2, since such a literal may have the value of the other.
     ValueEqual,
     /// Value inequality, written `!==`, which is the negation of [ValueEqual](Self::ValueEqual).
     ///

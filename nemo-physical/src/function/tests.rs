@@ -457,9 +457,56 @@ fn a_holding_condition_narrows_its_inputs() {
     let same = vec![OpCode::Input(0), OpCode::Input(1), OpCode::Same];
     let integer = Type::of_domains(DomainSet::INTEGER);
     assert_eq!(
-        domains(holds(same, vec![], &[any(), integer])),
+        domains(holds(same, vec![], &[any(), integer.clone()])),
         [DomainSet::INTEGER, DomainSet::INTEGER]
     );
+
+    // A value equality narrows each side to the values that can equal the other:
+    // a number equals numbers of every domain, and a string only strings.
+    let equal = vec![OpCode::Input(0), OpCode::Input(1), OpCode::Equal];
+    assert_eq!(
+        domains(holds(equal.clone(), vec![], &[any(), integer.clone()])),
+        [DomainSet::NUMERIC, DomainSet::INTEGER]
+    );
+    let string = Type::of_domains(DomainSet::STRING);
+    assert_eq!(
+        domains(holds(equal, vec![], &[integer, string])),
+        [DomainSet::EMPTY, DomainSet::EMPTY]
+    );
+}
+
+/// A value equality is exactly false where the domains of its operands hold no equal values.
+/// It is left open where numbers or durations meet, and where the comparison may fail.
+#[test]
+fn a_value_equality_across_unrelated_domains_is_exactly_false() {
+    let equal = program(
+        vec![OpCode::Input(0), OpCode::Input(1), OpCode::Equal],
+        vec![],
+        2,
+    );
+    let result = |left: DomainSet, right: DomainSet| {
+        equal
+            .infer(
+                &[Type::of_domains(left), Type::of_domains(right)],
+                &ReferencedTypes::NONE,
+            )
+            .exact()
+            .cloned()
+    };
+    let never = Some(DataValue::boolean(false));
+    assert_eq!(result(DomainSet::INTEGER, DomainSet::STRING), never);
+    assert_eq!(result(DomainSet::TUPLE, DomainSet::INTEGER), never);
+    assert_eq!(result(DomainSet::IRI, DomainSet::OTHER), never);
+
+    // Numbers are compared across their domains, and so are durations.
+    assert_eq!(result(DomainSet::INTEGER, DomainSet::DOUBLE), None);
+    assert_eq!(
+        result(DomainSet::DAY_TIME_DURATION, DomainSet::YEAR_MONTH_DURATION),
+        None
+    );
+
+    // A literal of a datatype without native support fails beside another literal.
+    assert_eq!(result(DomainSet::OTHER, DomainSet::INTEGER), None);
 }
 
 /// A required result type narrows the inputs of an evaluation.
@@ -1055,18 +1102,26 @@ fn comparisons_follow_value_semantics() {
         Ok(true)
     );
 
-    // Values without an order between them, or without comparable values, are incomparable.
+    // Values without an order between them are incomparable.
     let iri = DataValue::iri("http://example.org/a");
     assert_eq!(
         apply(OpCode::Less, &iri, &int(1)),
         Err(EvaluationError::Incomparable)
     );
+    // Values of different domains are unequal, whether they have an order or not.
     assert_eq!(
-        apply(OpCode::Equal, &int(1), &DataValue::string("1")),
+        truth(apply(OpCode::Equal, &int(1), &DataValue::string("1"))),
+        Ok(false)
+    );
+    assert_eq!(truth(apply(OpCode::Equal, &iri, &int(1))), Ok(false));
+
+    // Whether a literal of a datatype without native support has the value of another
+    // literal cannot be told.
+    let other = DataValue::other("http://example.org/t", "1").expect("other");
+    assert_eq!(
+        apply(OpCode::Equal, &other, &int(1)),
         Err(EvaluationError::Incomparable)
     );
-    // A non-literal never equals a value of another domain.
-    assert_eq!(truth(apply(OpCode::Equal, &iri, &int(1))), Ok(false));
 }
 
 /// DateTimes compare by their instant, whatever their timezone offsets.
