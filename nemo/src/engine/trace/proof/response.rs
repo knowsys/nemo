@@ -44,7 +44,9 @@ impl<'a> Responder<'a> {
             .iter()
             .map(|value| self.engine.term_text(value.as_ref()))
             .collect();
-        fact_text(self.engine.stores.manager.name(table), &terms)
+        let predicate = self.engine.stores.manager.name(table);
+
+        fact_text(&self.engine.predicate_text(predicate), &terms)
     }
 
     /// Returns the text of a stored value.
@@ -78,7 +80,8 @@ impl<'a> Responder<'a> {
     /// Returns the text of a fact from its cells.
     fn fact_of(&self, predicate: &str, cells: &[ProofCell]) -> String {
         let terms: Vec<String> = cells.iter().map(|cell| self.cell(cell)).collect();
-        fact_text(predicate, &terms)
+
+        fact_text(&self.engine.predicate_text(predicate), &terms)
     }
 
     /// Returns the part of a response that some nodes of a proof make.

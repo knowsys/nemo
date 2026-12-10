@@ -74,7 +74,11 @@ fn facts_printed_under_a_base_trace_as_printed() {
         ],
     );
     assert_eq!(traced.status, Some(0), "{}", traced.stderr);
-    assert!(!traced.stdout.contains("not derived"), "{}", traced.stdout);
+    assert!(
+        !traced.stdout.contains("does not hold"),
+        "{}",
+        traced.stdout
+    );
 }
 
 #[test]

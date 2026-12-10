@@ -2,8 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Identifier;
-
 /// One node of a [TraceResponse](crate::trace::TraceResponse),
 /// which is a fact that the program states or imports, or that a rule derived from premises.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,11 +105,7 @@ pub struct AggregateSummary {
     pub matches: usize,
 }
 
-/// Returns a fact in term syntax from its predicate and its terms.
-///
-/// The predicate is written in angle brackets if its name would not be parsed back as a bare
-/// name.
+/// Returns a fact in term syntax from its predicate and its terms, each as it is written.
 pub(crate) fn fact_text(predicate: &str, terms: &[String]) -> String {
-    let predicate = Identifier::bare(predicate.to_owned());
     format!("{predicate}({})", terms.join(", "))
 }

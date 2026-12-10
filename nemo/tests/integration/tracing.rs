@@ -297,6 +297,40 @@ fn a_loaded_fact_traces_to_a_leaf() {
     assert!(response.rules.is_empty());
 }
 
+/// Under a base, a bare name is relative to the base,
+/// so a trace writes the predicate `edge` in angle brackets, apart from the bare `edge`.
+#[test]
+fn predicates_under_a_base_are_written_as_the_program_reads_them() {
+    let mut engine = run("
+        @base <http://example.org/> .
+        <edge>(1) .
+        edge(2) .
+        r(?x) :- <edge>(?x) .
+    ");
+    let response = trace(&mut engine, "<http://example.org/r>(1) .");
+    let proof = response.proof(0).expect("the fact holds");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["<edge>(1)"]);
+
+    let facts = response.nodes.iter().map(|node| node.fact.as_str());
+    let traced = response.facts.iter().map(|traced| traced.fact.as_str());
+    assert!(
+        facts.chain(traced).all(|fact| fact != "edge(1)"),
+        "{response:?}"
+    );
+}
+
+/// A trace writes a predicate whose name would be parsed as something else before a `(`
+/// in angle brackets, as the program has to write it.
+#[test]
+fn predicates_named_like_builtins_are_traced_in_brackets() {
+    let mut engine = run("<STRLEN>(1) . r(?x) :- <STRLEN>(?x) .");
+    let response = trace(&mut engine, "r(1) .");
+    let proof = response.proof(0).expect("the fact holds");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["<STRLEN>(1)"]);
+}
+
 #[test]
 fn assignments_name_the_source_variables() {
     let mut engine = run("

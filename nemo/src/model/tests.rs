@@ -26,7 +26,7 @@ fn hyphenated_names_render_bare_where_they_read_back() {
 }
 
 /// A predicate whose name would be parsed as something else before a `(`
-/// is displayed in angle brackets, both in a program and in a traced fact.
+/// is displayed in angle brackets.
 #[test]
 fn predicates_named_like_builtins_render_in_brackets() {
     for name in [
@@ -39,16 +39,12 @@ fn predicates_named_like_builtins_render_in_brackets() {
     ] {
         let atom = Atom::new(Identifier::bare(name), vec![Term::integer(1)]);
         assert_eq!(atom.to_string(), format!("<{name}>(1)"));
-        let fact = crate::trace::fact_text(name, &["1".to_owned()]);
-        assert_eq!(fact, format!("<{name}>(1)"));
     }
 
     // A name in another case than a builtin's is no builtin.
     for name in ["strlen", "IsInteger"] {
         let atom = Atom::new(Identifier::bare(name), vec![Term::integer(1)]);
         assert_eq!(atom.to_string(), format!("{name}(1)"));
-        let fact = crate::trace::fact_text(name, &["1".to_owned()]);
-        assert_eq!(fact, format!("{name}(1)"));
     }
 
     assert_eq!(
