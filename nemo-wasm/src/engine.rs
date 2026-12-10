@@ -1110,7 +1110,8 @@ impl NemoEngine {
     ///
     /// An *evaluation error* is an operation whose result has no value,
     /// such as a division by zero. The fact that needs the value is not inferred,
-    /// and `reports()` has a warning with code N2503 for each kind after reasoning.
+    /// and `reports()` has a warning with code N2503 for each predicate and kind after
+    /// reasoning.
     #[wasm_bindgen(
         js_name = "evaluationErrorCounts",
         unchecked_return_type = "EvaluationErrorCount[]"
