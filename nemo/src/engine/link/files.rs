@@ -22,12 +22,9 @@ use nemo_physical::diagnostics::{Diagnostic, Severity};
 use crate::{
     diagnostics::{AboutResource, EngineError, ModuleError},
     engine::{
-        link::{
-            Linker,
-            find::Blocks,
-            location::{Location, MODULE_FILE_SUFFIX},
-        },
+        link::{Linker, find::Blocks, location::Location},
         resources::{FileOrigin, lies_inside},
+        sources::Sources,
     },
     model::{Program, SourceId, UseDirective},
 };
@@ -75,6 +72,20 @@ impl ModuleFiles {
         self.lookups.borrow().clone()
     }
 
+    /// Returns the text of each file, by the name that the file is registered under.
+    ///
+    /// Two linkings of one program that read the same texts under the same names make the
+    /// same linked program.
+    pub(in crate::engine) fn texts(&self, sources: &Sources) -> HashMap<String, String> {
+        self.sources
+            .iter()
+            .map(|(name, &file)| {
+                let text = sources.text(file).unwrap_or_default();
+                (name.clone(), text.to_owned())
+            })
+            .collect()
+    }
+
     /// Returns the source ids that the files are registered under.
     ///
     /// The sources must stay registered while a linking may still read through these files.
@@ -89,12 +100,6 @@ pub(super) struct ParsedFile {
     pub(super) program: Program,
     /// The file's `@module` blocks.
     pub(super) blocks: Blocks,
-}
-
-/// Returns whether a resource of the given name can be a module file:
-/// the name of every module file ends in `.rls`.
-pub(in crate::engine) fn is_module_file(name: &str) -> bool {
-    name.ends_with(MODULE_FILE_SUFFIX)
 }
 
 /// Returns the directory that a file's relative paths are resolved against:

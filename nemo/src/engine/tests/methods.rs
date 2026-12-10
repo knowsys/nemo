@@ -88,7 +88,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     for round in 1..6 {
         engine
             .set_module("lib::m", format!("@output p . p({round}) ."))
-            .expect("the program takes the text");
+            .expect("the name is a module name");
         engine
             .set_parameter("floor", if round % 2 == 0 { 0 } else { 1 })
             .expect("the program takes the value");

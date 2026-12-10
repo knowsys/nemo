@@ -19,7 +19,7 @@ use std::{
 use crate::{diagnostics::ModuleError, model::ModuleName};
 
 /// The end of the name of every module file.
-pub(super) const MODULE_FILE_SUFFIX: &str = ".rls";
+const MODULE_FILE_SUFFIX: &str = ".rls";
 
 /// A module, or a directory of modules, independent of where its tree lies on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

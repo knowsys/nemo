@@ -3,7 +3,8 @@
 //!
 //! Each of these methods stages a whole program.
 //! An extension appends to the written program, a replacement brings a new one,
-//! and a change of a setting writes the given programs again.
+//! and a change of a setting writes the given programs again,
+//! as an extension does after a module of the engine's program changed.
 //! The pipeline stages run over the whole of it,
 //! so that the statements of the engine's program are rewritten with the change in view.
 //! The program that the stages make is compared with the engine's, statement by statement,
@@ -27,10 +28,11 @@
 //! Since the stages are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 //!
-//! A replacement and a change of a setting accept two changes that an extension cannot make:
+//! A replacement and a method that writes the given programs again accept two changes that
+//! an extension that appends cannot make:
 //!
 //! - A `@declare` that only one of the programs has makes its predicate rebuilt.
-//!   An extension checks a new declaration against the stored rows.
+//!   An extension that appends checks a new declaration against the stored rows.
 //! - Any other directive that only one of them has, apart from `@output` and `@export`,
 //!   can change the meaning of any name or value.
 //!   Every predicate is then rebuilt, and no derived row is kept.

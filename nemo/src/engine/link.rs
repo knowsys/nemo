@@ -89,7 +89,7 @@ use self::{
     renaming::InstanceRenaming,
 };
 pub(in crate::engine) use self::{
-    files::{ModuleFiles, directory_of, is_module_file, resource_name},
+    files::{ModuleFiles, directory_of, resource_name},
     sources::ModuleSources,
 };
 

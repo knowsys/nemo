@@ -404,6 +404,128 @@ never(?x) :- q(?x), STRLEN(?x) > 2 .
     );
 }
 
+/// The program of the tests of modules, which reads `p` of the module `lib::m`.
+const USES_M: &str = "@use lib::m {} as m .\nq(?x) :- m::p(?x) .\n@output q .";
+
+/// An extension links the engine's program again, so every `@use` of the extended program
+/// reads its module as it is.
+/// The warnings of linking are reported once.
+#[test]
+fn an_extension_links_the_program_again() {
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p, ghost . p(1) .")
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(USES_M))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+
+    // The module is as it was.
+    engine
+        .extend_program(parse("r(?x) :- q(?x) .\n@output r ."))
+        .expect("the extension is added");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "r"), ["1"]);
+
+    // The module has another text.
+    engine
+        .set_module("lib::m", "@output p, ghost . p(2) . p(3) .")
+        .expect("the text is not linked");
+    engine
+        .extend_program(parse("s(?x) :- r(?x) .\n@output s ."))
+        .expect("the program fits the text");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+    assert_eq!(rows(&mut engine, "s"), ["2", "3"]);
+}
+
+/// An extension is checked against the inputs of the modules as they are:
+/// a module that declares another type for its input refuses the facts that the program binds
+/// to it, though the statements that the module adds to the program stay the same.
+#[test]
+fn an_extension_checks_the_bindings_of_a_changed_module() {
+    let module =
+        |column: &str| format!("@input item({column}) .\n@output p .\np(?x) :- item(?x) .");
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", module("string"))
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "@use lib::m { item: e } as m .\ne(\"a\") .\nq(?x) :- m::p(?x) .\n@output q .",
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    engine
+        .set_module("lib::m", module("int"))
+        .expect("the text is not linked");
+    let refused = engine
+        .extend_program(parse("e(\"b\") ."))
+        .expect_err("the input holds integers");
+    assert_eq!(refused.code(), codes::BINDING_OUTSIDE_INPUT);
+    assert_eq!(rows(&mut engine, "q"), ["\"a\""]);
+}
+
+/// While the modules of the engine's program are as they were, an extension appends to the
+/// program, whose statements keep the sources that they point into.
+#[test]
+fn an_extension_keeps_the_sources_of_a_program_whose_modules_are_as_they_were() {
+    let files =
+        |engine: &Engine| -> Vec<_> { engine.sources().map(|source| source.file).collect() };
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p . p(1) .")
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(USES_M))
+        .expect("the program is set");
+    let before = files(&engine);
+    assert!(!before.is_empty(), "the module and its copy are sources");
+
+    engine
+        .extend_program(parse("r(?x) :- q(?x) ."))
+        .expect("the extension is added");
+    assert_eq!(files(&engine), before);
+}
+
+/// An extension fails if the engine's program does not fit a module as it is,
+/// or if the extension does not fit the program, and leaves the engine as it was.
+#[test]
+fn a_failed_extension_after_a_module_changed_leaves_the_engine_as_it_was() {
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p, ghost . p(1) .")
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(USES_M))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    engine
+        .set_module("lib::m", "@output p, ghost . p(2) .")
+        .expect("the text is not linked");
+    engine
+        .extend_program(parse("q(1, 2) ."))
+        .expect_err("`q` has one argument");
+    engine
+        .set_module("lib::m", "@output other . other(2) .")
+        .expect("the text is not linked");
+    let refused = engine
+        .extend_program(parse("r(1) ."))
+        .expect_err("the module offers no `p`");
+    assert_eq!(refused.code(), codes::NOT_OFFERED);
+
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+    assert_eq!(engine.predicate("r"), None);
+}
+
 /// A replacement drops the reports about the program it replaces,
 /// so it reports the warnings about its own program, also those that the replaced one had.
 #[test]

@@ -39,7 +39,9 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   resource and for a `@use` of the module in that file (`lib/tc.rls` for `@use lib::tc`),
   `addRows` gives rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`,
   and `setModule` provides a module by the name that a `@use` writes. Each of them can be called
-  before or after `setProgram`. The engine reads no files, so it finds only what it was given.
+  before or after `setProgram`. Providing a module leaves the engine's program as it is, so a
+  module and the program that uses it change together: provide the module, then set the
+  program. The engine reads no files, so it finds only what it was given.
 - Running: `setProgram`, `setProgramText` (the same for a text that is not parsed yet),
   `extendProgram`, `checkProgram` and `reason`, which reads the imports and
   applies the rules, and the forms of `reason` described below. `checkProgram` reports the

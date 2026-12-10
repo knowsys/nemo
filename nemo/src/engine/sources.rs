@@ -342,7 +342,7 @@ impl Engine {
     /// through.
     ///
     /// The engine holds the pipeline of its program, whose statement versions point into the
-    /// files of their spans, the programs it was given, which a change of a setting links again,
+    /// files of their spans, the programs it was given, which a later method links again,
     /// and the reports, which point into the files of their labels.
     pub(in crate::engine) fn sweep_sources(
         &mut self,

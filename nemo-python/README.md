@@ -40,6 +40,8 @@ run against the built module, for example `python examples/quickstart.py`.
   `set_resource` provides the bytes of an `@import` resource, `set_parameter` sets a `@parameter`,
   and `set_module` and `set_module_root` provide the modules of `@use`.
   Each of them can be called before or after `set_program`.
+  Providing a module leaves the engine's program as it is, so a module and the program that
+  uses it change together: provide the module, then set the program.
   `forbid_file_access` makes the engine read only what it is given, and no file.
 - Running: `set_program`, `extend_program`, `check_program` and `reason`. `reason` reads the
   imports and applies the rules, and releases the GIL. Ctrl-C, or `cancel()` from another thread,

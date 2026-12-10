@@ -39,6 +39,27 @@
 //! - [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) while reasoning is
 //!   [suspended](#data-from-the-network).
 //!
+//! # Modules
+//!
+//! A program reads the modules that its `@use` directives name when it is *linked*.
+//! Only these methods link the engine's program:
+//!
+//! - [set_program](Engine::set_program) links the program that it sets.
+//! - [extend_program](Engine::extend_program) links the engine's program again,
+//!   with the statements that it adds.
+//! - [set_parameter](Engine::set_parameter), [unset_parameter](Engine::unset_parameter),
+//!   [keep_predicates](Engine::keep_predicates),
+//!   [keep_import_columns](Engine::keep_import_columns), [set_stages](Engine::set_stages) and
+//!   [forbid_file_access](Engine::forbid_file_access) link the engine's program again.
+//!
+//! A module file that changes on disk,
+//! a text registered through [set_resource](Engine::set_resource) or
+//! [set_module](Engine::set_module)
+//! and a root declared through [set_module_root](Engine::set_module_root)
+//! leave the engine's program as it is, and take effect when a program is linked next.
+//! So a module and the program that uses it can change together:
+//! register the module, then set the program.
+//!
 //! # Data from the network
 //!
 //! [reason](Engine::reason) fetches remote data through the engine's
@@ -136,7 +157,6 @@ use crate::{
         loaded::LoadedProgram,
         remote::{Client, ClientSlot, PendingRequest, Progress, RequestId, Response, Suspension},
         reports::Reports,
-        resources::Resources,
         settings::Settings,
         sources::Sources,
         stores::Stores,
@@ -438,15 +458,16 @@ impl Engine {
     /// A text registered through [set_module](Self::set_module) takes precedence over the
     /// resource of the module's file.
     /// This serves data and modules that exist only in memory.
-    /// Registering a name again replaces its bytes:
-    /// the next [reason](Self::reason) reads the imports of the resource again,
-    /// and a program that uses the module takes the new text at once.
+    ///
+    /// Registering a name again replaces its bytes, and changes nothing if the bytes are
+    /// those registered.
+    /// The next [reason](Self::reason) reads the imports of a resource with other bytes again.
+    /// A program reads its modules [when it is linked](crate::engine#modules),
+    /// so the engine's program keeps the module text that it has.
     ///
     /// # Errors
     ///
-    /// Returns the first problem of the engine's program with the text of a module,
-    /// as [set_module](Self::set_module) does,
-    /// and otherwise only the errors that [every change](crate::engine#changes) can return.
+    /// Returns only the errors that [every change](crate::engine#changes) can return.
     pub fn set_resource(
         &mut self,
         name: impl Into<String>,
@@ -465,27 +486,15 @@ impl Engine {
         }
 
         let previous = self.settings.resources.insert(&name, bytes);
-        let predicates = self.read_predicates(|read| {
-            read.resource
-                .as_deref()
-                .is_some_and(|resource| Resources::same(resource, &name))
-        });
-        let is_module = link::is_module_file(&name);
-        let undo = |settings: &mut Settings| match previous {
+        let predicates = self.predicates_read_from(&name);
+        self.reread(predicates, |settings| match previous {
             Some(previous) => {
                 settings.resources.insert(&name, previous);
             }
             None => {
                 settings.resources.remove(&name);
             }
-        };
-
-        // The program is linked with the text of a module file, so another text links it again.
-        if is_module {
-            return self.restage_and_reread(predicates, undo);
-        }
-
-        self.reread(predicates, undo)
+        })
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.
@@ -737,7 +746,10 @@ impl Engine {
 
     /// Adds statements to the engine's program.
     ///
-    /// The next [reason](Self::reason) computes only what the new statements require.
+    /// The engine's program is [linked](crate::engine#modules) again with the statements,
+    /// so every module is read as it is.
+    /// The next [reason](Self::reason) computes only what the new statements require,
+    /// and what a changed module requires.
     /// The outputs are those of the extended program.
     /// So an extension that declares the program's first `@output` leaves it as the only
     /// [output](crate::engine#outputs).
@@ -755,7 +767,8 @@ impl Engine {
     /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
     ///   [set](Self::set_parameter) for a parameter that neither the extension nor the program
     ///   declares.
-    /// - Returns the first problem of the extension or of a module that it uses.
+    /// - Returns the first problem of the extension,
+    ///   or of a module that the extension or the engine's program uses.
     /// - Returns [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) if the extension
     ///   gives a predicate that the program binds to an input of a module values of other types
     ///   than the input declares.

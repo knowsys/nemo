@@ -17,7 +17,6 @@ use crate::{
     engine::{
         Engine,
         link::{LinkPurpose, Linked, ModuleDefinition, ModuleFiles, is_instance_parameter},
-        staging::LoadKind,
         written::WrittenProgram,
     },
     model::{Directive, Program, Span, Statement},
@@ -198,7 +197,7 @@ impl Engine {
                 }
             }
 
-            let pipeline = self.write(LoadKind::Load, statements)?;
+            let pipeline = self.write(statements);
             self.check_written(
                 &pipeline,
                 Checked::Block,
@@ -238,9 +237,9 @@ impl Engine {
     ) -> Result<InferredTypes, Diagnostic> {
         let mut program = linked.program;
         if checked == Checked::Program {
-            self.supply_parameters(&mut program, false)?;
+            self.supply_parameters(&mut program)?;
         }
-        let pipeline = self.write(LoadKind::Load, program)?;
+        let pipeline = self.write(program);
 
         // The sources that only earlier calls needed go, now that this call's program is written.
         // Those of the given program stay for the checks of its blocks,

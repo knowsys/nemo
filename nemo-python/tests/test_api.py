@@ -299,6 +299,24 @@ def test_a_module_root_names_the_modules_in_its_directory(tmp_path):
         engine.set_module_root("a::b", str(tmp_path))
 
 
+def test_a_module_and_the_program_that_uses_it_change_together():
+    uses = "@use lib::m {{}} as m .\nq(?x) :- m::{offered}(?x) .\n@output q ."
+    engine = nmo.Engine()
+    engine.set_module("lib::m", "@output p . p(1) .")
+    engine.set_program(nmo.Program.parse(uses.format(offered="p")))
+    engine.reason()
+    assert engine.rows("q") == [(1,)]
+
+    # The engine's program does not fit this text, and keeps the text that it has.
+    engine.set_module("lib::m", "@output other . other(2) .")
+    engine.reason()
+    assert engine.rows("q") == [(1,)]
+
+    engine.set_program(nmo.Program.parse(uses.format(offered="other")))
+    engine.reason()
+    assert engine.rows("q") == [(2,)]
+
+
 @pytest.fixture
 def server():
     """A local HTTP server serving `/data.csv`, and 404 elsewhere."""

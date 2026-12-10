@@ -247,6 +247,7 @@ impl Engine {
         let load = StagedLoad {
             kind: LoadKind::Load,
             given: Vec::new(),
+            modules: HashMap::new(),
             pipeline,
             bindings: Vec::new(),
             parameters,
@@ -263,6 +264,7 @@ impl Engine {
         self.unread = translated.unread;
         self.loaded = Some(LoadedProgram {
             given: load.given,
+            modules: load.modules,
             pipeline: load.pipeline,
             written: staged_program.written,
             bindings: load.bindings,

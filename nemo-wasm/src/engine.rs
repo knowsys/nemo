@@ -65,7 +65,7 @@ impl Inner {
         call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic>,
     ) -> Result<T, JsValue> {
         let outcome = call(&mut self.engine);
-        // A change of a setting links the engine's program again,
+        // A change of a setting can link the engine's program again,
         // so the sources of its modules are copied before the outcome is rendered against them.
         self.sources.mirror(self.engine.sources());
         outcome.map_err(|diagnostic| self.throw(diagnostic))
@@ -91,6 +91,16 @@ impl Inner {
 /// After a change, the results are out of date until the next `reason()`,
 /// which computes only what the change requires.
 /// A method that throws leaves the engine as it was.
+///
+/// A program reads the modules that its `@use` directives name when it is *linked*.
+/// `setProgram` links the program that it sets,
+/// `extendProgram` links the engine's program again with the statements that it adds,
+/// and `setParameter`, `unsetParameter`, `keepPredicates` and `keepImportColumns` link the
+/// engine's program again.
+/// A text that `setResource` or `setModule` provides leaves the engine's program as it is,
+/// and takes effect when a program is linked next.
+/// So a module and the program that uses it change together:
+/// provide the module, then set the program.
 ///
 /// For data from the network, `reasonAsync` fetches the data.
 /// While it waits for responses, the engine can be read,
@@ -483,11 +493,12 @@ impl NemoEngine {
     /// A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
     /// resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it,
     /// such as `lib/edges.csv`.
-    /// Providing a name again replaces its content:
-    /// the next `reason()` reads the imports of the resource again,
-    /// and a program that uses the module takes the new text at once.
-    /// Throws if `content` is neither a `Uint8Array` nor a string,
-    /// or if the engine's program has a problem with the text of a module.
+    /// Providing a name again replaces its content, and changes nothing if the content is
+    /// the same.
+    /// The next `reason()` reads the imports of a resource with other content again.
+    /// A program reads its modules when it is linked (see `NemoEngine`),
+    /// so the engine's program keeps the module text that it has.
+    /// Throws if `content` is neither a `Uint8Array` nor a string.
     #[wasm_bindgen(js_name = "setResource")]
     pub fn set_resource(
         &mut self,
@@ -539,8 +550,10 @@ impl NemoEngine {
     /// such as `lib::tc`.
     ///
     /// A `@use` of the module then reads this text.
-    /// Throws if `name` is not a module name,
-    /// or if the engine's program has a problem with the text.
+    /// Providing a name again replaces its text.
+    /// A program reads its modules when it is linked (see `NemoEngine`),
+    /// so the engine's program keeps the module text that it has.
+    /// Throws if `name` is not a module name.
     #[wasm_bindgen(js_name = "setModule")]
     pub fn set_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
         self.state_mut()?
@@ -671,11 +684,14 @@ impl NemoEngine {
 
     /// Adds the statements of `program` to the engine's program.
     ///
-    /// The next `reason()` computes only what the new statements require.
+    /// The engine's program is linked again with the statements (see `NemoEngine`),
+    /// so every module is read as it is.
+    /// The next `reason()` computes only what the new statements require,
+    /// and what a changed module requires.
     /// An extension cannot change what the program's statements mean,
     /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again throws.
     /// These need `setProgram`.
-    /// It also throws as `setProgram` does.
+    /// It also throws as `setProgram` does for the extended program.
     #[wasm_bindgen(js_name = "extendProgram")]
     pub fn extend_program(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
         let text = program.text.clone();

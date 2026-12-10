@@ -1,5 +1,6 @@
 //! Settings changed after the program is set: each takes effect for the engine's program at
 //! once, and gives the facts that it gives when it is changed before.
+//! What a `@use` finds is the exception: it takes effect when a program is linked.
 
 use nemo::{codes, engine::Engine};
 use nemo_physical::diagnostics::{Code, Diagnostic};
@@ -114,87 +115,118 @@ s(?x) :- r(?x) .
 /// The program of the tests of modules, which reads `p` of the module `m`.
 const USES_M: &str = "q(?x) :- m::p(?x) .\n@output q .";
 
-/// A module text set after the program takes effect for it at once, as one set before does.
-/// A text that the program refuses is not set: the engine keeps its program and the text
-/// before.
+/// A module text set after the program leaves the engine's program as it is,
+/// and the next program is linked with it.
+/// So a module and the program that uses it change together.
 #[test]
-fn a_module_text_set_after_the_program_takes_effect_at_once() {
-    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
-    let mut before = Engine::new();
-    before
-        .set_module("lib::m", "@output p . p(2) . p(3) .")
-        .expect("the engine has no program");
-    before
-        .set_program(parse(&source))
-        .expect("the program is set");
-    before.reason().expect("reasoning reaches the fixpoint");
-
+fn a_module_text_set_after_the_program_is_read_by_the_next_program() {
+    let uses = |offered: &str| {
+        format!("@use lib::m {{}} as m .\nq(?x) :- m::{offered}(?x) .\n@output q .")
+    };
     let mut engine = Engine::new();
     engine
         .set_module("lib::m", "@output p . p(1) .")
         .expect("the engine has no program");
     engine
-        .set_program(parse(&source))
+        .set_program(parse(&uses("p")))
         .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
+    // The engine's program does not fit this text.
     engine
-        .set_module("lib::m", "@output p . p(2) . p(3) .")
-        .expect("the program takes the text");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+        .set_module("lib::m", "@output other . other(2) . other(3) .")
+        .expect("the text is not linked");
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
 
     engine
-        .set_module("lib::m", "@output other . other(1) .")
+        .set_program(parse(&uses("p")))
         .expect_err("the module offers no `p`");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(
-        rows(&mut engine, "q"),
-        ["2", "3"],
-        "the engine keeps its program"
-    );
     engine
-        .set_program(parse(&source))
-        .expect("the text before stays");
+        .set_program(parse(&uses("other")))
+        .expect("the program fits the text");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
 }
 
-/// A module root set after the program takes effect for it at once, as one set before does.
+/// A setting that stages the engine's program again links it with its modules as they are:
+/// with a text registered since the program was set, which the program must fit.
 #[test]
-fn a_module_root_set_after_the_program_takes_effect_at_once() {
+fn a_setting_links_the_program_with_its_modules_as_they_are() {
+    let source = "@parameter $limit: int = 5 .\n\
+                  @use lib::m {} as m .\n\
+                  q(?x) :- m::p(?x), ?x < $limit .\n\
+                  @output q .";
+    let mut engine = Engine::new();
+    engine
+        .set_module("lib::m", "@output p . p(1) . p(2) .")
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+
+    engine
+        .set_module("lib::m", "@output p . p(1) . p(2) . p(3) .")
+        .expect("the text is not linked");
+    engine
+        .set_parameter("limit", 4)
+        .expect("the program fits the text");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2", "3"]);
+
+    // The engine's program does not fit this text, so the setting is refused.
+    engine
+        .set_module("lib::m", "@output other . other(1) .")
+        .expect("the text is not linked");
+    let refused = engine
+        .set_parameter("limit", 2)
+        .expect_err("the module offers no `p`");
+    assert_eq!(refused.code(), codes::NOT_OFFERED);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1", "2", "3"], "the limit is 4");
+}
+
+/// A module root set after the program leaves the engine's program as it is,
+/// and the next program is linked with it.
+#[test]
+fn a_module_root_set_after_the_program_is_read_by_the_next_program() {
     let first = TempDirectory::new();
     let second = TempDirectory::new();
     std::fs::write(first.path().join("m.rls"), "@output p . p(1) .").expect("the temp file writes");
-    std::fs::write(second.path().join("m.rls"), "@output p . p(2) . p(3) .")
-        .expect("the temp file writes");
-    let source = format!("@use shared::m {{}} as m .\n{USES_M}");
-
-    let mut before = Engine::new();
-    before
-        .set_module_root("shared", second.path())
-        .expect("the engine has no program");
-    before
-        .set_program(parse(&source))
-        .expect("the program is set");
-    before.reason().expect("reasoning reaches the fixpoint");
+    std::fs::write(
+        second.path().join("m.rls"),
+        "@output other . other(2) . other(3) .",
+    )
+    .expect("the temp file writes");
+    let uses = |offered: &str| {
+        format!("@use shared::m {{}} as m .\nq(?x) :- m::{offered}(?x) .\n@output q .")
+    };
 
     let mut engine = Engine::new();
     engine
         .set_module_root("shared", first.path())
         .expect("the engine has no program");
     engine
-        .set_program(parse(&source))
+        .set_program(parse(&uses("p")))
         .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
+    // The engine's program does not fit the module of this root.
     engine
         .set_module_root("shared", second.path())
-        .expect("the program takes the root");
+        .expect("the root is not linked");
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    engine
+        .set_program(parse(&uses("other")))
+        .expect("the program fits the module of the root");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
 }
 
 /// The warnings of reading an import stay while its rows are stored,
@@ -368,10 +400,15 @@ fn an_engine_without_file_access_does_not_look_for_the_width_of_a_file() {
 }
 
 /// A `@use` reads a module from the resource that is registered under the path of the module's
-/// file, and a resource registered after the program takes effect at once.
+/// file.
+/// A resource registered after the program leaves the engine's program as it is,
+/// and the next program is linked with it.
+/// So a module file and the program that uses it change together.
 #[test]
 fn a_use_reads_a_module_from_a_registered_resource() {
-    let source = format!("@use lib::m {{}} as m .\n{USES_M}");
+    let uses = |offered: &str| {
+        format!("@use lib::m {{}} as m .\nq(?x) :- m::{offered}(?x) .\n@output q .")
+    };
     let mut engine = Engine::new();
     engine
         .forbid_file_access()
@@ -380,22 +417,28 @@ fn a_use_reads_a_module_from_a_registered_resource() {
         .set_resource("lib/m.rls", b"@output p . p(1) .".to_vec())
         .expect("the engine has no program");
     engine
-        .set_program(parse(&source))
+        .set_program(parse(&uses("p")))
         .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
+    // The engine's program does not fit this text.
     engine
-        .set_resource("lib/m.rls", b"@output p . p(2) . p(3) .".to_vec())
-        .expect("the program takes the text");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+        .set_resource(
+            "lib/m.rls",
+            b"@output other . other(2) . other(3) .".to_vec(),
+        )
+        .expect("the text is not linked");
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    // A text that the program refuses is not registered.
     let refused = engine
-        .set_resource("lib/m.rls", b"@output other . other(1) .".to_vec())
+        .set_program(parse(&uses("p")))
         .expect_err("the module offers no `p`");
     assert_eq!(refused.code(), codes::NOT_OFFERED);
+    engine
+        .set_program(parse(&uses("other")))
+        .expect("the program fits the text");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
 }
@@ -765,7 +808,7 @@ fn forbidding_file_access_links_the_program_again() {
             module.to_str().expect("the temp path is UTF-8"),
             b"@output p . p(2) .".to_vec(),
         )
-        .expect("the program takes the text");
+        .expect("no reasoning is suspended");
     engine
         .forbid_file_access()
         .expect("the module is registered");

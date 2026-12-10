@@ -283,8 +283,9 @@ fn a_trace_names_the_rule_with_its_parameter() {
     assert!(texts[0].contains("$limit"), "{texts:?}");
 }
 
-/// An extension keeps the values that the load gave the loaded program's parameters,
-/// so a value such as `STRUUID()` is not evaluated again, and what was derived from it stays.
+/// An extension that appends to the program keeps the values that the load gave the program's
+/// parameters, so a value such as `STRUUID()` is not evaluated again,
+/// and what was derived from it stays.
 #[test]
 fn an_extension_keeps_the_values_of_the_loaded_parameters() {
     let mut engine = Engine::new();

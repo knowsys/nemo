@@ -265,6 +265,17 @@ class Engine:
     While reasoning is suspended (see `cancel_suspended`), the methods that make a change
     raise `DiagnosticsError` with code N6304.
 
+    A program reads the modules that its `@use` directives name when it is *linked*.
+    `set_program` links the program that it sets,
+    `extend_program` links the engine's program again with the statements that it adds,
+    and `set_parameter`, `unset_parameter`, `keep_predicates`, `keep_import_columns` and
+    `forbid_file_access` link the engine's program again.
+    A module file that changes on disk, a text that `set_resource` or `set_module` provides
+    and a root that `set_module_root` declares
+    leave the engine's program as it is, and take effect when a program is linked next.
+    So a module and the program that uses it change together:
+    provide the module, then set the program.
+
     One method runs at a time, except `cancel`.
     A method called from another Python thread while one runs raises `NemoError` instead of
     waiting.
@@ -306,11 +317,12 @@ class Engine:
         one resource, which an import of `p.csv` reads under the import directory `data`.
         A `@use` reads it as the module whose file has that name: `@use lib::tc` reads the
         resource `lib/tc.rls`, and an `@import` in that module reads a resource next to it.
-        Providing a name again replaces its content:
-        the next `reason()` reads the imports of the resource again,
-        and a program that uses the module takes the new text at once.
-        Raises `TypeError` if `content` is neither a `str` nor `bytes`,
-        and `DiagnosticsError` if the engine's program has a problem with the text of a module.
+        Providing a name again replaces its content, and changes nothing if the content is
+        the same.
+        The next `reason()` reads the imports of a resource with other content again.
+        A program reads its modules when it is linked (see `Engine`),
+        so the engine's program keeps the module text that it has.
+        Raises `TypeError` if `content` is neither a `str` nor `bytes`.
         """
         ...
     def set_module(self, name: str, text: str) -> None:
@@ -318,15 +330,19 @@ class Engine:
         such as `lib::tc`.
 
         A `@use` of the module then reads this text and not the module's file.
-        Raises `DiagnosticsError` if `name` is not a module name,
-        or if the engine's program has a problem with the text.
+        Providing a name again replaces its text.
+        A program reads its modules when it is linked (see `Engine`),
+        so the engine's program keeps the module text that it has.
+        Raises `DiagnosticsError` if `name` is not a module name.
         """
         ...
     def set_module_root(self, name: str, directory: str) -> None:
         """Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
 
-        Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`,
-        or if the engine's program has a problem with the root.
+        Declaring a name again replaces its directory.
+        A program reads its modules when it is linked (see `Engine`),
+        so the engine's program keeps the modules that it has.
+        Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`.
         """
         ...
     def set_parameter(self, name: str, value: Value) -> None:
@@ -411,11 +427,15 @@ class Engine:
     def extend_program(self, program: Program) -> None:
         """Adds the statements of `program` to the engine's program.
 
-        The next `reason()` computes only what the new statements require.
+        The engine's program is linked again with the statements (see `Engine`),
+        so every module is read as it is.
+        The next `reason()` computes only what the new statements require,
+        and what a changed module requires.
         An extension cannot change what the program's statements mean,
         so a new `@base`, a prefix bound to another IRI, or a parameter declared again
         raises `DiagnosticsError`.
         These need `set_program`.
+        It also raises as `set_program` does for the extended program.
         """
         ...
     def discard_derived_facts(self) -> None:

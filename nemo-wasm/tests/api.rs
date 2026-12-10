@@ -854,6 +854,41 @@ fn provided_resources_are_modules_and_their_data() {
     assert_eq!(engine.row_count("q").expect("an output"), 2);
 }
 
+/// A module provided after the program leaves the engine's program as it is,
+/// and the next program reads it.
+/// So a module and the program that uses it change together.
+#[wasm_bindgen_test]
+fn a_provided_module_is_read_by_the_next_program() {
+    let uses =
+        |offered: &str| format!("@use lib::m {{}} as m . q(?x) :- m::{offered}(?x) . @output q .");
+    let mut engine = NemoEngine::new();
+    engine
+        .set_resource("lib/m.rls", &JsValue::from_str("@output p . p(1) ."))
+        .expect("the resource is provided");
+    engine
+        .set_program_text(uses("p"), None)
+        .expect("the module offers `p`");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.row_count("q").expect("an output"), 1);
+
+    // The engine's program does not fit this text.
+    engine
+        .set_resource(
+            "lib/m.rls",
+            &JsValue::from_str("@output other . other(2) . other(3) ."),
+        )
+        .expect("the text is not linked");
+    assert_eq!(engine.row_count("q").expect("an output"), 1);
+    engine.reason().expect("the engine keeps its program");
+    assert_eq!(engine.row_count("q").expect("an output"), 1);
+
+    engine
+        .set_program_text(uses("other"), None)
+        .expect("the program fits the text");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.row_count("q").expect("an output"), 2);
+}
+
 /// Any value has its parts under the program's declarations, such as the name of a predicate,
 /// which is an IRI.
 #[wasm_bindgen_test]

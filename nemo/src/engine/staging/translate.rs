@@ -287,8 +287,8 @@ impl Engine {
     /// of them.
     /// That translation then reports only these problems.
     ///
-    /// The validation of an extension gives the parameters of the engine's program the values
-    /// that they have there.
+    /// The validation of an extension that appends gives the parameters of the engine's program
+    /// the values that they have there.
     /// In an engine with a program, the validation names, in an error about a type,
     /// the types that the engine's program held in the column.
     /// `bindings` are the inputs of modules that the program's own `@use`s bind,

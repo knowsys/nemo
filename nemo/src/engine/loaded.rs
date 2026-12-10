@@ -1,6 +1,6 @@
 //! The program that an engine holds.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     engine::{
@@ -18,8 +18,14 @@ pub(in crate::engine) struct LoadedProgram {
     /// that of the last [set_program](Engine::set_program),
     /// then those of the [extend_program](Engine::extend_program) calls since.
     ///
-    /// A change of a setting that the program depends on links and stages them again.
+    /// A change of a setting that the program depends on links and stages them again,
+    /// and an extension links them again.
     pub(in crate::engine) given: Vec<Program>,
+    /// The text of each module file that the given programs were linked with,
+    /// by the name that the file is registered under.
+    ///
+    /// An extension appends to the program while linking reads these texts.
+    pub(in crate::engine) modules: HashMap<String, String>,
     /// The pipeline of the program: its written revision,
     /// and the revisions that the pipeline stages made of it.
     ///
