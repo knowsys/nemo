@@ -97,8 +97,8 @@ impl Inner {
 /// `extendProgram` links the engine's program again with the statements that it adds,
 /// and `setParameter`, `unsetParameter`, `keepPredicates` and `keepImportColumns` link the
 /// engine's program again.
-/// A text that `setResource` or `setModule` provides leaves the engine's program as it is,
-/// and takes effect when a program is linked next.
+/// A text that `setResource` or `setModule` provides and a resource that `removeResource`
+/// removes leave the engine's program as it is, and take effect when a program is linked next.
 /// So a module and the program that uses it change together:
 /// provide the module, then set the program.
 ///
@@ -510,6 +510,21 @@ impl NemoEngine {
             .change_setting(|engine| engine.set_resource(name, bytes))
     }
 
+    /// Removes the resource that `setResource` provided under `name`,
+    /// and returns whether there was one.
+    ///
+    /// The name is then as one that was never provided:
+    /// the next `reason()` reads the imports of the resource again.
+    /// It throws with code N5513 for an import of a name that is no URL,
+    /// since the engine reads no files.
+    /// A program reads its modules when it is linked (see `NemoEngine`),
+    /// so the engine's program keeps the module text that it has.
+    #[wasm_bindgen(js_name = "removeResource")]
+    pub fn remove_resource(&mut self, name: &str) -> Result<bool, JsValue> {
+        self.state_mut()?
+            .change_setting(|engine| engine.remove_resource(name))
+    }
+
     /// Sets the value of a parameter that the program declares with `@parameter`.
     ///
     /// The value replaces the one that the declaration states, in the engine's program and in
@@ -745,7 +760,7 @@ impl NemoEngine {
     /// The call is synchronous and returns at the fixpoint.
     /// A later call computes only what changed since.
     /// Each import is read once, so a later call does not read a resource again unless
-    /// `setResource` replaced it.
+    /// `setResource` replaced it or `removeResource` removed it.
     /// If the call needs data from the network, it throws with code N6302.
     /// `reasonAsync` fetches that data, and `startReason` returns the requests for it.
     /// It also throws if the engine has no program, if an import cannot be read,

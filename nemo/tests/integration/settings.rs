@@ -352,6 +352,86 @@ fn a_resource_that_is_read_again_ends_the_fixpoint() {
     assert_eq!(rows(&mut engine, "q"), ["2"]);
 }
 
+/// A removed resource is read as one that was never registered: the next run reads its
+/// import again, which finds no resource in an engine that reads no files.
+/// The other imports keep their rows.
+#[test]
+fn a_removed_resource_is_read_as_one_that_was_never_registered() {
+    let mut engine = Engine::new();
+    let reads = Reads::install(&mut engine);
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("p.csv", b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_resource("r.csv", b"5\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(TWO_IMPORTS))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(reads.take(), ["p.csv", "r.csv"]);
+
+    // The name is a path, in any writing.
+    assert!(
+        engine
+            .remove_resource("./p.csv")
+            .expect("no reasoning is suspended")
+    );
+    assert!(!engine.is_at_fixpoint(), "an import is read again");
+    let refused = engine.reason().expect_err("`p.csv` is not registered");
+    assert_eq!(refused.code(), codes::NO_SUCH_RESOURCE);
+    assert_eq!(refused.field("resource"), Some("p.csv"));
+    assert!(reads.take().is_empty(), "`r.csv` is not read again");
+
+    assert!(
+        !engine
+            .remove_resource("p.csv")
+            .expect("no reasoning is suspended"),
+        "nothing is registered under the name"
+    );
+
+    engine
+        .set_resource("p.csv", b"2\n".to_vec())
+        .expect("the resource is registered");
+    engine.reason().expect("both resources are registered");
+    assert_eq!(reads.take(), ["p.csv"]);
+    assert_eq!(rows(&mut engine, "q"), ["2"]);
+    assert_eq!(rows(&mut engine, "s"), ["5"]);
+}
+
+/// An import reads the file of its path once the resource that stood in for the file is
+/// removed.
+#[test]
+fn an_import_reads_its_file_once_its_resource_is_removed() {
+    let directory = TempDirectory::new();
+    let file = directory.path().join("p.csv");
+    std::fs::write(&file, "7\n").expect("the temp file writes");
+    let name = file.to_str().expect("the temp path is UTF-8");
+    let source =
+        format!(r#"@import p from csv {{ resource: "{name}", format: (int) }} . @output p ."#);
+
+    let mut engine = Engine::new();
+    engine
+        .set_resource(name, b"1\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(&source))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "p"), ["1"]);
+
+    assert!(
+        engine
+            .remove_resource(name)
+            .expect("no reasoning is suspended")
+    );
+    engine.reason().expect("the file is read");
+    assert_eq!(rows(&mut engine, "p"), ["7"]);
+}
+
 /// An engine that reads no files refuses an import of a resource that it was not given,
 /// with the resource as a field, and reads the resource once it is registered.
 #[test]
@@ -401,8 +481,8 @@ fn an_engine_without_file_access_does_not_look_for_the_width_of_a_file() {
 
 /// A `@use` reads a module from the resource that is registered under the path of the module's
 /// file.
-/// A resource registered after the program leaves the engine's program as it is,
-/// and the next program is linked with it.
+/// A resource registered or removed after the program leaves the engine's program as it is,
+/// and the next program is linked with the resources that are registered then.
 /// So a module file and the program that uses it change together.
 #[test]
 fn a_use_reads_a_module_from_a_registered_resource() {
@@ -441,6 +521,19 @@ fn a_use_reads_a_module_from_a_registered_resource() {
         .expect("the program fits the text");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+
+    assert!(
+        engine
+            .remove_resource("lib/m.rls")
+            .expect("no reasoning is suspended")
+    );
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
+
+    let refused = engine
+        .set_program(parse(&uses("other")))
+        .expect_err("the module is not registered");
+    assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
 }
 
 /// An engine that reads no files finds a module only among what it was given,

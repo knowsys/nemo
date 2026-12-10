@@ -75,8 +75,8 @@ impl Inner {
 /// `extend_program` links the engine's program again with the statements that it adds,
 /// and `set_parameter`, `unset_parameter`, `keep_predicates`, `keep_import_columns` and
 /// `forbid_file_access` link the engine's program again.
-/// A module file that changes on disk, a text that `set_resource` or `set_module` provides
-/// and a root that `set_module_root` declares
+/// A module file that changes on disk, a text that `set_resource` or `set_module` provides,
+/// a resource that `remove_resource` removes and a root that `set_module_root` declares
 /// leave the engine's program as it is, and take effect when a program is linked next.
 /// So a module and the program that uses it change together:
 /// provide the module, then set the program.
@@ -284,6 +284,17 @@ impl Engine {
             Err(_) => content.extract::<Vec<u8>>()?,
         };
         self.change_setting(py, |engine| engine.set_resource(name, bytes))
+    }
+
+    /// Removes the resource that `set_resource` provided under `name`,
+    /// and returns whether there was one.
+    ///
+    /// The name then stands for its file or its URL alone, as a name that was never provided
+    /// does, and the next `reason()` reads the imports of the resource again, from there.
+    /// A program reads its modules when it is linked (see `Engine`),
+    /// so the engine's program keeps the module text that it has.
+    fn remove_resource(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
+        self.change_setting(py, |engine| engine.remove_resource(name))
     }
 
     /// Provides the text of a module under `name`, the name with which a `@use` refers to it,

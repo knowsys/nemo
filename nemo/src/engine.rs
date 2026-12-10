@@ -54,7 +54,8 @@
 //!
 //! A module file that changes on disk,
 //! a text registered through [set_resource](Engine::set_resource) or
-//! [set_module](Engine::set_module)
+//! [set_module](Engine::set_module),
+//! a resource removed through [remove_resource](Engine::remove_resource)
 //! and a root declared through [set_module_root](Engine::set_module_root)
 //! leave the engine's program as it is, and take effect when a program is linked next.
 //! So a module and the program that uses it can change together:
@@ -495,6 +496,30 @@ impl Engine {
                 settings.resources.remove(&name);
             }
         })
+    }
+
+    /// Removes the resource registered under a name, and returns whether there was one.
+    ///
+    /// The name then stands for its file or its URL alone, as a name that was never registered
+    /// does.
+    /// The next [reason](Self::reason) reads the imports of the resource again, from there.
+    /// A program reads its modules [when it is linked](crate::engine#modules),
+    /// so the engine's program keeps the module text that it has.
+    ///
+    /// # Errors
+    ///
+    /// Returns only the errors that [every change](crate::engine#changes) can return.
+    pub fn remove_resource(&mut self, name: &str) -> Result<bool, Diagnostic> {
+        self.refuse_while_suspended("removing a resource")?;
+        let Some(previous) = self.settings.resources.remove(name) else {
+            return Ok(false);
+        };
+
+        let predicates = self.predicates_read_from(name);
+        self.reread(predicates, |settings| {
+            settings.resources.insert(name, previous);
+        })?;
+        Ok(true)
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.

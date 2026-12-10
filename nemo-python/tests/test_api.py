@@ -253,6 +253,31 @@ def test_registered_resources_shadow_the_filesystem():
     assert engine.row_count("q") == 3
 
 
+def test_a_removed_resource_is_as_one_that_was_never_provided():
+    engine = nmo.Engine()
+    engine.forbid_file_access()
+    engine.set_resource("p.csv", "1\n")
+    engine.set_resource("r.csv", "5\n")
+    engine.set_program(
+        nmo.Program.parse(
+            '@import p from csv { resource: "p.csv", format: (int) } .\n'
+            '@import r from csv { resource: "r.csv", format: (int) } .\n'
+            "@output p, r ."
+        )
+    )
+    engine.reason()
+
+    assert engine.remove_resource("p.csv")
+    assert not engine.remove_resource("p.csv")
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.reason()
+    report = refused.value.diagnostics[0]
+    assert report.code == "N5513"
+    assert report.fields["resource"] == "p.csv"
+    # The rows of the other import are still read.
+    assert engine.rows("r") == [(5,)]
+
+
 def test_timings_count_the_time_of_reading_the_imports():
     engine = nmo.Engine()
     engine.set_resource("data.csv", "a,1\nb,2\n")

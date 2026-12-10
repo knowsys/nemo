@@ -346,6 +346,10 @@ fn a_suspended_run_refuses_changes_until_discarded() {
             engine.discard_added_rows("h").map(drop),
         ),
         ("discarding derived facts", engine.discard_derived_facts()),
+        (
+            "removing a resource",
+            engine.remove_resource("p.csv").map(drop),
+        ),
     ];
     // The message says what is refused in words, since the frontends name the methods
     // differently.

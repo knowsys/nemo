@@ -889,6 +889,46 @@ fn a_provided_module_is_read_by_the_next_program() {
     assert_eq!(engine.row_count("q").expect("an output"), 2);
 }
 
+/// A removed resource is as one that was never provided:
+/// the next run reads its import again, which finds no resource,
+/// and the rows of the other imports are still read.
+#[wasm_bindgen_test]
+fn a_removed_resource_is_as_one_that_was_never_provided() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_resource("p.csv", &JsValue::from_str("1\n"))
+        .expect("the resource is provided");
+    engine
+        .set_resource("r.csv", &JsValue::from_str("5\n"))
+        .expect("the resource is provided");
+    engine
+        .set_program_text(
+            String::from(
+                "@import p from csv { resource: \"p.csv\", format: (int) } . \
+                 @import r from csv { resource: \"r.csv\", format: (int) } . \
+                 @output p, r .",
+            ),
+            None,
+        )
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    assert!(
+        engine
+            .remove_resource("p.csv")
+            .expect("no run is suspended")
+    );
+    assert!(
+        !engine
+            .remove_resource("p.csv")
+            .expect("no run is suspended"),
+        "nothing is provided under the name"
+    );
+    let thrown = engine.reason().expect_err("`p.csv` is not provided");
+    assert_eq!(thrown_code(&thrown).as_deref(), Some("N5513"));
+    assert_eq!(engine.row_count("r").expect("an output"), 1);
+}
+
 /// Any value has its parts under the program's declarations, such as the name of a predicate,
 /// which is an IRI.
 #[wasm_bindgen_test]
