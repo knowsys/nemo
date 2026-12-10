@@ -163,6 +163,17 @@ impl NameScope {
         }
     }
 
+    /// Returns the key by which a type name is known:
+    /// a bare name as it is written, which the base IRI does not apply to,
+    /// and any other name as the absolute name that it stands for
+    /// (see [lookup](Self::lookup)).
+    pub(crate) fn type_name(&self, identifier: &Identifier) -> Option<String> {
+        match identifier {
+            Identifier::Bare(name) => Some(name.clone()),
+            other => self.lookup(other),
+        }
+    }
+
     /// Returns the absolute name that an identifier stands for in this scope,
     /// as [lookup](Self::lookup) does.
     ///

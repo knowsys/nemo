@@ -6,7 +6,11 @@
 //! computed again.
 //! A replacement keeps what the change does not affect, so unchanged imports stay unread.
 
-use nemo::{codes, engine::Engine, model::Fact};
+use nemo::{
+    codes,
+    engine::Engine,
+    model::{Directive, Fact, Identifier, Statement},
+};
 use nemo_physical::{
     diagnostics::{Code, Diagnostic},
     value::DataValue,
@@ -782,6 +786,189 @@ fn replacement_of_the_same_program_keeps_what_was_derived() {
     assert!(engine.is_at_fixpoint(), "nothing is left to derive");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "q"), derived);
+}
+
+/// A replacement that adds or drops a prefix keeps what the rules of both programs derived,
+/// and applies none of them again: no statement of both can use a prefix that one of them does
+/// not declare.
+#[test]
+fn replacement_with_another_prefix_keeps_what_was_derived() {
+    let source = "p(1) . q(?x, RAND()) :- p(?x) .";
+    let prefix = "@prefix ex: <http://example.org/> .";
+    let mut engine = run(source);
+    let derived = rows(&mut engine, "q");
+
+    engine
+        .set_program(parse(&format!("{prefix} {source}")))
+        .expect("the replacement loads");
+    assert!(engine.is_at_fixpoint(), "nothing is left to derive");
+    assert_eq!(rows(&mut engine, "q"), derived);
+
+    // A new rule uses the prefix.
+    engine
+        .set_program(parse(&format!("{prefix} {source} ex:r(?x) :- p(?x) .")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "http://example.org/r"), ["1"]);
+    assert_eq!(rows(&mut engine, "q"), derived);
+
+    engine
+        .set_program(parse(source))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert!(engine.predicate("http://example.org/r").is_none());
+    assert_eq!(rows(&mut engine, "q"), derived);
+}
+
+/// A replacement that adds or drops a `@type` keeps what the rules of both programs derived:
+/// no statement of both can name a type that one of them does not define.
+/// One that defines a type name anew changes what the statements that name it mean.
+#[test]
+fn replacement_with_another_type_name_keeps_what_was_derived() {
+    let source = "p(1) . p(\"a\") . q(?x, RAND()) :- p(?x) .";
+    let mut engine = run(source);
+    let derived = rows(&mut engine, "q");
+
+    let typed = |definition: &str| {
+        format!("@type t = {definition} . {source} r(?x) :- p(?x), isType(?x, t) .")
+    };
+    engine
+        .set_program(parse(&typed("int")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), ["1"]);
+    assert_eq!(rows(&mut engine, "q"), derived);
+
+    // The rule of `r` is the same statement, and means another test.
+    engine
+        .set_program(parse(&typed("string")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "r"), ["\"a\""]);
+}
+
+/// A type name is one name however a program states it, also under a base:
+/// a replacement that defines it anew as an IRI changes what the statements that name it mean.
+#[test]
+fn replacement_that_defines_a_type_anew_under_another_writing_rebuilds() {
+    let program = |definition: &str| {
+        format!(
+            "@base <http://b.example/> . @type t = {definition} . \
+             p(1) . p(\"a\") . r(?x) :- p(?x), isType(?x, t) ."
+        )
+    };
+    let mut engine = run(&program("int"));
+    assert_eq!(rows(&mut engine, "http://b.example/r"), ["1"]);
+
+    // The parser writes the name of a type as a bare name.
+    let mut replacing = parse(&program("string"));
+    for statement in &mut replacing.statements {
+        if let Statement::Directive(Directive::Type(directive)) = statement {
+            directive.name = Identifier::Iri(String::from("t"));
+        }
+    }
+    engine
+        .set_program(replacing)
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(&mut engine, "http://b.example/r"), ["\"a\""]);
+}
+
+/// A replacement that adds a base gives every bare name another meaning,
+/// so it keeps nothing that the loaded program stored.
+#[test]
+fn replacement_with_a_base_rebuilds_every_predicate() {
+    let source = "p(1) . q(?x) :- p(?x) .";
+    let mut engine = run(source);
+
+    engine
+        .set_program(parse(&format!("@base <http://b.example/> . {source}")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning starts over");
+    assert_eq!(rows(&mut engine, "http://b.example/q"), ["1"]);
+    assert!(engine.predicate("q").is_none());
+}
+
+/// A replacement that adds a directive without effect keeps what the rules derived.
+#[test]
+fn replacement_with_an_ignored_directive_keeps_what_was_derived() {
+    let source = "p(1) . q(?x, RAND()) :- p(?x) .";
+    let mut engine = run(source);
+    let derived = rows(&mut engine, "q");
+
+    engine
+        .set_program(parse(&format!("@define f(?x) = ?x + 1 . {source}")))
+        .expect("the replacement loads");
+    assert!(engine.is_at_fixpoint(), "nothing is left to derive");
+    assert_eq!(rows(&mut engine, "q"), derived);
+}
+
+/// A replacement that adds, changes or drops the declaration of a predicate keeps the facts of
+/// the predicate while the declared columns have the same names:
+/// the new program is checked against the declaration, which changes no fact.
+#[test]
+fn replacement_with_another_declaration_keeps_what_was_derived() {
+    let source = "p(1) . q(?x, RAND()) :- p(?x) . r(?y) :- q(?x, ?y) .";
+    let mut engine = run(source);
+    let derived = rows(&mut engine, "q");
+
+    for declaration in [
+        "@declare q(int, double) .",
+        "@declare q(any, any) .",
+        "@declare q(first: any, second: any) .",
+        "",
+    ] {
+        engine
+            .set_program(parse(&format!("{declaration} {source}")))
+            .expect("the replacement loads");
+        assert!(engine.is_at_fixpoint(), "{declaration}");
+        assert_eq!(rows(&mut engine, "q"), derived, "{declaration}");
+    }
+}
+
+/// A declaration that a fact of both programs does not fit is refused as it is in a first
+/// program, and the engine keeps its program.
+#[test]
+fn replacement_with_a_declaration_that_a_kept_fact_does_not_fit_is_refused() {
+    let source = "q(\"a\") . r(?x) :- q(?x) .";
+    let declared = format!("@declare q(int) . {source}");
+    let first = Engine::new()
+        .set_program(parse(&declared))
+        .expect_err("the fact is a string");
+
+    let mut engine = run(source);
+    let refused = engine
+        .set_program(parse(&declared))
+        .expect_err("the fact is a string");
+    assert_eq!(refused.code(), first.code());
+    assert_eq!(refused.message(), first.message());
+    assert!(engine.is_at_fixpoint(), "the engine keeps its program");
+    assert_eq!(rows(&mut engine, "r"), ["\"a\""]);
+}
+
+/// A declaration that gives a predicate another number of arguments than its data showed
+/// stores the predicate's facts anew: the import is read again, by the declared number.
+#[test]
+fn replacement_with_a_declared_arity_rebuilds_a_predicate_that_its_data_sized() {
+    let import = "@import p from csv { resource: \"p.csv\" } . @output p .";
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", b"1,2\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(import))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "p"), ["1,2"]);
+
+    engine
+        .set_program(parse(&format!("@declare p(any, any, any) . {import}")))
+        .expect("the replacement loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert!(
+        rows(&mut engine, "p").is_empty(),
+        "a row of two values is no fact of `p`"
+    );
 }
 
 /// Discarding the derived facts keeps the input facts, also those given from outside the

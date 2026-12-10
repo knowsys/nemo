@@ -125,15 +125,18 @@ impl TranslationState {
         })
     }
 
-    /// Returns the key of a type name: the name as it is written, if it is a bare name.
+    /// Returns the key of a type name
+    /// (see [type_name](crate::analysis::NameScope::type_name)).
+    ///
+    /// Fails for a name that does not resolve, with a diagnostic at `span`.
     fn type_name_key(
         &self,
         identifier: &Identifier,
         span: Option<Span>,
     ) -> Result<String, Diagnostic> {
-        match identifier {
-            Identifier::Bare(name) => Ok(name.clone()),
-            other => self.resolve_at(other, span),
+        match self.scope.type_name(identifier) {
+            Some(key) => Ok(key),
+            None => self.resolve_at(identifier, span),
         }
     }
 
