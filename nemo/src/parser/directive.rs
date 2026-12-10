@@ -70,10 +70,15 @@ impl Parser<'_> {
     /// Parses `@prefix name: <iri>`.
     ///
     /// `@prefix : <iri>` declares the empty prefix.
+    /// The name `_` is refused, since `_:` begins a blank node.
     fn prefix_directive(&mut self) -> Result<PrefixDirective, Diagnostic> {
         let prefix = match self.eat(&TokenKind::Ident) {
             Some(prefix) => {
                 let text = self.text(&prefix).to_owned();
+                if text == "_" {
+                    return Err(ParseError::BlankNodePrefix.at(Some(prefix.span)));
+                }
+
                 self.expect(&TokenKind::Colon, "`:` after the prefix")?;
                 text
             }

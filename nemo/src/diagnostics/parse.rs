@@ -121,6 +121,11 @@ diagnostic_kinds! {
                explain "The `where` clause of an import holds atoms and conditions over the \
                         import's columns. A negated atom would ask for the values that no \
                         fact of its predicate has, which no import can fetch.";
+        BlankNodePrefix
+            => BLANK_NODE_PREFIX = 1404, error, "a prefix cannot be named `_`",
+               explain "A name that begins with `_:` is a blank node, so no name could be \
+                        written with a prefix named `_`.",
+               hint "give the prefix another name";
         SuperInsideModuleName
             => SUPER_INSIDE_MODULE_NAME = 1405, error, "`super` can only begin a module name",
                explain "A module name begins with any number of `super` steps, each going \

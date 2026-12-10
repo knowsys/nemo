@@ -298,16 +298,3 @@ fn a_program_reads_back_the_parts_of_its_values() {
         assert_eq!(read, value, "`{term}` was written `{written}`");
     }
 }
-
-/// A prefix named `_` cannot be written, since `_:a` is a blank node,
-/// so an IRI under it is written in another form that reads back as the IRI.
-#[test]
-fn a_program_reads_back_an_iri_under_the_prefix_of_blank_nodes() {
-    let declarations = "@prefix _: <http://u/> .";
-    for term in ["<http://u/a>", "<http://u/f>(<http://u/a>)"] {
-        let (engine, value) = declared_value(declarations, term);
-        let written = written_parts(&engine, &value);
-        let (_, read) = declared_value(declarations, &written);
-        assert_eq!(read, value, "`{term}` was written `{written}`");
-    }
-}

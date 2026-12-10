@@ -845,6 +845,18 @@ fn attributes_belong_to_rules_only() {
     assert!(!diagnostics.is_empty());
 }
 
+/// A prefix cannot be named `_`, which begins a blank node, and the statements after the
+/// declaration still parse.
+#[test]
+fn the_prefix_of_blank_nodes_cannot_be_declared() {
+    let (program, diagnostics) = Program::parse("@prefix _: <http://u/> .\np(_:a) .");
+    assert_eq!(program.statements.len(), 1, "{:?}", program.statements);
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(problem.code(), codes::BLANK_NODE_PREFIX, "{problem:?}");
+}
+
 /// An unknown directive is an error that names it and has a hint.
 #[test]
 fn unknown_directives_are_diagnosed_with_hints() {
