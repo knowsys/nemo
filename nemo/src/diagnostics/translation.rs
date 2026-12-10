@@ -516,8 +516,10 @@ diagnostic_kinds! {
                explain "An export left out facts that its format cannot write: a value \
                         outside the column format a CSV export declares for it, a term \
                         that RDF does not allow in its position, such as a literal as a \
-                        subject, or the fact of a predicate without arguments, which a \
-                        Parquet file cannot hold.";
+                        subject, a statement that RDF/XML cannot carry, such as one with a \
+                        control character in a string or with a predicate that is no name \
+                        of an XML element, or the fact of a predicate without arguments, \
+                        which a Parquet file cannot hold.";
         StdinReadAgain
             => STDIN_READ_AGAIN = 5512, warning,
                "`<stdin>` can be read only once, so this import is empty",

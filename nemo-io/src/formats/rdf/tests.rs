@@ -247,6 +247,59 @@ fn quads_write_with_their_graph() {
     assert!(text.contains("<http://example.org/g>"), "{text}");
 }
 
+/// RDF/XML drops the statements that XML cannot carry and counts them,
+/// and the statements that it writes are read back as they were.
+#[test]
+fn rdf_xml_drops_what_xml_cannot_carry() {
+    let subject = || DataValue::iri("http://example.org/s");
+    let typed = || DataValue::iri("http://example.org/t");
+    let property = || DataValue::iri("http://example.org/p");
+    let is_a = || DataValue::iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
+    let numbered = || DataValue::iri("http://example.org/1");
+    let withdrawn = || DataValue::iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#bagID");
+    let rows: Vec<Vec<DataValue>> = vec![
+        vec![subject(), property(), DataValue::string("a\tb\nc")],
+        // `1` cannot be the name of an element.
+        vec![subject(), numbered(), DataValue::string("x")],
+        // XML has no way to write U+0001, and reads a carriage return as a line feed.
+        vec![subject(), property(), DataValue::string("a\u{1}b")],
+        vec![subject(), property(), DataValue::string("a\rb")],
+        // A term of the RDF/XML syntax is no predicate, and neither is one that it withdrew.
+        vec![
+            subject(),
+            DataValue::iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#li"),
+            DataValue::string("x"),
+        ],
+        vec![subject(), withdrawn(), DataValue::string("x")],
+        // A withdrawn term cannot name the element of a subject either.
+        vec![DataValue::iri("http://example.org/u"), is_a(), withdrawn()],
+        // The class of the first statement of a subject would name the subject's element.
+        // After another statement of the subject it is written as an attribute.
+        vec![typed(), is_a(), numbered()],
+        vec![typed(), property(), DataValue::string("y")],
+        vec![typed(), is_a(), numbered()],
+    ];
+    let mut target = Vec::new();
+    let written = RdfWriter::new(RdfWriterOptions::new(RdfVariant::RdfXml))
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the rows write");
+    assert_eq!((written.rows, written.dropped), (3, 7));
+    let text = String::from_utf8(target).expect("text");
+    assert!(!text.contains("oxprefix:"), "{text}");
+    assert!(!text.contains(['\u{1}', '\r']), "{text}");
+
+    let mut dictionary = Dictionary::new();
+    let loaded = RdfReader::new(RdfReaderOptions::new(RdfVariant::RdfXml))
+        .read(text.as_bytes(), &mut dictionary, EvaluationContext::now())
+        .expect("the output reads back");
+    assert_eq!(loaded.counts.malformed, 0);
+    let mut read = loaded.decoded(&dictionary);
+    read.sort();
+    let mut kept = vec![rows[0].clone(), rows[8].clone(), rows[9].clone()];
+    kept.sort();
+    assert_eq!(read, kept);
+}
+
 /// A base that is not an absolute IRI is rejected for every variant,
 /// including the line-based ones, which have no use for it.
 #[test]
