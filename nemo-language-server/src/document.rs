@@ -4,13 +4,13 @@
 use std::{
     collections::HashMap,
     panic::{self, AssertUnwindSafe},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use nemo::{
     diagnostics::Utf16Lines,
-    engine::{Engine, InferredTypes},
+    engine::{Engine, InferredTypes, ModuleLookups},
     model::{
         Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
     },
@@ -57,6 +57,8 @@ pub(crate) struct Document {
     /// The source ids of the copies of the text that the check made for the `@use`s of the
     /// document's own `@module` blocks, whose spans point into this text too.
     copies: Vec<SourceId>,
+    /// Where the check looked for module files, or `None` if the check did not finish.
+    lookups: Option<ModuleLookups>,
     /// The index of the names in the text.
     symbols: Symbols,
     /// The parsed program, kept for formatting, which prints it back.
@@ -159,6 +161,7 @@ impl Document {
         // check's spans point into this text.
         let mut inferred = None;
         let mut copies = Vec::new();
+        let mut lookups = None;
         diagnostics.extend(checked(|| {
             let mut engine = Engine::new();
             let name = path.as_deref().map_or_else(
@@ -187,6 +190,7 @@ impl Document {
             // The check reads the modules relative to the document's path.
             let report = engine.check_program(program.clone());
             inferred = report.types().cloned();
+            lookups = Some(report.module_lookups().clone());
             let found = report.into_diagnostics();
             copies = engine
                 .sources()
@@ -230,6 +234,7 @@ impl Document {
             lines,
             diagnostics,
             copies,
+            lookups,
             symbols,
             program,
             hints,
@@ -259,16 +264,14 @@ impl Document {
         &self.program.statements
     }
 
-    /// Returns whether one of the parsed statements is a `@use`, inside a `@module` block or
-    /// outside.
+    /// Returns whether the check of the document can depend on a file at `path`:
+    /// whether one of its `@use`s, or one of a module that it uses, looked for a module there.
     ///
-    /// Only through a `@use` does the check read other documents.
-    pub(crate) fn uses_modules(&self) -> bool {
-        let mut uses = false;
-        each_statement(&self.program.statements, &mut |statement, _| {
-            uses |= matches!(statement, Statement::Directive(Directive::Use(_)));
-        });
-        uses
+    /// A check that did not finish may depend on any file.
+    pub(crate) fn depends_on(&self, path: &Path) -> bool {
+        self.lookups
+            .as_ref()
+            .is_none_or(|lookups| lookups.depend_on(path))
     }
 
     /// Returns the whole text.

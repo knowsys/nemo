@@ -7,7 +7,7 @@ use crate::document::Document;
 /// The open documents, keyed by the URIs that the editor uses for them.
 ///
 /// The server keeps no other state: a document is parsed when it changes,
-/// checked again when another document that it can read changes,
+/// checked again when another document changes whose file its check looked for,
 /// and every request reads it from here.
 #[derive(Debug, Default)]
 pub(crate) struct Workspace {
@@ -31,7 +31,7 @@ impl Workspace {
     }
 
     /// Stores the text of an opened or edited document with the editor's version of it,
-    /// parses and checks it, and checks again the other open documents that can read it
+    /// parses and checks it, and checks again the other open documents that depend on it
     /// (see [check_users](Self::check_users)).
     ///
     /// Returns the URIs of the documents that were checked: this one first, then the others
@@ -55,7 +55,7 @@ impl Workspace {
         std::iter::once(uri).chain(users).collect()
     }
 
-    /// Removes a closed document, and checks again the other open documents that could read it
+    /// Removes a closed document, and checks again the other open documents that depend on it
     /// (see [check_users](Self::check_users)), whose `@use`s read the file on disk instead.
     ///
     /// Returns the URIs of the documents that were checked, in order.
@@ -93,16 +93,21 @@ impl Workspace {
         document
     }
 
-    /// Checks again every open document other than `changed` that has a `@use`,
-    /// with its text and version, and returns their URIs in order.
+    /// Checks again every open document other than `changed` whose check looked for a module
+    /// at the file of `changed`, with its text and version, and returns their URIs in order.
     ///
-    /// Only through a `@use` can the check of a document read another document,
+    /// The check of a document reads another document only where a `@use` looks for a module,
     /// so the checks of the others do not depend on `changed`.
+    /// Neither does any check depend on a document without a file.
     fn check_users(&mut self, changed: &str) -> Vec<String> {
+        let Some(path) = file_path(changed) else {
+            return Vec::new();
+        };
+
         let mut users: Vec<(String, String)> = self
             .documents
             .iter()
-            .filter(|(uri, open)| uri.as_str() != changed && open.document.uses_modules())
+            .filter(|(uri, open)| uri.as_str() != changed && open.document.depends_on(&path))
             .map(|(uri, open)| (uri.clone(), open.document.text().to_owned()))
             .collect();
         users.sort_unstable_by(|(one, _), (other, _)| one.cmp(other));
@@ -277,10 +282,10 @@ mod tests {
         assert_eq!(workspace.version(MAIN), Some(1));
     }
 
-    /// A document that changes is checked once, and of the other documents only those with a
-    /// `@use`, also one inside a `@module` block, are checked again.
+    /// A document that changes is checked once, and of the other documents only those are
+    /// checked again that looked for its file, also from a `@module` block.
     #[test]
-    fn only_the_documents_with_a_use_are_checked_again() {
+    fn only_the_documents_that_looked_for_a_file_are_checked_again() {
         let block = "file:///nowhere/block.rls";
         let plain = "file:///nowhere/plain.rls";
         let mut workspace = Workspace::new();
@@ -296,14 +301,55 @@ mod tests {
             workspace.set(TC, OFFERS_REACH.to_string(), 1),
             [TC, block, MAIN]
         );
-        assert_eq!(
-            workspace.set(plain, "p(2) .\n".to_string(), 2),
-            [plain, block, MAIN]
+        assert_eq!(workspace.set(plain, "p(2) .\n".to_string(), 2), [plain]);
+        assert_eq!(workspace.set(MAIN, USES_REACH.to_string(), 2), [MAIN]);
+        assert_eq!(workspace.remove(TC), [block, MAIN]);
+    }
+
+    /// A program is checked again when a module changes that its module uses.
+    #[test]
+    fn a_program_is_checked_again_when_a_module_of_its_module_changes() {
+        let inner = "file:///nowhere/inner.rls";
+        let mut workspace = Workspace::new();
+        workspace.set(
+            TC,
+            "@use inner {} as i .\n@output reach .\nreach(?x, ?y) :- i::step(?x, ?y) .\n"
+                .to_string(),
+            1,
         );
-        assert_eq!(
-            workspace.set(MAIN, USES_REACH.to_string(), 2),
-            [MAIN, block]
+        workspace.set(
+            MAIN,
+            "@use tc {} as t .\nout(?x) :- t::reach(?x, ?y) .\n".to_string(),
+            1,
         );
+        assert_eq!(codes(&workspace, MAIN), [nemo::codes::NO_SUCH_MODULE]);
+
+        let checked = workspace.set(inner, "@output step . step(1, 2) .\n".to_string(), 1);
+        assert_eq!(checked, [inner, MAIN, TC]);
+        assert_eq!(codes(&workspace, MAIN), []);
+    }
+
+    /// A program is checked again when a file appears where it looked for one and found none:
+    /// its module, and a file that can hold a block of the module's name.
+    #[test]
+    fn a_program_is_checked_again_when_a_file_appears_where_it_looked() {
+        let in_directory = "file:///nowhere/lib/tc.rls";
+        let beside_directory = "file:///nowhere/lib.rls";
+        let uses =
+            "link(1, 2) .\n@use lib::tc { edge: link } as t .\nout(?x) :- t::reach(?x, ?y) .\n";
+        let mut workspace = Workspace::new();
+        workspace.set(MAIN, uses.to_string(), 1);
+        assert_eq!(codes(&workspace, MAIN), [nemo::codes::NO_SUCH_MODULE]);
+
+        let checked = workspace.set(in_directory, OFFERS_REACH.to_string(), 1);
+        assert_eq!(checked, [in_directory, MAIN]);
+        assert_eq!(codes(&workspace, MAIN), []);
+
+        // A block `tc` in the file `lib.rls` has the name of the file `tc.rls` in `lib`.
+        let block = format!("@module tc {{\n{OFFERS_REACH}}}\n");
+        let checked = workspace.set(beside_directory, block, 1);
+        assert_eq!(checked, [beside_directory, MAIN]);
+        assert_eq!(codes(&workspace, MAIN), [nemo::codes::AMBIGUOUS_MODULE]);
     }
 
     /// A local `file://` URI resolves to its decoded path, and any other URI to no path.
