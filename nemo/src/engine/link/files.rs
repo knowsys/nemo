@@ -11,7 +11,8 @@
 //! whose spans are moved to a source of the copy's own.
 
 use std::{
-    collections::{HashMap, hash_map},
+    cell::RefCell,
+    collections::{BTreeSet, HashMap, hash_map},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -26,10 +27,36 @@ use crate::{
             find::Blocks,
             location::{Location, MODULE_FILE_SUFFIX},
         },
-        resources::FileOrigin,
+        resources::{FileOrigin, lies_inside},
     },
     model::{Program, SourceId, UseDirective},
 };
+
+/// The places where the linkings of one call of the engine looked for module files.
+///
+/// A `@use` finds its module by looking for files and directories, of which some do not exist.
+/// What it finds can change only when a file at one of these places appears, changes or goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModuleLookups {
+    /// The paths at which a module file was looked for, each as the name of its resource.
+    files: BTreeSet<String>,
+    /// The paths at which a directory of modules was looked for, in the same form.
+    directories: BTreeSet<String>,
+}
+
+impl ModuleLookups {
+    /// Returns whether what the linkings found can depend on a file at `path`:
+    /// whether they looked for a module file there, or for a directory that the path lies in.
+    pub fn depend_on(&self, path: &Path) -> bool {
+        let name = resource_name(path);
+
+        self.files.contains(&name)
+            || self
+                .directories
+                .iter()
+                .any(|directory| lies_inside(&name, directory))
+    }
+}
 
 /// The module files that one call of the engine read, for every linking of the call.
 #[derive(Default)]
@@ -38,9 +65,16 @@ pub(in crate::engine) struct ModuleFiles {
     sources: HashMap<String, SourceId>,
     /// The files that parse, by source id.
     parsed: HashMap<SourceId, ParsedFile>,
+    /// Where the linkings looked for module files.
+    lookups: RefCell<ModuleLookups>,
 }
 
 impl ModuleFiles {
+    /// Returns where the linkings looked for module files so far.
+    pub(in crate::engine) fn lookups(&self) -> ModuleLookups {
+        self.lookups.borrow().clone()
+    }
+
     /// Returns the source ids that the files are registered under.
     ///
     /// The sources must stay registered while a linking may still read through these files.
@@ -80,9 +114,15 @@ impl Linker<'_> {
     /// (see [location](super::location)).
     pub(super) fn exists(&self, location: &Location, program: &Path) -> bool {
         let tree = location.tree(program, self.roots);
+        let file = location.file(tree);
+        self.files
+            .lookups
+            .borrow_mut()
+            .files
+            .insert(resource_name(&file));
 
         self.texts.contains_key(location)
-            || match self.access.origin(&location.file(tree)) {
+            || match self.access.origin(&file) {
                 FileOrigin::Registered(_) => true,
                 FileOrigin::Disk => find_exactly(location, tree).is_ok(),
                 FileOrigin::Nowhere => false,
@@ -94,6 +134,11 @@ impl Linker<'_> {
     /// or on disk, with every part matching exactly.
     pub(super) fn directory_exists(&self, location: &Location, program: &Path) -> bool {
         let tree = location.tree(program, self.roots);
+        self.files
+            .lookups
+            .borrow_mut()
+            .directories
+            .insert(resource_name(&location.path(tree)));
         let of_text = self.texts.keys().any(|text| {
             text.root == location.root
                 && text.parents == location.parents

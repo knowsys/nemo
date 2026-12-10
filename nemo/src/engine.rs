@@ -100,6 +100,7 @@ mod written;
 mod tests;
 pub use cancel::CancelToken;
 pub use check::{CheckReport, InferredTypes, RuleTypes};
+pub use link::ModuleLookups;
 pub use results::{
     PredicateCursor, RowChunk,
     export::{ExportFormat, ExportSpec},
@@ -773,7 +774,8 @@ impl Engine {
     ///
     /// The check finds every problem that [set_program](Self::set_program) would return,
     /// and does not stop at the first.
-    /// The report lists them with the warnings, and has the types that the check inferred.
+    /// The report lists them with the warnings, has the types that the check inferred,
+    /// and says where the check looked for module files.
     /// The check reads no import and leaves the engine as it was,
     /// so it suits a program that is being edited.
     ///
@@ -809,7 +811,7 @@ impl Engine {
         let mut reports = check::without_repeats(self.reports.take_since(mark), &module_errors);
         reports.extend(module_errors);
 
-        CheckReport::new(reports, types)
+        CheckReport::new(reports, types).with_module_lookups(files.lookups())
     }
 
     /// Registers a program text, parses it, and [sets](Self::set_program) it as the

@@ -1,6 +1,8 @@
 //! Checking a program without loading it, and the inputs of a module run
 //! on its own.
 
+use std::path::Path;
+
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::diagnostics::{Code, Diagnostic};
 
@@ -583,4 +585,48 @@ fn a_problem_in_a_block_of_a_checked_text_has_its_location() {
         .unwrap_or_else(|| panic!("the warning has a location: {warning:?}"));
     assert_eq!(location.source.as_deref(), Some("lib.rls"));
     assert_eq!(location.line, 3);
+}
+
+/// A check says where it looked for module files:
+/// at the files that it read, the files that it did not find,
+/// and the directories that it looked for, with every file inside them.
+/// A file at any other place does not change what the check finds.
+#[test]
+fn a_check_says_where_it_looked_for_module_files() {
+    let module = b"@use inner {} as i .\n@output p . p(?x) :- i::p(?x) .".to_vec();
+    let mut engine = Engine::new();
+    engine
+        .forbid_file_access()
+        .expect("no reasoning is suspended");
+    engine
+        .set_resource("app/lib/m.rls", module)
+        .expect("the engine has no program");
+    engine
+        .set_resource("app/lib/inner.rls", b"@output p . p(1) .".to_vec())
+        .expect("the engine has no program");
+
+    let source = "@use lib::m {} as m .\n@use gone::m {} as g .\nq(?x) :- m::p(?x) .";
+    let file = engine
+        .add_source("app/main.rls", source)
+        .expect("the text is small");
+    let (program, diagnostics) = engine.parse_source(file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let report = engine.check_program(program);
+    let lookups = report.module_lookups();
+
+    // The module that the program uses, and the module that this one uses.
+    assert!(lookups.depend_on(Path::new("app/lib/m.rls")));
+    assert!(lookups.depend_on(Path::new("./app/lib/inner.rls")));
+    // A file that would be found in place of the directory `lib`.
+    assert!(lookups.depend_on(Path::new("app/lib.rls")));
+    // The module that is not found, and a file that would make a directory of its name.
+    assert!(lookups.depend_on(Path::new("app/gone.rls")));
+    assert!(lookups.depend_on(Path::new("app/gone/m.rls")));
+    assert!(lookups.depend_on(Path::new("app/gone/m/deeper.rls")));
+
+    // No `@use` looked for these.
+    assert!(!lookups.depend_on(Path::new("app/gone/other.rls")));
+    assert!(!lookups.depend_on(Path::new("app/lib/other.rls")));
+    assert!(!lookups.depend_on(Path::new("app/main.rls")));
+    assert!(!lookups.depend_on(Path::new("lib/m.rls")));
 }

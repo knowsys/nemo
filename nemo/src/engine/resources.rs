@@ -21,6 +21,18 @@ use crate::{
     model::Span,
 };
 
+/// Returns whether the file of a resource name lies inside the directory of another name,
+/// directly or in a directory inside it.
+pub(crate) fn lies_inside(name: &str, directory: &str) -> bool {
+    match directory {
+        // The working directory holds every path that does not leave it.
+        "." => !name.starts_with('/') && !name.starts_with("../"),
+        directory => name
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/')),
+    }
+}
+
 /// Returns whether a resource name is the path of a file,
 /// as every name is but a URL and the empty name, which stands for standard input.
 pub(crate) fn names_file(name: &str) -> bool {
@@ -132,14 +144,7 @@ impl<'a> FileAccess<'a> {
         self.registered
             .bytes
             .keys()
-            .filter(|name| names_file(name))
-            .any(|name| match directory.as_str() {
-                // The working directory holds every path that does not leave it.
-                "." => !name.starts_with('/') && !name.starts_with("../"),
-                directory => name
-                    .strip_prefix(directory)
-                    .is_some_and(|rest| rest.starts_with('/')),
-            })
+            .any(|name| names_file(name) && lies_inside(name, &directory))
     }
 }
 

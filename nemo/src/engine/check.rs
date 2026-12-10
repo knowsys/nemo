@@ -49,11 +49,9 @@ impl Engine {
             Ok(file) => file,
             Err(refused) => return CheckReport::new(vec![refused], None),
         };
-        let (program, mut diagnostics) = self.parse_source(file);
-        let (checked, types) = self.check_program(program).into_parts();
-        diagnostics.extend(checked);
+        let (program, diagnostics) = self.parse_source(file);
 
-        CheckReport::new(diagnostics, types)
+        self.check_program(program).after(diagnostics)
     }
 
     /// Runs a check: links the program, and validates the written program in stores apart
