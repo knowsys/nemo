@@ -116,8 +116,11 @@ and `cursor.skip(rows)` moves a cursor to any row without reading the rows befor
 Its `forms` choose what a row has, among `"values"`, `"terms"` and `"parts"`.
 
 The `parts` of a row are for showing its values: each value is an array of the parts of its Nemo
-syntax, `{kind, text, iri?}`. A part's `kind` says what it is, such as `"iri"`, `"string"` or
-`"punctuation"`, its `text` is the part as written, and an IRI, a label and a datatype have the
+syntax, `{role, type, text, iri?}`. A part's `role` says what it is in the value that it belongs
+to: its `"content"`, a `"language"` tag, a `"datatype"`, the `"label"` of a tuple or a map, or
+`"punctuation"`. Its `type` is the type of that value as `columnTypes` writes it, such as
+`"int"`, `"string"` or `"date"`, and for a part of an element of a tuple the type of the element.
+Its `text` is the part as written, and the content of an IRI, a label and a datatype have the
 `iri` that they name. Each IRI is abbreviated by the program's `@prefix` and `@base`
 declarations, so `<http://example.org/a>` is `ex:a` in a program that declares `ex:`.
 `termParts(value)` returns the parts of any value, such as `{kind: "iri", value: name}` for the

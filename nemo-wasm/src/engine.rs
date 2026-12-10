@@ -14,7 +14,7 @@ use nemo::{
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
-    values::{DataValue, TermPart},
+    values::{DataValue, DomainSet, TermPart, Type, TypeSyntax},
 };
 
 use crate::{
@@ -916,13 +916,16 @@ impl NemoEngine {
     /// view's queries select the row, and its values in the forms that `forms` names:
     /// - `"values"`: converted to JavaScript values;
     /// - `"terms"`: each in Nemo syntax, as one string;
-    /// - `"parts"`: each as the parts of its Nemo syntax, an array of `{kind, text, iri?}`,
-    ///   with each IRI abbreviated by the program's `@prefix` and `@base` declarations.
-    ///   `kind` says what the part is (`"iri"`, `"label"`, `"string"`, `"language"`,
-    ///   `"number"`, `"boolean"`, `"null"`, `"lexical"`, `"datatype"` or `"punctuation"`),
-    ///   `text` is the part as written, and an IRI, a label and a datatype have the `iri`
-    ///   that they name. The texts of a value's parts, one after the other, are a term that
-    ///   the program reads back as the value, unless the value contains a null.
+    /// - `"parts"`: each as the parts of its Nemo syntax, an array of
+    ///   `{role, type, text, iri?}`, with each IRI abbreviated by the program's `@prefix` and
+    ///   `@base` declarations.
+    ///   `role` says what the part is in the value that it belongs to (`"content"`,
+    ///   `"language"`, `"datatype"`, `"label"` or `"punctuation"`), and `type` is the type of
+    ///   that value as `columnTypes` writes it, such as `"int"` or `"date"`.
+    ///   `text` is the part as written, and the content of an IRI, a label and a datatype
+    ///   have the `iri` that they name. The texts of a value's parts, one after the other,
+    ///   are a term that the program reads back as the value, unless the value contains a
+    ///   null.
     ///
     /// Without `forms`, a row has its `values` and `terms`.
     /// Throws for a form of another name.
@@ -951,7 +954,8 @@ impl NemoEngine {
             .collect()
     }
 
-    /// Returns the parts of a value written in Nemo syntax, an array of `{kind, text, iri?}`,
+    /// Returns the parts of a value written in Nemo syntax, an array of
+    /// `{role, type, text, iri?}`,
     /// with each IRI abbreviated by the program's `@prefix` and `@base` declarations,
     /// as the form `"parts"` of `readChunk` has them.
     ///
@@ -1240,7 +1244,10 @@ fn row_object(
     Ok(object.into())
 }
 
-/// Returns the parts of a term as plain objects `{kind, text, iri?}`.
+/// Returns the parts of a term as plain objects `{role, type, text, iri?}`.
+///
+/// The `type` of a part is the name of the type of the value that the part belongs to,
+/// as `columnTypes` writes the type of a column that holds only such values.
 fn parts_js(parts: &[TermPart]) -> Result<Array, JsValue> {
     parts
         .iter()
@@ -1249,8 +1256,10 @@ fn parts_js(parts: &[TermPart]) -> Result<Array, JsValue> {
             let set = |key: &str, value: &str| {
                 Reflect::set(&object, &JsValue::from_str(key), &JsValue::from_str(value))
             };
+            let datatype = Type::of_domains(DomainSet::of(part.domain));
 
-            set("kind", part.kind.name())?;
+            set("role", part.role.name())?;
+            set("type", &TypeSyntax::of(&datatype).to_string())?;
             set("text", &part.text)?;
             if let Some(iri) = &part.iri {
                 set("iri", iri)?;

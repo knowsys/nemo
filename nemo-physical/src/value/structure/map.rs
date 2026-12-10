@@ -11,8 +11,8 @@ use std::{
 use crate::{
     dictionary::{Dictionary, StoredStructure},
     value::{
-        DataValue, IriRef, ValueRef,
-        term_parts::{IriForm, TermPartKind, TermSink, TermText},
+        DataValue, IriRef, ValueDomain, ValueRef,
+        term_parts::{IriForm, TermPartRole, TermSink, TermText},
     },
 };
 
@@ -321,19 +321,22 @@ impl MapRef<'_> {
     /// Hands the parts of the map in term syntax to a sink,
     /// with its IRIs, including its label, in the given form.
     pub(crate) fn write_term(&self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
+        const MAP: ValueDomain = ValueDomain::Map;
+        const PUNCTUATION: TermPartRole = TermPartRole::Punctuation;
+
         if let Some(label) = self.label() {
-            iris.write(sink, TermPartKind::Label, IriRef::new(label))?;
+            iris.write(sink, MAP, TermPartRole::Label, IriRef::new(label))?;
         }
-        sink.part(TermPartKind::Punctuation, "{", None)?;
+        sink.part(MAP, PUNCTUATION, "{", None)?;
         for (index, (key, value)) in self.pairs().enumerate() {
             if index > 0 {
-                sink.part(TermPartKind::Punctuation, ", ", None)?;
+                sink.part(MAP, PUNCTUATION, ", ", None)?;
             }
             key.write_term(sink, iris)?;
-            sink.part(TermPartKind::Punctuation, ": ", None)?;
+            sink.part(MAP, PUNCTUATION, ": ", None)?;
             value.write_term(sink, iris)?;
         }
-        sink.part(TermPartKind::Punctuation, "}", None)
+        sink.part(MAP, PUNCTUATION, "}", None)
     }
 }
 

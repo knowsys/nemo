@@ -11,8 +11,8 @@ use std::{
 use crate::{
     dictionary::{Dictionary, StoredStructure},
     value::{
-        DataValue, IriRef, ValueRef,
-        term_parts::{IriForm, TermPartKind, TermSink, TermText},
+        DataValue, IriRef, ValueDomain, ValueRef,
+        term_parts::{IriForm, TermPartRole, TermSink, TermText},
     },
 };
 
@@ -278,22 +278,25 @@ impl TupleRef<'_> {
     /// Hands the parts of the tuple in term syntax to a sink,
     /// with its IRIs, including its label, in the given form.
     pub(crate) fn write_term(&self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
+        const TUPLE: ValueDomain = ValueDomain::Tuple;
+        const PUNCTUATION: TermPartRole = TermPartRole::Punctuation;
+
         if let Some(label) = self.label() {
-            iris.write(sink, TermPartKind::Label, IriRef::new(label))?;
+            iris.write(sink, TUPLE, TermPartRole::Label, IriRef::new(label))?;
         }
-        sink.part(TermPartKind::Punctuation, "(", None)?;
+        sink.part(TUPLE, PUNCTUATION, "(", None)?;
         for (index, element) in self.elements().enumerate() {
             if index > 0 {
-                sink.part(TermPartKind::Punctuation, ", ", None)?;
+                sink.part(TUPLE, PUNCTUATION, ", ", None)?;
             }
             element.write_term(sink, iris)?;
         }
         // An unlabeled tuple with one element is written with a trailing comma,
         // which distinguishes it from a term in parentheses.
         if self.len() == 1 && self.label().is_none() {
-            sink.part(TermPartKind::Punctuation, ",", None)?;
+            sink.part(TUPLE, PUNCTUATION, ",", None)?;
         }
-        sink.part(TermPartKind::Punctuation, ")", None)
+        sink.part(TUPLE, PUNCTUATION, ")", None)
     }
 }
 

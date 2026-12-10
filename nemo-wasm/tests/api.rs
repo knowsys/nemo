@@ -238,23 +238,23 @@ fn rows_have_the_parts_of_their_values_on_request() {
 
     let values: Array = field(&row, "parts").into();
     let parts: Array = values.get(0).into();
-    let described: Vec<(String, String)> = parts
+    let described: Vec<[String; 3]> = parts
         .iter()
         .map(|part| {
             let text = |name: &str| field(&part, name).as_string().expect("a string");
-            (text("kind"), text("text"))
+            [text("role"), text("type"), text("text")]
         })
         .collect();
-    let part = |kind: &str, text: &str| (kind.to_owned(), text.to_owned());
+    let part = |role: &str, datatype: &str, text: &str| [role, datatype, text].map(str::to_owned);
     assert_eq!(
         described,
         [
-            part("label", "ex:stop"),
-            part("punctuation", "("),
-            part("string", "\"Hbf\""),
-            part("punctuation", ", "),
-            part("iri", "ex:a"),
-            part("punctuation", ")"),
+            part("label", "tuple", "ex:stop"),
+            part("punctuation", "tuple", "("),
+            part("content", "string", "\"Hbf\""),
+            part("punctuation", "tuple", ", "),
+            part("content", "iri", "ex:a"),
+            part("punctuation", "tuple", ")"),
         ]
     );
     // A part that names an IRI has the IRI, and any other part has none.

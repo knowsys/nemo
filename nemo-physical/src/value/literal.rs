@@ -3,6 +3,7 @@
 use std::{fmt, sync::Arc};
 
 use crate::value::{
+    ValueDomain,
     datatype::Datatype,
     reference::write_typed,
     term_parts::{IriForm, TermSink, TermText},
@@ -168,7 +169,7 @@ impl OtherLiteralRef<'_> {
     /// Hands the parts of the literal in term syntax to a sink,
     /// with its datatype in the given form.
     pub(crate) fn write_term(self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
-        write_typed(sink, iris, self.lexical, self.datatype)
+        write_typed(sink, iris, ValueDomain::Other, self.lexical, self.datatype)
     }
 }
 

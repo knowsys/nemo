@@ -40,25 +40,49 @@ export type TemporalKind =
   | "daytimeduration"
   | "yearmonthduration";
 
-/** What a part of a value written in Nemo syntax is. */
-export type TermPartKind =
-  | "iri"
-  | "label"
-  | "string"
-  | "language"
-  | "number"
-  | "boolean"
-  | "null"
-  | "lexical"
-  | "datatype"
-  | "punctuation";
+/**
+ * What a part of a value written in Nemo syntax is in the value that it belongs to:
+ * - `"content"`: what the value is written as, apart from the other roles: an IRI, a number,
+ *   a boolean, a null, a string in its quotes, or the lexical form of a typed literal in its
+ *   quotes;
+ * - `"language"`: the language tag of a language-tagged string, with its `@`;
+ * - `"datatype"`: the datatype of a typed literal;
+ * - `"label"`: the name before the bracket of a tuple or a map;
+ * - `"punctuation"`: the brackets, commas and colons of a tuple or a map, and the `^^`
+ *   before a datatype.
+ */
+export type TermPartRole = "content" | "language" | "datatype" | "label" | "punctuation";
 
 /**
- * A part of a value written in Nemo syntax: its text as written, and the IRI that it names
- * if it is an IRI, a label or a datatype.
+ * The name of the type of one value, as `columnTypes` writes the type of a column that
+ * holds only such values.
+ */
+export type ValueType =
+  | "iri"
+  | "string"
+  | "langstring"
+  | "bool"
+  | "int"
+  | "decimal"
+  | "float"
+  | "double"
+  | TemporalKind
+  | "tuple"
+  | "map"
+  | "null"
+  | "other literal";
+
+/**
+ * A part of a value written in Nemo syntax: its role in the value that it belongs to,
+ * the type of that value, its text as written, and the IRI that it names if it is the
+ * content of an IRI, a label or a datatype.
+ *
+ * A part of an element of a tuple or a map belongs to the element: in `stop("Hbf", 1)`,
+ * `stop` is the label of a tuple, and `"Hbf"` is the content of a string.
  */
 export interface TermPart {
-  kind: TermPartKind;
+  role: TermPartRole;
+  type: ValueType;
   text: string;
   iri?: string;
 }

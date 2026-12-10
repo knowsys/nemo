@@ -1,52 +1,39 @@
 //! The parts of a value written in term syntax, and the forms in which its IRIs are written.
 //!
-//! A [TermPart] is a part with its kind, and an [IriForm] says how the IRIs of a value are
-//! written.
+//! A [TermPart] is a part with its role in the value that it belongs to,
+//! and an [IriForm] says how the IRIs of a value are written.
 
 use std::fmt;
 
-use crate::value::{IriRef, NameKind, is_builtin_name};
+use crate::value::{IriRef, NameKind, ValueDomain, is_builtin_name};
 
-/// The kind of a [TermPart].
+/// What a [TermPart] is in the written form of the value that it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TermPartKind {
-    /// An IRI: a bare name, an IRI in angle brackets, or a prefixed name.
-    Iri,
-    /// The IRI that labels a tuple or a map, written as an IRI is.
-    Label,
-    /// A string in its quotes, which is also the text of a language-tagged string.
-    String,
+pub enum TermPartRole {
+    /// What the value is written as, apart from the other roles:
+    /// an IRI, a number with the suffix of a float or a double, a boolean, a null,
+    /// a string in its quotes, and the lexical form of a typed literal in its quotes.
+    Content,
     /// The language tag of a language-tagged string, with its `@`.
     Language,
-    /// A number, with the suffix of a float or a double.
-    Number,
-    /// A boolean.
-    Boolean,
-    /// A null.
-    Null,
-    /// The lexical form of a typed literal, in its quotes.
-    Lexical,
     /// The datatype of a typed literal, written as an IRI is.
     Datatype,
-    /// The brackets, commas and colons of tuples and maps, with the spaces that follow them,
+    /// The IRI that labels a tuple or a map, written as an IRI is.
+    Label,
+    /// The brackets, commas and colons of a tuple or a map, with the spaces that follow them,
     /// and the `^^` before a datatype.
     Punctuation,
 }
 
-impl TermPartKind {
-    /// Returns the name of the kind in lower case, such as `iri` or `punctuation`.
+impl TermPartRole {
+    /// Returns the name of the role in lower case, such as `content` or `punctuation`.
     pub fn name(self) -> &'static str {
         match self {
-            TermPartKind::Iri => "iri",
-            TermPartKind::Label => "label",
-            TermPartKind::String => "string",
-            TermPartKind::Language => "language",
-            TermPartKind::Number => "number",
-            TermPartKind::Boolean => "boolean",
-            TermPartKind::Null => "null",
-            TermPartKind::Lexical => "lexical",
-            TermPartKind::Datatype => "datatype",
-            TermPartKind::Punctuation => "punctuation",
+            TermPartRole::Content => "content",
+            TermPartRole::Language => "language",
+            TermPartRole::Datatype => "datatype",
+            TermPartRole::Label => "label",
+            TermPartRole::Punctuation => "punctuation",
         }
     }
 }
@@ -55,14 +42,20 @@ impl TermPartKind {
 ///
 /// The texts of the parts of a value, one after the other, are the value in term syntax.
 /// So `stop("Hbf", 1)` has the parts `stop`, `(`, `"Hbf"`, `, `, `1` and `)`.
-/// [ValueRef::term_parts](crate::value::ValueRef::term_parts) returns them.
+/// Each part belongs to one value, the tuple or one of its elements here:
+/// `stop` is the label of a tuple, `"Hbf"` the content of a string, and `1` that of an integer.
+/// [ValueRef::term_parts](crate::value::ValueRef::term_parts) returns the parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermPart {
-    /// What the part is.
-    pub kind: TermPartKind,
+    /// The domain of the value that the part belongs to.
+    ///
+    /// A part of an element of a tuple or a map belongs to the element.
+    pub domain: ValueDomain,
+    /// What the part is in the written form of that value.
+    pub role: TermPartRole,
     /// The part as it is written.
     pub text: String,
-    /// The IRI that the part names, if it is an IRI, a label or a datatype.
+    /// The IRI that the part names, if it is the content of an IRI, a label or a datatype.
     pub iri: Option<String>,
 }
 
@@ -85,39 +78,43 @@ pub enum IriForm<'a> {
 }
 
 impl IriForm<'_> {
-    /// Hands an IRI to a sink as one part of the given kind: an IRI, a label or a datatype.
+    /// Hands an IRI to a sink as one part of a value of the given domain:
+    /// the content of an IRI, a label or a datatype.
     pub(crate) fn write(
         self,
         sink: &mut impl TermSink,
-        kind: TermPartKind,
+        domain: ValueDomain,
+        role: TermPartRole,
         iri: IriRef<'_>,
     ) -> fmt::Result {
         match self {
-            IriForm::Bare if iri.writes_bare() && admits_bare(kind, iri.local()) => {
-                sink.part(kind, iri, Some(iri))
+            IriForm::Bare if iri.writes_bare() && admits_bare(role, iri.local()) => {
+                sink.part(domain, role, iri, Some(iri))
             }
             IriForm::Abbreviated(abbreviations) => {
                 let text = iri.to_cow();
-                match abbreviations.short(&text, kind) {
-                    Some(short) => sink.part(kind, short, Some(iri)),
-                    None => sink.part(kind, iri.bracketed(), Some(iri)),
+                match abbreviations.short(&text, role) {
+                    Some(short) => sink.part(domain, role, short, Some(iri)),
+                    None => sink.part(domain, role, iri.bracketed(), Some(iri)),
                 }
             }
-            IriForm::Bare | IriForm::Bracketed => sink.part(kind, iri.bracketed(), Some(iri)),
+            IriForm::Bare | IriForm::Bracketed => {
+                sink.part(domain, role, iri.bracketed(), Some(iri))
+            }
         }
     }
 }
 
-/// Returns whether a part of the given kind may be a bare name, given a name that
+/// Returns whether an IRI in the given role may be a bare name, given a name that
 /// [writes bare](IriRef::writes_bare).
 ///
-/// An IRI may.
+/// The content of an IRI may.
 /// A label may unless it is the [name of a builtin](is_builtin_name),
 /// which would be read as a call, and a datatype is never written bare.
-fn admits_bare(kind: TermPartKind, name: &str) -> bool {
-    match kind {
-        TermPartKind::Iri => true,
-        TermPartKind::Label => !is_builtin_name(name),
+fn admits_bare(role: TermPartRole, name: &str) -> bool {
+    match role {
+        TermPartRole::Content => true,
+        TermPartRole::Label => !is_builtin_name(name),
         _ => false,
     }
 }
@@ -208,9 +205,9 @@ impl IriAbbreviations {
         }
     }
 
-    /// Returns the prefixed or bare name that stands for an IRI as a part of the given kind,
+    /// Returns the prefixed or bare name that stands for an IRI in the given role,
     /// or `None` if only angle brackets write it.
-    fn short<'a>(&'a self, iri: &'a str, kind: TermPartKind) -> Option<ShortIri<'a>> {
+    fn short<'a>(&'a self, iri: &'a str, role: TermPartRole) -> Option<ShortIri<'a>> {
         let prefixed = self.prefixes.iter().find_map(|prefix| {
             let local = iri.strip_prefix(prefix.namespace.as_str())?;
 
@@ -224,7 +221,7 @@ impl IriAbbreviations {
         }
 
         let name = iri.strip_prefix(self.base.as_deref().unwrap_or_default())?;
-        let bare = IriRef::new(name).writes_bare() && admits_bare(kind, name);
+        let bare = IriRef::new(name).writes_bare() && admits_bare(role, name);
 
         bare.then_some(ShortIri::Bare(name))
     }
@@ -254,10 +251,12 @@ impl fmt::Display for ShortIri<'_> {
 
 /// A receiver of the parts of a term, in the order in which they are written.
 pub(crate) trait TermSink {
-    /// Takes the next part: its kind, its text, and the IRI that it names, if it names one.
+    /// Takes the next part: the domain of the value that it belongs to, its role, its text,
+    /// and the IRI that it names, if it names one.
     fn part(
         &mut self,
-        kind: TermPartKind,
+        domain: ValueDomain,
+        role: TermPartRole,
         text: impl fmt::Display,
         iri: Option<IriRef<'_>>,
     ) -> fmt::Result;
@@ -269,7 +268,8 @@ pub(crate) struct TermText<'a, 'f>(pub(crate) &'a mut fmt::Formatter<'f>);
 impl TermSink for TermText<'_, '_> {
     fn part(
         &mut self,
-        _kind: TermPartKind,
+        _domain: ValueDomain,
+        _role: TermPartRole,
         text: impl fmt::Display,
         _iri: Option<IriRef<'_>>,
     ) -> fmt::Result {
@@ -296,9 +296,6 @@ fn has_options(formatter: &fmt::Formatter<'_>) -> bool {
 }
 
 /// The sink that keeps the parts.
-///
-/// Punctuation that directly follows punctuation is one part with it,
-/// as the `((` of a tuple in a tuple.
 #[derive(Debug, Default)]
 pub(crate) struct CollectedParts(Vec<TermPart>);
 
@@ -312,21 +309,14 @@ impl CollectedParts {
 impl TermSink for CollectedParts {
     fn part(
         &mut self,
-        kind: TermPartKind,
+        domain: ValueDomain,
+        role: TermPartRole,
         text: impl fmt::Display,
         iri: Option<IriRef<'_>>,
     ) -> fmt::Result {
-        use fmt::Write;
-
-        if kind == TermPartKind::Punctuation
-            && let Some(last) = self.0.last_mut()
-            && last.kind == TermPartKind::Punctuation
-        {
-            return write!(last.text, "{text}");
-        }
-
         self.0.push(TermPart {
-            kind,
+            domain,
+            role,
             text: text.to_string(),
             iri: iri.map(|iri| iri.to_string()),
         });
@@ -439,69 +429,117 @@ mod tests {
         }
     }
 
-    /// Each part has its kind, and a part that names an IRI has that IRI.
+    /// Returns a part without an IRI.
+    fn part(domain: ValueDomain, role: TermPartRole, text: &str) -> TermPart {
+        TermPart {
+            domain,
+            role,
+            text: text.to_owned(),
+            iri: None,
+        }
+    }
+
+    /// Returns a part that names an IRI.
+    fn naming(domain: ValueDomain, role: TermPartRole, text: &str, iri: &str) -> TermPart {
+        TermPart {
+            iri: Some(iri.to_owned()),
+            ..part(domain, role, text)
+        }
+    }
+
+    /// Each part has the domain of its value and its role in it,
+    /// and a part that names an IRI has that IRI.
     #[test]
-    fn a_part_has_its_kind_and_the_iri_that_it_names() {
-        let described = |value: DataValue| -> Vec<(TermPartKind, String, Option<String>)> {
-            value
-                .as_ref()
-                .term_parts(IriForm::Bare)
-                .into_iter()
-                .map(|part| (part.kind, part.text, part.iri))
-                .collect()
-        };
-        let part =
-            |kind, text: &str, iri: Option<&str>| (kind, text.to_owned(), iri.map(str::to_owned));
+    fn a_part_has_its_domain_its_role_and_the_iri_that_it_names() {
+        use TermPartRole::{Content, Datatype, Label, Language, Punctuation};
+
+        let parts = |value: DataValue| value.as_ref().term_parts(IriForm::Bare);
 
         let date = format!("{XSD}date");
         assert_eq!(
-            described(DataValue::typed_literal(&date, "2024-03-01").expect("it is a date")),
+            parts(DataValue::typed_literal(&date, "2024-03-01").expect("it is a date")),
             [
-                part(TermPartKind::Lexical, "\"2024-03-01\"", None),
-                part(TermPartKind::Punctuation, "^^", None),
-                part(TermPartKind::Datatype, &format!("<{date}>"), Some(&date)),
+                part(ValueDomain::Date, Content, "\"2024-03-01\""),
+                part(ValueDomain::Date, Punctuation, "^^"),
+                naming(ValueDomain::Date, Datatype, &format!("<{date}>"), &date),
             ]
         );
         assert_eq!(
-            described(DataValue::language_string("hallo", "de").expect("the tag is well-formed")),
+            parts(DataValue::language_string("hallo", "de").expect("the tag is well-formed")),
             [
-                part(TermPartKind::String, "\"hallo\"", None),
-                part(TermPartKind::Language, "@de", None),
+                part(ValueDomain::LanguageString, Content, "\"hallo\""),
+                part(ValueDomain::LanguageString, Language, "@de"),
             ]
         );
         assert_eq!(
-            described(DataValue::tuple(TupleValue::labeled(
+            parts(DataValue::tuple(TupleValue::labeled(
                 "stop",
                 vec![DataValue::iri("http://example.org/a"), DataValue::null(3)],
             ))),
             [
-                part(TermPartKind::Label, "stop", Some("stop")),
-                part(TermPartKind::Punctuation, "(", None),
-                part(
-                    TermPartKind::Iri,
+                naming(ValueDomain::Tuple, Label, "stop", "stop"),
+                part(ValueDomain::Tuple, Punctuation, "("),
+                naming(
+                    ValueDomain::Iri,
+                    Content,
                     "<http://example.org/a>",
-                    Some("http://example.org/a")
+                    "http://example.org/a"
                 ),
-                part(TermPartKind::Punctuation, ", ", None),
-                part(TermPartKind::Null, "_:3", None),
-                part(TermPartKind::Punctuation, ")", None),
+                part(ValueDomain::Tuple, Punctuation, ", "),
+                part(ValueDomain::Null, Content, "_:3"),
+                part(ValueDomain::Tuple, Punctuation, ")"),
             ]
         );
     }
 
-    /// Punctuation that follows punctuation is one part.
+    /// The content of a number has the domain of the number,
+    /// which tells an integer from a decimal, a float and a double.
     #[test]
-    fn adjacent_punctuation_is_one_part() {
-        let inner = DataValue::tuple(TupleValue::new(vec![DataValue::integer(1)]));
-        let outer = DataValue::tuple(TupleValue::new(vec![inner]));
+    fn the_content_of_a_number_has_its_domain() {
+        let domain_of = |value: DataValue| {
+            let parts = value.as_ref().term_parts(IriForm::Bare);
+            assert_eq!(parts.len(), 1, "{parts:?}");
+            assert_eq!(parts[0].role, TermPartRole::Content);
 
-        let texts: Vec<String> = outer
+            parts[0].domain
+        };
+
+        assert_eq!(domain_of(DataValue::integer(-7)), ValueDomain::Integer);
+        assert_eq!(
+            domain_of(DataValue::decimal_from_lexical("1.5").expect("it is a decimal")),
+            ValueDomain::Decimal
+        );
+        assert_eq!(domain_of(DataValue::float(2.5_f32)), ValueDomain::Float);
+        assert_eq!(domain_of(DataValue::double(1000.0)), ValueDomain::Double);
+    }
+
+    /// A part of a value in a tuple or a map belongs to that value,
+    /// so the brackets of a tuple in a tuple are parts of their own tuples.
+    #[test]
+    fn a_part_belongs_to_the_innermost_value_around_it() {
+        let inner = DataValue::tuple(TupleValue::new(vec![DataValue::integer(1)]));
+        let outer = DataValue::map(
+            MapValue::new([(DataValue::string("k"), inner)]).expect("the keys differ"),
+        );
+
+        let described: Vec<(ValueDomain, String)> = outer
             .as_ref()
             .term_parts(IriForm::Bare)
             .into_iter()
-            .map(|part| part.text)
+            .map(|part| (part.domain, part.text))
             .collect();
-        assert_eq!(texts, ["((", "1", ",),)"]);
+        let expected = [
+            (ValueDomain::Map, "{"),
+            (ValueDomain::String, "\"k\""),
+            (ValueDomain::Map, ": "),
+            (ValueDomain::Tuple, "("),
+            (ValueDomain::Integer, "1"),
+            (ValueDomain::Tuple, ","),
+            (ValueDomain::Tuple, ")"),
+            (ValueDomain::Map, "}"),
+        ]
+        .map(|(domain, text)| (domain, text.to_owned()));
+        assert_eq!(described, expected);
     }
 
     /// Under abbreviations, an IRI is a prefixed name, a bare name under the base IRI,

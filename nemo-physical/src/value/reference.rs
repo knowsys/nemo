@@ -12,7 +12,7 @@ use crate::{
     value::{
         DataValue, Date, DateTime, Duration, EvaluationError, IriRef, LanguageStringRef, MapRef,
         NumberRef, OtherLiteralRef, Time, TupleRef, ValueDomain,
-        term_parts::{CollectedParts, IriForm, Quoted, TermPart, TermPartKind, TermSink, TermText},
+        term_parts::{CollectedParts, IriForm, Quoted, TermPart, TermPartRole, TermSink, TermText},
     },
 };
 
@@ -485,7 +485,7 @@ impl ValueRef<'_> {
     /// # Example
     ///
     /// ```
-    /// use nemo_physical::value::{DataValue, IriForm, TermPartKind, TupleValue};
+    /// use nemo_physical::value::{DataValue, IriForm, TermPartRole, TupleValue, ValueDomain};
     ///
     /// let stop = DataValue::tuple(TupleValue::labeled(
     ///     "stop",
@@ -495,8 +495,10 @@ impl ValueRef<'_> {
     ///
     /// let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
     /// assert_eq!(texts, ["stop", "(", "\"Hbf\"", ", ", "1", ")"]);
-    /// assert_eq!(parts[0].kind, TermPartKind::Label);
+    /// assert_eq!(parts[0].role, TermPartRole::Label);
     /// assert_eq!(parts[0].iri.as_deref(), Some("stop"));
+    /// assert_eq!(parts[2].role, TermPartRole::Content);
+    /// assert_eq!(parts[2].domain, ValueDomain::String);
     /// ```
     pub fn term_parts(self, iris: IriForm<'_>) -> Vec<TermPart> {
         let mut parts = CollectedParts::default();
@@ -508,30 +510,29 @@ impl ValueRef<'_> {
 
     /// Hands the parts of the value in term syntax to a sink, with its IRIs in the given form.
     pub(super) fn write_term(self, sink: &mut impl TermSink, iris: IriForm<'_>) -> fmt::Result {
+        const CONTENT: TermPartRole = TermPartRole::Content;
+
         match self {
-            ValueRef::Iri(iri) => iris.write(sink, TermPartKind::Iri, iri),
-            ValueRef::String(text) => sink.part(TermPartKind::String, Quoted(text), None),
+            ValueRef::Iri(iri) => iris.write(sink, ValueDomain::Iri, CONTENT, iri),
+            ValueRef::String(text) => sink.part(ValueDomain::String, CONTENT, Quoted(text), None),
             ValueRef::LanguageString(value) => value.write_term(sink),
-            ValueRef::Boolean(value) => sink.part(TermPartKind::Boolean, value, None),
+            ValueRef::Boolean(value) => sink.part(ValueDomain::Boolean, CONTENT, value, None),
             ValueRef::Number(NumberRef::Float(value)) if value.is_finite() => {
-                sink.part(TermPartKind::Number, format_args!("{value}f"), None)
+                sink.part(ValueDomain::Float, CONTENT, format_args!("{value}f"), None)
             }
-            ValueRef::Number(NumberRef::Float(value)) => {
-                write_typed(sink, iris, value, self.domain_datatype())
-            }
+            ValueRef::Number(NumberRef::Float(value)) => self.write_typed(sink, iris, value),
             ValueRef::Number(NumberRef::Double(value)) if value.is_finite() => {
-                sink.part(TermPartKind::Number, format_args!("{value}d"), None)
+                sink.part(ValueDomain::Double, CONTENT, format_args!("{value}d"), None)
             }
-            ValueRef::Number(NumberRef::Double(value)) => {
-                write_typed(sink, iris, value, self.domain_datatype())
-            }
-            ValueRef::Number(value) => sink.part(TermPartKind::Number, value, None),
-            ValueRef::DateTime(value) => write_typed(sink, iris, value, self.domain_datatype()),
-            ValueRef::Date(value) => write_typed(sink, iris, value, self.domain_datatype()),
-            ValueRef::Time(value) => write_typed(sink, iris, value, self.domain_datatype()),
-            ValueRef::Duration(value) => write_typed(sink, iris, value, self.domain_datatype()),
+            ValueRef::Number(NumberRef::Double(value)) => self.write_typed(sink, iris, value),
+            ValueRef::Number(value) => sink.part(value.domain(), CONTENT, value, None),
+            ValueRef::DateTime(value) => self.write_typed(sink, iris, value),
+            ValueRef::Date(value) => self.write_typed(sink, iris, value),
+            ValueRef::Time(value) => self.write_typed(sink, iris, value),
+            ValueRef::Duration(value) => self.write_typed(sink, iris, value),
             ValueRef::Null(_) => sink.part(
-                TermPartKind::Null,
+                ValueDomain::Null,
+                CONTENT,
                 format_args!("_:{}", self.null_number().unwrap_or_default()),
                 None,
             ),
@@ -541,26 +542,40 @@ impl ValueRef<'_> {
         }
     }
 
-    /// Returns the datatype IRI of the domain of a value that is written as a typed literal.
-    fn domain_datatype(self) -> &'static str {
-        self.domain()
+    /// Hands the value to a sink as a typed literal of the datatype of its domain.
+    ///
+    /// `lexical` displays the canonical lexical form of the value.
+    fn write_typed(
+        self,
+        sink: &mut impl TermSink,
+        iris: IriForm<'_>,
+        lexical: impl fmt::Display,
+    ) -> fmt::Result {
+        let domain = self.domain();
+        let datatype = domain
             .datatype_iri()
-            .expect("a value written as a typed literal has a datatype")
+            .expect("a value written as a typed literal has a datatype");
+
+        write_typed(sink, iris, domain, lexical, datatype)
     }
 }
 
 /// Hands a typed literal to a sink: its lexical form in quotes, `^^`, and its datatype.
 ///
-/// `lexical` displays the canonical lexical form, such as the value itself.
+/// `domain` is the domain of the literal,
+/// and `lexical` displays its canonical lexical form, such as the value itself.
 pub(super) fn write_typed(
     sink: &mut impl TermSink,
     iris: IriForm<'_>,
+    domain: ValueDomain,
     lexical: impl fmt::Display,
     datatype: &str,
 ) -> fmt::Result {
-    sink.part(TermPartKind::Lexical, Quoted(&lexical.to_string()), None)?;
-    sink.part(TermPartKind::Punctuation, "^^", None)?;
-    iris.write(sink, TermPartKind::Datatype, IriRef::new(datatype))
+    let content = Quoted(&lexical.to_string());
+
+    sink.part(domain, TermPartRole::Content, content, None)?;
+    sink.part(domain, TermPartRole::Punctuation, "^^", None)?;
+    iris.write(sink, domain, TermPartRole::Datatype, IriRef::new(datatype))
 }
 
 /// Returns the result of `combine`, the sum or the difference, for two durations.

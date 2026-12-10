@@ -2,7 +2,10 @@
 
 use std::{fmt, sync::Arc};
 
-use crate::value::term_parts::{Quoted, TermPartKind, TermSink, TermText};
+use crate::value::{
+    ValueDomain,
+    term_parts::{Quoted, TermPartRole, TermSink, TermText},
+};
 
 /// An owned
 /// [language-tagged string](https://www.w3.org/TR/rdf11-concepts/#dfn-language-tagged-string),
@@ -177,9 +180,12 @@ impl fmt::Display for LanguageStringRef<'_> {
 impl LanguageStringRef<'_> {
     /// Hands the parts of the value in term syntax to a sink: its text in quotes, and its tag.
     pub(crate) fn write_term(self, sink: &mut impl TermSink) -> fmt::Result {
-        sink.part(TermPartKind::String, Quoted(self.text), None)?;
+        let domain = ValueDomain::LanguageString;
+
+        sink.part(domain, TermPartRole::Content, Quoted(self.text), None)?;
         sink.part(
-            TermPartKind::Language,
+            domain,
+            TermPartRole::Language,
             format_args!("@{}", self.language),
             None,
         )
