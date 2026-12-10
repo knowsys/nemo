@@ -41,6 +41,7 @@ use crate::{
             read::{ReadImport, UnreadImports},
             run_state::RunState,
         },
+        link::InstanceNames,
         loaded::LoadedProgram,
         staging::{
             LoadKind, StagedLoad,
@@ -250,7 +251,7 @@ impl Engine {
             modules: HashMap::new(),
             pipeline,
             bindings: Vec::new(),
-            namespaces: Vec::new(),
+            instances: InstanceNames::default(),
             parameters,
             reread: Vec::new(),
         };
@@ -269,7 +270,7 @@ impl Engine {
             pipeline: load.pipeline,
             written: staged_program.written,
             bindings: load.bindings,
-            namespaces: load.namespaces,
+            instances: load.instances,
             compiled: Arc::new(translated.compiled),
         });
 

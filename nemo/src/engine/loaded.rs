@@ -4,7 +4,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     engine::{
-        Engine, compile::compiled::CompiledProgram, link::InputBinding, written::WrittenProgram,
+        Engine,
+        compile::compiled::CompiledProgram,
+        link::{InputBinding, InstanceNames},
+        written::WrittenProgram,
     },
     model::Program,
     pipeline::Pipeline,
@@ -36,9 +39,10 @@ pub(in crate::engine) struct LoadedProgram {
     /// The inputs of modules that the written program's own `@use`s bind,
     /// which the validation of an extension or a change checks again.
     pub(in crate::engine) bindings: Vec<InputBinding>,
-    /// The prefix of the names of each module instance in the written program,
-    /// as in `closure::`, by which a predicate of an instance is told from any other.
-    pub(in crate::engine) namespaces: Vec<String>,
+    /// The names of the module instances in the written program,
+    /// by which results and traces write a predicate of a module,
+    /// and a fact given from outside the program names one.
+    pub(in crate::engine) instances: InstanceNames,
     /// The compiled program.
     ///
     /// A run shares it, and nothing changes it while a run holds it.

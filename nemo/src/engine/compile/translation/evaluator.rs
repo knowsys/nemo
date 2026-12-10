@@ -9,7 +9,10 @@ use nemo_physical::{
 
 use crate::{
     analysis::{self, TermResolver, place_fact_arguments},
-    engine::compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
+    engine::{
+        compile::translation::{TranslationState, validator::PROGRAM_BLANK_NODES},
+        link::InstanceNames,
+    },
     model::{Fact, Identifier, Span, Term, TypeExpression},
 };
 
@@ -21,6 +24,8 @@ use crate::{
 /// Such terms can quote the values that the engine wrote,
 /// in which a null has a number and not the label of a blank node:
 /// [reading_null_numbers](Self::reading_null_numbers) makes the evaluator read them.
+/// They can also name a predicate of a module,
+/// which [reading_paths](Self::reading_paths) makes it resolve.
 pub(crate) struct TermEvaluator<'a> {
     /// The translation state of the loaded program.
     state: &'a TranslationState,
@@ -33,6 +38,9 @@ pub(crate) struct TermEvaluator<'a> {
     context: EvaluationContext,
     /// Whether a blank node whose label is the number of a null stands for that null.
     reads_null_numbers: bool,
+    /// The names of the module instances by which a qualified name is resolved,
+    /// or `None` if the evaluator refuses a qualified name.
+    instances: Option<&'a InstanceNames>,
 }
 
 impl<'a> TermEvaluator<'a> {
@@ -50,6 +58,7 @@ impl<'a> TermEvaluator<'a> {
             program_blanks: dictionary.find_shared_label_scope(PROGRAM_BLANK_NODES),
             context,
             reads_null_numbers: false,
+            instances: None,
         }
     }
 
@@ -61,6 +70,15 @@ impl<'a> TermEvaluator<'a> {
     /// Any other blank node stands for the null of the program's blank node with its label.
     pub(crate) fn reading_null_numbers(mut self) -> Self {
         self.reads_null_numbers = true;
+        self
+    }
+
+    /// Returns the evaluator for terms that name a predicate of a module by `alias::name`.
+    ///
+    /// Such a name then stands for what `instances` say
+    /// (see [InstanceNames::predicate]).
+    pub(in crate::engine) fn reading_paths(mut self, instances: &'a InstanceNames) -> Self {
+        self.instances = Some(instances);
         self
     }
 
@@ -121,9 +139,16 @@ impl<'a> TermEvaluator<'a> {
 /// and its `@type` definitions,
 /// and a blank node stands for the null that the program created for its label,
 /// or for the null with its label as number.
+/// A qualified name stands for a predicate of a module if the evaluator
+/// [reads paths](TermEvaluator::reading_paths), and is refused otherwise.
 impl TermResolver for TermEvaluator<'_> {
     fn resolve(&self, identifier: &Identifier, span: Option<Span>) -> Result<String, Diagnostic> {
-        self.state.resolve_at(identifier, span)
+        match (identifier, self.instances) {
+            (Identifier::Qualified { module, name }, Some(instances)) => {
+                instances.predicate(module, name, span)
+            }
+            _ => self.state.resolve_at(identifier, span),
+        }
     }
 
     fn parameter(&self, name: &str, span: Option<Span>) -> Result<DataValue, Diagnostic> {

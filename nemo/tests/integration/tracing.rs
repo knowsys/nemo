@@ -1113,7 +1113,7 @@ fn an_error_about_a_traced_fact_quotes_the_fact() {
 }
 
 /// A traced fact names a predicate of a module by its path, and a trace writes the predicate
-/// so.
+/// so, in its facts and in the texts of its rules.
 /// An error about such a fact quotes the path as it was given.
 #[test]
 fn a_predicate_of_a_module_is_traced_by_its_path() {
@@ -1131,6 +1131,21 @@ fn a_predicate_of_a_module_is_traced_by_its_path() {
     assert_eq!(proof.fact(), "a::reach(1, 2)");
     let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
     assert_eq!(premises, ["a::hop(1, 2)"]);
+    assert_eq!(
+        proof.rule().map(|rule| rule.text.as_str()),
+        Some("a::reach(?x, ?y) :- a::hop(?x, ?y) .")
+    );
+
+    let fact = Fact::parse_loose("a::reach(to: 2)").expect("the text is a fact");
+    let problem = engine
+        .trace(&[fact])
+        .expect_err("no declaration names the arguments");
+    assert_eq!(
+        problem.code(),
+        codes::NAMED_ARGUMENTS_UNDECLARED,
+        "{problem:?}"
+    );
+    assert_eq!(problem.field("predicate"), Some("a::reach"));
 
     let fact = Fact::parse_loose("a::reach(1, 2, 3)").expect("the text is a fact");
     for problem in [
@@ -1145,7 +1160,7 @@ fn a_predicate_of_a_module_is_traced_by_its_path() {
         assert_eq!(problem.field("fact"), Some("a::reach(1, 2, 3)"));
     }
 
-    // The path of an input that the module is given names no predicate of the program.
+    // A path that names no predicate of the module is an unknown predicate.
     let fact = Fact::parse_loose("a::edge(1, 2)").expect("the text is a fact");
     let problem = engine
         .trace(&[fact])
@@ -1153,16 +1168,69 @@ fn a_predicate_of_a_module_is_traced_by_its_path() {
     assert_eq!(problem.code(), codes::UNKNOWN_PREDICATE, "{problem:?}");
     assert_eq!(problem.field("predicate"), Some("a::edge"));
     assert!(problem.hints().is_empty(), "{problem:?}");
+
+    // A name before the `::` that is no alias of the program is refused as in a program.
+    let fact = Fact::parse_loose("tc::reach(1, 2)").expect("the text is a fact");
+    let problem = engine
+        .trace(&[fact])
+        .expect_err("the alias of the `@use` is `a`");
+    assert_eq!(problem.code(), codes::UNKNOWN_MODULE, "{problem:?}");
+    assert_eq!(
+        problem.notes(),
+        ["the aliases in use are: a", "in the fact `tc::reach(1, 2)`"]
+    );
 }
 
-/// A predicate of a module is written as its path whichever method linked the program.
+/// A traced fact names what a module offers as the program does: an offered input stands for
+/// the predicate bound to it, and a name of a module with a base IRI for the predicate under
+/// that base.
+#[test]
+fn a_traced_fact_reads_an_offered_name_as_the_program_does() {
+    let mut engine = Engine::new();
+    engine
+        .set_module(
+            "lib",
+            "@base <http://b.org/> . @input e . @output r, e . r(?x) :- e(?x) .",
+        )
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "base(1) . @use lib { e: base } as a . @output a::r .",
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let response = trace(&mut engine, "a::r(1) .");
+    let proof = response.proof(0).expect("the fact holds");
+    assert_eq!(proof.fact(), "<a::http://b.org/r>(1)");
+
+    let response = trace(&mut engine, "a::e(1) .");
+    let proof = response.proof(0).expect("the fact holds");
+    assert_eq!(proof.fact(), "base(1)");
+}
+
+/// A trace writes a predicate whose name ends in `?` in angle brackets,
+/// since a bare name has no `?`.
+#[test]
+fn predicates_that_end_in_a_question_mark_are_traced_in_brackets() {
+    let mut engine = run("<plain?>(1) .
+        <http://example.org/q?>(1) .
+        r(?x) :- <plain?>(?x), <http://example.org/q?>(?x) .");
+    let response = trace(&mut engine, "r(1) .");
+    let proof = response.proof(0).expect("the fact holds");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["<plain?>(1)", "<http://example.org/q?>(1)"]);
+}
+
+/// The names of a program's modules hold whichever method linked the program:
+/// a predicate of a module is written as its path, and a traced fact names an offered input.
 #[test]
 fn a_path_is_written_after_every_change_of_the_program() {
     let mut engine = Engine::new();
     engine
         .set_module(
             "tc",
-            "@input edge . @output reach . reach(?x, ?y) :- edge(?x, ?y) .",
+            "@input edge . @output reach, edge . reach(?x, ?y) :- edge(?x, ?y) .",
         )
         .expect("the engine has no program");
     engine
@@ -1170,18 +1238,31 @@ fn a_path_is_written_after_every_change_of_the_program() {
             "e(1, 2) . @use tc { edge: e } as a . @output a::reach .",
         ))
         .expect("the program is set");
+    let offered = |alias: &str| {
+        Fact::parse_loose(&format!("{alias}::edge(1, 2)")).expect("the text is a fact")
+    };
 
     // An extension keeps the modules of the program, and uses one itself.
     engine
         .extend_program(parse("@use tc { edge: e } as b . @output b::reach ."))
         .expect("the program is extended");
-    assert_eq!(engine.predicate_text("a::reach"), "a::reach");
-    assert_eq!(engine.predicate_text("b::reach"), "b::reach");
+    for alias in ["a", "b"] {
+        let path = format!("{alias}::reach");
+        assert_eq!(engine.predicate_text(&path), path);
+        engine
+            .check_traceable(&[offered(alias)])
+            .expect("the offered input stands for `e`");
+    }
 
     // A setting links both programs again.
     engine.keep_import_columns().expect("the program is staged");
-    assert_eq!(engine.predicate_text("a::reach"), "a::reach");
-    assert_eq!(engine.predicate_text("b::reach"), "b::reach");
+    for alias in ["a", "b"] {
+        let path = format!("{alias}::reach");
+        assert_eq!(engine.predicate_text(&path), path);
+        engine
+            .check_traceable(&[offered(alias)])
+            .expect("the offered input stands for `e`");
+    }
 }
 
 /// A fact that names a predicate of a module by its path is checked as any other fact of

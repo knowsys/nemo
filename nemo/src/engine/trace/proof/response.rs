@@ -241,7 +241,14 @@ pub(crate) fn written_rule(engine: &Engine, statement: StatementId) -> WrittenRu
             .as_ref()
             .and_then(|loaded| loaded.pipeline.written_index(statement))
             .expect("rule references name written statements"),
-        text: written.to_string(),
+        text: engine
+            .loaded
+            .as_ref()
+            .map_or_else(
+                || written.clone(),
+                |loaded| loaded.instances.with_paths(written),
+            )
+            .to_string(),
         name,
         source: written
             .span()

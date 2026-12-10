@@ -64,6 +64,7 @@ mod find;
 mod instances;
 mod location;
 mod module;
+mod names;
 mod program;
 mod renaming;
 mod sources;
@@ -85,11 +86,13 @@ use self::{
     instances::{InstanceInterface, InstancesByAlias},
     location::Location,
     module::{InstantiatedModule, ModuleFile, block_named, module_at, prefixes_around},
+    names::instance_name,
     program::{ProgramBlocks, take_blocks},
     renaming::InstanceRenaming,
 };
 pub(in crate::engine) use self::{
     files::{ModuleFiles, directory_of, resource_name},
+    names::InstanceNames,
     sources::ModuleSources,
 };
 
@@ -114,31 +117,6 @@ const INSTANCE_SEPARATOR: &str = "::";
 /// which no program can write as the name of a parameter.
 pub(in crate::engine) fn is_instance_parameter(name: &str) -> bool {
     name.contains(INSTANCE_SEPARATOR)
-}
-
-impl Engine {
-    /// Returns whether a predicate, given by its resolved name, is a predicate of a module
-    /// instance of the written program whose name in its module is a bare name.
-    ///
-    /// Its resolved name is then its path: the prefix of its instance, then that bare name.
-    pub(in crate::engine) fn has_instance_path(&self, predicate: &str) -> bool {
-        self.loaded.as_ref().is_some_and(|loaded| {
-            loaded.namespaces.iter().any(|namespace| {
-                predicate
-                    .strip_prefix(namespace.as_str())
-                    .is_some_and(|name| Identifier::bare(name).to_string() == name)
-            })
-        })
-    }
-}
-
-/// Returns the path `instance::name`,
-/// which names the predicate `name` of a module instance in the linked program.
-///
-/// `instance` is the alias of a `@use` of the program,
-/// or the aliases that lead to an instance inside another, separated by `::`.
-pub(in crate::engine) fn instance_name(instance: &str, name: &str) -> String {
-    format!("{instance}{INSTANCE_SEPARATOR}{name}")
 }
 
 /// How deep a chain of nested module instantiations may go.
@@ -285,6 +263,7 @@ impl Engine {
             modules: Vec::new(),
             bindings: Vec::new(),
             namespaces: Vec::new(),
+            offered: HashMap::new(),
         }
     }
 }
@@ -372,6 +351,9 @@ struct Linker<'a> {
     bindings: Vec<InputBinding>,
     /// The prefix of the names of each instance made so far.
     namespaces: Vec<String>,
+    /// The resolved name of the predicate that each `alias::name` which the program being
+    /// linked can write stands for, by that text.
+    offered: HashMap<String, String>,
 }
 
 /// A module as the chain of instantiations knows it: the canonical path of its file,
@@ -405,10 +387,8 @@ pub(in crate::engine) struct Linked {
     pub(in crate::engine) modules: Vec<ModuleDefinition>,
     /// The inputs that the program's own `@use`s bind, in the order of the `@use`s.
     pub(in crate::engine) bindings: Vec<InputBinding>,
-    /// The prefix of the names of each module instance in the program:
-    /// the aliases of the `@use`s that lead to the instance, each followed by `::`,
-    /// as in `closure::` or, for an instance inside that one, `closure::inner::`.
-    pub(in crate::engine) namespaces: Vec<String>,
+    /// The names of the module instances in the program.
+    pub(in crate::engine) instances: InstanceNames,
     /// The `@prefix` directives of the file and the blocks around the program, innermost last,
     /// if it is a `@module` block linked as a program of its own, which reads none of them.
     pub(in crate::engine) prefixes_around: Vec<PrefixDirective>,
@@ -518,7 +498,7 @@ impl Linker<'_> {
             program: linked?,
             modules: self.modules,
             bindings: self.bindings,
-            namespaces: self.namespaces,
+            instances: InstanceNames::new(self.namespaces, self.offered),
             prefixes_around: Vec::new(),
         })
     }
@@ -620,6 +600,18 @@ impl Linker<'_> {
             bindings.push(binding);
         }
         self.bindings = bindings;
+
+        // A name that an instance offers stands for a predicate of the instance,
+        // or for the predicate of the program that the `@use` binds to an offered input.
+        for (alias, instance) in &instances.by_alias {
+            for name in instance.public.keys() {
+                if let Ok(reached) = instances.resolve(alias, name, None)
+                    && let Some(predicate) = scope.lookup(&reached)
+                {
+                    self.offered.insert(instance_name(alias, name), predicate);
+                }
+            }
+        }
 
         // Each copy takes the place of its `@use`, and the blocks are dropped.
         // Each statement notes whether the program wrote it itself.

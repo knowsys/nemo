@@ -52,7 +52,7 @@ use crate::{
         Engine, PredicateSelection,
         compile::compiled::CompiledProgram,
         evaluate::{extensional::ExtensionalOrigin, read::ReadImport},
-        link::{InputBinding, Linked, ModuleFiles, is_instance_parameter},
+        link::{InputBinding, InstanceNames, Linked, ModuleFiles, is_instance_parameter},
         loaded::LoadedProgram,
         reports::ReportMark,
         resources::Resources,
@@ -171,8 +171,8 @@ pub(in crate::engine) struct StagedLoad {
     pub(in crate::engine) pipeline: Pipeline,
     /// The inputs of modules that the written program's own `@use`s bind.
     pub(in crate::engine) bindings: Vec<InputBinding>,
-    /// The prefix of the names of each module instance in the written program.
-    pub(in crate::engine) namespaces: Vec<String>,
+    /// The names of the module instances in the written program.
+    pub(in crate::engine) instances: InstanceNames,
     /// The values of the program's parameters, by name, which the parameter stage put in
     /// their place.
     pub(in crate::engine) parameters: HashMap<String, DataValue>,
@@ -253,11 +253,11 @@ impl Engine {
                 self.link_checked(program, &mut files),
             ),
         };
-        let mut namespaces = Vec::new();
+        let mut instances = InstanceNames::default();
         let written = linked.and_then(|linked| {
             let mut program = linked.program;
             self.supply_parameters(&mut program)?;
-            namespaces = linked.namespaces;
+            instances = linked.instances;
             Ok((self.write(program), linked.bindings))
         });
         // A change of the data that imports read links nothing.
@@ -267,7 +267,7 @@ impl Engine {
         };
         let mut load = self.stage_for(kind, given, written, reports)?;
         load.modules = modules;
-        load.namespaces = namespaces;
+        load.instances = instances;
         load.reread = reread;
 
         // The sources that only earlier calls needed go, now that this call's program is staged.
@@ -279,7 +279,7 @@ impl Engine {
 
     /// Links each of the given programs, as [link_checked](Self::link_checked) does,
     /// and returns their statements as one program, with the inputs that they bind
-    /// and the name prefixes of their module instances.
+    /// and the names of their module instances.
     fn link_given(
         &mut self,
         given: &[Program],
@@ -288,26 +288,26 @@ impl Engine {
         let mut statements = Vec::new();
         let mut modules = Vec::new();
         let mut bindings = Vec::new();
-        let mut namespaces = Vec::new();
+        let mut instances = InstanceNames::default();
         for program in given {
             let linked = self.link_checked(program.clone(), files)?;
             statements.extend(linked.program.statements);
             modules.extend(linked.modules);
             bindings.extend(linked.bindings);
-            namespaces.extend(linked.namespaces);
+            instances.append(linked.instances);
         }
 
         Ok(Linked {
             program: Program::new(statements),
             modules,
             bindings,
-            namespaces,
+            instances,
             prefixes_around: Vec::new(),
         })
     }
 
     /// Returns the written program of the engine as a linked program,
-    /// with the inputs that it binds and the name prefixes of its module instances.
+    /// with the inputs that it binds and the names of its module instances.
     fn held_linked(&self) -> Linked {
         let held = self.held();
 
@@ -315,7 +315,7 @@ impl Engine {
             program: held.pipeline.program(held.pipeline.written()),
             modules: Vec::new(),
             bindings: held.bindings.clone(),
-            namespaces: held.namespaces.clone(),
+            instances: held.instances.clone(),
             prefixes_around: Vec::new(),
         }
     }
@@ -353,7 +353,7 @@ impl Engine {
         statements.append(&mut extension.program.statements);
         // An extension may give the predicates that the program binds more values.
         linked.bindings.append(&mut extension.bindings);
-        linked.namespaces.append(&mut extension.namespaces);
+        linked.instances.append(extension.instances);
 
         Ok(LinkedExtension { kind, linked })
     }
@@ -505,7 +505,7 @@ impl Engine {
                 modules: HashMap::new(),
                 pipeline,
                 bindings,
-                namespaces: Vec::new(),
+                instances: InstanceNames::default(),
                 parameters,
                 reread: Vec::new(),
             }),
@@ -572,7 +572,7 @@ impl Engine {
                     pipeline: load.pipeline,
                     written: program.written,
                     bindings: load.bindings,
-                    namespaces: load.namespaces,
+                    instances: load.instances,
                     compiled: Arc::new(compiled),
                 });
 

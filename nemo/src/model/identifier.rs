@@ -45,6 +45,14 @@ impl Identifier {
     pub fn bare(name: impl Into<String>) -> Self {
         Identifier::Bare(name.into())
     }
+
+    /// Returns whether a predicate with this resolved name is written as a bare name
+    /// and read back as that name.
+    ///
+    /// The name of a builtin before a `(` is parsed as a call, so it is not.
+    pub(crate) fn is_bare_predicate(name: &str) -> bool {
+        IriRef::new(name).writes_bare() && Operator::from_name(name).is_none()
+    }
 }
 
 impl Identifier {

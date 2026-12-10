@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub struct WrittenRule {
     /// The rule's statement index: its position in the written program, counted from 0.
     pub rule: usize,
-    /// The rule's text, as written.
+    /// The rule's text, in which a predicate of a module is written as in the trace's facts,
+    /// as in `closure::reach`.
     pub text: String,
     /// The rule's `#[name]`, if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1291,8 +1291,8 @@ impl Engine {
     /// in the types of [trace](crate::trace).
     /// The facts are ground atoms over the program's predicates,
     /// and their named arguments are resolved as in the program text.
-    /// A predicate of a module is named by its [path](crate::engine#the-written-program),
-    /// as in `closure::reach(1, 2)`.
+    /// A predicate of a module is named as the program names it, as in `closure::reach(1, 2)`,
+    /// or by its [path](crate::engine#the-written-program) if the module does not offer it.
     /// They are written outside the program, so an error about a fact has no label,
     /// and a note quotes the fact where a label would mark a place in it.
     /// A blank node in a fact names a null by the number that the engine writes for it,
@@ -1404,12 +1404,16 @@ impl Engine {
     /// and in angle brackets otherwise or under a base IRI, as for [term_text](Self::term_text).
     /// So is the path of a predicate whose name in its module is not bare.
     pub fn predicate_text(&self, predicate: &str) -> String {
-        if self.has_instance_path(predicate) {
+        let has_path = self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.instances.path(predicate).is_some());
+        let bare =
+            self.translation.scope.base().is_none() && Identifier::is_bare_predicate(predicate);
+        if has_path || bare {
             predicate.to_owned()
-        } else if self.translation.scope.base().is_some() {
-            IriRef::new(predicate).bracketed().to_string()
         } else {
-            Identifier::bare(predicate).to_string()
+            IriRef::new(predicate).bracketed().to_string()
         }
     }
 
