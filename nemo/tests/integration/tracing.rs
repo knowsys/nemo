@@ -331,6 +331,37 @@ fn predicates_named_like_builtins_are_traced_in_brackets() {
     assert_eq!(premises, ["<STRLEN>(1)"]);
 }
 
+/// A traced fact names a null by the number that the engine writes for it,
+/// or by the label of a blank node of the program.
+#[test]
+fn a_null_is_traced_by_its_number_or_its_label() {
+    // The null of an existential rule has no label.
+    let mut engine = run("person(alice) . parent(?x, !y) :- person(?x) .");
+    let response = trace(&mut engine, "parent(alice, _:0) .");
+    let proof = response.proof(0).expect("the fact holds");
+    assert_eq!(proof.fact(), "parent(alice, _:0)");
+
+    // The null of a blank node has the label and a number.
+    let mut engine = run("p(_:a) . q(?x) :- p(?x) .");
+    for fact in ["q(_:0) .", "q(_:a) ."] {
+        let response = trace(&mut engine, fact);
+        let proof = response.proof(0).expect("the fact holds");
+        assert_eq!(proof.fact(), "q(_:0)", "{fact}");
+    }
+
+    // A number goes before a label: the blank node `_:0` here is the second null.
+    let mut engine = run("p(_:b, first) . p(_:0, second) .");
+    let response = trace(&mut engine, "p(_:0, first) .");
+    assert!(response.proof(0).is_some(), "{response:?}");
+    let response = trace(&mut engine, "p(_:0, second) .");
+    assert!(response.proof(0).is_none(), "{response:?}");
+
+    // No null has the number 2, and no blank node that label.
+    let fact = Fact::parse("p(_:2, first) .").expect("a fact");
+    let problem = engine.trace(&[fact]).expect_err("no such null");
+    assert_eq!(problem.code(), codes::UNKNOWN_BLANK_NODE, "{problem:?}");
+}
+
 #[test]
 fn assignments_name_the_source_variables() {
     let mut engine = run("
@@ -907,6 +938,32 @@ fn a_long_response_comes_in_several_parts() {
             "the premise is the fact that the rule read"
         );
     }
+}
+
+/// Before the fixpoint, the check lets a fact pass that names a null by a number that no
+/// null has yet, since reasoning can still create that null.
+#[test]
+fn a_null_that_reasoning_can_create_passes_the_check_before_reasoning() {
+    let fact = |text: &str| Fact::parse(text).expect("the fact parses");
+    let mut engine = Engine::new();
+    let program = parse_into(
+        &mut engine,
+        "person(alice) . parent(?x, !y) :- person(?x) .",
+    );
+    engine.set_program(program).expect("the program loads");
+    engine
+        .check_traceable(&[fact("parent(alice, _:0) ."), fact("parent(alice, _:1) .")])
+        .expect("reasoning can create both nulls");
+
+    // At the fixpoint there is one null.
+    engine.reason().expect("reasoning reaches the fixpoint");
+    engine
+        .check_traceable(&[fact("parent(alice, _:0) .")])
+        .expect("the null exists");
+    let refusal = engine
+        .check_traceable(&[fact("parent(alice, _:1) .")])
+        .expect_err("no null has the number 1");
+    assert_eq!(refusal.code(), codes::UNKNOWN_BLANK_NODE, "{refusal:?}");
 }
 
 /// A loaded program is enough to check the facts that a trace is to explain,

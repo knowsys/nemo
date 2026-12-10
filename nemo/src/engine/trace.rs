@@ -93,7 +93,7 @@ impl Engine {
             }
         }
 
-        let evaluator = self.term_evaluator();
+        let evaluator = self.term_evaluator().reading_null_numbers();
         facts
             .iter()
             .map(|fact| {
@@ -101,6 +101,17 @@ impl Engine {
                     .map_err(|problem| about_given_fact(problem, fact))
             })
             .collect()
+    }
+
+    /// Returns whether a fact names a null by a number that no null has yet.
+    ///
+    /// Reasoning can still create such a null, so the fact is resolved only at the fixpoint.
+    pub(super) fn awaits_null(&self, fact: &Fact) -> bool {
+        let evaluator = self.term_evaluator().reading_null_numbers();
+        let mut labels = Vec::new();
+        collect_blank_nodes(fact, &mut labels);
+
+        labels.into_iter().any(|label| evaluator.awaits_null(label))
     }
 
     /// Resolves one fact into its predicate's table and its values,
@@ -147,7 +158,8 @@ impl Engine {
             .diagnostic());
         }
 
-        // A label the program never mentioned has no null.
+        // A blank node that is neither the number of a null nor a label of the program has
+        // no null.
         let mut labels = Vec::new();
         collect_blank_nodes(fact, &mut labels);
         if let Some(label) = labels

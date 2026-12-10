@@ -473,6 +473,13 @@ impl Dictionary {
         self.null_labels.find(scope, label)
     }
 
+    /// Returns the id of the null with the given
+    /// [number](crate::value::ValueRef::null_number), by which the null is written,
+    /// or `None` if no null of this dictionary has that number.
+    pub fn numbered_null(&self, number: u64) -> Option<u64> {
+        (number < self.nulls).then(|| TermId::compose(TermLane::Null, number).raw())
+    }
+
     /// Returns the name of the scope whose label named the null with the given id,
     /// or `None` for a fresh null and for an id that is not a null of this dictionary.
     ///

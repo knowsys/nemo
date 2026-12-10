@@ -1210,6 +1210,8 @@ impl Engine {
     /// as [trace](Self::trace) requires.
     /// The check needs a program but no fixpoint,
     /// so it finds a fact that cannot be traced before [reason](Self::reason) does its work.
+    /// Before the fixpoint, a fact that names a null by a number that no null has yet is not
+    /// checked, since reasoning can still create that null.
     ///
     /// # Errors
     ///
@@ -1221,16 +1223,18 @@ impl Engine {
             return Err(EngineError::NoProgram.diagnostic());
         }
 
-        let sized: Vec<Fact> = facts
+        let settled = self.is_at_fixpoint();
+        let resolvable: Vec<Fact> = facts
             .iter()
             .filter(|fact| {
                 self.translation
                     .resolve(&fact.predicate)
                     .is_none_or(|name| !self.is_unsized(&name))
             })
+            .filter(|fact| settled || !self.awaits_null(fact))
             .cloned()
             .collect();
-        self.ground_facts(&sized).map(drop)
+        self.ground_facts(&resolvable).map(drop)
     }
 
     /// Traces facts: returns for each whether it holds after reasoning,
@@ -1242,6 +1246,8 @@ impl Engine {
     /// and their named arguments are resolved as in the program text.
     /// They are written outside the program, so an error about a fact has no label,
     /// and a note quotes the fact where a label would mark a place in it.
+    /// A blank node in a fact names a null by the number that the engine writes for it,
+    /// as in `_:0`, or else by the label of a blank node of the program.
     /// The engine must be [at the fixpoint](Self::is_at_fixpoint).
     ///
     /// # Errors

@@ -18,6 +18,9 @@ use crate::{
 ///
 /// It borrows what it reads and changes nothing,
 /// so tracing can evaluate the terms of a fact or a selection without a translation.
+/// Such terms can quote the values that the engine wrote,
+/// in which a null has a number and not the label of a blank node:
+/// [reading_null_numbers](Self::reading_null_numbers) makes the evaluator read them.
 pub(crate) struct TermEvaluator<'a> {
     /// The translation state of the loaded program.
     state: &'a TranslationState,
@@ -28,6 +31,8 @@ pub(crate) struct TermEvaluator<'a> {
     program_blanks: Option<LabelScope>,
     /// The context in which ground expressions are evaluated.
     context: EvaluationContext,
+    /// Whether a blank node whose label is the number of a null stands for that null.
+    reads_null_numbers: bool,
 }
 
 impl<'a> TermEvaluator<'a> {
@@ -44,7 +49,19 @@ impl<'a> TermEvaluator<'a> {
             dictionary,
             program_blanks: dictionary.find_shared_label_scope(PROGRAM_BLANK_NODES),
             context,
+            reads_null_numbers: false,
         }
+    }
+
+    /// Returns the evaluator for terms that quote values as the engine writes them.
+    ///
+    /// The engine writes a null as `_:` and its number.
+    /// A blank node with the number of a null as its label then stands for that null,
+    /// also if the program has a blank node with the same label.
+    /// Any other blank node stands for the null of the program's blank node with its label.
+    pub(crate) fn reading_null_numbers(mut self) -> Self {
+        self.reads_null_numbers = true;
+        self
     }
 
     /// Evaluates a ground term into a value, as [evaluate](crate::analysis::evaluate) does.
@@ -62,21 +79,48 @@ impl<'a> TermEvaluator<'a> {
         place_fact_arguments(fact, &self.state.normalization_context(self, &text))
     }
 
-    /// Returns whether the program has a blank node with this label.
+    /// Returns whether a blank node with this label stands for a null.
     pub(crate) fn knows_blank_node(&self, label: &str) -> bool {
         self.labeled_null(label).is_some()
     }
 
-    /// Returns the id of the null that the program's blank node with this label stands for.
+    /// Returns whether a blank node with this label stands for no null yet,
+    /// but will stand for the null with the label as its number if that null is created.
+    pub(crate) fn awaits_null(&self, label: &str) -> bool {
+        self.null_number(label).is_some() && self.labeled_null(label).is_none()
+    }
+
+    /// Returns the number of a null that a label is,
+    /// or `None` if it is none or the evaluator does not
+    /// [read such numbers](Self::reading_null_numbers).
+    ///
+    /// The number of a null is written without a sign and without leading zeros.
+    fn null_number(&self, label: &str) -> Option<u64> {
+        let number: u64 = label.parse().ok()?;
+
+        (self.reads_null_numbers && number.to_string() == label).then_some(number)
+    }
+
+    /// Returns the id of the null that a blank node with this label stands for:
+    /// the null with the label as its number, if the evaluator
+    /// [reads such numbers](Self::reading_null_numbers),
+    /// or else the null of the program's blank node with the label.
     fn labeled_null(&self, label: &str) -> Option<u64> {
-        self.dictionary
-            .find_labeled_null(self.program_blanks?, label)
+        let numbered = self
+            .null_number(label)
+            .and_then(|number| self.dictionary.numbered_null(number));
+
+        numbered.or_else(|| {
+            self.dictionary
+                .find_labeled_null(self.program_blanks?, label)
+        })
     }
 }
 
 /// The evaluator gives terms the names of the program's scope, the values of its parameters,
 /// and its `@type` definitions,
-/// and a blank node stands for the null that the program created for its label.
+/// and a blank node stands for the null that the program created for its label,
+/// or for the null with its label as number.
 impl TermResolver for TermEvaluator<'_> {
     fn resolve(&self, identifier: &Identifier, span: Option<Span>) -> Result<String, Diagnostic> {
         self.state.resolve_at(identifier, span)
@@ -89,7 +133,7 @@ impl TermResolver for TermEvaluator<'_> {
     fn blank_node(&self, label: &str) -> DataValue {
         let id = self
             .labeled_null(label)
-            .expect("an evaluated term names only blank nodes of the program");
+            .expect("an evaluated term names only blank nodes that stand for a null");
         DataValue::null(id)
     }
 
