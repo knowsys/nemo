@@ -16,20 +16,22 @@ impl Run<'_> {
     /// so that the printed text parses back as a program.
     ///
     /// `mode` selects the predicates by role, except for [Mode::Keep],
-    /// which selects the predicates that the program declares `@output`, given as `declared`.
+    /// which selects the predicates that the program
+    /// [declares with `@output`](Engine::declared_outputs).
     /// If there are none, it selects the program's [outputs](Engine::outputs) instead:
     /// its exports, or, if it has none, the predicates that its rules or facts define.
     /// A program whose results are printed declares the predicates it is about with `@output`,
     /// while its exports may be files that serve another purpose.
-    pub(super) fn print(
-        &self,
-        engine: &mut Engine,
-        mode: Mode,
-        declared: &[String],
-    ) -> Result<(), Diagnostic> {
+    pub(super) fn print(&self, engine: &mut Engine, mode: Mode) -> Result<(), Diagnostic> {
         let predicates = match mode {
-            Mode::Keep if declared.is_empty() => engine.outputs(),
-            Mode::Keep => declared.to_vec(),
+            Mode::Keep => {
+                let declared = engine.declared_outputs();
+                if declared.is_empty() {
+                    engine.outputs()
+                } else {
+                    declared
+                }
+            }
             mode => Selection::of(mode).reaches(engine),
         };
 

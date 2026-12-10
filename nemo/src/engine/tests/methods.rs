@@ -16,12 +16,14 @@ fn outputs_are_declared_or_intensional() {
         &data,
     );
     assert_eq!(declared.outputs(), ["r", "q"]);
+    assert_eq!(declared.declared_outputs(), ["r"]);
 
     let mut undeclared = load_resources(
         "@import p from csv { resource: \"p.csv\" } .\nq(?a) :- p(?a, _) .",
         &data,
     );
     assert_eq!(undeclared.outputs(), ["q"]);
+    assert!(undeclared.declared_outputs().is_empty());
     assert_eq!(count(&mut undeclared, "q"), 2);
 
     // The import is not an output, so only the column that the rule reads is stored.

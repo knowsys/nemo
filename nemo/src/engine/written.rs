@@ -30,7 +30,9 @@ pub(crate) struct WrittenProgram {
     predicates: HashMap<String, WrittenPredicate>,
     /// The arguments of the predicates, as the written statements fix them.
     arguments: PredicateArguments,
-    /// The program's outputs: the predicates the written statements declare `@output` or
+    /// The predicates the written statements declare with `@output`, in declaration order.
+    declared_outputs: Vec<String>,
+    /// The program's outputs: the predicates the written statements declare with `@output` or
     /// export, in declaration order, or, if they declare none, the intensional predicates,
     /// sorted by name.
     outputs: Vec<String>,
@@ -90,14 +92,15 @@ impl WrittenProgram {
                 .map(|(_, statement)| statement)
         };
         let scope = NameScope::of(texts());
-        let declared = scope.declared_outputs(texts());
-        let outputs = if declared.is_empty() {
+        let declared_outputs = scope.declared_outputs(texts());
+        let outputs_and_exports = scope.outputs_and_exports(texts());
+        let outputs = if outputs_and_exports.is_empty() {
             let mut outputs: Vec<String> =
                 scope.intensional_predicates(texts()).into_iter().collect();
             outputs.sort();
             outputs
         } else {
-            declared
+            outputs_and_exports
         };
         let protected = scope.protected_predicates(&texts().collect::<Vec<_>>(), pipeline.kept());
         let mut predicates = HashMap::new();
@@ -114,6 +117,7 @@ impl WrittenProgram {
         Self {
             predicates,
             arguments,
+            declared_outputs,
             outputs,
             protected,
             stage_made,
@@ -188,8 +192,14 @@ impl WrittenProgram {
             .is_some_and(|predicate| predicate.facts || predicate.extensional)
     }
 
-    /// Returns the program's outputs: the predicates the written statements declare `@output`
-    /// or export, in declaration order,
+    /// Returns the predicates the written statements declare with `@output`,
+    /// in declaration order.
+    pub(crate) fn declared_outputs(&self) -> &[String] {
+        &self.declared_outputs
+    }
+
+    /// Returns the program's outputs: the predicates the written statements declare with
+    /// `@output` or export, in declaration order,
     /// or, if they declare none, the intensional predicates, sorted by name.
     pub(crate) fn outputs(&self) -> &[String] {
         &self.outputs

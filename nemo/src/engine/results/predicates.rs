@@ -163,6 +163,17 @@ impl Engine {
         }
     }
 
+    /// Returns the predicates that the program declares with `@output`, in declaration order,
+    /// or none before [set_program](Self::set_program).
+    ///
+    /// They are among the [outputs](Self::outputs), which also include the exports.
+    pub fn declared_outputs(&self) -> Vec<String> {
+        match &self.loaded {
+            Some(LoadedProgram { written, .. }) => written.declared_outputs().to_vec(),
+            None => Vec::new(),
+        }
+    }
+
     /// Returns where a predicate's rows come from (see [predicate](Self::predicate)).
     pub(in crate::engine) fn role_of(&self, name: &str) -> PredicateRole {
         let (intensional, extensional) = match &self.loaded {

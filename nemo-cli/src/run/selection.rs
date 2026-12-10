@@ -7,8 +7,8 @@ use crate::arguments::Mode;
 /// Which predicates a run selects for writing or printing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Selection {
-    /// The predicates that the program declares: its exports for writing,
-    /// and its outputs for printing (see [Run::print](super::Run::print)).
+    /// The predicates that the program declares for writing: its exports.
+    /// Printing selects its declared predicates itself (see [Run::print](super::Run::print)).
     Declared,
     /// Every intensional predicate: those that rules or facts give facts.
     Intensional,
@@ -62,7 +62,6 @@ impl Selection {
     ///
     /// - [Declared](Self::Declared) includes the exported predicates,
     ///   in the order of the program's exports.
-    ///   Printing selects its declared predicates itself.
     /// - A selection by role includes the predicates with a matching role, sorted by name.
     /// - [None](Self::None) includes no predicate.
     ///

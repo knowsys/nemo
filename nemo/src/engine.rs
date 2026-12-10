@@ -11,7 +11,8 @@
 //! # Outputs
 //!
 //! The engine computes only what the program's outputs need.
-//! The outputs are the predicates that the program declares with `@output` or exports.
+//! The outputs are the predicates that the program declares with `@output`
+//! ([declared_outputs](Engine::declared_outputs)) or exports ([exports](Engine::exports)).
 //! If it declares none, they are all predicates that have rules or facts.
 //! An output is *kept in full*: the engine has every one of its facts.
 //! The result methods, tracing and exports refuse a predicate that is not kept in full.

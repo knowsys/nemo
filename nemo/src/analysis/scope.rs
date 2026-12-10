@@ -223,7 +223,7 @@ impl NameScope {
         problem.with_note("a `@module` block reads no `@prefix` from the file around it")
     }
 
-    /// Returns the predicates that statements declare `@output` or export,
+    /// Returns the predicates that statements declare with `@output`,
     /// by resolved name, each once, in declaration order.
     ///
     /// A name that does not resolve in this scope is left out.
@@ -231,25 +231,51 @@ impl NameScope {
         &self,
         statements: impl IntoIterator<Item = &'s Statement>,
     ) -> Vec<String> {
-        let mut outputs: Vec<String> = Vec::new();
+        self.directive_predicates(statements, |directive| match directive {
+            Directive::Output(output) => output.predicates.iter().collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Returns the predicates that statements declare with `@output` or export,
+    /// by resolved name, each once, in declaration order.
+    ///
+    /// A name that does not resolve in this scope is left out.
+    pub(crate) fn outputs_and_exports<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s Statement>,
+    ) -> Vec<String> {
+        self.directive_predicates(statements, |directive| match directive {
+            Directive::Output(output) => output.predicates.iter().collect(),
+            Directive::Export(export) => vec![&export.predicate],
+            _ => Vec::new(),
+        })
+    }
+
+    /// Returns the predicates that `named` gives for the directives among `statements`,
+    /// by resolved name, each once, in order.
+    ///
+    /// A name that does not resolve in this scope is left out.
+    fn directive_predicates<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s Statement>,
+        named: impl Fn(&'s Directive) -> Vec<&'s Identifier>,
+    ) -> Vec<String> {
+        let mut predicates: Vec<String> = Vec::new();
         for statement in statements {
-            let predicates: Vec<&Identifier> = match statement {
-                Statement::Directive(Directive::Output(output)) => {
-                    output.predicates.iter().collect()
-                }
-                Statement::Directive(Directive::Export(export)) => vec![&export.predicate],
-                _ => continue,
+            let Statement::Directive(directive) = statement else {
+                continue;
             };
-            for predicate in predicates {
+            for predicate in named(directive) {
                 if let Some(name) = self.lookup(predicate)
-                    && !outputs.contains(&name)
+                    && !predicates.contains(&name)
                 {
-                    outputs.push(name);
+                    predicates.push(name);
                 }
             }
         }
 
-        outputs
+        predicates
     }
 
     /// Returns the resolved names of the intensional predicates among `statements`:
@@ -302,7 +328,7 @@ impl NameScope {
         statements: &[&Statement],
         kept: &HashSet<String>,
     ) -> HashSet<String> {
-        let outputs = self.declared_outputs(statements.iter().copied());
+        let outputs = self.outputs_and_exports(statements.iter().copied());
         let mut protected = if outputs.is_empty() {
             self.intensional_predicates(statements.iter().copied())
         } else {

@@ -1,6 +1,6 @@
 //! Printing: facts in term syntax on the standard output, selected by the `@output` directives
-//! or by what feeds the predicates, apart from the exports, and ended quietly when the reader
-//! closes the pipe.
+//! or by what feeds the predicates, independently of the files that `--export` writes, and
+//! ended quietly when the reader closes the pipe.
 
 use std::{fs, path::Path, process::Stdio};
 
@@ -155,6 +155,26 @@ fn printing_and_exporting_select_their_predicates_independently() {
     let outcome = run(&directory, &["exports.rls", "-e", "none", "-P"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     assert_eq!(outcome.stdout, "r(1) .\n");
+
+    // An `@output` may name a predicate of a module, which has its name only once the program
+    // is linked with the module.
+    write(
+        &directory,
+        "module.rls",
+        "@module closure {\n\
+           @input edge .\n\
+           @output reach .\n\
+           reach(?x, ?y) :- edge(?x, ?y) .\n\
+         }\n\
+         link(1, 2) .\n\
+         @use closure { edge: link } .\n\
+         r(?x) :- link(?x, _) .\n\
+         @output closure::reach .\n\
+         @export r to csv {} .\n",
+    );
+    let outcome = run(&directory, &["module.rls", "-e", "none", "-P"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "<closure::reach>(1, 2) .\n");
 }
 
 #[test]

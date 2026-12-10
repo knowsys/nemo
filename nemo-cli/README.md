@@ -5,7 +5,7 @@ the exports, and reports errors and warnings.
 
 ```
 nmo program.rls                        # run, and write the exports into results/
-nmo program.rls -P                     # print the results instead of writing files
+nmo program.rls -e none -P             # print the results, write no files
 nmo program.rls -e all -D out/         # write every predicate into out/
 nmo program.rls --report timing        # report times and predicate sizes
 nmo program.rls --trace "reach(a, c)"  # explain why a fact holds
