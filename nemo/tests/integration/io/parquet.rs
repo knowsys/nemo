@@ -254,7 +254,10 @@ fn a_node_query_names_the_written_predicate_of_an_import_it_reads_again() {
     assert_eq!(problem.field("predicate"), Some("q"));
     assert_eq!(
         problem.message(),
-        "`p.parquet` has 3 columns, but `q` has 2 arguments"
+        format!(
+            "`{}` has 3 columns, but `q` has 2 arguments",
+            directory.join("p.parquet").display()
+        )
     );
 }
 
