@@ -281,7 +281,7 @@ impl Engine {
         tallies.sort_unstable_by_key(|(rule, _)| *rule);
         for (_, tally) in tallies {
             if tally.malformed > 0 {
-                self.reports.add_fetch_report(
+                self.reports.add_run_report(
                     TranslationError::MalformedRows {
                         count: tally.malformed.into(),
                         resource: tally.endpoint.clone(),
@@ -294,7 +294,7 @@ impl Engine {
                 );
             }
             if tally.blank_bindings > 0 {
-                self.reports.add_fetch_report(
+                self.reports.add_run_report(
                     TranslationError::BlankNodeBindings {
                         count: tally.blank_bindings.into(),
                         resource: tally.endpoint.clone(),
@@ -324,28 +324,27 @@ impl Engine {
             }
 
             self.reports
-                .add_fetch_report(warning, tally.table, &self.sources);
+                .add_run_report(warning, tally.table, &self.sources);
         }
     }
 
-    /// Reports the derivations that evaluation errors dropped since the last such report,
-    /// one warning per kind of error.
+    /// Reports the derivations that evaluation errors dropped during the run,
+    /// one warning per predicate and kind of error.
+    ///
+    /// A warning belongs to the table of the first head of the rules that it is about.
     fn report_dropped_derivations(&mut self) {
-        for (kind, total) in self.run.errors.iter() {
-            let count = total.saturating_sub(self.run.reported_errors.count(kind));
-            if count == 0 {
-                continue;
+        let mut dropped: Vec<_> = std::mem::take(&mut self.run.dropped).into_iter().collect();
+        dropped.sort_unstable_by_key(|(table, _)| *table);
+        for (table, errors) in dropped {
+            for (kind, count) in errors.iter() {
+                let warning = EngineError::DroppedDerivations {
+                    count: count.into(),
+                    kind: kind.to_string(),
+                }
+                .diagnostic();
+                self.reports.add_run_report(warning, table, &self.sources);
             }
-
-            let warning = EngineError::DroppedDerivations {
-                count: count.into(),
-                kind: kind.to_string(),
-            }
-            .diagnostic();
-            self.reports.add(warning, &self.sources);
         }
-
-        self.run.reported_errors = self.run.errors;
     }
 
     /// Ends a run that was discarded while it was suspended, as a cancellation ends one.
@@ -674,6 +673,15 @@ impl Engine {
         self.run.last_applied[index] = step;
         let dropped = errors.total();
         self.run.errors.absorb(&errors);
+        if dropped > 0
+            && let Some(head) = rule.heads.first()
+        {
+            self.run
+                .dropped
+                .entry(head.table)
+                .or_default()
+                .absorb(&errors);
+        }
 
         let per_table = group_per_table(outputs);
         let begun = Stopwatch::start();

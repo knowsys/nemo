@@ -190,7 +190,7 @@ impl Engine {
             removed += self.drop_derived(table);
         }
         self.reports
-            .drop_fetch_reports(|table| dropped.contains(&table));
+            .drop_run_reports(|table| dropped.contains(&table));
 
         for (last_applied, flag) in self.run.last_applied.iter_mut().zip(&reset) {
             if *flag {
@@ -267,7 +267,7 @@ impl Engine {
         for &table in &tables {
             removed += self.drop_derived(table);
         }
-        self.reports.drop_fetch_reports(|_| true);
+        self.reports.drop_run_reports(|_| true);
 
         let rules = self.run.last_applied.len();
         self.run.forget_derivations();

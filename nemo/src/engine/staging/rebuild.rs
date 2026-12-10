@@ -121,7 +121,7 @@ impl Engine {
     /// and forgets what the run state, the stores and the reports note about them.
     pub(super) fn drop_replaced(&mut self, replaced: Vec<TableId>) {
         self.reports
-            .drop_fetch_reports(|table| replaced.contains(&table));
+            .drop_run_reports(|table| replaced.contains(&table));
         for table in replaced {
             self.stores.extensional.remove(&table);
             self.stores.shared.forget(table);

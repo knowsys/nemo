@@ -10,9 +10,9 @@
 //!
 //! A report about reading an import belongs to the import,
 //! and stays while the import's rows are stored (see [own_since](Reports::own_since)).
-//! A report about the fetches of an import with a `where` clause belongs to the table that
-//! the fetches gave rows, and stays while the table's derived rows do
-//! (see [drop_fetch_reports](Reports::drop_fetch_reports)).
+//! A report about what a run derived belongs to the table that the run gave rows,
+//! and stays while the table's derived rows do
+//! (see [drop_run_reports](Reports::drop_run_reports)).
 
 use std::fmt::Display;
 
@@ -58,8 +58,9 @@ enum Owner {
     /// The import whose directive is at this position among the statements of the engine's
     /// staged program.
     Import(usize),
-    /// The fetches of an import with a `where` clause that gave rows to this table.
-    Fetches(TableId),
+    /// What a run did to give this table its rows: the applications of a rule,
+    /// or the fetches of an import with a `where` clause.
+    Run(TableId),
 }
 
 impl Reports {
@@ -69,15 +70,14 @@ impl Reports {
         self.make(sources.locate(diagnostic), Owner::Program);
     }
 
-    /// Adds a report about the fetches of an import with a `where` clause that gave rows to
-    /// `table`, as [add](Self::add) does.
-    pub(crate) fn add_fetch_report(
+    /// Adds a report about what a run did to give `table` its rows, as [add](Self::add) does.
+    pub(crate) fn add_run_report(
         &mut self,
         diagnostic: Diagnostic,
         table: TableId,
         sources: &Sources,
     ) {
-        self.make(sources.locate(diagnostic), Owner::Fetches(table));
+        self.make(sources.locate(diagnostic), Owner::Run(table));
     }
 
     /// Adds a new report that belongs to `owner`.
@@ -162,9 +162,10 @@ impl Reports {
         self.retain(|entry| entry.number >= mark.0 || entry.owner != Owner::Program);
     }
 
-    /// Drops the reports about the fetches that gave rows to the tables that `dropped` selects.
-    pub(crate) fn drop_fetch_reports(&mut self, dropped: impl Fn(TableId) -> bool) {
-        self.retain(|entry| !matches!(entry.owner, Owner::Fetches(table) if dropped(table)));
+    /// Drops the reports about what the runs did to give the tables that `dropped` selects
+    /// their rows.
+    pub(crate) fn drop_run_reports(&mut self, dropped: impl Fn(TableId) -> bool) {
+        self.retain(|entry| !matches!(entry.owner, Owner::Run(table) if dropped(table)));
     }
 
     /// Labels the reports made since `mark` with the `@use` directives that instantiated a

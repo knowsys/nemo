@@ -45,7 +45,7 @@ use self::{
 };
 use crate::{
     analysis::unnamed_source_width,
-    diagnostics::{AboutPredicate, AboutResource, TranslationError, TypeError},
+    diagnostics::{AboutPredicate, AboutResource, EngineError, TranslationError, TypeError},
     engine::{
         compile::layout::{ColumnLayout, DeliveredColumn, SourceColumn},
         compile::translation::{
@@ -1009,7 +1009,8 @@ impl InputReader<'_> {
         }
     }
 
-    /// Adds a load's rows to a table's fact buffer, and reports the rows that the load dropped.
+    /// Adds a load's rows to a table's fact buffer, and reports the rows that the load dropped,
+    /// those among them for which the import's condition could not be evaluated.
     ///
     /// `marker` says whether a marker on a column's format can admit the resource's missing
     /// values, which the warning about them then suggests.
@@ -1027,6 +1028,16 @@ impl InputReader<'_> {
             marker,
         }
         .report(&mut self.validator.stores);
+        for (kind, count) in loaded.counts.errors.iter() {
+            self.validator.stores.report(
+                EngineError::DroppedDerivations {
+                    count: count.into(),
+                    kind: kind.to_string(),
+                }
+                .diagnostic()
+                .with_resource(resource.to_owned()),
+            );
+        }
         self.reading.errors.absorb(&loaded.counts.errors);
         tracing::debug!(resource, rows = loaded.rows.len(), counts = ?loaded.counts, "import read");
         if self.reading.telemetry.enabled() {

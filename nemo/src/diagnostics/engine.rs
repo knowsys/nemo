@@ -85,9 +85,10 @@ diagnostic_kinds! {
         DroppedDerivations { count: Count, kind: String }
             => DROPPED_DERIVATIONS = 2503, warning,
                "dropped {count} derivation{count:#}: {kind}",
-               explain "A rule derived no fact for some matches of its body, since an \
-                        expression in the rule is undefined for their values, for example \
-                        because it divides by zero. The message names the reason.";
+               explain "A rule derived no fact for some matches of its body, or an import \
+                        none for some rows of its resource, since an expression in the rule \
+                        or in the import's `where` clause is undefined for their values, for \
+                        example because it divides by zero. The message names the reason.";
         Cancelled
             => CANCELLED = 6301, error,
                "reasoning was cancelled before reaching the fixpoint",

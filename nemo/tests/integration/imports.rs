@@ -1192,6 +1192,40 @@ fn an_import_of_standard_input_read_again_warns() {
     assert_eq!(warnings, 1);
 }
 
+/// A row for which the condition of an import cannot be evaluated is left out,
+/// with a warning that stays while the rows of the import do.
+#[test]
+fn an_import_warns_about_the_rows_that_its_condition_fails_for() {
+    let warnings = |engine: &Engine| -> Vec<String> {
+        engine
+            .reports()
+            .iter()
+            .filter(|report| report.code() == codes::DROPPED_DERIVATIONS)
+            .map(|report| report.message().to_owned())
+            .collect()
+    };
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", b"5\n\"\"\"abc\"\"\"\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@parameter $limit: int = 5 .
+               @import p(?a) from csv { resource: "p.csv" } where STRLEN(?a) > 1 .
+               limit($limit) .
+               @output p, limit ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "p"), ["\"abc\""]);
+    assert_eq!(warnings(&engine).len(), 1, "{:?}", engine.reports());
+
+    engine
+        .set_parameter("limit", 0)
+        .expect("the program takes the value");
+    assert_eq!(warnings(&engine).len(), 1, "{:?}", engine.reports());
+}
+
 /// Bytes registered under the empty name are read in place of standard input,
 /// which is left for the next import that reads it.
 ///

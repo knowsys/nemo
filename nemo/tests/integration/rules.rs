@@ -407,6 +407,37 @@ fn a_later_run_warns_only_about_its_own_dropped_derivations() {
     );
 }
 
+/// The warning about dropped derivations stays while the facts of its rule do:
+/// through a setting that leaves the rule as it is, and until a setting changes the rule.
+#[test]
+fn a_warning_about_dropped_derivations_stays_with_the_facts_of_its_rule() {
+    let mut engine = run("
+        @parameter $d: int = 0 .
+        p(1) . p(2) . zero(0) .
+        q(?z) :- p(?x), ?z = ?x / $d .
+        r(?z) :- p(?x), zero(?y), ?z = ?x / ?y .
+        @output q, r .
+    ");
+    let both = [
+        "dropped 2 derivations: division by zero",
+        "dropped 2 derivations: division by zero",
+    ];
+    assert_eq!(dropped_derivations(&engine), both);
+
+    engine
+        .keep_import_columns()
+        .expect("the program stays as it is");
+    assert_eq!(dropped_derivations(&engine), both);
+
+    // Another divisor changes the rule of `q`, whose facts are derived anew.
+    engine
+        .set_parameter("d", 1)
+        .expect("the program takes the value");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(dropped_derivations(&engine), &both[..1]);
+    assert_eq!(engine.row_count("q").expect("an output"), 2);
+}
+
 /// One expression with more constants than an instruction addresses is
 /// refused, not compiled with a wrapped operand.
 #[test]

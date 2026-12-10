@@ -129,13 +129,20 @@ fn a_keep_reports_only_what_its_run_reads() {
     engine
         .keep_predicates(named(&["odd"]))
         .expect("the predicate is kept");
-    // Staging the program again replaces the reports about it,
-    // the warning about the derivations that the first run dropped among them.
-    assert_eq!(reported(&engine), [codes::NEVER_FIRES]);
+    // Staging the program again replaces the reports about it.
+    // The warning about the derivations that the first run dropped stays with the facts.
+    assert_eq!(
+        reported(&engine),
+        [codes::DROPPED_DERIVATIONS, codes::NEVER_FIRES]
+    );
     engine.reason().expect("the import is read, but for a row");
     assert_eq!(
         reported(&engine),
-        [codes::NEVER_FIRES, codes::MALFORMED_ROWS]
+        [
+            codes::DROPPED_DERIVATIONS,
+            codes::NEVER_FIRES,
+            codes::MALFORMED_ROWS
+        ]
     );
     assert_eq!(rows(&mut engine, "odd"), ["1"]);
 }
