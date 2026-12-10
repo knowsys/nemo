@@ -57,7 +57,7 @@ use crate::{
         remote::ResourceRequest,
         reports::quote_built_statement,
         resources::{FileOrigin, ImportFile},
-        stores::Registered,
+        stores::{Registered, predicate_of},
     },
     model::{
         Atom, DirectiveOption, ImportDirective, Operation, Operator, Span, Statement, Substitution,
@@ -1028,10 +1028,16 @@ impl InputReader<'_> {
             marker,
         }
         .report(&mut self.validator.stores);
+        let predicate = predicate_of(self.validator.stores.predicates, table).map(str::to_owned);
         for (kind, count) in loaded.counts.errors.iter() {
+            let Some(predicate) = predicate.clone() else {
+                break;
+            };
+
             self.validator.stores.report(
                 EngineError::DroppedDerivations {
                     count: count.into(),
+                    predicate,
                     kind: kind.to_string(),
                 }
                 .diagnostic()

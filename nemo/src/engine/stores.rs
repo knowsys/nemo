@@ -34,6 +34,17 @@ pub(crate) struct Registered {
     pub(crate) width: usize,
 }
 
+/// Returns the resolved name of the predicate that is registered with a table, if one is.
+pub(crate) fn predicate_of(
+    predicates: &HashMap<String, Registered>,
+    table: TableId,
+) -> Option<&str> {
+    predicates
+        .iter()
+        .find(|(_, registered)| registered.table == table)
+        .map(|(name, _)| name.as_str())
+}
+
 /// The stores of an engine.
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Stores {

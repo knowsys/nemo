@@ -364,7 +364,7 @@ fn dropped_derivations(engine: &Engine) -> Vec<&str> {
 }
 
 /// Reasoning warns about the derivations that evaluation errors dropped,
-/// once per kind of error and with the number of derivations.
+/// once per predicate and kind of error, with the number of derivations.
 #[test]
 fn reasoning_warns_about_dropped_derivations() {
     let engine = run("
@@ -373,8 +373,15 @@ fn reasoning_warns_about_dropped_derivations() {
     ");
     assert_eq!(
         dropped_derivations(&engine),
-        ["dropped 2 derivations: division by zero"]
+        ["dropped 2 derivations of `q`: division by zero"]
     );
+    let warning = engine
+        .reports()
+        .iter()
+        .find(|report| report.code() == codes::DROPPED_DERIVATIONS)
+        .expect("the run dropped derivations");
+    assert_eq!(warning.field("predicate"), Some("q"));
+    assert_eq!(warning.field("count"), Some("2"));
 }
 
 /// Reasoning without evaluation errors has no warning about dropped derivations.
@@ -401,8 +408,8 @@ fn a_later_run_warns_only_about_its_own_dropped_derivations() {
     assert_eq!(
         dropped_derivations(&engine),
         [
-            "dropped 2 derivations: division by zero",
-            "dropped 1 derivation: division by zero",
+            "dropped 2 derivations of `q`: division by zero",
+            "dropped 1 derivation of `r`: division by zero",
         ]
     );
 }
@@ -419,8 +426,8 @@ fn a_warning_about_dropped_derivations_stays_with_the_facts_of_its_rule() {
         @output q, r .
     ");
     let both = [
-        "dropped 2 derivations: division by zero",
-        "dropped 2 derivations: division by zero",
+        "dropped 2 derivations of `q`: division by zero",
+        "dropped 2 derivations of `r`: division by zero",
     ];
     assert_eq!(dropped_derivations(&engine), both);
 
@@ -434,7 +441,7 @@ fn a_warning_about_dropped_derivations_stays_with_the_facts_of_its_rule() {
         .set_parameter("d", 1)
         .expect("the program takes the value");
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(dropped_derivations(&engine), &both[..1]);
+    assert_eq!(dropped_derivations(&engine), &both[1..]);
     assert_eq!(engine.row_count("q").expect("an output"), 2);
 }
 

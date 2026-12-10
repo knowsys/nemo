@@ -188,7 +188,7 @@ fn dropped_derivations_are_warned_about_once() {
 
     let outcome = run(&directory, &["program.rls", "-e", "none"]);
     assert_eq!(outcome.status, Some(3), "{}", outcome.stderr);
-    let warning = "[N2503] Warning: dropped 2 derivations: division by zero\n";
+    let warning = "[N2503] Warning: dropped 2 derivations of `q`: division by zero\n";
     assert_eq!(
         outcome.stderr.matches("Warning").count(),
         1,

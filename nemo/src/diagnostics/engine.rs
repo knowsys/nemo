@@ -82,9 +82,9 @@ diagnostic_kinds! {
                explain "A result cursor was used after the facts of its predicate changed, \
                         so the rows it has not returned yet may have changed.",
                hint "open a new cursor to read the current rows";
-        DroppedDerivations { count: Count, kind: String }
+        DroppedDerivations { count: Count, predicate: String, kind: String }
             => DROPPED_DERIVATIONS = 2503, warning,
-               "dropped {count} derivation{count:#}: {kind}",
+               "dropped {count} derivation{count:#} of `{predicate}`: {kind}",
                explain "A rule derived no fact for some matches of its body, or an import \
                         none for some rows of its resource, since an expression in the rule \
                         or in the import's `where` clause is undefined for their values, for \

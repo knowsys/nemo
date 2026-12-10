@@ -38,6 +38,7 @@ use crate::{
         },
         loaded::LoadedProgram,
         remote::{PendingRequest, Progress, Response, Suspension},
+        stores::predicate_of,
     },
     model::Span,
     telemetry::EngineEvent,
@@ -336,9 +337,14 @@ impl Engine {
         let mut dropped: Vec<_> = std::mem::take(&mut self.run.dropped).into_iter().collect();
         dropped.sort_unstable_by_key(|(table, _)| *table);
         for (table, errors) in dropped {
+            let Some(predicate) = predicate_of(&self.stores.predicates, table) else {
+                continue;
+            };
+
             for (kind, count) in errors.iter() {
                 let warning = EngineError::DroppedDerivations {
                     count: count.into(),
+                    predicate: predicate.to_owned(),
                     kind: kind.to_string(),
                 }
                 .diagnostic();
