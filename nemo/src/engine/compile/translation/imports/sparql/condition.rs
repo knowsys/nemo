@@ -17,6 +17,13 @@
 //!   or its own writing of the number, as Oxigraph gives `"2.5"`.
 //!   So an expression that reads the lexical form or the datatype of a number keeps the
 //!   row, and leaves the decision to the load.
+//!
+//! A variable that the query leaves unbound is a null to Nemo, and a null is a value:
+//! `ISIRI` and `=` with a constant are false for it, and `!=` and `ISNULL` hold.
+//! SPARQL fails on an unbound variable in every operator but `BOUND`,
+//! and the negation of an error is an error.
+//! So such a test is translated together with a test for its variable being bound,
+//! wherever an error would exclude a row that the condition keeps.
 
 use nemo_io::sparql::{
     SparqlQuery, ValuesBlock,
@@ -58,6 +65,30 @@ impl Polarity {
             Self::Positive => Self::Negative,
             Self::Negative => Self::Positive,
             Self::Exact => Self::Exact,
+        }
+    }
+}
+
+/// The projected variables of an import's query, as a condition reads them.
+pub(super) struct QueryColumns<'a> {
+    /// The projected variable of each delivered column.
+    delivered: Vec<&'a String>,
+    /// The projected variables that a solution may leave unbound.
+    unbound: Vec<&'a str>,
+}
+
+impl<'a> QueryColumns<'a> {
+    /// Returns the variables of a query, whose projected variables `layout` maps to the
+    /// import's delivered columns.
+    pub(super) fn of(query: &'a SparqlQuery, layout: &ColumnLayout) -> Self {
+        let variables = query.variables();
+
+        Self {
+            delivered: layout
+                .delivered_sources()
+                .filter_map(|source| variables.get(source.index()))
+                .collect(),
+            unbound: query.possibly_unbound_variables(),
         }
     }
 }
@@ -109,27 +140,16 @@ impl Validator<'_> {
     /// A condition that reads the lexical form or the datatype of a value (`STR`, `DATATYPE`)
     /// also keeps the rows where that value is a number, as the module documentation explains.
     ///
-    /// The variable `column N` refers to delivered column `N`.
-    /// `variables` are the projected variables,
-    /// and `layout` maps them to the import's delivered columns.
+    /// The variable `column N` refers to delivered column `N`,
+    /// whose projected variable `columns` has.
     pub(super) fn sparql_condition(
         &self,
         condition: &Operation,
-        variables: &[String],
-        layout: &ColumnLayout,
+        columns: &QueryColumns<'_>,
     ) -> Option<Expression> {
-        // The projected variable of each delivered column.
-        let delivered: Vec<&String> = layout
-            .delivered_sources()
-            .filter_map(|source| variables.get(source.index()))
-            .collect();
         let mut lexical_reads = Vec::new();
-        let expression = self.sparql_expression(
-            condition,
-            &delivered,
-            &mut lexical_reads,
-            Polarity::Positive,
-        )?;
+        let expression =
+            self.sparql_expression(condition, columns, &mut lexical_reads, Polarity::Positive)?;
 
         Some(
             lexical_reads
@@ -145,11 +165,12 @@ impl Validator<'_> {
     /// and adds to `lexical_reads` the arguments whose lexical form or datatype it reads
     /// (see [sparql_condition](Self::sparql_condition)).
     ///
-    /// `delivered` contains the projected variable of each delivered column.
+    /// A test of a variable that a solution may leave unbound has the value that Nemo's test
+    /// has for a null ([with_value_for_null]).
     fn sparql_expression(
         &self,
         operation: &Operation,
-        delivered: &[&String],
+        columns: &QueryColumns<'_>,
         lexical_reads: &mut Vec<Expression>,
         polarity: Polarity,
     ) -> Option<Expression> {
@@ -161,8 +182,19 @@ impl Validator<'_> {
         let arguments: Vec<Expression> = operation
             .arguments
             .iter()
-            .map(|argument| self.sparql_argument(argument, delivered, lexical_reads, inner))
+            .map(|argument| self.sparql_argument(argument, columns, lexical_reads, inner))
             .collect::<Option<_>>()?;
+
+        let unbound: Vec<Variable> = arguments
+            .iter()
+            .filter_map(|argument| match argument {
+                Expression::Variable(variable) if columns.unbound.contains(&variable.as_str()) => {
+                    Some(variable.clone())
+                }
+                _ => None,
+            })
+            .collect();
+
         let binary = |build: fn(Box<Expression>, Box<Expression>) -> Expression,
                       arguments: Vec<Expression>| {
             let [left, right] = <[Expression; 2]>::try_from(arguments).ok()?;
@@ -171,10 +203,10 @@ impl Validator<'_> {
         let call = |function: Function, arity: usize, arguments: Vec<Expression>| {
             (arguments.len() == arity).then_some(Expression::FunctionCall(function, arguments))
         };
-        match operation.operator {
+        let expression = match operation.operator {
             // Nemo's identity becomes SPARQL's `=`, never `sameTerm`,
             // which some stores do not implement, such as QLever.
-            // With an IRI, `=` is the identity, in any position.
+            // Between terms, `=` with an IRI is the identity, in any position.
             // With another constant, `=` holds wherever Nemo's identity does,
             // and matches every spelling of a number, boolean or dateTime,
             // except a NaN, which is never `=` to itself.
@@ -204,7 +236,7 @@ impl Validator<'_> {
             // and an endpoint may fail on them instead, as SPARQL 1.1 has it.
             // So a value equality is used only in a positive position,
             // and its negation only in a negative one.
-            // With an IRI, `=` is the identity, in any position.
+            // Between terms, `=` with an IRI is the identity, in any position.
             Operator::ValueEqual | Operator::ValueUnequal => {
                 let [left, right] = <[Expression; 2]>::try_from(arguments).ok()?;
                 let negated = operation.operator == Operator::ValueUnequal;
@@ -262,19 +294,7 @@ impl Validator<'_> {
             }
             Operator::IsIri => call(Function::IsIri, 1, arguments),
             Operator::IsNumeric => call(Function::IsNumeric, 1, arguments),
-            // An unbound value is a null to Nemo, but `isBlank` fails on it.
-            Operator::IsNull => match <[Expression; 1]>::try_from(arguments).ok()? {
-                [Expression::Variable(variable)] => Some(Expression::Or(
-                    Box::new(Expression::Not(Box::new(Expression::Bound(
-                        variable.clone(),
-                    )))),
-                    Box::new(Expression::FunctionCall(
-                        Function::IsBlank,
-                        vec![Expression::Variable(variable)],
-                    )),
-                )),
-                [value] => Some(Expression::FunctionCall(Function::IsBlank, vec![value])),
-            },
+            Operator::IsNull => call(Function::IsBlank, 1, arguments),
             // A type test of literals is a test of their datatype,
             // guarded so that it is false rather than an error on other terms.
             Operator::IsString => datatype_test(arguments, &["string"]),
@@ -318,7 +338,12 @@ impl Validator<'_> {
             // structures, and the type tests of values that come from several datatypes,
             // such as an integer from `xsd:int` or from an integral `xsd:decimal`.
             _ => None,
-        }
+        }?;
+
+        Some(match holds_for_null(operation.operator) {
+            Some(holds) => with_value_for_null(expression, unbound, holds, polarity),
+            None => expression,
+        })
     }
 
     /// Returns an argument term as an expression,
@@ -326,18 +351,18 @@ impl Validator<'_> {
     fn sparql_argument(
         &self,
         term: &Term,
-        delivered: &[&String],
+        columns: &QueryColumns<'_>,
         lexical_reads: &mut Vec<Expression>,
         polarity: Polarity,
     ) -> Option<Expression> {
         if let Some(column) = column_number(term) {
-            let name = delivered.get(column.index())?;
+            let name = columns.delivered.get(column.index())?;
             return Variable::new(name.as_str()).ok().map(Expression::Variable);
         }
 
         match &term.kind {
             TermKind::Operation(operation) => {
-                self.sparql_expression(operation, delivered, lexical_reads, polarity)
+                self.sparql_expression(operation, columns, lexical_reads, polarity)
             }
             _ => term_expression(SparqlQuery::ground_term(&self.ground_value(term)?)?),
         }
@@ -363,6 +388,62 @@ fn column_number(term: &Term) -> Option<DeliveredColumn> {
         TermKind::Variable(variable) => column_position(variable),
         _ => None,
     }
+}
+
+/// Returns whether a test holds if an operand is a null,
+/// or `None` for an operator that fails on a null.
+fn holds_for_null(operator: Operator) -> Option<bool> {
+    match operator {
+        Operator::Unequal | Operator::ValueUnequal | Operator::IsNull => Some(true),
+        Operator::Equal
+        | Operator::ValueEqual
+        | Operator::IsIri
+        | Operator::IsNumeric
+        | Operator::IsString
+        | Operator::IsDouble
+        | Operator::IsFloat
+        | Operator::IsBoolean
+        | Operator::IsDateTime
+        | Operator::IsDate
+        | Operator::IsTime
+        | Operator::IsDuration
+        | Operator::IsLangString => Some(false),
+        _ => None,
+    }
+}
+
+/// Returns a test of variables that a solution may leave unbound,
+/// with the value that Nemo's test has for a null.
+///
+/// SPARQL's test fails where one of the `unbound` variables is unbound, which excludes the row.
+/// `holds` says whether Nemo's test holds for a null.
+/// - A test that holds becomes `!BOUND(?v) || test`, unless the position is negative,
+///   where the condition excludes the row as well.
+/// - A test that is false becomes `BOUND(?v) && test`, unless the position is positive.
+fn with_value_for_null(
+    test: Expression,
+    unbound: Vec<Variable>,
+    holds: bool,
+    polarity: Polarity,
+) -> Expression {
+    let excluded_either_way = match polarity {
+        Polarity::Positive => !holds,
+        Polarity::Negative => holds,
+        Polarity::Exact => false,
+    };
+
+    if excluded_either_way {
+        return test;
+    }
+
+    unbound.into_iter().fold(test, |test, variable| {
+        let bound = Expression::Bound(variable);
+        if holds {
+            Expression::Or(Box::new(Expression::Not(Box::new(bound))), Box::new(test))
+        } else {
+            Expression::And(Box::new(bound), Box::new(test))
+        }
+    })
 }
 
 /// Returns whether an expression is an IRI constant.
@@ -415,7 +496,8 @@ fn term_expression(term: GroundTerm) -> Option<Expression> {
 ///
 /// The literal test comes first, so that the test is false on an IRI or a blank node
 /// rather than an error, like Nemo's own type test.
-/// `=` of two IRIs is their identity and never an error, so the test is exact in any position.
+/// `=` of two IRIs is their identity and never an error,
+/// so the test is exact for every term, in any position.
 fn datatype_test(arguments: Vec<Expression>, datatypes: &[&str]) -> Option<Expression> {
     let [value] = <[Expression; 1]>::try_from(arguments).ok()?;
     let datatype = Expression::FunctionCall(Function::Datatype, vec![value.clone()]);

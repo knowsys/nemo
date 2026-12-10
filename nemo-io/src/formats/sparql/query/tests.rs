@@ -173,6 +173,55 @@ fn queries_report_whether_a_solution_may_leave_a_variable_unbound() {
     ));
 }
 
+/// A query lists the projected variables that some solution may leave unbound,
+/// in projection order.
+#[test]
+fn queries_list_the_projected_variables_a_solution_may_leave_unbound() {
+    let unbound = |text: &str| {
+        SparqlQuery::parse(text, None, [])
+            .expect("parses")
+            .possibly_unbound_variables()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(unbound("SELECT ?s ?o WHERE { ?s <urn:p> ?o }").is_empty());
+    assert_eq!(
+        unbound(
+            "SELECT ?r ?s ?t WHERE { ?s <urn:p> ?o OPTIONAL { ?s <urn:q> ?r . ?r <urn:q> ?t } }"
+        ),
+        ["r", "t"]
+    );
+    assert_eq!(
+        unbound("SELECT ?s ?t ?o WHERE { { ?s <urn:p> ?o } UNION { ?t <urn:q> ?o } }"),
+        ["s", "t"]
+    );
+    assert_eq!(
+        unbound("SELECT ?s ?n WHERE { ?s <urn:p> ?o BIND(?o + 1 AS ?n) }"),
+        ["n"]
+    );
+    assert_eq!(
+        unbound("SELECT ?s ?label WHERE { ?s <urn:p> <urn:o> }"),
+        ["label"]
+    );
+
+    // A silent service that fails binds nothing.
+    assert!(
+        unbound("SELECT ?s ?v WHERE { ?s <urn:p> ?o SERVICE <urn:e> { ?s <urn:q> ?v } }")
+            .is_empty()
+    );
+    assert_eq!(
+        unbound("SELECT ?s ?v WHERE { ?s <urn:p> ?o SERVICE SILENT <urn:e> { ?s <urn:q> ?v } }"),
+        ["v"]
+    );
+    assert_eq!(
+        unbound(
+            "SELECT ?s ?r ?t WHERE { ?s <urn:p> ?o OPTIONAL { ?s <urn:q> ?r } OPTIONAL { ?s <urn:q> ?t } FILTER(BOUND(?r)) }"
+        ),
+        ["t"]
+    );
+}
+
 /// A query lists the projected variables that no pattern binds, in projection order.
 #[test]
 fn queries_list_the_projected_variables_no_pattern_binds() {

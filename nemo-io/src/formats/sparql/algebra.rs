@@ -218,7 +218,8 @@ pub(super) fn under_projection(
 /// Returns the variables that every solution of a pattern binds.
 ///
 /// They are the variables that its mandatory parts match, and not those that an `OPTIONAL`,
-/// one `UNION` branch, a `BIND` or a `VALUES` row may leave unbound.
+/// one `UNION` branch, a `BIND` or a `VALUES` row may leave unbound,
+/// nor those of a `SERVICE SILENT`, which binds nothing if the service fails.
 pub(super) fn always_bound(pattern: &GraphPattern) -> HashSet<String> {
     match pattern {
         GraphPattern::Bgp { patterns } => triple_variables(patterns),
@@ -268,6 +269,7 @@ pub(super) fn always_bound(pattern: &GraphPattern) -> HashSet<String> {
                 .filter(|variable| inner.contains(variable))
                 .collect()
         }
+        GraphPattern::Service { silent: true, .. } => HashSet::new(),
         GraphPattern::Filter { inner, .. }
         | GraphPattern::Extend { inner, .. }
         | GraphPattern::OrderBy { inner, .. }
@@ -533,7 +535,10 @@ pub(super) fn visit_expressions<'a>(
 
 /// Visits an expression and every expression nested in it,
 /// but not the patterns inside `EXISTS`, which [visit_patterns] covers.
-fn visit_subexpressions<'a>(expression: &'a Expression, visit: &mut impl FnMut(&'a Expression)) {
+pub(super) fn visit_subexpressions<'a>(
+    expression: &'a Expression,
+    visit: &mut impl FnMut(&'a Expression),
+) {
     visit(expression);
     match expression {
         Expression::NamedNode(_)

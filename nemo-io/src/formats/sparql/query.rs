@@ -10,7 +10,7 @@ use spargebra::{
 
 use crate::{file_format::FileFormat, remote::Request};
 
-use super::{QueryError, QueryShape, ValuesBlock, algebra, compose};
+use super::{QueryError, QueryShape, ValuesBlock, algebra, compose, text::QueryText};
 
 /// The default query, which asks for every triple.
 pub const DEFAULT_QUERY: &str = "SELECT ?s ?p ?o WHERE { ?s ?p ?o }";
@@ -100,7 +100,12 @@ impl SparqlQuery {
     /// Wraps a parsed query, or returns `None` for a query that is not a
     /// `SELECT`.
     pub(crate) fn from_select(query: Query) -> Option<Self> {
-        let Query::Select { pattern, .. } = &query else {
+        let Query::Select {
+            dataset,
+            pattern,
+            base_iri,
+        } = &query
+        else {
             return None;
         };
 
@@ -111,10 +116,17 @@ impl SparqlQuery {
             }
         });
 
+        // The parsed form is rendered with the prefixes and base resolved,
+        // so the request needs no PREFIX declarations.
+        let text = QueryText {
+            base: base_iri.as_ref().map(|iri| iri.as_str()),
+            dataset: dataset.as_ref(),
+            pattern,
+        }
+        .to_string();
+
         Some(Self {
-            // The parsed form is rendered with the prefixes and base
-            // resolved, so the request needs no PREFIX declarations.
-            text: query.to_string(),
+            text,
             query,
             variables,
         })
@@ -215,6 +227,20 @@ impl SparqlQuery {
         self.variables
             .iter()
             .filter(|variable| !always.contains(*variable) && !possibly.contains(*variable))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Returns the projected variables that some solution may leave unbound, in projection order.
+    ///
+    /// A variable is left out only if every solution binds it:
+    /// the pattern always binds it, or a filter at the top of the query requires it to be bound.
+    pub fn possibly_unbound_variables(&self) -> Vec<&str> {
+        let always = algebra::bound_in_results(self.pattern());
+
+        self.variables
+            .iter()
+            .filter(|variable| !always.contains(*variable))
             .map(String::as_str)
             .collect()
     }

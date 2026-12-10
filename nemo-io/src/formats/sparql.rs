@@ -15,6 +15,7 @@ mod cut_off;
 mod error;
 mod query;
 mod response;
+mod text;
 mod turtle;
 mod values;
 

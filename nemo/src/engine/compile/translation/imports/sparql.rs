@@ -34,6 +34,8 @@ use crate::{
     model::{OnError, Operation},
 };
 
+use self::condition::QueryColumns;
+
 /// The resolved options of a SPARQL import.
 #[derive(Clone)]
 pub(super) struct SparqlImportSpec {
@@ -300,14 +302,13 @@ impl Validator<'_> {
 
         let mut conjuncts = Vec::new();
         condition.conjuncts(&mut conjuncts);
+        let columns = QueryColumns::of(&query, layout);
         let mut blocks = Vec::new();
         let mut expressions = Vec::new();
         for conjunct in conjuncts {
             if let Some(block) = self.sparql_values(conjunct, layout) {
                 blocks.push(block);
-            } else if let Some(expression) =
-                self.sparql_condition(conjunct, query.variables(), layout)
-            {
+            } else if let Some(expression) = self.sparql_condition(conjunct, &columns) {
                 expressions.push(expression);
             }
         }

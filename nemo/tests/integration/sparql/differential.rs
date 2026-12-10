@@ -1103,6 +1103,14 @@ fn pushed_conditions_keep_the_integers_an_endpoint_holds_as_decimals() {
 /// and returns the queries the conditioned import sent.
 fn compare_import_condition(condition: &str) -> Vec<String> {
     let query = "SELECT ?x ?v ?o WHERE { ?x <http://ex.org/value> ?v OPTIONAL { ?x <http://ex.org/other> ?o } }";
+    compare_import_condition_over(query, condition)
+}
+
+/// Checks that the condition of an import of the given query keeps what the same condition keeps
+/// as a rule's filter over the plain import, and returns the queries the conditioned import sent.
+///
+/// The query projects `?x`, `?v` and `?o`.
+fn compare_import_condition_over(query: &str, condition: &str) -> Vec<String> {
     let conditioned = format!(
         "@import values(?x, ?v, ?o) from sparql {{ endpoint: <http://endpoint.test/sparql>, query: \"{query}\" }} where {condition} .
 out(?x, ?v) :- values(?x, ?v, ?o) .
@@ -1231,6 +1239,165 @@ fn type_tests_compare_datatypes_without_same_term() {
         "{queries:#?}"
     );
     assert!(!queries[0].contains("sameTerm"), "{queries:#?}");
+}
+
+/// Returns the people that an import of a query over their ages delivers.
+///
+/// The query selects `?x` among the solutions of `?x ex:age ?a` by the given group elements.
+fn selected_by_age(elements: &str) -> Vec<String> {
+    selected(&format!("?x <http://ex.org/age> ?a {elements}"))
+}
+
+/// Returns what an import of the query that selects `?x` by the given group pattern delivers.
+fn selected(pattern: &str) -> Vec<String> {
+    let program = format!(
+        r#"
+@import found from sparql {{
+    endpoint: <http://endpoint.test/sparql>,
+    query: "SELECT ?x WHERE {{ {pattern} }}"
+}} .
+out(?x) :- found(?x) .
+@output out .
+"#
+    );
+    let run = run(&format!("{PREFIXES}{program}"), &["out"], true, &dataset());
+
+    run.outputs.into_iter().flat_map(|(_, rows)| rows).collect()
+}
+
+/// A query that nests arithmetic in brackets reaches the endpoint with its brackets.
+#[test]
+fn a_query_keeps_the_brackets_of_its_arithmetic() {
+    let (alice, bob, carol, erin) = (
+        "<http://ex.org/alice>",
+        "<http://ex.org/bob>",
+        "<http://ex.org/carol>",
+        "<http://ex.org/erin>",
+    );
+
+    assert_eq!(selected_by_age("FILTER((?a + 1) * 2 > 100)"), [alice]);
+    assert_eq!(
+        selected_by_age("BIND(100 - (?a - 1) AS ?n) FILTER(?n > 55)"),
+        [bob, carol, erin]
+    );
+    assert_eq!(selected_by_age("FILTER(-(?a + 1) < -45)"), [alice, bob]);
+    assert_eq!(selected_by_age("FILTER(140 / (?a * 2) < 2)"), [alice, bob]);
+}
+
+/// A query that negates a negation reaches the endpoint in a form that SPARQL 1.1 allows.
+#[test]
+fn a_query_keeps_a_double_negation() {
+    assert_eq!(
+        selected_by_age("FILTER(!(!(?a = 70)))"),
+        ["<http://ex.org/alice>"]
+    );
+}
+
+/// A filter of a nested group reaches the endpoint inside its group,
+/// where it does not see what the rest of the query binds.
+#[test]
+fn a_query_keeps_the_braces_of_a_filtered_group() {
+    let named = [
+        "<http://ex.org/alice>",
+        "<http://ex.org/bob>",
+        "<http://ex.org/carol>",
+    ];
+
+    assert_eq!(
+        selected("{ ?x <http://ex.org/age> ?a FILTER(!BOUND(?n)) } ?x <http://ex.org/name> ?n"),
+        named
+    );
+    assert_eq!(
+        selected(
+            "?x <http://ex.org/name> ?n { ?y <http://ex.org/age> ?a BIND(?y AS ?x) ?y <http://ex.org/knows> ?z }"
+        ),
+        named
+    );
+}
+
+/// A condition that nests arithmetic is pushed with its brackets.
+#[test]
+fn a_pushed_condition_keeps_the_brackets_of_its_arithmetic() {
+    for condition in [
+        "(?v + 1) * 2 > 100",
+        "100 - (?v - 1) > 55",
+        "INVERTSIGN(?v + 1) < -45",
+        "140 / (?v * 2) < 2",
+    ] {
+        check_condition_on("age", condition);
+    }
+}
+
+/// A variable that the query leaves unbound is a null to Nemo, which is no IRI,
+/// so an inequality with an IRI keeps the row, and the endpoint must keep it too.
+#[test]
+fn an_inequality_with_an_iri_keeps_unbound_values() {
+    for condition in ["?o != ex:m1", "?o !== ex:m1"] {
+        for property in ["value", "other"] {
+            let queries = check_condition_on(property, condition);
+            assert!(
+                queries[0].contains("(!BOUND(?o) || !(?o = <http://ex.org/m1>))"),
+                "{condition}: {queries:#?}"
+            );
+        }
+    }
+}
+
+/// A null is of no type and identical to no IRI,
+/// so the negation of such a test keeps a row with an unbound value.
+#[test]
+fn a_negated_test_keeps_unbound_values() {
+    for (condition, pushed) in [
+        (
+            "NOT(?o = ex:m1)",
+            "!(BOUND(?o) && (?o = <http://ex.org/m1>))",
+        ),
+        (
+            "NOT(?o == ex:m1)",
+            "!(BOUND(?o) && (?o = <http://ex.org/m1>))",
+        ),
+        ("NOT(ISIRI(?o))", "!(BOUND(?o) && isIRI(?o))"),
+        ("NOT(ISNUMERIC(?o))", "!(BOUND(?o) && isNUMERIC(?o))"),
+        ("NOT(ISSTRING(?o))", "!(BOUND(?o) && (isLITERAL(?o)"),
+        ("NOT(ISLANGSTRING(?o))", "!(BOUND(?o) && (isLITERAL(?o)"),
+    ] {
+        let queries = compare_import_condition(condition);
+        assert!(queries[0].contains(pushed), "{condition}: {queries:#?}");
+    }
+}
+
+/// A silent service that fails binds nothing, so its variable is a null to Nemo,
+/// and the endpoint keeps the rows that a condition keeps for a null.
+#[test]
+fn a_condition_keeps_the_unbound_values_of_a_silent_service() {
+    let query = "SELECT ?x ?v ?o WHERE { ?x <http://ex.org/value> ?v SERVICE SILENT <http://nowhere.test/sparql> { ?x <http://ex.org/other> ?o } }";
+    for condition in ["ISNULL(?o)", "?o != ex:m1", "NOT(ISIRI(?o))"] {
+        let queries = compare_import_condition_over(query, condition);
+        assert!(
+            queries[0].contains("BOUND(?o)"),
+            "{condition}: {queries:#?}"
+        );
+    }
+}
+
+/// A test of a variable that every solution binds is pushed without a test for it being bound,
+/// and so is a test that a row with an unbound value fails in any case.
+#[test]
+fn only_tests_that_a_null_passes_require_a_bound_variable() {
+    for condition in [
+        "?x != ex:m1",
+        "NOT(?x = ex:m1)",
+        "NOT(ISNUMERIC(?v))",
+        "OR(ISIRI(?o), ISNUMERIC(?v))",
+        "OR(?o = ex:m1, ISNUMERIC(?v))",
+        "OR(?o == ex:m1, ISNUMERIC(?v))",
+    ] {
+        let queries = compare_import_condition(condition);
+        assert!(
+            queries[0].contains("FILTER") && !queries[0].contains("BOUND"),
+            "{condition}: {queries:#?}"
+        );
+    }
 }
 
 /// A negated atom whose variable only a local atom binds keeps its meaning beside a query that
