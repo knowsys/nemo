@@ -78,6 +78,7 @@ use std::{
 
 use nemo_physical::diagnostics::Diagnostic;
 
+pub use self::files::ModuleLookups;
 use self::{
     files::identity,
     find::{Context, Definition},
@@ -87,7 +88,6 @@ use self::{
     program::{ProgramBlocks, take_blocks},
     renaming::InstanceRenaming,
 };
-pub use self::files::ModuleLookups;
 pub(in crate::engine) use self::{
     files::{ModuleFiles, directory_of, is_module_file, resource_name},
     sources::ModuleSources,
