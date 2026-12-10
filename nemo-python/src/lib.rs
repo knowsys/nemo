@@ -17,13 +17,17 @@ use nemo::{
             tag::Tag,
             term::{Term, primitive::Primitive},
         },
-        programs::{ProgramRead, handle::ProgramHandle},
+        pipeline::transformations::default::TransformationDefault,
+        programs::{ProgramRead, ProgramWrite, handle::ProgramHandle},
         substitution::Substitution,
     },
 };
 
 use pyo3::{
-    IntoPyObjectExt, create_exception, exceptions::PyNotImplementedError, prelude::*, types::PyDict,
+    IntoPyObjectExt, create_exception,
+    exceptions::{PyNotImplementedError, PyTypeError, PyValueError},
+    prelude::*,
+    types::{PyBool, PyDict, PyFloat, PyInt, PyString},
 };
 
 create_exception!(module, NemoError, pyo3::exceptions::PyException);
@@ -88,6 +92,48 @@ impl NemoProgram {
             .map(|predicate| predicate.to_string())
             .collect()
     }
+
+    /// A copy of this program with one `predicate(row...)` fact per row, loaded as if the
+    /// facts were in its rule text. Values: bool, int, float, str.
+    fn add_facts(
+        &self,
+        predicate: String,
+        rows: Vec<Vec<Bound<'_, PyAny>>>,
+    ) -> PyResult<NemoProgram> {
+        let tag = Tag::new(predicate);
+        let mut program = self.0.original_revision().materialize();
+        for row in rows {
+            let terms = row
+                .iter()
+                .map(python_to_term)
+                .collect::<PyResult<Vec<Term>>>()?;
+            program.add_fact(Fact::new(tag.clone(), terms));
+        }
+        let handle = ProgramHandle::from(program)
+            .transform(TransformationDefault::new(&ExecutionParameters::default()))
+            .map_err(|report| NemoError::new_err(report.to_string()))?;
+        Ok(NemoProgram(handle))
+    }
+}
+
+/// The nemo value of a Python fact value.
+fn python_to_term(value: &Bound<'_, PyAny>) -> PyResult<Term> {
+    let value = if let Ok(value) = value.cast::<PyBool>() {
+        AnyDataValue::new_boolean(value.is_true())
+    } else if value.is_instance_of::<PyInt>() {
+        AnyDataValue::new_integer_from_i64(value.extract()?)
+    } else if let Ok(value) = value.cast::<PyFloat>() {
+        AnyDataValue::new_double_from_f64(value.value())
+            .map_err(|error| PyValueError::new_err(error.to_string()))?
+    } else if let Ok(value) = value.cast::<PyString>() {
+        AnyDataValue::new_plain_string(value.to_str()?.to_owned())
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "unsupported value of type {}",
+            value.get_type().name()?
+        )));
+    };
+    Ok(Term::from(value))
 }
 
 #[pyclass]
