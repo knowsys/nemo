@@ -1057,8 +1057,10 @@ impl Engine {
     /// Each is listed by its *resolved name*: its name with the program's `@base` and `@prefix`
     /// declarations applied.
     /// Results and diagnostics use this name, and the methods that take a predicate expect it.
-    /// An imported predicate whose number of arguments only its data shows is listed once
-    /// [reason](Self::reason) has read the import.
+    /// A predicate is listed once its number of arguments is known.
+    /// An output that no other statement names has none,
+    /// and an imported predicate whose number of arguments only its data shows has one once
+    /// [reason](Self::reason) has read a row of it.
     pub fn predicates(&self) -> Vec<PredicateInfo> {
         let mut names = self.listed();
         names.sort();
@@ -1087,6 +1089,7 @@ impl Engine {
     /// Each type is an upper bound, which includes the types of the nested fields of tuples
     /// and maps.
     /// Returns `None` for a name the program never used,
+    /// for a predicate whose number of arguments is not known,
     /// and for a predicate that is not [kept in full](Self::keep_predicates).
     /// [type_syntax](Self::type_syntax) writes a type in declaration syntax.
     pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
@@ -1212,6 +1215,8 @@ impl Engine {
     /// so it finds a fact that cannot be traced before [reason](Self::reason) does its work.
     /// Before the fixpoint, a fact that names a null by a number that no null has yet is not
     /// checked, since reasoning can still create that null.
+    /// Nor is a fact of a predicate that gets its number of arguments from an import that is
+    /// not read yet.
     ///
     /// # Errors
     ///
@@ -1229,7 +1234,7 @@ impl Engine {
             .filter(|fact| {
                 self.translation
                     .resolve(&fact.predicate)
-                    .is_none_or(|name| !self.is_unsized(&name))
+                    .is_none_or(|name| !self.awaits_import(&name))
             })
             .filter(|fact| settled || !self.awaits_null(fact))
             .cloned()

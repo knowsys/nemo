@@ -528,6 +528,8 @@ class Engine:
         """Returns the rows of a predicate, as a list of tuples of converted values.
 
         For large results, iterate over `cursor` instead.
+        A predicate whose number of arguments is not known, such as an `@output` that no other
+        statement names, has no rows.
         Raises `DiagnosticsError` for a predicate that the program does not have,
         or that is not kept in full (see `Engine`),
         and `ValueError` for a map whose keys convert to the same dict key.
@@ -565,8 +567,10 @@ class Engine:
         The role is `"intensional"` for a predicate that only rules and facts define,
         `"both"` for one that rules or facts define and that can also get facts from imports
         or an `@input`, and `"extensional"` for any other.
-        An imported predicate whose number of arguments only its data shows is listed once
-        `reason()` has read the import.
+        A predicate is listed once its number of arguments is known.
+        An output that no other statement names has none,
+        and an imported predicate whose number of arguments only its data shows has one once
+        `reason()` has read a row of it.
         """
         ...
     def column_types(self, predicate: str) -> list[str] | None:
@@ -574,7 +578,8 @@ class Engine:
         declaration, such as `int`.
 
         Returns `None` for a predicate that the program never used,
-        or that is not kept in full (see `keep_predicates`).
+        for one whose number of arguments is not known,
+        and for one that is not kept in full (see `keep_predicates`).
         """
         ...
     def export(self, directory: str) -> None:

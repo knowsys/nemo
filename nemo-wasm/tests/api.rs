@@ -648,6 +648,22 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
     assert_eq!(cursor.position(), 1);
 }
 
+/// An output that no other statement names has no rows and no types,
+/// and the predicates do not list it.
+#[wasm_bindgen_test]
+fn an_output_that_no_other_statement_names_has_no_rows() {
+    let mut engine = NemoEngine::new();
+    engine
+        .set_program_text(String::from("@output q, p . p(1) ."), None)
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.outputs().length(), 2);
+    assert_eq!(engine.row_count("q").expect("`q` is an output"), 0);
+    assert_eq!(engine.rows("q").expect("`q` is an output").length(), 0);
+    assert!(engine.column_types("q").is_none());
+    assert_eq!(engine.predicates().length(), 1);
+}
+
 #[wasm_bindgen_test]
 fn evaluation_errors_are_counted_by_kind() {
     let mut engine = NemoEngine::new();

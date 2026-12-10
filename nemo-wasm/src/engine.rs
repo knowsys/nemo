@@ -875,6 +875,8 @@ impl NemoEngine {
     /// Returns the rows of a predicate, as an array of arrays of converted values.
     ///
     /// For large results, read them chunk by chunk through `cursor` and `readChunk` instead.
+    /// A predicate whose number of arguments is not known, such as an `@output` that no other
+    /// statement names, has no rows.
     /// Throws for a predicate that the program does not have,
     /// or that is not kept in full (see `NemoEngine`).
     #[wasm_bindgen(unchecked_return_type = "Value[][]")]
@@ -1009,8 +1011,10 @@ impl NemoEngine {
     /// The role is `"intensional"` for a predicate that only rules and facts define,
     /// `"both"` for one that rules or facts define and that can also get facts from imports
     /// or an `@input`, and `"extensional"` for any other.
-    /// An imported predicate whose number of arguments only its data shows is listed once
-    /// `reason()` has read the import.
+    /// A predicate is listed once its number of arguments is known.
+    /// An output that no other statement names has none,
+    /// and an imported predicate whose number of arguments only its data shows has one once
+    /// `reason()` has read a row of it.
     #[wasm_bindgen(unchecked_return_type = "[string, number, PredicateRole][]")]
     pub fn predicates(&self) -> Array {
         self.state()
@@ -1034,7 +1038,8 @@ impl NemoEngine {
     /// such as `T where T = nil() | cons(int, T)`.
     ///
     /// Returns `undefined` for a predicate that the program never used,
-    /// or that is not kept in full (see `keepPredicates`).
+    /// for one whose number of arguments is not known,
+    /// and for one that is not kept in full (see `keepPredicates`).
     #[wasm_bindgen(js_name = "columnTypes")]
     pub fn column_types(&self, predicate: &str) -> Option<Vec<String>> {
         let state = self.state();

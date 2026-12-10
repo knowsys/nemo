@@ -403,32 +403,12 @@ impl Engine {
     ///
     /// The rows are decoded from the predicate's table one at a time,
     /// and the read ends at the specification's limit.
-    /// A predicate that the program declares as an output but never uses has no rows.
+    /// A predicate whose number of arguments is not known has no rows.
     ///
     /// # Errors
     ///
-    /// Fails if the engine has no program,
-    /// for a predicate that the program neither uses nor declares as an output,
-    /// for a predicate that is not kept in full,
-    /// and if the sink cannot be written.
+    /// Returns what [cursor](Self::cursor) returns, and fails if the sink cannot be written.
     fn feed_export(&mut self, spec: &ExportSpec, sink: &mut dyn RowSink) -> Result<(), Diagnostic> {
-        if self.loaded.is_none() {
-            return Err(EngineError::NoProgram.diagnostic());
-        }
-        self.refuse_unneeded(&spec.predicate)?;
-        if self.arity_of(&spec.predicate).is_none() {
-            // An output that the program declares but never uses has no table,
-            // and is written as an empty file.
-            if self.outputs().contains(&spec.predicate) {
-                return Ok(());
-            }
-
-            return Err(EngineError::UnknownPredicate {
-                predicate: spec.predicate.clone(),
-            }
-            .diagnostic());
-        }
-
         let cursor = self.cursor(&spec.predicate)?;
         let limit = spec.limit.unwrap_or(u64::MAX);
         let Some(table) = cursor.table.filter(|_| cursor.remaining() > 0 && limit > 0) else {

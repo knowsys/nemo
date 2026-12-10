@@ -103,6 +103,17 @@ impl Engine {
             .collect()
     }
 
+    /// Returns whether a predicate, given by its resolved name, has no number of arguments
+    /// and an import that no run has read, whose rows can still give it one.
+    pub(super) fn awaits_import(&self, predicate: &str) -> bool {
+        self.is_unsized(predicate)
+            && self
+                .unread
+                .imports
+                .iter()
+                .any(|unread| unread.import.predicate == predicate)
+    }
+
     /// Returns whether a fact names a null by a number that no null has yet.
     ///
     /// Reasoning can still create such a null, so the fact is resolved only at the fixpoint.

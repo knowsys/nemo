@@ -269,16 +269,17 @@ impl Engine {
         }
     }
 
-    /// Returns whether a predicate of the program has no number of arguments yet:
-    /// only its imports give one, and no run has read a row of them.
+    /// Returns whether a predicate that every stage keeps whole has no number of arguments:
+    /// an output that no other statement names,
+    /// or a predicate whose number of arguments only its rows show,
+    /// from its imports or from [add_rows](Engine::add_rows), while it has none.
     ///
     /// Such a predicate has no table, and no rows.
     pub(crate) fn is_unsized(&self, predicate: &str) -> bool {
         self.loaded.is_some()
             && self.names(predicate)
-            && !self.stores.predicates.contains_key(predicate)
-            && self.translation.open.contains(predicate)
-            && !self.translation.inputs.contains(predicate)
+            && self.arity_of(predicate).is_none()
+            && self.narrowing_stages(predicate).is_empty()
     }
 
     /// Fails for a predicate of the program that no output needs,

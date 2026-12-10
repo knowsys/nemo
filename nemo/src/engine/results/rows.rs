@@ -18,6 +18,8 @@ use crate::{
 impl Engine {
     /// Opens a cursor over a predicate's rows, for [read_chunk](Self::read_chunk) to read.
     ///
+    /// A predicate whose number of arguments is not known has no rows.
+    ///
     /// # Errors
     ///
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,

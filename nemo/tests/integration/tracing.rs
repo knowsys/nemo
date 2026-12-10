@@ -22,7 +22,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{TempDirectory, parse_into, run};
+use crate::common::{TempDirectory, parse, parse_into, run};
 
 /// Traces one fact given in fact syntax.
 fn trace(engine: &mut Engine, fact: &str) -> TraceResponse {
@@ -1005,6 +1005,48 @@ fn facts_are_checked_against_the_program_before_reasoning() {
     engine.reason().expect("reasoning reaches the fixpoint");
     let response = trace(&mut engine, "reach(a, b) .");
     check(&mut engine, &response);
+}
+
+/// A fact of a predicate without a number of arguments passes the check only while an unread
+/// import can still give the predicate one.
+/// The check refuses every other such fact, as a trace does.
+#[test]
+fn a_fact_of_a_predicate_without_arguments_is_checked_once_no_import_can_size_it() {
+    let fact = |text: &str| Fact::parse(text).expect("the fact parses");
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", Vec::<u8>::new())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@import p from csv { resource: "p.csv" } . @output p, q ."#,
+        ))
+        .expect("the program is set");
+
+    engine
+        .check_traceable(&[fact("p(1, 2) .")])
+        .expect("the import of `p` is not read yet");
+    let refusal = engine
+        .check_traceable(&[fact("q(1) .")])
+        .expect_err("no import gives `q` rows");
+    assert_eq!(refusal.code(), codes::UNKNOWN_PREDICATE, "{refusal:?}");
+
+    // The import has no rows, so `p` has no number of arguments after the run either.
+    engine.reason().expect("reasoning reaches the fixpoint");
+    for text in ["p(1, 2) .", "q(1) ."] {
+        let checked = engine
+            .check_traceable(&[fact(text)])
+            .expect_err("no import is unread");
+        let traced = engine
+            .trace(&[fact(text)])
+            .expect_err("the predicate has no number of arguments");
+        assert_eq!(
+            checked.code(),
+            codes::UNKNOWN_PREDICATE,
+            "{text}: {checked:?}"
+        );
+        assert_eq!(traced.code(), checked.code(), "{text}: {traced:?}");
+    }
 }
 
 /// A traced fact naming a blank node the program never created is a

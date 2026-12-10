@@ -787,6 +787,60 @@ fn a_cursor_on_a_predicate_that_no_run_sized_reads_no_rows() {
     assert_eq!(engine.cursor("p").expect("`p` has a row").remaining(), 1);
 }
 
+/// An output that no other statement names has no rows, before and after a run,
+/// and no number of arguments, so that no listing of predicates names it.
+#[test]
+fn an_output_that_no_other_statement_names_has_no_rows() {
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse("@output q, p . p(1) ."))
+        .expect("the program is set");
+    assert_eq!(engine.outputs(), ["q", "p"]);
+
+    let reads_no_rows = |engine: &mut Engine, when: &str| -> PredicateCursor {
+        let rows = engine.row_count("q").expect("`q` is an output");
+        assert_eq!(rows, 0, "{when}");
+        let mut cursor = engine.cursor("q").expect("`q` is an output");
+        assert!(cursor.is_done(), "{when}");
+        assert!(engine.is_cursor_valid(&cursor), "{when}");
+        let chunk = engine
+            .read_chunk(&mut cursor, PredicateCursor::BUDGET)
+            .expect("the cursor is valid");
+        assert!(chunk.is_empty(), "{when}");
+        let rows = engine.rows("q").expect("`q` is an output");
+        assert!(rows.is_empty(), "{when}");
+        assert!(engine.column_types("q").is_none(), "{when}");
+        assert_eq!(engine.predicate("q"), None, "{when}");
+        assert_eq!(arities(engine), [("p".into(), 1)], "{when}");
+        cursor
+    };
+
+    let cursor = reads_no_rows(&mut engine, "before a run");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    reads_no_rows(&mut engine, "after a run");
+    assert!(engine.is_cursor_valid(&cursor), "`q` has no rows still");
+}
+
+/// An `@input` that no statement gives a number of arguments has no rows until rows are added,
+/// which give it their number of values.
+#[test]
+fn an_input_without_a_number_of_arguments_has_no_rows_until_rows_are_added() {
+    let mut engine = Engine::new();
+    engine
+        .set_program(parse("@input q ."))
+        .expect("the program is set");
+    assert_eq!(engine.row_count("q").expect("`q` is an input"), 0);
+    assert!(engine.rows("q").expect("`q` is an input").is_empty());
+    assert_eq!(engine.predicate("q"), None);
+
+    engine
+        .add_rows("q", [vec![DataValue::integer(1), DataValue::integer(2)]])
+        .expect("`q` is an input");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(engine.row_count("q").expect("`q` is an input"), 1);
+    assert_eq!(arities(&engine), [("q".into(), 2)]);
+}
+
 /// A change that leaves nothing to read or derive keeps the fixpoint,
 /// so the facts can be traced without another run.
 #[test]

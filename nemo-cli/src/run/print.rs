@@ -39,11 +39,6 @@ impl Run<'_> {
         let stdout = std::io::stdout().lock();
         let mut out = BufWriter::new(stdout);
         for predicate in &predicates {
-            // A declared predicate that no statement uses has no table. Nothing is printed
-            // for it, just as its export writes an empty file.
-            if engine.predicate(predicate).is_none() {
-                continue;
-            }
             // Names and values are written as the program would parse them,
             // so that a printed fact can be passed to `--trace` as it is.
             let name = engine.predicate_text(predicate);
