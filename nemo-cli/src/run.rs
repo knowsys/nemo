@@ -23,7 +23,7 @@ use std::{
 use nemo::{
     diagnostics::render::{Renderer, SourceTexts},
     engine::{Engine, ExportSpec, PredicateSelection},
-    model::{Directive, Fact, Program, SourceId, Statement},
+    model::{Directive, Fact, Identifier, Program, SourceId, Statement},
     telemetry::{EngineEvent, EventSink, LogSink, Recorder},
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
@@ -407,7 +407,11 @@ impl<'a> Run<'a> {
         let inputs = unsupplied_inputs(&program);
         let predicates: Vec<String> = traced
             .iter()
-            .filter_map(|fact| program.resolve(&fact.predicate))
+            .filter_map(|fact| match &fact.predicate {
+                // The path of a module's predicate is its name in the linked program.
+                path @ Identifier::Qualified { .. } => Some(path.to_string()),
+                name => program.resolve(name),
+            })
             .collect();
         let set = if predicates.is_empty() {
             Ok(())

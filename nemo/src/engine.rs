@@ -82,6 +82,10 @@
 //! The engine may rewrite a program before it evaluates it.
 //! Results, traces and diagnostics always refer to the *written program*:
 //! the program as the engine was given it, with the copy of a module that each `@use` makes.
+//! A predicate of such a copy is named by its *path*: the alias of the `@use`, `::`,
+//! and the predicate's name in the module, as in `closure::reach`.
+//! The path of a predicate of a module that another module uses has the aliases of both
+//! `@use`s, as in `closure::inner::step`.
 //! [set_stages](Engine::set_stages) adds rewrites of your own.
 
 // The engine's submodules, in the order a program passes through them:
@@ -1271,8 +1275,7 @@ impl Engine {
         let resolvable: Vec<Fact> = facts
             .iter()
             .filter(|fact| {
-                self.translation
-                    .resolve(&fact.predicate)
+                self.given_predicate(&fact.predicate)
                     .is_none_or(|name| !self.awaits_import(&name))
             })
             .filter(|fact| settled || !self.awaits_null(fact))
@@ -1288,6 +1291,8 @@ impl Engine {
     /// in the types of [trace](crate::trace).
     /// The facts are ground atoms over the program's predicates,
     /// and their named arguments are resolved as in the program text.
+    /// A predicate of a module is named by its [path](crate::engine#the-written-program),
+    /// as in `closure::reach(1, 2)`.
     /// They are written outside the program, so an error about a fact has no label,
     /// and a note quotes the fact where a label would mark a place in it.
     /// A blank node in a fact names a null by the number that the engine writes for it,
@@ -1390,12 +1395,18 @@ impl Engine {
         }
     }
 
-    /// Returns a predicate's name written so that the program reads it back as the same name.
+    /// Returns a predicate's name as results and traces write it.
     ///
-    /// The name is written bare if it is read back unchanged,
+    /// A predicate of a module is written as its [path](crate::engine#the-written-program),
+    /// by which a fact given to [trace](Self::trace) names it too.
+    /// Any other name is written so that the program reads it back as the same name:
+    /// bare if it is read back unchanged,
     /// and in angle brackets otherwise or under a base IRI, as for [term_text](Self::term_text).
+    /// So is the path of a predicate whose name in its module is not bare.
     pub fn predicate_text(&self, predicate: &str) -> String {
-        if self.translation.scope.base().is_some() {
+        if self.has_instance_path(predicate) {
+            predicate.to_owned()
+        } else if self.translation.scope.base().is_some() {
             IriRef::new(predicate).bracketed().to_string()
         } else {
             Identifier::bare(predicate).to_string()

@@ -13,7 +13,9 @@ use nemo_physical::{diagnostics::Diagnostic, management::TableId, value::DataVal
 use crate::{
     analysis::{TermResolver, terms::collect_blank_nodes},
     diagnostics::{EngineError, TraceError},
-    engine::{Engine, compile::translation::TermEvaluator, stores::Registered},
+    engine::{
+        Engine, compile::translation::TermEvaluator, link::instance_name, stores::Registered,
+    },
     model::{Fact, Identifier, Term, Walk},
 };
 
@@ -88,7 +90,7 @@ impl Engine {
         facts: &[Fact],
     ) -> Result<Vec<(TableId, Vec<DataValue>)>, Diagnostic> {
         for fact in facts {
-            if let Some(name) = self.translation.resolve(&fact.predicate) {
+            if let Some(name) = self.given_predicate(&fact.predicate) {
                 self.whole_predicate(&name)?;
             }
         }
@@ -101,6 +103,19 @@ impl Engine {
                     .map_err(|problem| about_given_fact(problem, fact))
             })
             .collect()
+    }
+
+    /// Returns the resolved name of the predicate that a fact given from outside the program
+    /// names, or `None` if the name has a prefix that the program does not declare.
+    ///
+    /// A qualified name is the path of a module's predicate,
+    /// which is the predicate's resolved name in the written program,
+    /// whether the module offers the predicate or not.
+    pub(super) fn given_predicate(&self, predicate: &Identifier) -> Option<String> {
+        match predicate {
+            Identifier::Qualified { module, name } => Some(instance_name(module, name)),
+            other => self.translation.resolve(other),
+        }
     }
 
     /// Returns whether a predicate, given by its resolved name, has no number of arguments
@@ -134,22 +149,17 @@ impl Engine {
         evaluator: &TermEvaluator<'_>,
         fact: &Fact,
     ) -> Result<(TableId, Vec<DataValue>), Diagnostic> {
-        // Linking gave the predicate of a module a name of its own,
-        // which is not the qualified name that the program writes.
-        if let Identifier::Qualified { module, name } = &fact.predicate {
-            let printed = Fact {
-                predicate: Identifier::Iri(format!("{module}::{name}")),
+        // The path of a module's predicate is its resolved name in the written program,
+        // which the fact names from here on. An error quotes the path as it was given.
+        let given = &fact.predicate;
+        let of_path = match given {
+            Identifier::Qualified { module, name } => Some(Fact {
+                predicate: Identifier::Iri(instance_name(module, name)),
                 ..fact.clone()
-            };
-            return Err(EngineError::UnknownPredicate {
-                predicate: fact.predicate.to_string(),
-            }
-            .diagnostic()
-            .with_hint(format!(
-                "write the predicate of a module as the results print it, as in `{}`",
-                written(&printed)
-            )));
-        }
+            }),
+            _ => None,
+        };
+        let fact = of_path.as_ref().unwrap_or(fact);
 
         let positional = evaluator.positional_fact(fact)?;
         let fact = positional.as_ref().unwrap_or(fact);
@@ -160,10 +170,14 @@ impl Engine {
 
         // A predicate kept in full has a table column for each argument.
         if fact.terms.len() != width {
+            let fact = Fact {
+                predicate: given.clone(),
+                ..fact.clone()
+            };
             return Err(TraceError::FactArity {
                 predicate: name,
                 arity: width.into(),
-                fact: written(fact),
+                fact: written(&fact),
                 found: fact.terms.len().into(),
             }
             .diagnostic());

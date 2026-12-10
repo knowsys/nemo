@@ -250,6 +250,7 @@ impl Engine {
             modules: HashMap::new(),
             pipeline,
             bindings: Vec::new(),
+            namespaces: Vec::new(),
             parameters,
             reread: Vec::new(),
         };
@@ -268,6 +269,7 @@ impl Engine {
             pipeline: load.pipeline,
             written: staged_program.written,
             bindings: load.bindings,
+            namespaces: load.namespaces,
             compiled: Arc::new(translated.compiled),
         });
 

@@ -592,15 +592,17 @@ fn an_error_about_a_traced_fact_quotes_the_fact() {
     assert!(outcome.stdout.contains("p(1)"), "{}", outcome.stdout);
 }
 
-/// A traced fact that names a predicate of a module as the program does is answered with
-/// the name that the results print, which traces.
+/// A traced fact names a predicate of a module by its path, as the results print it,
+/// whether the module offers the predicate or not, and the trace writes each such predicate
+/// as its path.
 #[test]
-fn a_qualified_predicate_in_a_traced_fact_is_answered_with_its_printed_name() {
-    let directory = workspace("trace-qualified");
+fn a_predicate_of_a_module_is_traced_by_its_path() {
+    let directory = workspace("trace-path");
     write(
         &directory,
         "program.rls",
-        "@module tc {\n    @input edge .\n    @output reach .\n    reach(?x, ?y) :- edge(?x, ?y) .\n}\n\
+        "@module tc {\n    @input edge .\n    @output reach .\n    \
+         hop(?x, ?y) :- edge(?x, ?y) .\n    reach(?x, ?y) :- hop(?x, ?y) .\n}\n\
          e(1, 2) .\n@use tc { edge: e } as a .\n@output a::reach .\n",
     );
 
@@ -608,21 +610,46 @@ fn a_qualified_predicate_in_a_traced_fact_is_answered_with_its_printed_name() {
         &directory,
         &["program.rls", "-e", "none", "--trace", "a::reach(1, 2)"],
     );
-    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
     assert!(
-        outcome.stderr.contains("as in `<a::reach>(1, 2)`"),
+        outcome
+            .stdout
+            .contains("a::reach(1, 2) :- a::hop(1, 2) .\n└─ a::hop(1, 2) :- e(1, 2) ."),
         "{}",
-        outcome.stderr
-    );
-    assert!(
-        !outcome.stderr.contains("uses no modules"),
-        "{}",
-        outcome.stderr
+        outcome.stdout
     );
 
+    // The path in angle brackets is the same name.
     let outcome = run(
         &directory,
         &["program.rls", "-e", "none", "--trace", "<a::reach>(1, 2)"],
     );
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert!(
+        outcome.stdout.contains("a::reach(1, 2) :- a::hop(1, 2) ."),
+        "{}",
+        outcome.stdout
+    );
+
+    // The run keeps every fact of a predicate that a traced fact names by its path,
+    // also the rows of an import that no rule of the module can use.
+    write(&directory, "p.csv", "1,7\n2,2\n");
+    write(
+        &directory,
+        "import.rls",
+        "@module m {\n    @output big .\n    \
+         @import p from csv { resource: \"p.csv\", format: (int, int) } .\n    \
+         big(?x) :- p(?x, ?n), ?n > 5 .\n}\n\
+         @use m .\n@output m::big .\n",
+    );
+    let outcome = run(
+        &directory,
+        &["import.rls", "-e", "none", "--trace", "m::p(2, 2)"],
+    );
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    assert!(
+        outcome.stdout.contains("m::p(2, 2) ."),
+        "{}",
+        outcome.stdout
+    );
 }

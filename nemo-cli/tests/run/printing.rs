@@ -174,7 +174,51 @@ fn printing_and_exporting_select_their_predicates_independently() {
     );
     let outcome = run(&directory, &["module.rls", "-e", "none", "-P"]);
     assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
-    assert_eq!(outcome.stdout, "<closure::reach>(1, 2) .\n");
+    assert_eq!(outcome.stdout, "closure::reach(1, 2) .\n");
+}
+
+/// A predicate of a module is printed as its path: the aliases of the `@use`s that lead to
+/// it, and its name in the module, also under a base IRI of the program.
+/// A name that only looks like a path, and a predicate of a module whose name in the module
+/// is not bare, are printed in angle brackets, as the program reads them.
+#[test]
+fn predicates_of_modules_are_printed_as_paths() {
+    let directory = workspace("print-paths");
+    write(
+        &directory,
+        "inner.rls",
+        "@input e .\n@output r .\n<urn:step>(?x) :- e(?x) .\nr(?x) :- <urn:step>(?x) .\n",
+    );
+    write(
+        &directory,
+        "outer.rls",
+        "@input e .\n@output s .\n@use inner { e: e } as i .\n\
+         hidden(?x) :- i::r(?x) .\ns(?x) :- hidden(?x) .\n",
+    );
+    write(
+        &directory,
+        "program.rls",
+        "@base <http://example.org/> .\n\
+         <urn:base>(1) .\n\
+         <x::y>(?x) :- o::s(?x) .\n\
+         @use outer { e: <urn:base> } as o .\n",
+    );
+
+    let outcome = run(&directory, &["program.rls", "-e", "none", "-P=all"]);
+    assert_eq!(outcome.status, Some(0), "{}", outcome.stderr);
+    let mut facts: Vec<&str> = outcome.stdout.lines().collect();
+    facts.sort_unstable();
+    assert_eq!(
+        facts,
+        [
+            "<o::i::urn:step>(1) .",
+            "<urn:base>(1) .",
+            "<x::y>(1) .",
+            "o::hidden(1) .",
+            "o::i::r(1) .",
+            "o::s(1) .",
+        ]
+    );
 }
 
 #[test]

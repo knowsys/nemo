@@ -12,8 +12,10 @@ use crate::{
 };
 
 impl Run<'_> {
-    /// Prints the results to standard output as facts in term syntax, one per row,
-    /// so that the printed text parses back as a program.
+    /// Prints the results to standard output as facts in term syntax, one per row.
+    ///
+    /// The printed text parses back as a program, apart from the facts of a module's predicate,
+    /// which is written as its path ([Engine::predicate_text]).
     ///
     /// `mode` selects the predicates by role, except for [Mode::Keep],
     /// which selects the predicates that the program
@@ -38,8 +40,8 @@ impl Run<'_> {
         let stdout = std::io::stdout().lock();
         let mut out = BufWriter::new(stdout);
         for predicate in &predicates {
-            // Names and values are written as the program would parse them,
-            // so that a printed fact can be passed to `--trace` as it is.
+            // A printed fact can be passed to `--trace` as it is,
+            // unless its predicate is of a module that another module uses.
             let name = engine.predicate_text(predicate);
             let mut cursor = engine.cursor(predicate)?;
             while !cursor.is_done() {

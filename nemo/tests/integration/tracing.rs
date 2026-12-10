@@ -1112,29 +1112,120 @@ fn an_error_about_a_traced_fact_quotes_the_fact() {
     );
 }
 
-/// A traced fact that names a predicate of a module as the program does gets a hint to name
-/// it as the results print it, which traces.
+/// A traced fact names a predicate of a module by its path, and a trace writes the predicate
+/// so.
+/// An error about such a fact quotes the path as it was given.
 #[test]
-fn a_qualified_predicate_in_a_traced_fact_gets_a_hint() {
+fn a_predicate_of_a_module_is_traced_by_its_path() {
     let mut engine = run("@module tc {
             @input edge .
             @output reach .
-            reach(?x, ?y) :- edge(?x, ?y) .
+            hop(?x, ?y) :- edge(?x, ?y) .
+            reach(?x, ?y) :- hop(?x, ?y) .
         }
         e(1, 2) .
         @use tc { edge: e } as a .
         @output a::reach .");
-    let fact = Fact::parse_loose("a::reach(1, 2)").expect("the text is a fact");
+    let response = trace(&mut engine, "a::reach(1, 2) .");
+    let proof = response.proof(0).expect("the fact holds");
+    assert_eq!(proof.fact(), "a::reach(1, 2)");
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["a::hop(1, 2)"]);
+
+    let fact = Fact::parse_loose("a::reach(1, 2, 3)").expect("the text is a fact");
+    for problem in [
+        engine
+            .check_traceable(std::slice::from_ref(&fact))
+            .expect_err("the fact has an argument too many"),
+        engine
+            .trace(&[fact])
+            .expect_err("the fact has an argument too many"),
+    ] {
+        assert_eq!(problem.code(), codes::FACT_ARITY, "{problem:?}");
+        assert_eq!(problem.field("fact"), Some("a::reach(1, 2, 3)"));
+    }
+
+    // The path of an input that the module is given names no predicate of the program.
+    let fact = Fact::parse_loose("a::edge(1, 2)").expect("the text is a fact");
     let problem = engine
         .trace(&[fact])
-        .expect_err("the fact names its predicate as the program does");
+        .expect_err("the module's input is the predicate `e`");
     assert_eq!(problem.code(), codes::UNKNOWN_PREDICATE, "{problem:?}");
-    assert_eq!(problem.field("predicate"), Some("a::reach"));
-    assert_eq!(
-        problem.hints(),
-        ["write the predicate of a module as the results print it, as in `<a::reach>(1, 2)`"]
-    );
+    assert_eq!(problem.field("predicate"), Some("a::edge"));
+    assert!(problem.hints().is_empty(), "{problem:?}");
+}
 
-    let response = trace(&mut engine, "<a::reach>(1, 2) .");
-    assert!(response.proof(0).is_some(), "{response:?}");
+/// A predicate of a module is written as its path whichever method linked the program.
+#[test]
+fn a_path_is_written_after_every_change_of_the_program() {
+    let mut engine = Engine::new();
+    engine
+        .set_module(
+            "tc",
+            "@input edge . @output reach . reach(?x, ?y) :- edge(?x, ?y) .",
+        )
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "e(1, 2) . @use tc { edge: e } as a . @output a::reach .",
+        ))
+        .expect("the program is set");
+
+    // An extension keeps the modules of the program, and uses one itself.
+    engine
+        .extend_program(parse("@use tc { edge: e } as b . @output b::reach ."))
+        .expect("the program is extended");
+    assert_eq!(engine.predicate_text("a::reach"), "a::reach");
+    assert_eq!(engine.predicate_text("b::reach"), "b::reach");
+
+    // A setting links both programs again.
+    engine.keep_import_columns().expect("the program is staged");
+    assert_eq!(engine.predicate_text("a::reach"), "a::reach");
+    assert_eq!(engine.predicate_text("b::reach"), "b::reach");
+}
+
+/// A fact that names a predicate of a module by its path is checked as any other fact of
+/// that predicate.
+#[test]
+fn a_path_is_checked_as_the_predicate_that_it_names() {
+    // An unread import can still give the predicate its number of arguments.
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", Vec::<u8>::new())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@module m { @output p . @import p from csv { resource: "p.csv" } . }
+            @use m .
+            @output m::p ."#,
+        ))
+        .expect("the program is set");
+
+    let fact = Fact::parse_loose("m::p(1, 2)").expect("the text is a fact");
+    engine
+        .check_traceable(&[fact])
+        .expect("the import of `m::p` is not read yet");
+
+    // A predicate that is not kept in full is refused.
+    let mut engine = Engine::new();
+    engine
+        .set_resource("p.csv", b"1,7\n2,2\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            r#"@module m {
+                @output big .
+                @import p from csv { resource: "p.csv", format: (int, int) } .
+                big(?x) :- p(?x, ?n), ?n > 5 .
+            }
+            @use m .
+            @output m::big ."#,
+        ))
+        .expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let fact = Fact::parse_loose("m::p(2, 2)").expect("the text is a fact");
+    let problem = engine
+        .trace(&[fact])
+        .expect_err("only the rows of `m::p` that the rule can use are kept");
+    assert_eq!(problem.code(), codes::NOT_KEPT_IN_FULL, "{problem:?}");
 }

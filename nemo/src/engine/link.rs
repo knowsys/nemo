@@ -116,6 +116,31 @@ pub(in crate::engine) fn is_instance_parameter(name: &str) -> bool {
     name.contains(INSTANCE_SEPARATOR)
 }
 
+impl Engine {
+    /// Returns whether a predicate, given by its resolved name, is a predicate of a module
+    /// instance of the written program whose name in its module is a bare name.
+    ///
+    /// Its resolved name is then its path: the prefix of its instance, then that bare name.
+    pub(in crate::engine) fn has_instance_path(&self, predicate: &str) -> bool {
+        self.loaded.as_ref().is_some_and(|loaded| {
+            loaded.namespaces.iter().any(|namespace| {
+                predicate
+                    .strip_prefix(namespace.as_str())
+                    .is_some_and(|name| Identifier::bare(name).to_string() == name)
+            })
+        })
+    }
+}
+
+/// Returns the path `instance::name`,
+/// which names the predicate `name` of a module instance in the linked program.
+///
+/// `instance` is the alias of a `@use` of the program,
+/// or the aliases that lead to an instance inside another, separated by `::`.
+pub(in crate::engine) fn instance_name(instance: &str, name: &str) -> String {
+    format!("{instance}{INSTANCE_SEPARATOR}{name}")
+}
+
 /// How deep a chain of nested module instantiations may go.
 ///
 /// Without a bound, a deep chain of files would overflow the stack
@@ -259,6 +284,7 @@ impl Engine {
             finished: Vec::new(),
             modules: Vec::new(),
             bindings: Vec::new(),
+            namespaces: Vec::new(),
         }
     }
 }
@@ -344,6 +370,8 @@ struct Linker<'a> {
     modules: Vec<ModuleDefinition>,
     /// The inputs that the `@use`s of the program being linked bind.
     bindings: Vec<InputBinding>,
+    /// The prefix of the names of each instance made so far.
+    namespaces: Vec<String>,
 }
 
 /// A module as the chain of instantiations knows it: the canonical path of its file,
@@ -377,6 +405,10 @@ pub(in crate::engine) struct Linked {
     pub(in crate::engine) modules: Vec<ModuleDefinition>,
     /// The inputs that the program's own `@use`s bind, in the order of the `@use`s.
     pub(in crate::engine) bindings: Vec<InputBinding>,
+    /// The prefix of the names of each module instance in the program:
+    /// the aliases of the `@use`s that lead to the instance, each followed by `::`,
+    /// as in `closure::` or, for an instance inside that one, `closure::inner::`.
+    pub(in crate::engine) namespaces: Vec<String>,
     /// The `@prefix` directives of the file and the blocks around the program, innermost last,
     /// if it is a `@module` block linked as a program of its own, which reads none of them.
     pub(in crate::engine) prefixes_around: Vec<PrefixDirective>,
@@ -486,6 +518,7 @@ impl Linker<'_> {
             program: linked?,
             modules: self.modules,
             bindings: self.bindings,
+            namespaces: self.namespaces,
             prefixes_around: Vec::new(),
         })
     }
@@ -542,18 +575,20 @@ impl Linker<'_> {
             };
 
             let (finished, bound) = (self.finished.len(), self.bindings.len());
+            let named = self.namespaces.len();
             match self.copy_for(directive, &names, context, tree, &mut instances) {
                 Ok(copy) => copies.push(copy),
                 Err(problem) => {
                     self.report_or_fail(problem)?;
 
                     // No check of the linked program covers the blocks that only this
-                    // `@use` copied, and its bindings bind nothing.
+                    // `@use` copied, its bindings bind nothing, and it makes no instance.
                     let abandoned = self.finished.split_off(finished);
                     self.reached.retain(|block| {
                         !abandoned.contains(block) || self.finished.contains(block)
                     });
                     self.bindings.truncate(bound);
+                    self.namespaces.truncate(named);
                     unlinked.insert(directive.alias.clone());
                     copies.push(Vec::new());
                 }
@@ -624,8 +659,7 @@ impl Linker<'_> {
                         names_unlinked |= of_unlinked;
                         match role {
                             IdentifierRole::Predicate if of_unlinked => {
-                                let offered =
-                                    Identifier::Iri(format!("{module}{INSTANCE_SEPARATOR}{name}"));
+                                let offered = Identifier::Iri(instance_name(module, name));
                                 if !offered_by_unlinked.contains(&offered) {
                                     offered_by_unlinked.push(offered.clone());
                                 }
@@ -934,6 +968,7 @@ impl Linker<'_> {
                 written: written.clone(),
             });
         }
+        self.namespaces.push(module.namespace.clone());
 
         Ok((
             expanded,
