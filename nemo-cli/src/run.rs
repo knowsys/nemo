@@ -408,7 +408,9 @@ impl<'a> Run<'a> {
         let predicates: Vec<String> = traced
             .iter()
             .filter_map(|fact| match &fact.predicate {
-                // The path of a module's predicate is its name in the linked program.
+                // A module's predicate is kept by its path, its name in the linked program.
+                // An `alias::name` that stands for a predicate with another name,
+                // as an input that the `@use` binds does, keeps nothing.
                 path @ Identifier::Qualified { .. } => Some(path.to_string()),
                 name => program.resolve(name),
             })

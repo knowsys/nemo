@@ -35,7 +35,8 @@ pub enum Identifier {
     Qualified {
         /// The module's alias, before the `::`.
         module: String,
-        /// A name that the module's `@output` lists.
+        /// The name in the module, after the `::`.
+        /// A program reaches only a name that the module's `@output` lists.
         name: String,
     },
 }

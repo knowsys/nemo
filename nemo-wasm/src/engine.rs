@@ -815,6 +815,8 @@ impl NemoEngine {
     ///
     /// `facts` is an array of facts as strings, such as `"reach(a, b)"`,
     /// and the terminating `.` may be left out.
+    /// A predicate of a module is named as the program names it, as in
+    /// `"closure::reach(1, 2)"`.
     /// The response lists, for each fact, its node if the fact holds,
     /// and the nodes of the derivations.
     /// A node's `rule` is the object of its rule, and its `premises` are the nodes of its
@@ -889,9 +891,11 @@ impl NemoEngine {
     /// The number is the position of the rule's statement in the program, counted from 0.
     /// A rule is a rule statement or an import with a `where` clause.
     /// The rule is `{rule, text, name?, source?: {file, start, end, line, column}, instances?}`:
-    /// its number, its text as written, its `#[name]`, where it is written, and, for a rule of
+    /// its number, its text, its `#[name]`, where it is written, and, for a rule of
     /// a module, the `@use` directives through which the module is used, outermost first,
     /// each `{text, source?}`.
+    /// In the text, a predicate of a module is written as in a trace's facts,
+    /// as in `closure::reach`.
     #[wasm_bindgen(
         js_name = "writtenRule",
         unchecked_return_type = "WrittenRule | undefined"

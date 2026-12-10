@@ -59,8 +59,8 @@ pub(crate) fn aggregate_result(index: usize) -> VariableId {
 pub(crate) trait TermResolver {
     /// Returns the absolute name that an identifier stands for.
     ///
-    /// Fails for a prefix that is not declared, and for a module-qualified name,
-    /// with a diagnostic at `span`.
+    /// Fails for a prefix that is not declared, and for a module-qualified name if the
+    /// resolver reads none, with a diagnostic at `span`.
     fn resolve(&self, identifier: &Identifier, span: Option<Span>) -> Result<String, Diagnostic>;
 
     /// Returns the value of the parameter `$name`.

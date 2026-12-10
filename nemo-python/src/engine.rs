@@ -522,6 +522,8 @@ impl Engine {
     ///
     /// `facts` is one fact as a string, such as `"reach(a, b)"`, or a list of such strings,
     /// and the terminating `.` may be left out.
+    /// A predicate of a module is named as the program names it, as in
+    /// `"closure::reach(1, 2)"`.
     /// The response lists, for each fact, its node if the fact holds,
     /// and the nodes of the derivations.
     /// A node's `rule` is the dict of its rule, and its `premises` are the nodes of its
@@ -596,10 +598,12 @@ impl Engine {
     ///
     /// The number is the position of the rule's statement in the program, counted from 0.
     /// A rule is a rule statement or an import with a `where` clause.
-    /// The rule is a dict with `rule`, its number, `text`, its text as written,
+    /// The rule is a dict with `rule`, its number, `text`, its text,
     /// `name`, its `#[name]`, if it has one, `source`, where it is written, if that is known,
     /// and `instances`, the `@use` directives through which its module is used, outermost
     /// first, for a rule of a module.
+    /// In the text, a predicate of a module is written as in a trace's facts,
+    /// as in `closure::reach`.
     /// A `source` is a dict with `file`, `start`, `end`, `line` and `column`,
     /// and an instance a dict with `text` and `source`.
     fn written_rule(&self, py: Python<'_>, id: usize) -> PyResult<Py<PyAny>> {
