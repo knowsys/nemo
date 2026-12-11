@@ -349,9 +349,8 @@ impl<'a> Validator<'a> {
     }
 
     /// Handles a problem of the program with its data:
-    /// a stored value that a new declaration excludes, a block of rows given through
-    /// [add_rows](crate::engine::Engine::add_rows) that the program refuses,
-    /// or a problem of a statement that calls a nondeterministic function,
+    /// a block of rows given through [add_rows](crate::engine::Engine::add_rows) that the
+    /// program refuses, or a problem of a statement that calls a nondeterministic function,
     /// whose value every validation computes anew.
     ///
     /// The validation of a query program returns the problem.
@@ -538,43 +537,17 @@ impl<'a> Validator<'a> {
 
     /// Reads the column declarations and the inputs before the statements are translated,
     /// which follows [namespace](Self::namespace).
-    ///
-    /// A declaration that arrives after data, in a program that replaces the engine's,
-    /// is checked against what the tables already contain,
-    /// since the facts that it would have rejected are already stored.
     fn declaration_directives(&mut self, statements: &[&Statement]) -> Result<(), Diagnostic> {
-        let mut fresh = Vec::new();
-        for (index, &statement) in statements.iter().enumerate() {
-            let preloaded = self.is_preloaded(index);
+        for &statement in statements {
             let outcome = match statement {
                 Statement::Directive(Directive::Declare(declare)) => {
-                    self.declare_directive(declare).map(|name| {
-                        if !preloaded {
-                            fresh.push((name, declare.span));
-                        }
-                    })
+                    self.declare_directive(declare)
                 }
-                Statement::Directive(Directive::Input(input)) => {
-                    self.input_directive(input).map(|name| {
-                        if let Some(name) = name
-                            && !preloaded
-                        {
-                            fresh.push((name, input.span));
-                        }
-                    })
-                }
+                Statement::Directive(Directive::Input(input)) => self.input_directive(input),
                 _ => Ok(()),
             };
             if let Err(problem) = outcome {
                 self.report_or_fail(problem)?;
-            }
-        }
-
-        // Stored values exist only in the translation of a program that is loaded,
-        // whose problems with them are errors of the loading method.
-        for (name, span) in fresh {
-            if let Err(problem) = self.check_declaration_against_store(&name, span) {
-                self.report_data_problem(problem)?;
             }
         }
 

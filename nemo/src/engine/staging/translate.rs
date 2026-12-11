@@ -317,9 +317,9 @@ impl Engine {
     /// Each problem is reported and the validation goes on,
     /// so the program passes if no error is reported.
     /// Fails for a problem that ends the validation early.
-    /// What depends on the stored tables, such as whether the stored values fit a new
-    /// declaration, is judged by the translation of the program that the transformations make
-    /// of them.
+    /// What depends on the stored tables, such as whether the rows added through `add_rows`
+    /// fit the program, is judged by the translation of the program that the transformations
+    /// make of them.
     /// That translation then finds only these problems.
     ///
     /// In an engine with a program, the validation names, in an error about a type,

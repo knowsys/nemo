@@ -64,13 +64,6 @@ diagnostic_kinds! {
                         declaration one by one, so the import must read the column in a \
                         format that only gives values of the declared type. RDF, JSON and \
                         SPARQL imports read values of several types in each column.";
-        ExistingValuesExcluded { name: String, column: usize, stored: String }
-            => EXISTING_VALUES_EXCLUDED = 3206, error,
-               "argument {column} of `{name}` already has values of type {stored}, which this \
-                declaration does not allow",
-               explain "A predicate was declared after it already had facts, and some of \
-                        them have values of a type that the declaration does not allow.",
-               hint "declare the predicate before it has facts, or replace the program";
         ParameterOutsideType { name: String, declared: String, supplied: String }
             => PARAMETER_OUTSIDE_TYPE = 3207, error,
                "parameter `${name}` is declared as {declared}, but its value has type \

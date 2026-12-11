@@ -1,6 +1,5 @@
 //! Declarations: the `@type`, `@declare` and `@input` directives,
-//! the types that their type expressions describe,
-//! and the check of a declaration that arrives after data against what is stored.
+//! and the types that their type expressions describe.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -15,16 +14,12 @@ use nemo_physical::{
 
 use crate::{
     analysis::PredicateDeclaration,
-    diagnostics::{ModuleError, TranslationError, TypeError},
-    engine::{
-        compile::translation::{TranslationState, Validator},
-        stores::Registered,
-    },
+    diagnostics::{ModuleError, TranslationError},
+    engine::compile::translation::{TranslationState, Validator},
     model::{
         ArgumentDeclaration, BaseType, DeclareDirective, Identifier, InputDirective, Span,
         TypeDirective, TypeExpression, TypeLabel,
     },
-    values::TypeSyntax,
 };
 
 /// Where a type expression stands.
@@ -366,7 +361,7 @@ impl Validator<'_> {
         }
     }
 
-    /// Records a `@declare` directive, and returns its resolved predicate.
+    /// Records a `@declare` directive.
     ///
     /// The type analysis checks facts, imports and rule heads against the declared column
     /// types.
@@ -374,10 +369,9 @@ impl Validator<'_> {
     pub(super) fn declare_directive(
         &mut self,
         declare: &DeclareDirective,
-    ) -> Result<String, Diagnostic> {
+    ) -> Result<(), Diagnostic> {
         let name = self.resolve(&declare.predicate, declare.span)?;
-        self.declare_columns(&name, &declare.predicate, &declare.columns, declare.span)?;
-        Ok(name)
+        self.declare_columns(&name, &declare.predicate, &declare.columns, declare.span)
     }
 
     /// Records the declared columns of a predicate, given by its resolved name,
@@ -418,14 +412,10 @@ impl Validator<'_> {
     /// binds to a predicate of the using program,
     /// or that gets rows through [add_rows](crate::engine::Engine::add_rows).
     ///
-    /// Returns the resolved predicate if the directive declares columns,
-    /// which declare the predicate like a `@declare`.
+    /// The columns of the directive, if it has any, declare the predicate like a `@declare`.
     /// The predicate is marked open, since it may contain anything that its column types allow.
     /// A second `@input` of the same predicate is refused, as linking refuses it in a module.
-    pub(super) fn input_directive(
-        &mut self,
-        input: &InputDirective,
-    ) -> Result<Option<String>, Diagnostic> {
+    pub(super) fn input_directive(&mut self, input: &InputDirective) -> Result<(), Diagnostic> {
         let name = self.resolve(&input.predicate, input.span)?;
         if self.state.inputs.contains(&name) {
             return Err(ModuleError::DuplicateInput {
@@ -434,48 +424,12 @@ impl Validator<'_> {
             .at(input.span));
         }
 
-        let mut declared = None;
         if let Some(columns) = &input.columns {
             self.declare_columns(&name, &input.predicate, columns, input.span)?;
-            declared = Some(name.clone());
         }
 
         self.state.inputs.insert(name.clone());
         self.state.open.insert(name);
-        Ok(declared)
-    }
-
-    /// Checks a new declaration against the values that its predicate's table already stores,
-    /// as the column types of the stored facts and imports describe them.
-    ///
-    /// A declaration that excludes stored values is an error,
-    /// since those values are stored and cannot be rejected any more.
-    pub(super) fn check_declaration_against_store(
-        &self,
-        name: &str,
-        span: Option<Span>,
-    ) -> Result<(), Diagnostic> {
-        let Some(&Registered { table, .. }) = self.stores.predicates.get(name) else {
-            return Ok(());
-        };
-        let Some(seeds) = self.state.seeds.get(&table) else {
-            return Ok(());
-        };
-        let Some(declaration) = self.state.declarations.get(name) else {
-            return Ok(());
-        };
-
-        for (column, (seed, declared)) in seeds.iter().zip(&declaration.types).enumerate() {
-            if !seed.is_subset(declared, &self.state.referenced_types) {
-                return Err(TypeError::ExistingValuesExcluded {
-                    name: name.to_owned(),
-                    column: column + 1,
-                    stored: TypeSyntax::within(seed, &self.state.referenced_types).to_string(),
-                }
-                .at(span));
-            }
-        }
-
         Ok(())
     }
 }
