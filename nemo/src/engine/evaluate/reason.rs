@@ -400,8 +400,8 @@ impl Engine {
                 .compiled,
         );
 
-        // New input facts first invalidate the derived facts that depend
-        // on them through negation or aggregation (see `drop_invalidated`).
+        // New input facts first invalidate the derived facts that depend on them through
+        // negation, aggregation or the test of an existential head (see `drop_invalidated`).
         if resumed.is_none() {
             self.drop_invalidated(&program);
         }

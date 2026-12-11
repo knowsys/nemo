@@ -27,8 +27,9 @@ pub(in crate::engine) struct RunState {
     /// The tables that gained input facts since the last run,
     /// or may gain facts through new rules.
     ///
-    /// The next run first drops the derived facts that depend on them through negation or
-    /// aggregation, so that it derives them again (see `drop_invalidated`).
+    /// The next run first drops the derived facts that depend on them through negation,
+    /// aggregation or the test of an existential head, so that it derives them again
+    /// (see `drop_invalidated`).
     pub(in crate::engine) dirty: HashSet<TableId>,
     /// The tables whose derived rows may no longer follow from the program,
     /// since a loading method changed the rules that derived them or the rows that they read.

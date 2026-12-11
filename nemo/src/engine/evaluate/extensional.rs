@@ -97,12 +97,42 @@ pub(crate) struct ExtensionalBlock {
     pub(crate) origin: ExtensionalOrigin,
 }
 
+/// Where the new rows of a growing table come from,
+/// as [drop_invalidated](Engine::drop_invalidated) finds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GrowthSource {
+    /// The new matches of one rule alone, by its index.
+    Rule(usize),
+    /// Input facts, a new rule, or several rules.
+    Mixed,
+}
+
+impl GrowthSource {
+    /// Records that the rule at `index` derives new rows into `table`,
+    /// and returns whether this changes where the table's new rows come from.
+    fn record(grown: &mut HashMap<TableId, Self>, table: TableId, index: usize) -> bool {
+        match grown.entry(table) {
+            Entry::Vacant(entry) => {
+                entry.insert(Self::Rule(index));
+                true
+            }
+            Entry::Occupied(mut entry) => match *entry.get() {
+                Self::Rule(other) if other != index => {
+                    entry.insert(Self::Mixed);
+                    true
+                }
+                Self::Rule(_) | Self::Mixed => false,
+            },
+        }
+    }
+}
+
 impl Engine {
     /// Drops the derived rows that new input facts may invalidate, before a run continues.
     ///
     /// After input facts are added,
-    /// derived facts that depend on them through negation or aggregation may no longer be
-    /// derivable, so they are dropped and derived again.
+    /// derived facts that depend on them through negation, aggregation or the test of an
+    /// existential head may no longer be derivable, so they are dropped and derived again.
     /// The tables that gained input facts are those the engine marked since the last run,
     /// and this clears the marks.
     /// So does a loading method that changed the rules deriving a table:
@@ -115,6 +145,10 @@ impl Engine {
     /// - A rule is *reset* if a negated atom, or any body atom of an aggregating rule,
     ///   reads a growing or dropped table
     ///   (exactly the dependencies that stratification calls negative).
+    ///   A rule with an existential head that was applied before is reset
+    ///   if a table of that head grows through input facts, a new rule or another rule,
+    ///   since the new rows may satisfy the head for a match that the rule gave nulls.
+    ///   The rule's own new matches do not reset it.
     ///   It is also reset if any body atom reads a dropped table
     ///   (its old conclusions may depend on removed rows),
     ///   or if one of its head tables was dropped (its rows must be derived again).
@@ -132,36 +166,51 @@ impl Engine {
     /// A reset rule starts over, as if it had never been applied.
     /// The application log loses the applications of each rule whose head tables were all
     /// dropped, since none of the rows that they wrote is stored any more.
-    /// New input facts alone drop no row of a program without negation or aggregation.
+    /// New input facts alone drop no row of a program without negation, aggregation or
+    /// existential heads.
     pub(super) fn drop_invalidated(&mut self, program: &CompiledProgram) {
         if self.run.dirty.is_empty() && self.run.invalidated.is_empty() {
             return;
         }
 
-        let mut grown: HashSet<TableId> = std::mem::take(&mut self.run.dirty);
+        let mut grown: HashMap<TableId, GrowthSource> = std::mem::take(&mut self.run.dirty)
+            .into_iter()
+            .map(|table| (table, GrowthSource::Mixed))
+            .collect();
         let mut reset = vec![false; program.rules.len()];
         let mut dropped: HashSet<TableId> = std::mem::take(&mut self.run.invalidated);
+        let last_applied = &self.run.last_applied;
         loop {
             let mut changed = false;
             for (index, rule) in program.rules.iter().enumerate() {
-                if rule.body.iter().any(|atom| grown.contains(&atom.table)) {
+                if rule.body.iter().any(|atom| grown.contains_key(&atom.table)) {
                     for table in Self::head_tables(rule) {
-                        changed |= grown.insert(table);
+                        changed |= GrowthSource::record(&mut grown, table, index);
                     }
                 }
                 if reset[index] {
                     continue;
                 }
 
+                let restrained = rule.existential.as_ref().is_some_and(|existential| {
+                    last_applied.get(index).is_some_and(|&step| step > 0)
+                        && existential.inserts.iter().any(|insert| {
+                            grown
+                                .get(&insert.table)
+                                .is_some_and(|&source| source != GrowthSource::Rule(index))
+                        })
+                });
+
+                let grows_or_dropped =
+                    |table: &TableId| grown.contains_key(table) || dropped.contains(table);
                 let invalidated = rule
                     .negated
                     .iter()
-                    .any(|atom| grown.contains(&atom.table) || dropped.contains(&atom.table))
+                    .any(|atom| grows_or_dropped(&atom.table))
                     || (rule.aggregate.is_some()
-                        && rule.body.iter().any(|atom| {
-                            grown.contains(&atom.table) || dropped.contains(&atom.table)
-                        }))
-                    || rule.body.iter().any(|atom| dropped.contains(&atom.table));
+                        && rule.body.iter().any(|atom| grows_or_dropped(&atom.table)))
+                    || rule.body.iter().any(|atom| dropped.contains(&atom.table))
+                    || restrained;
                 let owes = Self::head_tables(rule).any(|table| dropped.contains(&table));
                 if !invalidated && !owes {
                     continue;
