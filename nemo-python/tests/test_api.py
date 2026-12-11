@@ -132,6 +132,29 @@ def test_setting_a_broken_program_raises_diagnostics():
     assert (label.line, label.column) == (1, 7)
 
 
+def test_a_refused_program_raises_every_error():
+    engine = nmo.Engine()
+    with pytest.raises(nmo.DiagnosticsError) as raised:
+        engine.set_program(
+            nmo.Program.parse("p(1) .\nq(?a) :- p(?y) .\nr(?b) :- p(?z) .\n")
+        )
+    found = [(report.code, report.labels[0].line) for report in raised.value.diagnostics]
+    assert found == [("N2101", 2), ("N2101", 3)]
+
+
+def test_a_refused_setting_raises_every_error():
+    engine = nmo.Engine()
+    engine.set_program(
+        nmo.Program.parse(
+            "@declare a(int) .\n@declare b(int) .\n@parameter $v = 1 .\na($v) .\nb($v) .\n"
+        )
+    )
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.set_parameter("v", "one")
+    found = [(report.code, report.labels[0].line) for report in refused.value.diagnostics]
+    assert found == [("N3202", 4), ("N3202", 5)]
+
+
 def test_check_collects_without_setting():
     engine = nmo.Engine()
     reports = engine.check_program(nmo.Program.parse("q(?x, ?y) :- p(?x) ."))

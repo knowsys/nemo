@@ -789,6 +789,49 @@ fn program_failures_throw_structured_diagnostics() {
     assert_eq!(variable.as_string().as_deref(), Some("y"));
 }
 
+/// The code of every diagnostic a thrown error carries.
+fn thrown_codes(thrown: &JsValue) -> Vec<Option<String>> {
+    let diagnostics: Array = Reflect::get(thrown, &JsValue::from_str("diagnostics"))
+        .expect("the error carries diagnostics")
+        .into();
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            Reflect::get(&diagnostic, &JsValue::from_str("code"))
+                .expect("a code")
+                .as_string()
+        })
+        .collect()
+}
+
+/// A program that is refused, and a setting that the program refuses, throw every error.
+#[wasm_bindgen_test]
+fn a_refusal_throws_every_error() {
+    let mut engine = NemoEngine::new();
+    let unsafe_rules = "p(1) .\nq(?a) :- p(?y) .\nr(?b) :- p(?z) .";
+    let thrown = engine
+        .set_program(&NemoProgram::parse(String::from(unsafe_rules), None))
+        .expect_err("two rules are unsafe");
+    let unsafe_variable = Some(String::from("N2101"));
+    assert_eq!(
+        thrown_codes(&thrown),
+        [unsafe_variable.clone(), unsafe_variable]
+    );
+
+    let typed = "@declare a(int) .\n@declare b(int) .\n@parameter $v = 1 .\na($v) .\nb($v) .";
+    engine
+        .set_program(&NemoProgram::parse(String::from(typed), None))
+        .expect("the program is set");
+    let thrown = engine
+        .set_parameter("v", &JsValue::from_str("one"))
+        .expect_err("`a` and `b` hold integers");
+    let outside_declaration = Some(String::from("N3202"));
+    assert_eq!(
+        thrown_codes(&thrown),
+        [outside_declaration.clone(), outside_declaration]
+    );
+}
+
 /// An import of a resource that was not provided throws with the resource as a field,
 /// and with a hint that names the method that provides it.
 #[wasm_bindgen_test]
