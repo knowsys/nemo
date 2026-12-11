@@ -452,7 +452,7 @@ fn an_import_the_transformation_answers_at_its_endpoint_is_checked_as_written() 
     // whose options are still checked.
     let source = ANCESTORS_GENERIC.replace(
         "?s ?p ?o WHERE { ?s ?p ?o }\"",
-        "?s ?p ?o WHERE { ?s ?p ?o }\",\n    page: 0",
+        "?s ?p ?o WHERE { ?s ?p ?o }\",\n    batch: 0",
     );
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &source);
@@ -460,13 +460,13 @@ fn an_import_the_transformation_answers_at_its_endpoint_is_checked_as_written() 
     assert!(
         checked
             .iter()
-            .any(|problem| problem.code() == codes::PAGE_NOT_A_COUNT),
+            .any(|problem| problem.code() == codes::BATCH_NOT_A_COUNT),
         "{checked:?}"
     );
     let problem = engine
         .set_program(program)
         .expect_err("the option is refused");
-    assert_eq!(problem.code(), codes::PAGE_NOT_A_COUNT, "{problem:?}");
+    assert_eq!(problem.code(), codes::BATCH_NOT_A_COUNT, "{problem:?}");
     assert_eq!(problem.labels().len(), 1, "{problem:?}");
 }
 

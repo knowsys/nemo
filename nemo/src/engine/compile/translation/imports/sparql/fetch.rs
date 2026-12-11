@@ -126,7 +126,7 @@ impl<'a> Validator<'a> {
                 endpoint: spec.endpoint.clone(),
                 query: spec.query.clone(),
                 headers: spec.headers.clone(),
-                page_size: spec.page_size,
+                batch_size: spec.batch_size,
                 selection,
                 layout: spec.layout.clone(),
                 predicate: import.predicate.clone(),

@@ -88,7 +88,7 @@ const OPTION_NAMES: [&str; 15] = [
     "ignore_headers",
     "base",
     "limit",
-    "page",
+    "batch",
     "compression",
     "http_headers",
     "on_error",
@@ -342,7 +342,7 @@ impl FileFormat {
             "path" => shared.path,
             "delimiter" => self == FileFormat::Dsv,
             "quoting" | "ignore_headers" => self.is_dsv() && reading,
-            "endpoint" | "query" | "page" => self == FileFormat::Sparql,
+            "endpoint" | "query" | "batch" => self == FileFormat::Sparql,
             _ => false,
         }
     }

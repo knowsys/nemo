@@ -22,7 +22,7 @@ pub(crate) struct CompiledFetch {
     /// The HTTP headers sent with every request.
     pub(crate) headers: Vec<(String, String)>,
     /// The largest number of rows of one atom that a request sends.
-    pub(crate) page_size: usize,
+    pub(crate) batch_size: usize,
     /// Which columns of a response are delivered, and the condition that a row must satisfy.
     pub(crate) selection: RowSelection,
     /// How the columns of a response, the query's projected variables,

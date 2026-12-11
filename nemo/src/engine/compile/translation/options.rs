@@ -43,10 +43,10 @@ fn row_limit(value: ValueRef<'_>, span: Option<Span>) -> Result<u64, Diagnostic>
     }
 }
 
-/// Returns the value of a `page` option as a number of rows.
+/// Returns the value of a `batch` option as a number of rows.
 ///
 /// Fails for a value that is not a positive integer.
-fn page_size(value: ValueRef<'_>, span: Option<Span>) -> Result<usize, Diagnostic> {
+fn batch_size(value: ValueRef<'_>, span: Option<Span>) -> Result<usize, Diagnostic> {
     match value {
         ValueRef::Number(count)
             if count.is_integral() && !count.is_negative() && !count.is_zero() =>
@@ -56,7 +56,7 @@ fn page_size(value: ValueRef<'_>, span: Option<Span>) -> Result<usize, Diagnosti
                 .and_then(|count| usize::try_from(count).ok())
                 .unwrap_or(usize::MAX))
         }
-        other => Err(TranslationError::PageNotACount {
+        other => Err(TranslationError::BatchNotACount {
             value: other.to_string(),
         }
         .at(span)),
@@ -433,9 +433,9 @@ pub(crate) struct DirectiveOptions {
     pub(super) endpoint: Option<GivenOption<String>>,
     /// `query`: the text of a SPARQL query.
     pub(super) query: Option<GivenOption<String>>,
-    /// `page`: the largest number of rows of one atom that a request of a bound SPARQL import
+    /// `batch`: the largest number of rows of one atom that a request of a bound SPARQL import
     /// sends.
-    pub(super) page: Option<GivenOption<usize>>,
+    pub(super) batch: Option<GivenOption<usize>>,
 }
 
 impl DirectiveOptions {
@@ -722,7 +722,7 @@ impl Validator<'_> {
                 read.compression = Some(GivenOption::new(option, compression(value, span)?));
             }
             "limit" => read.limit = Some(GivenOption::new(option, row_limit(value, span)?)),
-            "page" => read.page = Some(GivenOption::new(option, page_size(value, span)?)),
+            "batch" => read.batch = Some(GivenOption::new(option, batch_size(value, span)?)),
             _ => unreachable!("`{name}` is checked to be an option that the format accepts"),
         }
 

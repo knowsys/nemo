@@ -84,7 +84,7 @@
 //! - **A result is one fixed set.** A query whose result depends on how it is asked is
 //!   [opaque](nemo_io::sparql::QueryShape::Opaque), and is never restricted or merged.
 //!   A grouping or a subquery is never bound either,
-//!   since the endpoint would compute it in full for every page of bindings.
+//!   since the endpoint would compute it in full for every batch of bindings.
 //! - **A response is complete.** A response that the endpoint cut short fails its import,
 //!   whether its body shows it or its status and headers do
 //!   ([SparqlReader::read](nemo_io::sparql::SparqlReader::read)).
@@ -672,7 +672,7 @@ mod tests {
     /// An aggregating query is never bound.
     #[test]
     fn an_aggregating_query_is_never_bound() {
-        // Bound, the endpoint would count every class again for each page of bindings.
+        // Bound, the endpoint would count every class again for each batch of bindings.
         let source = "@import sizes from sparql { endpoint: <https://e/sparql>, query: \"SELECT ?c (COUNT(?s) AS ?n) WHERE { ?s a ?c } GROUP BY ?c\" } .\n\
              class(<urn:c>) .\n\
              size(?c, ?n) :- class(?c), sizes(?c, ?n) .\n\

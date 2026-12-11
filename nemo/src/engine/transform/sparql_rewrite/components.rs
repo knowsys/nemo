@@ -255,7 +255,7 @@ impl RewriteContext {
     /// Returns whether the query of one of these atoms computes its result in full,
     /// because it groups or nests a subquery.
     ///
-    /// A query composed of such atoms would be computed in full again for each page of
+    /// A query composed of such atoms would be computed in full again for each batch of
     /// bindings, so it goes out without the bindings of the local groups.
     pub(super) fn computes_in_full<'a>(
         &self,

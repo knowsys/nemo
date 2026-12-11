@@ -43,8 +43,7 @@ use crate::{
     model::OnError,
 };
 
-/// The query length in bytes beyond which a request is built again with a binding page half as
-/// wide.
+/// The query length in bytes beyond which a request is built again with a batch half as wide.
 ///
 /// It stays well under the size of a POST body that endpoints accept.
 const QUERY_CHAR_LIMIT: usize = 500_000;
@@ -212,8 +211,8 @@ pub(super) fn apply(
         return Ok(FetchOutcome::Applied(Box::new(applied), fetched));
     }
 
-    // Deduplicate against the head. The batch is stored in the scratch
-    // table at this step, and what the application derived is the batch
+    // Deduplicate against the head. The solutions are stored in the scratch
+    // table at this step, and what the application derived is the solutions
     // minus the stored rows.
     let fresh = subtract_stored(fetch.scratch, head.table, step, buffer, environment);
     environment
@@ -326,7 +325,7 @@ fn requests(
             continue;
         }
 
-        requests.extend(paged_requests(fetch, &rows));
+        requests.extend(batched_requests(fetch, &rows));
     }
 
     ApplicationRequests {
@@ -336,7 +335,7 @@ fn requests(
 }
 
 /// Returns the solution rows of every response,
-/// read through the fetch's selection into one batch of the head's arity,
+/// read through the fetch's selection into one buffer of the head's arity,
 /// with the fetch's statistics.
 ///
 /// Only the solutions that match a request's binding rows, as Nemo compares values, are kept
@@ -428,25 +427,28 @@ fn request_with(fetch: &CompiledFetch, text: &str) -> Request {
     request
 }
 
-/// Returns the rows of a batch that the head table does not store before `step`.
+/// Returns those of the `solutions` that the head table does not store before `step`.
 ///
-/// The batch is added to the `scratch` table at `step`, where it stays.
+/// The solutions are added to the `scratch` table at `step`, where they stay.
 fn subtract_stored(
     scratch: TableId,
     head: TableId,
     step: u64,
-    batch: RowBuffer,
+    solutions: RowBuffer,
     environment: &mut PlanEnvironment<'_>,
 ) -> Trie {
-    let arity = batch.arity();
-    environment
-        .manager
-        .add_rows(scratch, Revision(step), ColumnOrder::identity(arity), batch);
+    let arity = solutions.arity();
+    environment.manager.add_rows(
+        scratch,
+        Revision(step),
+        ColumnOrder::identity(arity),
+        solutions,
+    );
     let mut plan = OperationPlan::new();
     let markers: Vec<Marker> = (0..arity).map(|_| plan.marker()).collect();
-    let batch = plan.load(scratch, Revision(step)..Revision(step + 1), markers.clone());
+    let added = plan.load(scratch, Revision(step)..Revision(step + 1), markers.clone());
     let stored = plan.load(head, Revision(0)..Revision(step), markers.clone());
-    let fresh = plan.subtract(batch, stored);
+    let fresh = plan.subtract(added, stored);
     let output = plan.output(fresh);
     let mut results = environment.execute(&plan);
     std::mem::take(&mut results.outputs[output])
@@ -561,11 +563,11 @@ fn binding_rows(
 
 /// Returns the requests that query one family of bindings.
 ///
-/// Every atom's rows are split into pages, each page is a `VALUES` block,
-/// and there is one request per combination of pages.
+/// Every atom's rows are split into batches, each batch is a `VALUES` block,
+/// and there is one request per combination of batches.
 /// If a rendered query is longer than [QUERY_CHAR_LIMIT],
-/// the widest page is halved and the requests are built again.
-fn paged_requests(
+/// the widest batch is halved and the requests are built again.
+fn batched_requests(
     fetch: &CompiledFetch,
     rows: &[Vec<Vec<DataValue>>],
 ) -> Vec<(Request, ValuesBlocks)> {
@@ -583,12 +585,12 @@ fn paged_requests(
                 .collect()
         })
         .collect();
-    let mut pages = vec![fetch.page_size.max(1); count];
+    let mut sizes = vec![fetch.batch_size.max(1); count];
     loop {
         let chunks: Vec<Vec<&[Vec<DataValue>]>> = rows
             .iter()
-            .zip(&pages)
-            .map(|(rows, &page)| rows.chunks(page).collect())
+            .zip(&sizes)
+            .map(|(rows, &size)| rows.chunks(size).collect())
             .collect();
         let mut requests = Vec::new();
         let mut indices = vec![0usize; count];
@@ -602,14 +604,14 @@ fn paged_requests(
                 })
                 .collect();
             let text = render(fetch, &blocks);
-            if text.len() > QUERY_CHAR_LIMIT && pages.iter().any(|&page| page > 1) {
+            if text.len() > QUERY_CHAR_LIMIT && sizes.iter().any(|&size| size > 1) {
                 too_long = true;
                 break;
             }
 
             requests.push((request_with(fetch, &text), blocks));
 
-            // Advance to the next combination, the first atom's page fastest.
+            // Advance to the next combination, the first atom's batch fastest.
             let mut atom = 0;
             loop {
                 if atom == count {
@@ -629,11 +631,11 @@ fn paged_requests(
             return requests;
         }
 
-        // Halve the widest page that can still shrink.
+        // Halve the widest batch that can still shrink.
         let widest = (0..count)
-            .filter(|&atom| pages[atom] > 1)
-            .max_by_key(|&atom| pages[atom].min(rows[atom].len()))
-            .expect("a request is only too long while a page is wider than one");
-        pages[widest] /= 2;
+            .filter(|&atom| sizes[atom] > 1)
+            .max_by_key(|&atom| sizes[atom].min(rows[atom].len()))
+            .expect("a request is only too long while a batch is wider than one");
+        sizes[widest] /= 2;
     }
 }

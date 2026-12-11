@@ -416,10 +416,10 @@ diagnostic_kinds! {
                         some values would not return the matching part of it.",
                hint "remove the atoms from the `where` clause to fetch the whole result once, \
                      or remove the construct from the query";
-        PageNotACount { value: String }
-            => PAGE_NOT_A_COUNT = 5206, error, "`{value}` is not a valid page size",
-               explain "The `page` option is not a positive integer.",
-               hint "give `page` a positive integer, the number of value combinations sent \
+        BatchNotACount { value: String }
+            => BATCH_NOT_A_COUNT = 5206, error, "`{value}` is not a valid batch size",
+               explain "The `batch` option is not a positive integer.",
+               hint "give `batch` a positive integer, the number of value combinations sent \
                      per request";
         ConditionOnSkippedColumn { variable: String }
             => CONDITION_ON_SKIPPED_COLUMN = 5207, error,

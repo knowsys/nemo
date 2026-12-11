@@ -60,7 +60,7 @@ pub(super) struct SparqlImportSpec {
     /// check.
     pub(super) layout: ColumnLayout,
     /// The largest number of rows of one atom that a request of a bound import sends.
-    pub(super) page_size: usize,
+    pub(super) batch_size: usize,
     /// What happens when a request fails.
     pub(super) on_error: OnError,
 }
@@ -82,10 +82,10 @@ impl SparqlReading {
 }
 
 /// The largest number of rows of one atom that a request of a bound import sends,
-/// unless the `page` option sets another number.
+/// unless the `batch` option sets another number.
 ///
 /// The number is assumed to stay within what common endpoints accept in one `VALUES` block.
-const DEFAULT_PAGE_SIZE: usize = 10_000;
+const DEFAULT_BATCH_SIZE: usize = 10_000;
 
 impl SparqlImportSpec {
     /// Returns the request that fetches this import's solutions.
@@ -272,7 +272,7 @@ impl Validator<'_> {
             written_query,
             headers: options.headers().to_vec(),
             layout,
-            page_size: given(&options.page).copied().unwrap_or(DEFAULT_PAGE_SIZE),
+            batch_size: given(&options.batch).copied().unwrap_or(DEFAULT_BATCH_SIZE),
             on_error: options.on_error(),
         })
     }

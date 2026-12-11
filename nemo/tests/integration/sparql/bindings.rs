@@ -146,7 +146,7 @@ fn malformed_solutions_of_a_bound_import_are_reported_once() {
 }
 
 #[test]
-fn two_binding_atoms_send_one_values_block_each_and_page() {
+fn two_binding_atoms_send_one_values_block_each_in_batches() {
     let fetcher = Responder::endpoint(|text| {
         let blocks = values_blocks(text);
         assert_eq!(blocks.len(), 2, "one block per binding atom: {text}");
@@ -166,7 +166,7 @@ fn two_binding_atoms_send_one_values_block_each_and_page() {
 @import pair(?x, ?y) from sparql {
     endpoint: <http://example.org/sparql>,
     query: "SELECT ?x ?y WHERE { ?x <urn:linked> ?y }",
-    page: 1
+    batch: 1
 } where left(?x), right(?y, _) .
 left(<urn:1>) . left(<urn:2>) .
 right(<urn:3>, 0) . right(<urn:4>, 0) . right(<urn:4>, 1) .
@@ -181,7 +181,7 @@ right(<urn:3>, 0) . right(<urn:4>, 0) . right(<urn:4>, 1) .
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(engine.rows("pair").expect("fetched").len(), 4);
 
-    // A page of one binding row per atom: one request per combination
+    // A batch of one binding row per atom: one request per combination
     // of the two left and the two distinct right bindings, and no
     // second iteration, since nothing new bound.
     let seen = fetcher.queries();
