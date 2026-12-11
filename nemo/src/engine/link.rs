@@ -7,6 +7,8 @@
 //! A problem with one `@use`, one statement or one block of the program is reported,
 //! and linking goes on without it,
 //! so that one such problem does not hide the other problems of the program.
+//! A predicate that the problem of a `@use` leaves unknown may have any facts,
+//! so the statements that read it are checked, and none of them reports the problem again.
 //!
 //! A copy of a module, a file or a block, is a clone of the module's statements:
 //! those that the engine was given, for a block of the program,
@@ -83,7 +85,7 @@ pub use self::files::ModuleLookups;
 use self::{
     files::identity,
     find::{Context, Definition},
-    instances::{InstanceInterface, InstancesByAlias},
+    instances::{InstanceInterface, InstancesByAlias, Unresolved},
     location::Location,
     module::{InstantiatedModule, ModuleFile, block_named, module_at, prefixes_around},
     names::instance_name,
@@ -378,7 +380,7 @@ pub(in crate::engine) struct Linked {
     ///
     /// Linking leaves out the copy of a `@use` that does not link,
     /// and each statement that does not resolve.
-    /// A predicate that the program reads from such a `@use` is an input of the linked
+    /// A predicate that the problem of a `@use` leaves unknown is an input of the linked
     /// program, which may have any facts.
     pub(in crate::engine) program: Program,
     /// The modules that the program instantiates, each once,
@@ -567,6 +569,8 @@ impl Linker<'_> {
         // A `@use` may bind an input to a name that another instance offers,
         // which is known once every instance is.
         // What a `@use` that does not link would offer has no known facts to fit an input.
+        // A `@use` whose binding only leads to a name that another `@use` leaves unknown
+        // has no problem of its own.
         let mut bindings = Vec::with_capacity(self.bindings.len());
         for mut binding in std::mem::take(&mut self.bindings) {
             if let Identifier::Qualified { module, name } = &binding.predicate {
@@ -576,8 +580,22 @@ impl Linker<'_> {
 
                 match instances.resolve(module, name, binding.at) {
                     Ok(resolved) => binding.predicate = resolved,
-                    Err(problem) => {
-                        self.report(problem);
+                    Err(unresolved) => {
+                        match unresolved {
+                            Unresolved::Unknown(problem) => self.report(problem),
+                            Unresolved::BoundInCycle(cycle)
+                                if cycle.binds(&binding.alias, module, name) =>
+                            {
+                                self.report(
+                                    ModuleError::PassedInCycle {
+                                        module: module.clone(),
+                                        name: name.clone(),
+                                    }
+                                    .at(binding.at),
+                                );
+                            }
+                            _ => {}
+                        }
                         continue;
                     }
                 }
@@ -620,10 +638,11 @@ impl Linker<'_> {
         // the names that the program wrote itself are checked against what
         // the instantiations own, since the statements copied from modules
         // consist of exactly the owned names.
-        // A predicate that a `@use` that does not link would offer may have any facts:
-        // it becomes an input of the linked program, so that the statements that read it are
-        // checked. A statement that names anything else of such a `@use` is left out.
-        let mut offered_by_unlinked: Vec<Identifier> = Vec::new();
+        // A predicate that the problem of a `@use` leaves unknown becomes an input of the
+        // linked program: one that a `@use` that does not link would offer,
+        // and one behind a name that a `@use` binds to an unknown name or in a cycle.
+        // A statement that names anything else of a `@use` that does not link is left out.
+        let mut unknown_predicates: Vec<Identifier> = Vec::new();
         let mut statements = Vec::with_capacity(linked.len());
         for (mut statement, written_here) in linked {
             let mut names_unlinked = false;
@@ -635,19 +654,34 @@ impl Linker<'_> {
                     Identifier::Qualified { module, name } => {
                         let of_unlinked = unlinked.contains(module);
                         names_unlinked |= of_unlinked;
-                        match role {
-                            IdentifierRole::Predicate if of_unlinked => {
-                                let offered = Identifier::Iri(instance_name(module, name));
-                                if !offered_by_unlinked.contains(&offered) {
-                                    offered_by_unlinked.push(offered.clone());
-                                }
-
-                                Ok(offered)
+                        let resolved = match role {
+                            IdentifierRole::Predicate if of_unlinked => None,
+                            IdentifierRole::TypeName => {
+                                Some(instances.resolve_type(module, name, span)?)
                             }
-                            IdentifierRole::TypeName => instances.resolve_type(module, name, span),
-                            _ => instances.resolve(module, name, span),
-                        }
-                        .map(Some)
+                            _ => match instances.resolve(module, name, span) {
+                                Ok(resolved) => Some(resolved),
+                                // A statement copied from a module reads an unknown name
+                                // only where a `@use` binds an input to it.
+                                Err(Unresolved::Unknown(problem))
+                                    if written_here || of_unlinked =>
+                                {
+                                    return Err(problem);
+                                }
+                                Err(_) => None,
+                            },
+                        };
+
+                        Ok(Some(resolved.unwrap_or_else(|| {
+                            let unknown = Identifier::Iri(instance_name(module, name));
+                            if role == IdentifierRole::Predicate
+                                && !unknown_predicates.contains(&unknown)
+                            {
+                                unknown_predicates.push(unknown.clone());
+                            }
+
+                            unknown
+                        })))
                     }
                     other => {
                         if written_here && role == IdentifierRole::Predicate {
@@ -664,7 +698,7 @@ impl Linker<'_> {
                 Err(problem) => self.report(problem),
             }
         }
-        statements.extend(offered_by_unlinked.into_iter().map(|predicate| {
+        statements.extend(unknown_predicates.into_iter().map(|predicate| {
             Statement::Directive(Directive::Input(InputDirective {
                 predicate,
                 columns: None,

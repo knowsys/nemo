@@ -567,12 +567,12 @@ fn a_module_that_uses_itself_is_an_error() {
     assert_eq!(problem.field("module"), Some("loop"));
 }
 
-/// An input bound to the module's own offer of that input is an error.
+/// An input bound to the module's own offer of that input is an error of the `@use`.
 #[test]
 fn an_input_bound_to_its_own_offer_is_a_cycle() {
     // The module offers its input, which the `@use` binds to that very offer,
     // so following the name never reaches a predicate.
-    let errors = set(
+    let problem = load(
         "
         @use pass { inp: a::inp } as a .
         q(?x) :- a::inp(?x) .
@@ -580,16 +580,13 @@ fn an_input_bound_to_its_own_offer_is_a_cycle() {
         &[("pass", "@input inp . @output inp .")],
     )
     .expect_err("the binding leads back to itself");
-    // The `@use` and the rule that reads `a::inp` each follow the cycle.
-    assert_eq!(errors.len(), 2, "{errors:?}");
-    for problem in &errors {
-        assert_eq!(problem.code(), codes::PASSED_IN_CYCLE, "{problem:?}");
-        assert_eq!(problem.field("module"), Some("a"));
-        assert_eq!(problem.field("name"), Some("inp"));
-    }
+    assert_eq!(problem.code(), codes::PASSED_IN_CYCLE, "{problem:?}");
+    assert_eq!(problem.field("module"), Some("a"));
+    assert_eq!(problem.field("name"), Some("inp"));
 }
 
-/// Two instances whose inputs are bound to each other's offers are an error.
+/// Two instances whose inputs are bound to each other's offers are an error of each `@use`,
+/// which names the offer that it binds.
 #[test]
 fn inputs_bound_to_each_others_offers_are_a_cycle() {
     let errors = set(
@@ -601,9 +598,18 @@ fn inputs_bound_to_each_others_offers_are_a_cycle() {
         &[("pass", "@input inp . @output inp .")],
     )
     .expect_err("the bindings lead back to each other");
-    // Both `@use`s and the rule that reads `a::inp` each follow the cycle.
-    let found: Vec<_> = errors.iter().map(Diagnostic::code).collect();
-    assert_eq!(found, [codes::PASSED_IN_CYCLE; 3], "{errors:?}");
+    let found: Vec<_> = errors
+        .iter()
+        .map(|problem| (problem.code(), problem.field("module")))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (codes::PASSED_IN_CYCLE, Some("b")),
+            (codes::PASSED_IN_CYCLE, Some("a")),
+        ],
+        "{errors:?}"
+    );
 }
 
 /// A `@use` that leaves an input of the module unbound is an error.

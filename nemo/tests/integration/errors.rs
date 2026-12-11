@@ -83,6 +83,97 @@ fn a_use_that_does_not_link_hides_no_other_error() {
     );
 }
 
+/// Returns an engine with the module `pass`, which offers its input, and the module `reads`,
+/// which also offers what the rule on its fourth line derives from the input.
+fn with_modules_that_offer_their_input() -> Engine {
+    let mut engine = Engine::new();
+    for (name, text) in [
+        ("pass", "@input inp .\n@output inp .\n"),
+        (
+            "reads",
+            "@input inp .\n@output inp .\n@output out .\nout(?x) :- inp(?x) .\n",
+        ),
+    ] {
+        engine
+            .register_module(name, text)
+            .expect("the name is a module name");
+    }
+
+    engine
+}
+
+/// Inputs bound in a cycle are the error of each `@use` whose binding is part of the cycle.
+/// A `@use` whose binding leads into the cycle and a rule that reads one of the names add none.
+#[test]
+fn a_binding_cycle_is_the_error_of_its_uses_only() {
+    let errors = refused(
+        &mut with_modules_that_offer_their_input(),
+        "@use pass { inp: b::inp } as a .\n@use pass { inp: a::inp } as b .\n\
+         @use pass { inp: a::inp } as c .\nq(?x) :- c::inp(?x), a::inp(?x) .\n",
+    );
+    assert_eq!(
+        places(&errors),
+        [
+            (codes::PASSED_IN_CYCLE, String::from("test.rls"), 1),
+            (codes::PASSED_IN_CYCLE, String::from("test.rls"), 2),
+        ],
+        "{errors:#?}"
+    );
+}
+
+/// A rule that reads a name that a binding leaves unknown is checked like any other rule,
+/// and so is the module's own rule over the input, which keeps what it derives known.
+#[test]
+fn a_rule_over_a_name_that_a_binding_leaves_unknown_is_checked() {
+    let mut engine = with_modules_that_offer_their_input();
+    let errors = refused(
+        &mut engine,
+        "@use reads { inp: a::inp } as a .\nq(?x) :- a::out(?x) .\n\
+         r(?x, ?y) :- a::inp(?x) .\n",
+    );
+    assert_eq!(
+        places(&errors),
+        [
+            (codes::PASSED_IN_CYCLE, String::from("test.rls"), 1),
+            (codes::UNSAFE_VARIABLE, String::from("test.rls"), 3),
+        ],
+        "{errors:#?}"
+    );
+    assert!(engine.reports().is_empty(), "{:#?}", engine.reports());
+}
+
+/// An input bound to an unknown name is the error of that `@use` only:
+/// neither the module's rule over the input, nor a `@use` or a rule that reads the name that
+/// the module offers for it, adds one.
+#[test]
+fn a_binding_to_an_unknown_name_is_the_error_of_its_use_only() {
+    let errors = refused(
+        &mut with_modules_that_offer_their_input(),
+        "@use reads { inp: zzz::foo } as a .\n@use pass { inp: a::inp } as c .\n\
+         q(?x) :- a::out(?x), c::inp(?x) .\n",
+    );
+    assert_eq!(
+        places(&errors),
+        [(codes::UNKNOWN_MODULE, String::from("test.rls"), 1)],
+        "{errors:#?}"
+    );
+}
+
+/// A rule that reads an input bound to a name of a `@use` that does not link adds no error.
+#[test]
+fn a_binding_to_a_use_that_does_not_link_adds_no_error() {
+    let errors = refused(
+        &mut with_modules_that_offer_their_input(),
+        "d(1) .\n@use missing { x: d } as u .\n@use pass { inp: u::foo } as a .\n\
+         q(?x) :- a::inp(?x) .\n",
+    );
+    assert_eq!(
+        places(&errors),
+        [(codes::NO_SUCH_MODULE, String::from("test.rls"), 2)],
+        "{errors:#?}"
+    );
+}
+
 /// The errors of every module that the program uses are returned with those of the program,
 /// each once, however often the module is used, and in the module's text.
 #[test]

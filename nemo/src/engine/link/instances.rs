@@ -47,43 +47,43 @@ impl InstancesByAlias {
         self.by_alias.keys().map(String::as_str)
     }
 
-    /// Resolves an `alias::name` reference.
+    /// Resolves an `alias::name` reference of a program.
     ///
     /// A public name can stand for another instantiation's public name,
     /// if a `@use` bound an input to one,
     /// so the reference is followed until it reaches a name that is not qualified.
-    /// A chain that visits no name twice is at most as long as the number of public names,
-    /// so a longer one is a cycle.
+    /// The instantiations that a module makes are not followed like this:
+    /// a qualified name behind one of their inputs is a name of the program
+    /// (see [lookup](Self::lookup)).
     pub(super) fn resolve(
         &self,
         module: &str,
         name: &str,
         span: Option<Span>,
-    ) -> Result<Identifier, Diagnostic> {
-        let mut reached = self.lookup(module, name, span)?;
-        let names: usize = self
-            .by_alias
-            .values()
-            .map(|instance| instance.public.len())
-            .sum();
-        for _ in 0..=names {
+    ) -> Result<Identifier, Unresolved> {
+        let mut reached = self
+            .lookup(module, name, span)
+            .map_err(Unresolved::Unknown)?;
+        let mut passed = vec![(module.to_owned(), name.to_owned())];
+        loop {
             let Identifier::Qualified {
                 module: next,
                 name: offered,
-            } = &reached
+            } = reached
             else {
                 return Ok(reached);
             };
 
-            let (next, offered) = (next.clone(), offered.clone());
-            reached = self.lookup(&next, &offered, span)?;
-        }
+            let reference = (next, offered);
+            if let Some(start) = passed.iter().position(|earlier| *earlier == reference) {
+                return Err(Unresolved::BoundInCycle(Cycle(passed.split_off(start))));
+            }
 
-        Err(ModuleError::PassedInCycle {
-            module: module.to_owned(),
-            name: name.to_owned(),
+            reached = self
+                .lookup(&reference.0, &reference.1, span)
+                .map_err(|_| Unresolved::BoundToUnknown)?;
+            passed.push(reference);
         }
-        .at(span))
     }
 
     /// Resolves an `alias::name` reference to a type name of a module.
@@ -159,6 +159,42 @@ impl InstancesByAlias {
         };
 
         Ok(resolved.clone())
+    }
+}
+
+/// Why an `alias::name` reference stands for no name of the program.
+///
+/// The reference itself may be wrong, which is a problem where it is written.
+/// Otherwise it names an input that its module offers, and the problem is that of a `@use`:
+/// an offered input stands for the name that the `@use` of its module binds it to.
+#[derive(Debug)]
+pub(super) enum Unresolved {
+    /// No module is used under the alias, or the module does not offer the name.
+    Unknown(Diagnostic),
+    /// The bindings lead from the reference to an `alias::name` that is unknown.
+    BoundToUnknown,
+    /// The bindings lead from the reference around a cycle.
+    BoundInCycle(Cycle),
+}
+
+/// The `alias::name` references of a cycle, as pairs of alias and name.
+///
+/// Each names an offered input that the `@use` with its alias binds to the next reference,
+/// and the last one to the first.
+#[derive(Debug)]
+pub(super) struct Cycle(Vec<(String, String)>);
+
+impl Cycle {
+    /// Returns whether a binding of the `@use` with the given alias to the reference
+    /// `module::name` is part of the cycle.
+    pub(super) fn binds(&self, alias: &str, module: &str, name: &str) -> bool {
+        let bound_to = self.0.iter().cycle().skip(1);
+        self.0
+            .iter()
+            .zip(bound_to)
+            .any(|((user, _), (target, offered))| {
+                user == alias && target == module && offered == name
+            })
     }
 }
 
