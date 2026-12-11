@@ -313,11 +313,11 @@ fn directives_display_as_nemo_syntax() {
             Directive::Declare(DeclareDirective {
                 predicate: Identifier::bare("city"),
                 columns: vec![
-                    ColumnDeclaration {
+                    ArgumentDeclaration {
                         name: Some(String::from("name")),
                         datatype: TypeExpression::Base(BaseType::String),
                     },
-                    ColumnDeclaration {
+                    ArgumentDeclaration {
                         name: Some(String::from("location")),
                         datatype: TypeExpression::Tuple {
                             label: TypeLabel::Named(Identifier::bare("point")),
@@ -345,11 +345,11 @@ fn directives_display_as_nemo_syntax() {
             Directive::Input(InputDirective {
                 predicate: Identifier::bare("edge"),
                 columns: Some(vec![
-                    ColumnDeclaration {
+                    ArgumentDeclaration {
                         name: Some(String::from("source")),
                         datatype: TypeExpression::Base(BaseType::Any),
                     },
-                    ColumnDeclaration {
+                    ArgumentDeclaration {
                         name: None,
                         datatype: TypeExpression::Base(BaseType::Any),
                     },

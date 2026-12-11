@@ -36,7 +36,7 @@ pub use self::{
     attribute::Attribute,
     builder::{ProgramBuilder, RuleBuilder},
     directive::{
-        BaseDirective, BaseType, ColumnDeclaration, DeclareDirective, DefineDirective, Directive,
+        ArgumentDeclaration, BaseDirective, BaseType, DeclareDirective, DefineDirective, Directive,
         DirectiveOption, ExportDirective, ExternDirective, ImportDirective, InputDirective,
         Keyword, ModuleName, OptionValue, OutputDirective, ParameterDirective, PrefixDirective,
         TypeDirective, TypeExpression, TypeLabel, UseDirective,

@@ -37,7 +37,7 @@ pub(crate) fn parse(source: &str) -> Program {
 /// a file.
 pub(crate) fn parse_into(engine: &mut Engine, source: &str) -> Program {
     let file = engine
-        .add_source("test.rls", source)
+        .register_source("test.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
@@ -102,7 +102,7 @@ pub(crate) fn load_resources(source: &str, resources: &[(&str, &str)]) -> Engine
     let mut engine = Engine::new();
     for (name, content) in resources {
         engine
-            .set_resource(*name, content.as_bytes().to_vec())
+            .register_resource(*name, content.as_bytes().to_vec())
             .expect("the engine has no program");
     }
 
@@ -266,9 +266,9 @@ impl Responder {
         engine: &mut Engine,
         call: impl FnOnce(&mut Engine) -> Result<(), Diagnostic>,
     ) -> Result<(), Diagnostic> {
-        let own = engine.set_client(Some(Box::new(self.clone())));
+        let own = engine.set_remote_client(Some(Box::new(self.clone())));
         let outcome = call(engine);
-        engine.set_client(own);
+        engine.set_remote_client(own);
         outcome
     }
 

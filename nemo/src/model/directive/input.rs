@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::model::{ColumnDeclaration, Identifier, Span, fmt_list, span_ignoring_eq};
+use crate::model::{ArgumentDeclaration, Identifier, Span, fmt_list, span_ignoring_eq};
 
 /// An input declaration, such as `@input edge(source: any, target: any) .`.
 ///
@@ -25,7 +25,7 @@ pub struct InputDirective {
     pub predicate: Identifier,
     /// The declared columns, which fix the arity,
     /// or `None` if the arity follows from how the predicate is used.
-    pub columns: Option<Vec<ColumnDeclaration>>,
+    pub columns: Option<Vec<ArgumentDeclaration>>,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
 }

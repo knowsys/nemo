@@ -59,12 +59,12 @@ impl Run<'_> {
         let selected = Selection::of(self.arguments.export).reaches(engine);
         let declared = |predicate: &str| {
             engine
-                .exports()
+                .export_specs()
                 .iter()
                 .any(|specification| specification.predicate == predicate)
         };
         let mut specifications: Vec<ExportSpec> = engine
-            .exports()
+            .export_specs()
             .iter()
             .filter(|specification| selected.contains(&specification.predicate))
             .cloned()

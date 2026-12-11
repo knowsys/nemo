@@ -26,6 +26,15 @@ diagnostic_kinds! {
                         can be given a value this way: a parameter of a module gets its value \
                         from the `@use` of the module.",
                hint "declare the parameter with `@parameter` before setting it";
+        UnusedParameterValue { name: String }
+            => UNUSED_PARAMETER_VALUE = 6007, warning,
+               "the program has no parameter `${name}`, so the value set for it is not used",
+               explain "A value is set for a parameter that the program does not declare. \
+                        The value stays set, and a later program that declares the parameter \
+                        takes it. Only a parameter that the program itself declares with \
+                        `@parameter` takes a value this way: a parameter of a module gets its \
+                        value from the `@use` of the module.",
+               hint "declare the parameter with `@parameter`, or remove its value";
         ExtensionDeclaresBase
             => EXTENSION_DECLARES_BASE = 6101, error, "an extension cannot change `@base`",
                explain "An extension declares a `@base` other than that of the engine's \

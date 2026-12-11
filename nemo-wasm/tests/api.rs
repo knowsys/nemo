@@ -111,11 +111,11 @@ fn cursors_page_through_the_rows() {
     let mut engine = reasoned();
     let mut cursor = engine.cursor("ancestor").expect("the predicate exists");
     assert_eq!(cursor.remaining(), 3);
-    // A read returns as many rows as its budget, until the rows run out.
+    // A read returns as many rows as its limit, until the rows run out.
     let mut delivered = Vec::new();
     for expected in [2, 1, 0] {
         let rows = engine
-            .read_chunk(&mut cursor, Some(2), None)
+            .read_rows(&mut cursor, Some(2), None)
             .expect("the read succeeds");
         assert_eq!(rows.length(), expected);
         delivered.extend(rows.iter());
@@ -143,7 +143,7 @@ fn cursors_page_through_the_rows() {
     cursor.skip(2);
     assert_eq!((cursor.position(), cursor.remaining()), (2, 1));
     let rows = engine
-        .read_chunk(&mut cursor, Some(5), None)
+        .read_rows(&mut cursor, Some(5), None)
         .expect("the read succeeds");
     assert_eq!(rows.length(), 1);
     assert_eq!(field(&rows.get(0), "entryId").as_f64(), Some(2.0));
@@ -153,7 +153,7 @@ fn cursors_page_through_the_rows() {
 }
 
 /// The kind of a dateTime, a date and a duration is the name of its type,
-/// as `columnTypes` writes it.
+/// as `argumentTypes` writes it.
 #[wasm_bindgen_test]
 fn the_kind_of_a_temporal_value_is_the_name_of_its_type() {
     let typed = |lexical: &str, datatype: &str| {
@@ -175,7 +175,7 @@ fn the_kind_of_a_temporal_value_is_the_name_of_its_type() {
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let types = engine
-        .column_types("p")
+        .argument_types("p")
         .expect("the predicate is an output");
     let row: Array = engine
         .rows("p")
@@ -229,7 +229,7 @@ fn rows_have_the_parts_of_their_values_on_request() {
 
     let mut cursor = engine.cursor("p").expect("the predicate exists");
     let rows = engine
-        .read_chunk(&mut cursor, None, Some(vec![String::from("parts")]))
+        .read_rows(&mut cursor, None, Some(vec![String::from("parts")]))
         .expect("the read succeeds");
     let row = rows.get(0);
     let field = |object: &JsValue, name: &str| Reflect::get(object, &name.into()).expect("a field");
@@ -267,7 +267,7 @@ fn rows_have_the_parts_of_their_values_on_request() {
     // A form of another name is refused.
     let mut cursor = engine.cursor("p").expect("the predicate exists");
     engine
-        .read_chunk(&mut cursor, None, Some(vec![String::from("cells")]))
+        .read_rows(&mut cursor, None, Some(vec![String::from("cells")]))
         .expect_err("`cells` is no form");
 }
 
@@ -432,7 +432,7 @@ fn describe(value: &JsValue) -> String {
 fn registered_modules_are_what_a_use_reads() {
     let mut engine = NemoEngine::new();
     engine
-        .set_module(
+        .register_module(
             "lib::tc",
             String::from(
                 "@input edge . @output reach . reach(?x, ?y) :- edge(?x, ?y) . \
@@ -456,7 +456,7 @@ fn registered_modules_are_what_a_use_reads() {
 fn registered_resources_feed_imports() {
     let mut engine = NemoEngine::new();
     engine
-        .set_resource("data.csv", &JsValue::from_str("a,1\nb,2\nc,3\n"))
+        .register_resource("data.csv", &JsValue::from_str("a,1\nb,2\nc,3\n"))
         .expect("the resource registers");
     let program = NemoProgram::parse(
         String::from("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) ."),
@@ -643,7 +643,7 @@ fn predicates_report_their_roles_and_the_declared_outputs() {
     let mut cursor = engine.cursor("reach").expect("the predicate exists");
     assert_eq!(cursor.position(), 0);
     engine
-        .read_chunk(&mut cursor, Some(1), None)
+        .read_rows(&mut cursor, Some(1), None)
         .expect("the read succeeds");
     assert_eq!(cursor.position(), 1);
 }
@@ -660,7 +660,7 @@ fn an_output_that_no_other_statement_names_has_no_rows() {
     assert_eq!(engine.outputs().length(), 2);
     assert_eq!(engine.row_count("q").expect("`q` is an output"), 0);
     assert_eq!(engine.rows("q").expect("`q` is an output").length(), 0);
-    assert!(engine.column_types("q").is_none());
+    assert!(engine.argument_types("q").is_none());
     assert_eq!(engine.predicates().length(), 1);
 }
 
@@ -814,7 +814,7 @@ fn an_import_of_a_resource_that_was_not_provided_names_it() {
         hints
             .get(0)
             .as_string()
-            .is_some_and(|hint| hint.contains("setResource"))
+            .is_some_and(|hint| hint.contains("registerResource"))
     );
 }
 
@@ -823,7 +823,7 @@ fn an_import_of_a_resource_that_was_not_provided_names_it() {
 fn provided_resources_are_modules_and_their_data() {
     let mut engine = NemoEngine::new();
     engine
-        .set_resource(
+        .register_resource(
             "lib/data.rls",
             &JsValue::from_str(
                 "@import p from csv { resource: \"numbers.csv\", format: (int) } . @output p .",
@@ -848,7 +848,7 @@ fn provided_resources_are_modules_and_their_data() {
     assert_eq!(resource.as_string().as_deref(), Some("lib/numbers.csv"));
 
     engine
-        .set_resource("lib/numbers.csv", &JsValue::from_str("1\n2\n"))
+        .register_resource("lib/numbers.csv", &JsValue::from_str("1\n2\n"))
         .expect("the resource is provided");
     engine.reason().expect("the data is next to the module");
     assert_eq!(engine.row_count("q").expect("an output"), 2);
@@ -863,7 +863,7 @@ fn a_provided_module_is_read_by_the_next_program() {
         |offered: &str| format!("@use lib::m {{}} as m . q(?x) :- m::{offered}(?x) . @output q .");
     let mut engine = NemoEngine::new();
     engine
-        .set_resource("lib/m.rls", &JsValue::from_str("@output p . p(1) ."))
+        .register_resource("lib/m.rls", &JsValue::from_str("@output p . p(1) ."))
         .expect("the resource is provided");
     engine
         .set_program_text(uses("p"), None)
@@ -873,7 +873,7 @@ fn a_provided_module_is_read_by_the_next_program() {
 
     // The engine's program does not fit this text.
     engine
-        .set_resource(
+        .register_resource(
             "lib/m.rls",
             &JsValue::from_str("@output other . other(2) . other(3) ."),
         )
@@ -896,10 +896,10 @@ fn a_provided_module_is_read_by_the_next_program() {
 fn a_removed_resource_is_as_one_that_was_never_provided() {
     let mut engine = NemoEngine::new();
     engine
-        .set_resource("p.csv", &JsValue::from_str("1\n"))
+        .register_resource("p.csv", &JsValue::from_str("1\n"))
         .expect("the resource is provided");
     engine
-        .set_resource("r.csv", &JsValue::from_str("5\n"))
+        .register_resource("r.csv", &JsValue::from_str("5\n"))
         .expect("the resource is provided");
     engine
         .set_program_text(
@@ -915,12 +915,12 @@ fn a_removed_resource_is_as_one_that_was_never_provided() {
 
     assert!(
         engine
-            .remove_resource("p.csv")
+            .unregister_resource("p.csv")
             .expect("no run is suspended")
     );
     assert!(
         !engine
-            .remove_resource("p.csv")
+            .unregister_resource("p.csv")
             .expect("no run is suspended"),
         "nothing is provided under the name"
     );
@@ -1116,7 +1116,7 @@ fn retained_import_columns_trace_at_their_written_width() {
     };
     let mut pruned = NemoEngine::new();
     pruned
-        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .register_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     pruned.set_program(&program).expect("the program is set");
     pruned.reason().expect("reasoning reaches the fixpoint");
@@ -1127,7 +1127,7 @@ fn retained_import_columns_trace_at_their_written_width() {
     let mut retained = NemoEngine::new();
     retained.keep_import_columns().expect("not busy");
     retained
-        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .register_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     retained.set_program(&program).expect("the program is set");
     retained.reason().expect("reasoning reaches the fixpoint");
@@ -1160,7 +1160,7 @@ fn kept_predicates_are_stored_whole() {
         .keep_predicates(&Array::of1(&JsValue::from_str("p")))
         .expect("names select");
     engine
-        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .register_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     engine.set_program(&program).expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
@@ -1180,7 +1180,7 @@ fn a_keep_after_set_program_stores_what_the_program_left_out() {
     let names = |name: &str| JsValue::from(Array::of1(&JsValue::from_str(name)));
     let mut engine = NemoEngine::new();
     engine
-        .set_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
+        .register_resource("data.csv", &JsValue::from_str("a,label,7\nb,other,2\n"))
         .expect("the resource registers");
     engine.set_program(&program).expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");

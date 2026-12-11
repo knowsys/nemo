@@ -118,7 +118,7 @@ fn range_of(span: Span, sources: &SourceTexts) -> Option<SourceRange> {
 /// and [PARAMETER_WITHOUT_VALUE](nemo::codes::PARAMETER_WITHOUT_VALUE), the remedy itself
 /// depends on the frontend, so their hints are replaced.
 /// [NO_SUCH_RESOURCE](nemo::codes::NO_SUCH_RESOURCE) has no hint in the engine,
-/// and gets the one that names `setResource`.
+/// and gets the one that names `registerResource`.
 fn with_browser_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagnostics::Diagnostic {
     let code = diagnostic.code();
     if code == nemo::codes::NO_CLIENT {
@@ -135,7 +135,7 @@ fn with_browser_hints(diagnostic: nemo::diagnostics::Diagnostic) -> nemo::diagno
             .without_hints()
             .with_hint("give it a value with `setParameter`")
     } else if code == nemo::codes::NO_SUCH_RESOURCE {
-        diagnostic.with_hint("provide the resource with `setResource`")
+        diagnostic.with_hint("provide the resource with `registerResource`")
     } else {
         diagnostic
     }

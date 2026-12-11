@@ -1,8 +1,9 @@
-//! Filter pushdown: the stage that makes an import leave out the rows that no rule can use.
+//! Filter pushdown: the transformation that makes an import leave out the rows that no rule can
+//! use.
 //!
 //! A *reader* of an imported predicate is a positive body atom of the predicate.
-//! The stage applies to an imported predicate that only rule bodies read, and only positively,
-//! if every reader constrains some column in one of two ways:
+//! The transformation applies to an imported predicate that only rule bodies read, and only
+//! positively, if every reader constrains some column in one of two ways:
 //! - by a constant in the atom;
 //! - by a body comparison between a ground value and an expression over one of the atom's
 //!   variables. Such a comparison holds for every match of the rule,
@@ -12,12 +13,13 @@
 //! the disjunction, over the readers, of each reader's constraints.
 //! The import delivers only the rows that satisfy it,
 //! and an import that can ask its source for fewer rows, such as a SPARQL query, does so.
-//! A condition names the columns that it tests, so the stage names the columns of an import
+//! A condition names the columns that it tests,
+//! so the transformation names the columns of an import
 //! that does not name them.
 //!
 //! Every rule keeps its own filter, since the import delivers the rows that any reader uses.
 //!
-//! The stage narrows the predicate: the engine stores a part of what the written import
+//! The transformation narrows the predicate: the engine stores a part of what the written import
 //! delivers. So it leaves a protected predicate alone, and says that it does not keep a
 //! narrowed one whole.
 //! A proof over the narrowed program becomes one over the written program when each fact that
@@ -41,16 +43,16 @@ use crate::{
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
-/// The filter pushdown stage (see the module documentation).
+/// The filter pushdown transformation (see the module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct FilterPushdown;
 
 impl FilterPushdown {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "filter";
 }
 
-/// What one application of the stage notes:
+/// What one application of the transformation notes:
 /// the predicates whose imports it narrowed, and the narrowed imports.
 #[derive(Debug, Default)]
 pub(crate) struct NarrowedImports {
@@ -107,7 +109,7 @@ impl Transformation for FilterPushdown {
         context.recover_replaced_statements(proof, &record.replaced)
     }
 
-    /// The stage keeps every predicate whole except those whose imports it narrowed.
+    /// The transformation keeps every predicate whole except those whose imports it narrowed.
     fn keeps_whole(&self, record: &NarrowedImports, predicate: &str) -> bool {
         !record.predicates.contains(predicate)
     }
@@ -130,14 +132,15 @@ impl Reader {
     }
 }
 
-/// The imported predicates of a program that the stage may narrow, with their readers.
+/// The imported predicates of a program that the transformation may narrow, with their readers.
 struct Readers {
     /// The import directives of each imported predicate, by resolved name.
     imports: HashMap<String, Vec<StatementId>>,
-    /// The imported predicates that the stage leaves alone.
+    /// The imported predicates that the transformation leaves alone.
     ///
     /// These are those whose every fact is needed, those that a fact, a rule head or an `@input`
-    /// give facts too, those that the written program derives, though an earlier stage may have
+    /// give facts too, those that the written program derives,
+    /// though an earlier transformation may have
     /// replaced their rules by an import, and those that some rule negates.
     kept: HashSet<String>,
     /// Per imported predicate, its readers, or `None` once a reader constrains nothing.
@@ -220,7 +223,7 @@ impl Readers {
         }
     }
 
-    /// Returns the predicates that the stage narrows, with their readers,
+    /// Returns the predicates that the transformation narrows, with their readers,
     /// in the order of their names.
     ///
     /// Every reader of such a predicate constrains some column.
@@ -463,18 +466,18 @@ mod tests {
 
     use crate::{
         model::Program,
-        pipeline::{Pipeline, Stages},
+        pipeline::{Pipeline, Transformations},
     };
 
-    /// Runs the stage over a program, and returns the text of the import directives
-    /// that the stage wrote, one per line.
+    /// Runs the transformation over a program, and returns the text of the import directives
+    /// that the transformation wrote, one per line.
     fn narrowed_imports(source: &str) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
         let mut pipeline = Pipeline::new(program.clone());
-        let mut stages = Stages::new();
-        stages.push(FilterPushdown);
-        let revision = pipeline.apply(&stages);
+        let mut transformations = Transformations::new();
+        transformations.push(FilterPushdown);
+        let revision = pipeline.apply(&transformations);
         let staged = pipeline.program(revision);
 
         // The revision parses back to itself.
@@ -542,7 +545,7 @@ mod tests {
         );
     }
 
-    /// The stage leaves an import alone if its predicate is protected,
+    /// The transformation leaves an import alone if its predicate is protected,
     /// if a reader constrains nothing or negates it, or if a fact gives it rows too.
     #[test]
     fn an_import_whose_rows_may_all_be_read_stays_as_it_is() {

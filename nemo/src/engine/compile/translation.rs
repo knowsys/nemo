@@ -10,8 +10,8 @@
 //! It checks no statement, so only the validator finds a problem in the program.
 //!
 //! A program is validated as it is written, in stores apart from the engine's,
-//! before the pipeline stages run over it.
-//! The program that the stages make of it is validated in the engine's stores.
+//! before the transformations run over it.
+//! The program that the transformations make of it is validated in the engine's stores.
 //!
 //! The [TermEvaluator] evaluates terms of the engine's program outside a translation,
 //! as tracing does.

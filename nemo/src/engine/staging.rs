@@ -5,13 +5,13 @@
 //! [extend_program](crate::engine::Engine::extend_program),
 //! and, in an engine with a program, a change of a setting that the program depends on)
 //! first links its program and *stages* it: it makes a pipeline with the program as the
-//! written revision, validates it, and runs the pipeline stages over it.
-//! A change of a setting links and stages the programs that the engine was given again.
-//! An extension links them again too: it appends to the engine's program if linking reads
-//! the module files that the program was linked with,
-//! and stages them again with its statements if a module file changed.
+//! written revision, validates it, and runs the transformations over it.
+//! A change of a setting links nothing: it stages the engine's program again as it was linked.
+//! An extension links the programs that the engine was given again:
+//! it appends to the engine's program if linking reads the module files that the program was
+//! linked with, and stages them again with its statements if a module file changed.
 //! The method then [translates](translate) the staged program, which validates what the
-//! stages made of it, and stores the rows of its facts.
+//! transformations made of it, and stores the rows of its facts.
 //! The imports are left for the next run to [read](super::evaluate::read).
 //! The program methods share these steps, and differ in what they keep:
 //! a first program starts from nothing,
@@ -62,13 +62,13 @@ use crate::{
             projection_pushdown::ProjectionPushdown, sparql_rewrite, unused::UnusedStatements,
         },
     },
-    model::{Directive, Program, Statement},
-    pipeline::{Pipeline, Stages},
+    model::{Directive, Program, Statement, Term},
+    pipeline::{Pipeline, Transformations},
 };
 
-/// The names of the engine's own stages, which no other stage may have:
+/// The names of the engine's own transformations, which no other transformation may have:
 /// the two that run before the list, and those that the list starts with.
-const OWN_STAGES: [&str; 6] = [
+const OWN_TRANSFORMATIONS: [&str; 6] = [
     SubstituteParameters::NAME,
     FoldConstants::NAME,
     UnusedStatements::NAME,
@@ -77,44 +77,46 @@ const OWN_STAGES: [&str; 6] = [
     ProjectionPushdown::NAME,
 ];
 
-/// The pipeline stages of an engine (see [stages](Engine::stages)).
+/// The transformations of an engine (see
+/// [program_transformations](Engine::program_transformations)).
 #[derive(Debug, Clone)]
-pub(crate) struct EngineStages {
-    /// The stages, in order.
-    pub(crate) list: Stages,
-    /// The engine's own stages that the list starts with,
-    /// which the list may contain where a stage has one of their names.
-    own: Stages,
+pub(crate) struct EngineTransformations {
+    /// The transformations, in order.
+    pub(crate) list: Transformations,
+    /// The engine's own transformations that the list starts with,
+    /// which the list may contain where a transformation has one of their names.
+    own: Transformations,
 }
 
-impl EngineStages {
-    /// Makes `stages` the list, with the names of the engine's own stages reserved.
+impl EngineTransformations {
+    /// Makes `transformations` the list,
+    /// with the names of the engine's own transformations reserved.
     ///
     /// # Panics
     ///
-    /// Panics if a stage of `stages` has the name of one of the engine's own stages but is not
-    /// that stage.
-    pub(crate) fn set(&mut self, mut stages: Stages) {
+    /// Panics if a transformation of `transformations` has the name of one of the engine's own
+    /// transformations but is not that transformation.
+    pub(crate) fn set(&mut self, mut transformations: Transformations) {
         assert!(
-            stages.takes_names_from(&self.own, &OWN_STAGES),
-            "a stage has the name of one of the engine's own stages: {:?}",
-            stages.names()
+            transformations.takes_names_from(&self.own, &OWN_TRANSFORMATIONS),
+            "a transformation has the name of one of the engine's own transformations: {:?}",
+            transformations.names()
         );
-        stages.reserve(&OWN_STAGES);
-        self.list = stages;
+        transformations.reserve(&OWN_TRANSFORMATIONS);
+        self.list = transformations;
     }
 }
 
-impl Default for EngineStages {
-    /// Returns the engine's own pipeline stages, with their names reserved,
-    /// and those of the stages that run before the list.
+impl Default for EngineTransformations {
+    /// Returns the engine's own transformations, with their names reserved,
+    /// and those of the transformations that run before the list.
     fn default() -> Self {
-        let mut own = Stages::new();
+        let mut own = Transformations::new();
         own.push(UnusedStatements);
         own.push(sparql_rewrite::SparqlRewrite);
         own.push(FilterPushdown);
         own.push(ProjectionPushdown);
-        own.reserve(&OWN_STAGES);
+        own.reserve(&OWN_TRANSFORMATIONS);
         Self {
             list: own.clone(),
             own,
@@ -131,10 +133,11 @@ pub(in crate::engine) enum LoadKind {
     Extend,
     /// [set_program](Engine::set_program) in an engine with a program.
     Replace,
-    /// A change that stages the given programs again:
-    /// that of a setting that the engine's program depends on (see [restage](Engine::restage)),
+    /// A change that stages the engine's whole program again:
+    /// that of a setting that the program depends on, which stages it as it was linked
+    /// (see [restage](Engine::restage)),
     /// and [extend_program](Engine::extend_program) after a module of the engine's program
-    /// changed, which stages them with the extension.
+    /// changed, which links the given programs again and stages them with the extension.
     Restage,
     /// A change of the data that read imports read,
     /// which reads them again (see [reread](Engine::reread)).
@@ -154,7 +157,7 @@ impl LoadKind {
     }
 }
 
-/// A program method after the pipeline stages ran over its program.
+/// A program method after the transformations ran over its program.
 pub(in crate::engine) struct StagedLoad {
     /// The program method.
     pub(in crate::engine) kind: LoadKind,
@@ -165,7 +168,13 @@ pub(in crate::engine) struct StagedLoad {
     /// The text of each module file that the given programs were linked with,
     /// by the name that the file is registered under.
     pub(in crate::engine) modules: HashMap<String, String>,
-    /// The pipeline of the program: its written revision, and what the stages made of it.
+    /// Whether the method linked the given programs, and did not take the engine's program as
+    /// it was linked.
+    pub(in crate::engine) linked: bool,
+    /// The parameters that the written program itself declares,
+    /// each with the value that its declaration states.
+    pub(in crate::engine) stated: Vec<(String, Option<Term>)>,
+    /// The pipeline of the program: its written revision, and what the transformations made of it.
     ///
     /// It becomes the engine's if the method succeeds, and is dropped otherwise.
     pub(in crate::engine) pipeline: Pipeline,
@@ -173,7 +182,7 @@ pub(in crate::engine) struct StagedLoad {
     pub(in crate::engine) bindings: Vec<InputBinding>,
     /// The names of the module instances in the written program.
     pub(in crate::engine) instances: InstanceNames,
-    /// The values of the program's parameters, by name, which the parameter stage put in
+    /// The values of the program's parameters, by name, which the parameter transformation put in
     /// their place.
     pub(in crate::engine) parameters: HashMap<String, DataValue>,
     /// The predicates, by resolved name, whose imports are read again,
@@ -211,10 +220,10 @@ impl Engine {
     /// Links, writes and stages the program of a program method, translates it, and stores
     /// the rows of its facts (see [finish_loading](Self::finish_loading)).
     ///
-    /// A change of a setting passes no program: it links the given programs again.
-    /// A change of the data that imports read passes none either:
-    /// it writes the written program of the engine again,
-    /// and rebuilds the predicates in `reread`.
+    /// A change of a setting and a change of the data that imports read pass no program,
+    /// and link nothing: they write the engine's program again as it was linked,
+    /// with the values that are set for its parameters now.
+    /// A change of the data rebuilds the predicates in `reread`.
     /// An extension stages the given programs again if a module of the engine's program changed
     /// (see [link_extension](Self::link_extension)).
     /// A failed extension or change of a setting takes back what it reported
@@ -227,16 +236,13 @@ impl Engine {
     ) -> Result<(), Diagnostic> {
         tracing::info!(statements = program.statements.len(), "{}", kind.activity());
 
-        // The reports of linking the program are the program's too.
         let reports = self.reports.mark();
+        let links = !matches!(kind, LoadKind::Restage | LoadKind::Reread);
         let mut files = ModuleFiles::default();
         let (given, linked) = match kind {
-            LoadKind::Restage => {
-                let given = self.held().given.clone();
-                let linked = self.link_given(&given, &mut files);
-                (given, linked)
+            LoadKind::Restage | LoadKind::Reread => {
+                (self.held().given.clone(), Ok(self.held_linked()))
             }
-            LoadKind::Reread => (self.held().given.clone(), Ok(self.held_linked())),
             LoadKind::Extend => {
                 let mut given = self.held().given.clone();
                 let linked = self
@@ -253,20 +259,27 @@ impl Engine {
                 self.link_checked(program, &mut files),
             ),
         };
+        // The reports of linking stay while the program is linked as it is,
+        // so a change of a setting, which reports the problems of the program anew, keeps them.
+        self.reports.own_by_linking_since(reports);
+
         let mut instances = InstanceNames::default();
-        let written = linked.and_then(|linked| {
+        let mut stated = Vec::new();
+        let written = linked.map(|linked| {
             let mut program = linked.program;
-            self.supply_parameters(&mut program)?;
+            stated = self.supply_parameters(&mut program);
             instances = linked.instances;
-            Ok((self.write(program), linked.bindings))
+            (self.write(program), linked.bindings)
         });
-        // A change of the data that imports read links nothing.
-        let modules = match kind {
-            LoadKind::Reread => self.held().modules.clone(),
-            _ => files.texts(&self.sources),
+        let modules = if links {
+            files.texts(&self.sources)
+        } else {
+            self.held().modules.clone()
         };
         let mut load = self.stage_for(kind, given, written, reports)?;
         load.modules = modules;
+        load.linked = links;
+        load.stated = stated;
         load.instances = instances;
         load.reread = reread;
 
@@ -306,13 +319,27 @@ impl Engine {
         })
     }
 
-    /// Returns the written program of the engine as a linked program,
+    /// Returns the engine's program as it was linked,
     /// with the inputs that it binds and the names of its module instances.
+    ///
+    /// It is the written program of the engine,
+    /// in which each parameter has the value that its declaration states.
     fn held_linked(&self) -> Linked {
         let held = self.held();
+        let mut program = held.pipeline.program(held.pipeline.written());
+        for statement in &mut program.statements {
+            if let Statement::Directive(Directive::Parameter(parameter)) = statement
+                && let Some((_, stated)) = held
+                    .stated
+                    .iter()
+                    .find(|(name, _)| *name == parameter.variable.name)
+            {
+                parameter.value = stated.clone();
+            }
+        }
 
         Linked {
-            program: held.pipeline.program(held.pipeline.written()),
+            program,
             modules: Vec::new(),
             bindings: held.bindings.clone(),
             instances: held.instances.clone(),
@@ -384,10 +411,11 @@ impl Engine {
     /// if the engine has a program, and stores what the change needs
     /// (see [finish_loading](Self::finish_loading)).
     ///
-    /// The given programs are linked, written and staged with the new setting,
+    /// The program is written and staged with the new setting as it was linked,
+    /// so the change reads no module,
     /// and the result is compared with the engine's program as a replacement is:
     /// a statement that the change leaves as it was keeps what it stored.
-    /// If the programs no longer pass, `undo` puts the setting back,
+    /// If the program no longer passes, `undo` puts the setting back,
     /// the engine stays as it was, and the error is returned.
     pub(in crate::engine) fn restage(
         &mut self,
@@ -456,8 +484,8 @@ impl Engine {
     }
 
     /// Records a selection of predicates to keep.
-    /// If the engine has a program, it is [staged again](Self::restage), so that the stages
-    /// leave the selected predicates whole,
+    /// If the engine has a program, it is [staged again](Self::restage), so that the
+    /// transformations leave the selected predicates whole,
     /// which stores the facts that the program left out and keeps the rest.
     /// If that fails, the selection is withdrawn.
     pub(in crate::engine) fn keep_selected(
@@ -470,16 +498,16 @@ impl Engine {
         })
     }
 
-    /// Runs the pipeline stages over the written revision of a program method,
+    /// Runs the transformations over the written revision of a program method,
     /// which began at the report mark `reports`.
     ///
-    /// The program as written is validated on its own before the stages run,
+    /// The program as written is validated on its own before the transformations run,
     /// in stores apart from the engine's, which also resolves its parameters.
-    /// So the stages see only a program that passes,
+    /// So the transformations see only a program that passes,
     /// the type analysis and the stratification are checked on the written statements,
-    /// and the translation of the program that the stages make of it reports nothing new.
-    /// The parameter stage then replaces the parameters by their values,
-    /// and the registered stages follow.
+    /// and the translation of the program that the transformations make of it reports nothing new.
+    /// The parameter transformation then replaces the parameters by their values,
+    /// and the registered transformations follow.
     ///
     /// A method whose program could not be linked or written, or does not pass, ends here
     /// (see [fail](Self::fail)).
@@ -493,8 +521,9 @@ impl Engine {
         let staged = written.and_then(|(mut pipeline, bindings)| {
             let (parameters, referenced_types) =
                 self.validate_written(&pipeline, kind, &bindings)?;
-            let stages = self.stages_with(&parameters, referenced_types, &pipeline);
-            pipeline.apply(&stages);
+            let transformations =
+                self.transformations_with(&parameters, referenced_types, &pipeline);
+            pipeline.apply(&transformations);
             Ok((pipeline, bindings, parameters))
         });
 
@@ -503,6 +532,8 @@ impl Engine {
                 kind,
                 given,
                 modules: HashMap::new(),
+                linked: true,
+                stated: Vec::new(),
                 pipeline,
                 bindings,
                 instances: InstanceNames::default(),
@@ -513,23 +544,23 @@ impl Engine {
         }
     }
 
-    /// Returns the stages that a written program passes through:
-    /// the parameter stage with the given values,
+    /// Returns the transformations that a written program passes through:
+    /// the parameter transformation with the given values,
     /// constant folding with the types that `@type` definitions declare,
-    /// then the registered stages.
-    pub(in crate::engine) fn stages_with(
+    /// then the registered transformations.
+    pub(in crate::engine) fn transformations_with(
         &mut self,
         parameters: &HashMap<String, DataValue>,
         referenced_types: ReferencedTypes,
         pipeline: &Pipeline,
-    ) -> Stages {
+    ) -> Transformations {
         let folding = FoldConstants::new(referenced_types, self.context);
         let statements = pipeline
             .statements(pipeline.written())
             .map(|(_, statement)| statement);
         let substitution = SubstituteParameters::new(parameters, statements);
         self.settings
-            .stages
+            .transformations
             .list
             .preceded_by(folding)
             .preceded_by(substitution)
@@ -558,6 +589,11 @@ impl Engine {
         } else {
             reports
         };
+        // Every method reports the values that its program leaves unused,
+        // so those that the engine's program left unused go with it.
+        if outcome.is_ok() {
+            self.reports.forget_unused_values_before(reports);
+        }
         self.reports
             .present_since(reports, known, |report| program.written.present(report));
 
@@ -569,6 +605,7 @@ impl Engine {
                 self.loaded = Some(LoadedProgram {
                     given: load.given,
                     modules: load.modules,
+                    stated: load.stated,
                     pipeline: load.pipeline,
                     written: program.written,
                     bindings: load.bindings,
@@ -576,13 +613,15 @@ impl Engine {
                     compiled: Arc::new(compiled),
                 });
 
-                // A replacement and a method that stages the given programs again report the
-                // problems of the whole program, so the earlier reports about the program go.
-                // A change of the data that imports read keeps them, since it does not link
-                // the program again, and so does an extension that appends to the program.
+                // A replacement and a method that stages the whole program again report the
+                // problems of the whole program, so the earlier reports about the program go,
+                // and those of its linking too if the method linked it again.
+                // A change of the data that imports read keeps them, since it changes nothing
+                // that the program is checked for, and so does an extension that appends to
+                // the program.
                 // The reports about reading imports stay while the rows read do.
                 if matches!(load.kind, LoadKind::Replace | LoadKind::Restage) {
-                    self.reports.forget_before(reports);
+                    self.reports.forget_before(reports, load.linked);
                 }
 
                 tracing::debug!(
@@ -758,20 +797,19 @@ impl Engine {
     }
 
     /// Gives the `@parameter` declarations of a program the values set through
-    /// [set_parameter](Engine::set_parameter), whatever values they state.
+    /// [set_parameter](Engine::set_parameter), whatever values they state,
+    /// and returns each parameter that the program declares with the value that its
+    /// declaration states.
     ///
     /// Only the declarations of the program itself are given values.
     /// The values of a module instance's parameters come from its `@use`.
-    /// Fails for a value whose parameter is not declared.
+    /// A value whose parameter is not declared is reported with a warning,
+    /// and waits for a program that declares the parameter.
     pub(in crate::engine) fn supply_parameters(
-        &self,
+        &mut self,
         program: &mut Program,
-    ) -> Result<(), Diagnostic> {
-        if self.settings.parameters.is_empty() {
-            return Ok(());
-        }
-
-        let mut declared: Vec<String> = Vec::new();
+    ) -> Vec<(String, Option<Term>)> {
+        let mut stated = Vec::new();
         for statement in &mut program.statements {
             let Statement::Directive(Directive::Parameter(parameter)) = statement else {
                 continue;
@@ -782,41 +820,49 @@ impl Engine {
                 continue;
             }
 
-            if let Some(value) = self.settings.parameters.get(name) {
-                parameter.value = Some(value.clone());
-            }
-
-            declared.push(name.clone());
+            let value = match self.settings.parameters.get(name) {
+                Some(value) => parameter.value.replace(value.clone()),
+                None => parameter.value.clone(),
+            };
+            stated.push((name.clone(), value));
         }
 
-        let Some(unknown) = self
+        let declared: Vec<&str> = stated.iter().map(|(name, _)| name.as_str()).collect();
+        let mut unused: Vec<&String> = self
             .settings
             .parameters
             .keys()
-            .find(|name| !declared.contains(name))
-        else {
-            return Ok(());
-        };
+            .filter(|name| !declared.contains(&name.as_str()))
+            .collect();
+        unused.sort();
+        for name in unused {
+            let warning = EngineError::UnusedParameterValue { name: name.clone() }.diagnostic();
+            let warning = with_declared_parameters(warning, &declared);
+            self.reports.add_unused_value_report(warning, &self.sources);
+        }
 
-        let mut problem = EngineError::UnknownParameter {
-            name: unknown.clone(),
+        stated
+    }
+
+    /// Returns the error of a value for a parameter that the engine's program does not
+    /// declare, or `None` if the program declares it or the engine has no program.
+    pub(in crate::engine) fn undeclared_parameter(&self, name: &str) -> Option<Diagnostic> {
+        let held = self.loaded.as_ref()?;
+        let declared: Vec<&str> = held.stated.iter().map(|(name, _)| name.as_str()).collect();
+        if declared.contains(&name) {
+            return None;
+        }
+
+        let problem = EngineError::UnknownParameter {
+            name: name.to_owned(),
         }
         .diagnostic();
-        if !declared.is_empty() {
-            declared.sort();
-            declared.dedup();
-            problem = problem.with_note(format!(
-                "the program declares: `${}`",
-                declared.join("`, `$")
-            ));
-        }
-
-        Err(problem)
+        Some(with_declared_parameters(problem, &declared))
     }
 
     /// Makes the pipeline of a linked program, which is its written revision.
     ///
-    /// The stages over the pipeline keep whole the predicates that the calls of
+    /// The transformations over the pipeline keep whole the predicates that the calls of
     /// [keep_predicates](Engine::keep_predicates) select,
     /// and every column of every import after
     /// [keep_import_columns](Engine::keep_import_columns).
@@ -836,7 +882,7 @@ impl Engine {
     /// [keep_predicates](Engine::keep_predicates) select.
     ///
     /// A selection by role leaves out the predicates that no statement derives or gives
-    /// facts, since no stage can leave out facts that they do not have.
+    /// facts, since no transformation can leave out facts that they do not have.
     fn selected_predicates(&self, pipeline: &Pipeline) -> HashSet<String> {
         let mut predicates = HashSet::new();
         if self.settings.kept.is_empty() {
@@ -886,7 +932,7 @@ impl Engine {
         call: impl FnOnce(&mut Engine, Program) -> Result<(), Diagnostic>,
     ) -> Result<(), Vec<Diagnostic>> {
         let file = self
-            .add_transient_source(name, text)
+            .register_transient_source(name, text)
             .map_err(|refused| vec![refused])?;
         let (program, diagnostics) = self.parse_source(file);
         if diagnostics
@@ -898,4 +944,20 @@ impl Engine {
 
         call(self, program).map_err(|failed| vec![failed])
     }
+}
+
+/// Returns a diagnostic about a parameter that a program does not declare,
+/// with a note that lists the parameters that the program does declare, if it declares any.
+fn with_declared_parameters(diagnostic: Diagnostic, declared: &[&str]) -> Diagnostic {
+    if declared.is_empty() {
+        return diagnostic;
+    }
+
+    let mut declared = declared.to_vec();
+    declared.sort_unstable();
+    declared.dedup();
+    diagnostic.with_note(format!(
+        "the program declares: `${}`",
+        declared.join("`, `$")
+    ))
 }

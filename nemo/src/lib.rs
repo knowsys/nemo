@@ -8,7 +8,7 @@
 //!
 //! The engine sends its requests for remote data through a [client](engine::remote::Client).
 //! A new engine uses the HTTP client of the `http` feature, if the crate is built with it,
-//! and [set_client](engine::Engine::set_client) replaces the client.
+//! and [set_remote_client](engine::Engine::set_remote_client) replaces the client.
 //! [start_reason](engine::Engine::start_reason) sends nothing.
 //! It returns the pending requests, and [resume](engine::Engine::resume) accepts the responses
 //! (see [engine::remote]).

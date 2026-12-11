@@ -45,7 +45,7 @@ impl Run<'_> {
             let name = engine.predicate_text(predicate);
             let mut cursor = engine.cursor(predicate)?;
             while !cursor.is_done() {
-                let chunk = engine.read_chunk(&mut cursor, PredicateCursor::BUDGET)?;
+                let chunk = engine.read_rows(&mut cursor, PredicateCursor::DEFAULT_LIMIT)?;
                 for row in chunk.rows() {
                     let terms: Vec<String> = row
                         .iter()

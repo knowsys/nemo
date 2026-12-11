@@ -7,7 +7,7 @@
 //! What they need of the program beyond its statements, such as the values of its parameters,
 //! comes through a [TermResolver].
 //! The pipeline resolves names with them, and the translation uses them on the program that
-//! the pipeline stages made.
+//! the transformations made.
 //!
 //! The submodules:
 //!

@@ -13,6 +13,10 @@
 //! A report about what a run derived belongs to the table that the run gave rows,
 //! and stays while the table's derived rows do
 //! (see [drop_run_reports](Reports::drop_run_reports)).
+//! A report of linking a program stays until the program is linked again
+//! (see [forget_before](Reports::forget_before)),
+//! and one about a value set for a parameter that the program does not declare stays until
+//! the next method that stages the program.
 
 use std::fmt::Display;
 
@@ -55,6 +59,10 @@ struct Entry {
 enum Owner {
     /// The program that the report is about.
     Program,
+    /// The linking of the program: reading its modules and copying them into it.
+    Linking,
+    /// A value that is set for a parameter that the program does not declare.
+    UnusedValue,
     /// The import whose directive is at this position among the statements of the engine's
     /// staged program.
     Import(usize),
@@ -78,6 +86,12 @@ impl Reports {
         sources: &Sources,
     ) {
         self.make(sources.locate(diagnostic), Owner::Run(table));
+    }
+
+    /// Adds a report about a value that is set for a parameter that the program does not
+    /// declare, as [add](Self::add) does.
+    pub(crate) fn add_unused_value_report(&mut self, diagnostic: Diagnostic, sources: &Sources) {
+        self.make(sources.locate(diagnostic), Owner::UnusedValue);
     }
 
     /// Adds a new report that belongs to `owner`.
@@ -157,9 +171,32 @@ impl Reports {
         });
     }
 
-    /// Drops the reports about the program that were made before `mark` was taken.
-    pub(crate) fn forget_before(&mut self, mark: ReportMark) {
-        self.retain(|entry| entry.number >= mark.0 || entry.owner != Owner::Program);
+    /// Makes the reports made since `mark` that belong to the program belong to its linking.
+    pub(crate) fn own_by_linking_since(&mut self, mark: ReportMark) {
+        let at = self.position(mark);
+        for entry in &mut self.entries[at..] {
+            if entry.owner == Owner::Program {
+                entry.owner = Owner::Linking;
+            }
+        }
+    }
+
+    /// Drops the reports about the program that were made before `mark` was taken,
+    /// and those of its linking too if the program was `linked` again since.
+    pub(crate) fn forget_before(&mut self, mark: ReportMark, linked: bool) {
+        self.retain(|entry| {
+            entry.number >= mark.0
+                || match entry.owner {
+                    Owner::Program | Owner::UnusedValue => false,
+                    Owner::Linking => !linked,
+                    Owner::Import(_) | Owner::Run(_) => true,
+                }
+        });
+    }
+
+    /// Drops the reports about unused parameter values that were made before `mark` was taken.
+    pub(crate) fn forget_unused_values_before(&mut self, mark: ReportMark) {
+        self.retain(|entry| entry.number >= mark.0 || entry.owner != Owner::UnusedValue);
     }
 
     /// Drops the reports about what the runs did to give the tables that `dropped` selects

@@ -5,7 +5,7 @@
 //! and for an import with a `where` clause, which fetches while the rules are applied.
 //!
 //! [reason](Engine::reason) sends the requests through the engine's [Client]
-//! (see [set_client](Engine::set_client)), waits for the responses, and continues.
+//! (see [set_remote_client](Engine::set_remote_client)), waits for the responses, and continues.
 //! [start_reason](Engine::start_reason) sends nothing.
 //! It returns [Progress::Suspended] with the requests, each under a [RequestId],
 //! and reasoning is then *suspended*.
@@ -59,7 +59,7 @@ pub(super) struct ResourceRequest {
     pub(super) statement: usize,
     /// The resource name, which diagnostics give.
     ///
-    /// It is the name under which [set_resource](Engine::set_resource) would register the
+    /// It is the name under which [register_resource](Engine::register_resource) would register the
     /// resource's bytes, which are then read without a request.
     pub(super) resource: String,
     /// The request that fetches the resource.

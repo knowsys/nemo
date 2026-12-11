@@ -14,10 +14,10 @@ use crate::{
 use super::RuleTypes;
 
 /// The types that the type analysis of [check_program](crate::engine::Engine::check_program)
-/// inferred: what each predicate's columns can hold,
+/// inferred: what each predicate's arguments can hold,
 /// and what each rule's variables can hold once the rule's conditions narrowed them.
 ///
-/// [type_syntax](Self::type_syntax) writes a type in declaration syntax.
+/// [type_text](Self::type_text) writes a type in declaration syntax.
 #[derive(Debug, Clone)]
 pub struct InferredTypes {
     /// The scope that the program's names are resolved in.
@@ -61,11 +61,11 @@ impl InferredTypes {
         }
     }
 
-    /// Returns the types that each column of a predicate can hold.
+    /// Returns the types that each argument of a predicate can hold.
     ///
     /// The name is resolved against the program's `@base` and `@prefix` declarations.
     /// Returns `None` for a name the program does not use.
-    pub fn predicate(&self, name: &Identifier) -> Option<&[Type]> {
+    pub fn argument_types(&self, name: &Identifier) -> Option<&[Type]> {
         let name = self.scope.resolve(name, None).ok()?;
         self.predicates.get(&name).map(Vec::as_slice)
     }
@@ -76,18 +76,18 @@ impl InferredTypes {
         &self.rules
     }
 
-    /// Returns the display of one of these types in declaration syntax.
+    /// Returns one of these types in declaration syntax.
     ///
     /// A type that contains itself, such as the type of a list, is written with an equation:
     /// `T where T = nil() | cons(int, T)`.
-    pub fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
-        TypeSyntax::within(datatype, &self.referenced)
+    pub fn type_text(&self, datatype: &Type) -> String {
+        TypeSyntax::within(datatype, &self.referenced).to_string()
     }
 }
 
 /// Returns the variable types of a compiled program's rules, one entry per source position.
 ///
-/// The pipeline stages may replace one written rule by several,
+/// The transformations may replace one written rule by several,
 /// in which each variable of the written rule keeps its name,
 /// so a variable's type is the union of its types in all of them.
 fn rule_types(compiled: &CompiledProgram) -> Vec<RuleTypes> {

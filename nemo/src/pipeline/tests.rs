@@ -1,4 +1,4 @@
-//! Tests of the pipeline: its written revision, commits, stage lists, and fresh names.
+//! Tests of the pipeline: its written revision, commits, transformation lists, and fresh names.
 
 use super::*;
 
@@ -50,7 +50,8 @@ fn the_written_revision_is_the_given_program() {
     );
 }
 
-/// A commit without changes keeps every statement, and its revision counts as run by its stage.
+/// A commit without changes keeps every statement,
+/// and its revision counts as run by its transformation.
 #[test]
 fn keeping_is_the_default() {
     let (mut pipeline, revision) = loaded();
@@ -134,7 +135,8 @@ fn adding_places_a_statement_before_its_place() {
     assert_eq!(pipeline.statement(ids[2]).to_string(), "edge(2) .");
 }
 
-/// A stage that replaces every rule by `reach(?x) :- name(?x) .`, where `name` is the stage's
+/// A transformation that replaces every rule by `reach(?x) :- name(?x) .`,
+/// where `name` is the transformation's
 /// name.
 struct RenameBodies(&'static str);
 
@@ -158,57 +160,58 @@ impl Transformation for RenameBodies {
     }
 }
 
-/// The stages of a list run in list order, each over what the stage before it wrote.
+/// The transformations of a list run in list order,
+/// each over what the transformation before it wrote.
 #[test]
-fn stages_run_in_list_order() {
+fn transformations_run_in_list_order() {
     let (mut pipeline, _) = loaded();
-    let mut stages = Stages::new();
-    stages.push(RenameBodies("alpha"));
-    stages.push(RenameBodies("beta"));
+    let mut transformations = Transformations::new();
+    transformations.push(RenameBodies("alpha"));
+    transformations.push(RenameBodies("beta"));
 
-    let revision = pipeline.apply(&stages);
+    let revision = pipeline.apply(&transformations);
     assert!(pipeline.ran("alpha") && pipeline.ran("beta"));
-    assert_eq!(pipeline.stage(revision), Some("beta"));
+    assert_eq!(pipeline.transformation(revision), Some("beta"));
     assert_eq!(
         pipeline.program(revision).to_string(),
         "edge(1) .\nreach(?x) :- beta(?x) .\nedge(2) ."
     );
 }
 
-/// A stage is inserted directly before or after the named stage.
+/// A transformation is inserted directly before or after the named transformation.
 #[test]
-fn stage_lists_support_insertion() {
-    let mut stages = Stages::new();
-    stages.push(RenameBodies("normalize"));
-    stages.push(RenameBodies("validate"));
-    stages.insert_before("validate", RenameBodies("custom"));
-    stages.insert_after("normalize", RenameBodies("early"));
+fn transformation_lists_support_insertion() {
+    let mut transformations = Transformations::new();
+    transformations.push(RenameBodies("normalize"));
+    transformations.push(RenameBodies("validate"));
+    transformations.insert_before("validate", RenameBodies("custom"));
+    transformations.insert_after("normalize", RenameBodies("early"));
     assert_eq!(
-        stages.names(),
+        transformations.names(),
         vec!["normalize", "early", "custom", "validate"]
     );
 }
 
-/// Inserting a stage beside a name that no stage has panics.
+/// Inserting a transformation beside a name that no transformation has panics.
 #[test]
-#[should_panic(expected = "there is no stage named `missing`")]
-fn inserting_beside_an_unknown_stage_panics() {
-    let mut stages = Stages::new();
-    stages.push(RenameBodies("normalize"));
-    stages.insert_before("missing", RenameBodies("x"));
+#[should_panic(expected = "there is no transformation named `missing`")]
+fn inserting_beside_an_unknown_transformation_panics() {
+    let mut transformations = Transformations::new();
+    transformations.push(RenameBodies("normalize"));
+    transformations.insert_before("missing", RenameBodies("x"));
 }
 
-/// A stage that requires other stages and rewrites through a function.
-struct RequiringStage {
-    /// The stage's name.
+/// A transformation that requires other transformations and changes the program through a function.
+struct RequiringTransformation {
+    /// The transformation's name.
     name: &'static str,
-    /// The stages it requires.
+    /// The transformations it requires.
     requires: &'static [&'static str],
     /// The rewrite.
     rewrite: fn(&mut Commit<'_>),
 }
 
-impl Transformation for RequiringStage {
+impl Transformation for RequiringTransformation {
     type TransformationRecord = ();
 
     fn name(&self) -> &'static str {
@@ -228,39 +231,41 @@ impl Transformation for RequiringStage {
     }
 }
 
-/// A stage that rewrites nothing and requires the given stages.
-fn idle(name: &'static str, requires: &'static [&'static str]) -> RequiringStage {
-    RequiringStage {
+/// A transformation that rewrites nothing and requires the given transformations.
+fn idle(name: &'static str, requires: &'static [&'static str]) -> RequiringTransformation {
+    RequiringTransformation {
         name,
         requires,
         rewrite: |_| {},
     }
 }
 
-/// A stage listed before a stage that it requires panics.
+/// A transformation listed before a transformation that it requires panics.
 #[test]
-#[should_panic(expected = "the `late` stage requires the `early` stage before it")]
-fn a_stage_before_what_it_requires_panics() {
+#[should_panic(
+    expected = "the `late` transformation requires the `early` transformation before it"
+)]
+fn a_transformation_before_what_it_requires_panics() {
     let (mut pipeline, _) = loaded();
-    let mut stages = Stages::new();
-    stages.push(idle("late", &["early"]));
-    stages.push(idle("early", &[]));
-    let _ = pipeline.apply(&stages);
+    let mut transformations = Transformations::new();
+    transformations.push(idle("late", &["early"]));
+    transformations.push(idle("early", &[]));
+    let _ = pipeline.apply(&transformations);
 }
 
-/// A stage listed after the stages that it requires runs.
+/// A transformation listed after the transformations that it requires runs.
 #[test]
-fn a_stage_after_what_it_requires_runs() {
+fn a_transformation_after_what_it_requires_runs() {
     let (mut pipeline, _) = loaded();
-    let mut stages = Stages::new();
-    stages.push(idle("early", &[]));
-    stages.push(idle("late", &["early"]));
-    pipeline.apply(&stages);
+    let mut transformations = Transformations::new();
+    transformations.push(idle("early", &[]));
+    transformations.push(idle("late", &["early"]));
+    pipeline.apply(&transformations);
     assert!(pipeline.ran("late"));
 }
 
 /// A fresh name is its stem and a hash of what the predicate stands for,
-/// so it is the same in every program, whatever else a stage names.
+/// so it is the same in every program, whatever else a transformation names.
 #[test]
 fn fresh_names_follow_what_the_predicate_stands_for() {
     let mut pipeline = Pipeline::new(Program::new(vec![rule("reach", "edge")]));
@@ -342,10 +347,10 @@ fn a_commit_says_which_predicates_are_protected() {
 }
 
 /// The protected predicates are those of the written program.
-/// A predicate whose rule an earlier stage replaced by an import is still protected,
-/// though no rule of the later stage's input derives it.
+/// A predicate whose rule an earlier transformation replaced by an import is still protected,
+/// though no rule of the later transformation's input derives it.
 #[test]
-fn a_later_stage_is_told_what_the_written_program_protects() {
+fn a_later_transformation_is_told_what_the_written_program_protects() {
     let (mut pipeline, written) = loaded();
     let reach = pipeline.revision_statements(written)[1];
 

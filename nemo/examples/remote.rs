@@ -1,4 +1,4 @@
-//! Remote imports without a network: a client set with `set_client`,
+//! Remote imports without a network: a client set with `set_remote_client`,
 //! and a run that returns its requests and takes the responses.
 //!
 //! Usage: `cargo run -p nemo --example remote`
@@ -42,7 +42,7 @@ fn main() {
     // `reason` sends the requests of the program's imports through the engine's client.
     // Built with the `http` feature, a new engine has an HTTP client. This one gets its own.
     let mut engine = Engine::new();
-    engine.set_client(Some(Box::new(Fixtures)));
+    engine.set_remote_client(Some(Box::new(Fixtures)));
     engine
         .set_program_text("cities.rls", PROGRAM)
         .expect("the program is set");

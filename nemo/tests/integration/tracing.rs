@@ -547,7 +547,7 @@ fn module_rules_attribute_back_to_their_use() {
 
     // A `@use` resolves against the directory of the file it stands in.
     let file = engine
-        .add_source(directory.join("main.rls").display().to_string(), source)
+        .register_source(directory.join("main.rls").display().to_string(), source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1015,7 +1015,7 @@ fn a_fact_of_a_predicate_without_arguments_is_checked_once_no_import_can_size_it
     let fact = |text: &str| Fact::parse(text).expect("the fact parses");
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", Vec::<u8>::new())
+        .register_resource("p.csv", Vec::<u8>::new())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -1188,7 +1188,7 @@ fn a_predicate_of_a_module_is_traced_by_its_path() {
 fn a_traced_fact_reads_an_offered_name_as_the_program_does() {
     let mut engine = Engine::new();
     engine
-        .set_module(
+        .register_module(
             "lib",
             "@base <http://b.org/> . @input e . @output r, e . r(?x) :- e(?x) .",
         )
@@ -1228,7 +1228,7 @@ fn predicates_that_end_in_a_question_mark_are_traced_in_brackets() {
 fn a_path_is_written_after_every_change_of_the_program() {
     let mut engine = Engine::new();
     engine
-        .set_module(
+        .register_module(
             "tc",
             "@input edge . @output reach, edge . reach(?x, ?y) :- edge(?x, ?y) .",
         )
@@ -1272,7 +1272,7 @@ fn a_path_is_checked_as_the_predicate_that_it_names() {
     // An unread import can still give the predicate its number of arguments.
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", Vec::<u8>::new())
+        .register_resource("p.csv", Vec::<u8>::new())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -1290,7 +1290,7 @@ fn a_path_is_checked_as_the_predicate_that_it_names() {
     // A predicate that is not kept in full is refused.
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,7\n2,2\n".to_vec())
+        .register_resource("p.csv", b"1,7\n2,2\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(

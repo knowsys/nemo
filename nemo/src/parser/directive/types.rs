@@ -3,7 +3,7 @@
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    model::{BaseType, ColumnDeclaration, Identifier, TypeExpression, TypeLabel},
+    model::{ArgumentDeclaration, BaseType, Identifier, TypeExpression, TypeLabel},
     parser::{cursor::Parser, lexer::TokenKind},
 };
 
@@ -11,12 +11,15 @@ impl Parser<'_> {
     /// Parses column declarations through the closing `)`.
     ///
     /// `closing` describes the `)` in the error if it is missing.
-    pub(super) fn columns(&mut self, closing: &str) -> Result<Vec<ColumnDeclaration>, Diagnostic> {
+    pub(super) fn columns(
+        &mut self,
+        closing: &str,
+    ) -> Result<Vec<ArgumentDeclaration>, Diagnostic> {
         self.list(&TokenKind::ParenClose, closing, Self::column)
     }
 
     /// Parses one column declaration, which is a type with an optional `name:` before it.
-    fn column(&mut self) -> Result<ColumnDeclaration, Diagnostic> {
+    fn column(&mut self) -> Result<ArgumentDeclaration, Diagnostic> {
         let name = if self.at(&TokenKind::Ident) && self.peek_second() == &TokenKind::Colon {
             let token = self.advance();
             self.advance();
@@ -25,7 +28,7 @@ impl Parser<'_> {
             None
         };
 
-        Ok(ColumnDeclaration {
+        Ok(ArgumentDeclaration {
             name,
             datatype: self.type_expression()?,
         })

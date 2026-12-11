@@ -34,12 +34,12 @@ for (const [person, age] of engine.rows("adult")) {
 // syntax, and the entry id by which the queries of the explanation view select it.
 const cursor = engine.cursor("adult");
 while (!cursor.done) {
-    for (const row of engine.readChunk(cursor, 1)) {
+    for (const row of engine.readRows(cursor, 1)) {
         console.log(row.entryId, `adult(${row.terms.join(", ")}) .`);
     }
 }
 
-console.log(engine.predicates(), engine.outputs(), engine.columnTypes("adult"));
+console.log(engine.predicates(), engine.outputs(), engine.argumentTypes("adult"));
 
 // A failure throws an `Error`. Its message is the rendering that a terminal shows,
 // and its `diagnostics` holds the same as data.

@@ -11,7 +11,7 @@ access to the results, and traces why facts hold. Facts are stored by
   by default.
 - `parquet`: import and export Parquet files.
 
-`Engine::set_client` sets the client that fetches remote data. `start_reason` does not send
+`Engine::set_remote_client` sets the client that fetches remote data. `start_reason` does not send
 requests. It returns them, and `resume` takes the responses.
 
 ## Examples
@@ -27,7 +27,7 @@ Run an example with `cargo run -p nemo --example <name>`.
 | `incremental` | add rows or statements after reasoning, or replace the program |
 | `modules` | use one module twice over different data |
 | `parameters` | set the parameters of a program |
-| `remote` | fetch remote imports through `set_client`, or through `start_reason` and `resume` |
+| `remote` | fetch remote imports through `set_remote_client`, or through `start_reason` and `resume` |
 | `cancel` | stop reasoning from another thread and continue it |
 | `cursor` | read a large predicate in bounded memory, and export into memory |
 

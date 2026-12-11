@@ -64,7 +64,7 @@ fn a_run_cancelled_while_its_client_waits_continues_with_reason() {
         .set_program(program)
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let responder = parents();
-    engine.set_client(Some(Box::new(CancelledOnce {
+    engine.set_remote_client(Some(Box::new(CancelledOnce {
         token: engine.cancel_token(),
         cancelled: AtomicBool::new(false),
         responder: responder.clone(),
@@ -357,7 +357,7 @@ impl Client for Silent {
 #[test]
 fn a_client_giving_too_few_responses_fails_the_rest() {
     let mut engine = Engine::new();
-    engine.set_client(Some(Box::new(Silent)));
+    engine.set_remote_client(Some(Box::new(Silent)));
     let program = parse_into(
         &mut engine,
         r#"@import q from sparql { endpoint: <http://example.org/sparql>, query: "SELECT ?x WHERE { ?x <urn:p> ?y }" } . @output q ."#,
@@ -569,8 +569,8 @@ item(<urn:1>) . item(<urn:2>) . item(<urn:3>) . item(<urn:4>) .
     );
 }
 
-/// A warning about the fetches of an import that the rewrite stage made names the written
-/// import that it reads a part of, points at that import, and names nothing that the stage
+/// A warning about the fetches of an import that the SPARQL rewrite made names the written
+/// import that it reads a part of, points at that import, and names nothing that the transformation
 /// made.
 #[test]
 fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
@@ -625,7 +625,7 @@ fn a_failed_fetch_of_a_rewritten_rule_names_the_written_import() {
     let shown = format!("{warning:?}");
     assert!(
         !shown.contains("_query") && !shown.contains("_bindings"),
-        "a stage's predicate shows: {shown}"
+        "a transformation's predicate shows: {shown}"
     );
 }
 
@@ -746,7 +746,7 @@ r(?x, ?z) :- item(?x), t(?x, ?y), u(?y, ?z) .
 }
 
 /// A run whose responses the test passes to `resume` ends with the same store as a run whose
-/// client fetches over HTTP, for unbound and bound imports, and the `sparql` stage's
+/// client fetches over HTTP, for unbound and bound imports, and the `sparql` transformation's
 /// rewrites alike.
 #[cfg(feature = "http")]
 #[test]
@@ -787,7 +787,7 @@ desc(?c) :- anc(?p), triple(?c, <urn:parent>, ?p) .
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
     let mut suspended = Engine::new();
-    suspended.set_client(None);
+    suspended.set_remote_client(None);
     let program = parse_into(&mut suspended, &source);
     let responder = Responder::endpoint(ancestry);
     suspended
@@ -868,10 +868,10 @@ fn a_setting_keeps_the_warning_of_the_fetches_whose_rows_it_keeps() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(failed_request_warnings(&engine), 1);
 
-    let stages = engine.stages().clone();
+    let transformations = engine.program_transformations().clone();
     engine
-        .set_stages(stages)
-        .expect("the program takes the stages");
+        .set_program_transformations(transformations)
+        .expect("the program takes the transformations");
     assert_eq!(engine.rows("anc").expect("derived").len(), 2);
     assert_eq!(failed_request_warnings(&engine), 1);
 

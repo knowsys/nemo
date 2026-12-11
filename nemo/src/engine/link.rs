@@ -101,7 +101,7 @@ use crate::{
     diagnostics::ModuleError,
     engine::{Engine, reports::Reports, resources::FileAccess, sources::Sources},
     model::{
-        ColumnDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole,
+        ArgumentDeclaration, Directive, Identifier, IdentifierRenaming, IdentifierRole,
         InputDirective, PrefixDirective, Program, SourceId, Span, Statement, UseDirective,
     },
 };
@@ -430,7 +430,7 @@ pub(in crate::engine) struct InputBinding {
     /// The columns that the module declares for the input,
     /// with the module's type names as the linked program names them,
     /// or `None` if the module declares none.
-    pub(in crate::engine) columns: Option<Vec<ColumnDeclaration>>,
+    pub(in crate::engine) columns: Option<Vec<ArgumentDeclaration>>,
     /// The number of the input's arguments, if the module's statements fix it.
     pub(in crate::engine) arity: Option<usize>,
     /// The `@use`.

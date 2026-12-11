@@ -283,7 +283,7 @@ fn a_named_argument_and_a_prefixed_name_point_to_each_other() {
     // The prefixed name keeps the local name as written in the source, not the number's value.
     let mut engine = Engine::new();
     let file = engine
-        .add_source(
+        .register_source(
             "program",
             "@prefix wd: <http://www.wikidata.org/entity/> . in(wd: 007) .",
         )
@@ -354,7 +354,7 @@ fn refused_at(
         .iter()
         .map(|&(name, after_load, method)| {
             let mut engine = Engine::new();
-            engine.set_client(Some(Box::new(Unreachable)));
+            engine.set_remote_client(Some(Box::new(Unreachable)));
             if after_load {
                 engine
                     .set_program_text("base.rls", "p(1) .\n")
@@ -377,7 +377,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
 
     // The head of the module's rule has a variable that its body does not bind.
     engine
-        .set_module(
+        .register_module(
             "lib::broken",
             "@input p .\n@output q .\nq(?x, ?y) :- p(?x) .\n",
         )
@@ -411,7 +411,7 @@ fn a_parse_of_a_registered_source_locates_its_diagnostics() {
 
     // The atom `p(?x` on line 2 is not closed.
     let file = engine
-        .add_source("test.rls", "p(1) .\nq(?x) :- p(?x .\n")
+        .register_source("test.rls", "p(1) .\nq(?x) :- p(?x .\n")
         .expect("the text is small");
     let (_, diagnostics) = engine.parse_source(file);
     let [problem] = diagnostics.as_slice() else {
@@ -428,10 +428,10 @@ fn a_problem_of_linking_is_located() {
 
     // The module registered as `lib::m` has no output `q`, which line 2 reads.
     engine
-        .set_module("lib::m", "@output p .\np(1) .\n")
+        .register_module("lib::m", "@output p .\np(1) .\n")
         .expect("the name is a module name");
     let file = engine
-        .add_source("main.rls", "@use lib::m as m .\nr(?x) :- m::q(?x) .\n")
+        .register_source("main.rls", "@use lib::m as m .\nr(?x) :- m::q(?x) .\n")
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -503,7 +503,7 @@ fn a_check_locates_its_diagnostics() {
 
     // A module that cannot be found ends the check early, with a label at its `@use`.
     let file = engine
-        .add_source("main.rls", "base(1) .\n@use lib::m { p: base } as m .\n")
+        .register_source("main.rls", "base(1) .\n@use lib::m { p: base } as m .\n")
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -529,7 +529,7 @@ fn a_report_has_the_locations_of_its_labels() {
     // Line 3 of the module and line 3 of the program are `@define` directives,
     // and each is ignored with a warning.
     engine
-        .set_module(
+        .register_module(
             "lib::noisy",
             "@output q .\nq(1) .\n@define f(?x) = ?x + 1 .\n",
         )

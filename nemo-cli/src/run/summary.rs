@@ -165,7 +165,7 @@ impl Run<'_> {
 
     /// Prints how the reasoning time splits into phases, and counts of the work done.
     fn phases(engine: &Engine) {
-        let timings = engine.timings();
+        let timings = engine.statistics();
         let milliseconds = |nanoseconds: u64| nanoseconds as f64 / 1e6;
         eprintln!();
         for phase in PhaseTable::of_run(&timings).rows() {

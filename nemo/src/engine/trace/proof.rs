@@ -22,9 +22,9 @@
 //! - [parts] traces every row of some predicates, and hands the response out in parts.
 //! - `validity` checks in debug builds that a proof is valid over the program it is over.
 //!
-//! Between the conversion and the response, each pipeline stage that wrote statements of the
+//! Between the conversion and the response, each transformation that wrote statements of the
 //! compiled program maps the proof back onto the program that it read,
-//! from the last stage to the first, which leaves a proof over the written program.
+//! from the last transformation to the first, which leaves a proof over the written program.
 
 mod convert;
 mod fetch;
@@ -131,7 +131,7 @@ impl FoundProofs {
     /// # Panics
     ///
     /// Panics in a debug build if the proof is not valid, which is a bug of the engine or of a
-    /// pipeline stage.
+    /// transformation.
     fn written(&self, engine: &Engine) -> WrittenProof {
         let mut converter = Converter::new(engine);
         for row in self.requested.iter().flatten() {
@@ -165,7 +165,7 @@ impl FoundProofs {
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, Copy)]
 enum ProofProgram {
-    /// The program that the pipeline stages made, which is compiled.
+    /// The program that the transformations made, which is compiled.
     Compiled,
     /// The written program.
     Written,

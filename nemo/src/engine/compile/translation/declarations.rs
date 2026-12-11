@@ -21,7 +21,7 @@ use crate::{
         stores::Registered,
     },
     model::{
-        BaseType, ColumnDeclaration, DeclareDirective, Identifier, InputDirective, Span,
+        ArgumentDeclaration, BaseType, DeclareDirective, Identifier, InputDirective, Span,
         TypeDirective, TypeExpression, TypeLabel,
     },
     values::TypeSyntax,
@@ -388,7 +388,7 @@ impl Validator<'_> {
         &mut self,
         name: &str,
         written: &Identifier,
-        columns: &[ColumnDeclaration],
+        columns: &[ArgumentDeclaration],
         span: Option<Span>,
     ) -> Result<(), Diagnostic> {
         let declaration = PredicateDeclaration {

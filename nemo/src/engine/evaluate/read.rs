@@ -1,8 +1,8 @@
 //! The first phase of a run: reading the imports of the engine's program that no run has
 //! read yet.
 //!
-//! The run first needs the remote resources that these imports read,
-//! apart from those registered through [set_resource](crate::engine::Engine::set_resource).
+//! The run first needs the remote resources that these imports read, apart from those
+//! registered through [register_resource](crate::engine::Engine::register_resource).
 //! If it has no response to a request yet, it is suspended with nothing read.
 //! It then reads the imports in directive order, the DSV imports as one batch after the
 //! others, and stores the rows of each import that it read whole as input facts.
@@ -237,7 +237,9 @@ impl Engine {
         // The reader resolves an unsized import against the engine's translation state,
         // as the validation of the program would have.
         let state = std::mem::take(&mut self.translation);
-        let purpose = ValidationPurpose::Load { stages: &[] };
+        let purpose = ValidationPurpose::Load {
+            transformations: &[],
+        };
         let (stores, setup, reading_setup) = self.translation_parts(purpose);
         let validator = Validator::new(stores, setup, state, Vec::new());
         let mut reader =

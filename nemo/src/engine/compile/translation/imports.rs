@@ -129,7 +129,7 @@ pub(crate) struct ResolvedImport {
 
 impl ResolvedImport {
     /// Returns the name under which bytes registered through
-    /// [set_resource](crate::engine::Engine::set_resource) serve the import,
+    /// [register_resource](crate::engine::Engine::register_resource) serve the import,
     /// or `None` for an import that reads no resource.
     pub(crate) fn resource_name(&self) -> Option<String> {
         match (&self.reading, &self.import.file) {

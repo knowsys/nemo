@@ -277,7 +277,7 @@ u(?a) :- p(?a, ?v), ?v < RAND() .
 fn rdf_and_json_imports_prune_and_filter_too() {
     let mut engine = Engine::new();
     engine
-        .set_resource(
+        .register_resource(
             "graph.nt",
             "<http://x/a> <http://x/p> <http://x/1> .
 <http://x/a> <http://x/p> <http://x/2> .
@@ -288,7 +288,7 @@ fn rdf_and_json_imports_prune_and_filter_too() {
         )
         .expect("the engine has no program");
     engine
-        .set_resource(
+        .register_resource(
             "doc.json",
             r#"[[1, "kind", "a"], [2, "kind", "b"], [3, "other", "c"], [4, "kind", "a"]]"#
                 .as_bytes()

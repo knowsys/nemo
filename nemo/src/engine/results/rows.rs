@@ -16,7 +16,7 @@ use crate::{
 };
 
 impl Engine {
-    /// Opens a cursor over a predicate's rows, for [read_chunk](Self::read_chunk) to read.
+    /// Opens a cursor over a predicate's rows, for [read_rows](Self::read_rows) to read.
     ///
     /// A predicate whose number of arguments is not known has no rows.
     ///
@@ -56,10 +56,10 @@ impl Engine {
         })
     }
 
-    /// Returns the next `budget` rows of a cursor, or all that are left if they are fewer,
+    /// Returns the next `limit` rows of a cursor, or all that are left if they are fewer,
     /// as a [RowChunk].
     ///
-    /// The chunk is empty once the cursor has delivered every row, and for a `budget` of 0.
+    /// The chunk is empty once the cursor has delivered every row, and for a `limit` of 0.
     /// The cursor holds no borrow of the engine, and each read borrows the engine only while it
     /// runs.
     ///
@@ -68,14 +68,13 @@ impl Engine {
     /// Returns [CURSOR_INVALIDATED](crate::codes::CURSOR_INVALIDATED) for a cursor whose
     /// predicate's stored rows changed after the cursor was opened,
     /// since its remaining rows would no longer match them.
-    /// [is_cursor_valid](Self::is_cursor_valid) checks for this beforehand.
-    pub fn read_chunk(
+    pub fn read_rows(
         &mut self,
         cursor: &mut PredicateCursor,
-        budget: usize,
+        limit: usize,
     ) -> Result<RowChunk, Diagnostic> {
         let mut chunk = RowChunk::new(cursor.arity);
-        if cursor.is_done() || budget == 0 {
+        if cursor.is_done() || limit == 0 {
             return Ok(chunk);
         }
         if !self.is_cursor_valid(cursor) {
@@ -92,7 +91,7 @@ impl Engine {
             .ensure_order(table, cursor.range.clone(), &order);
 
         // The walk enters at the cursor's position and decoding stops
-        // at the budget.
+        // at the limit.
         let mut decoded = Vec::with_capacity(cursor.arity);
         self.stores.manager.for_each_row_from(
             table,
@@ -107,7 +106,7 @@ impl Engine {
                 );
                 chunk.push(&decoded);
                 cursor.position += 1;
-                if chunk.len() < budget {
+                if chunk.len() < limit {
                     ControlFlow::Continue(())
                 } else {
                     ControlFlow::Break(())

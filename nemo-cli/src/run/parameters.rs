@@ -82,7 +82,7 @@ impl Run<'_> {
             declaration = format!("@parameter ${name} = {value}\n.");
         }
 
-        let file = engine.add_source(format!("--param {name}"), declaration)?;
+        let file = engine.register_source(format!("--param {name}"), declaration)?;
         Ok(Parameter {
             setting: setting.to_string(),
             name: name.to_string(),

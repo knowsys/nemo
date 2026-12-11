@@ -156,7 +156,7 @@ fn registered_bytes_beat_the_network() {
 
     // No server exists at this address; the registered bytes are used.
     engine
-        .set_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec())
+        .register_resource("http://127.0.0.1:1/never.csv", "42\n".as_bytes().to_vec())
         .expect("the engine has no program");
     load_into(
         &mut engine,
@@ -323,7 +323,7 @@ fn the_client_retries_overload_and_rate_limits() {
     };
     let fast = || {
         let mut engine = Engine::new();
-        engine.set_client(Some(Box::new(BlockingClient::new(retry))));
+        engine.set_remote_client(Some(Box::new(BlockingClient::new(retry))));
         engine
     };
     let response = |status: &str, headers: &str, body: &str| {

@@ -71,13 +71,13 @@ impl Inner {
 /// raise `DiagnosticsError` with code N6304.
 ///
 /// A program reads the modules that its `@use` directives name when it is *linked*.
-/// `set_program` links the program that it sets,
-/// `extend_program` links the engine's program again with the statements that it adds,
-/// and `set_parameter`, `unset_parameter`, `keep_predicates`, `keep_import_columns` and
-/// `forbid_file_access` link the engine's program again.
-/// A module file that changes on disk, a text that `set_resource` or `set_module` provides,
-/// a resource that `remove_resource` removes and a root that `set_module_root` declares
-/// leave the engine's program as it is, and take effect when a program is linked next.
+/// Only two methods link a program: `set_program` links the program that it sets,
+/// and `extend_program` links the engine's program again with the statements that it adds.
+/// Until then the engine's program keeps the modules that it has read.
+/// A module file that changes on disk, a text that `register_resource` or `register_module`
+/// provides, a resource that `unregister_resource` removes,
+/// a root that `register_module_root` declares and `forbid_file_access`
+/// take effect when a program is linked next.
 /// So a module and the program that uses it change together:
 /// provide the module, then set the program.
 ///
@@ -138,9 +138,7 @@ impl Engine {
     /// Runs `call`, which changes a setting of the engine, with the GIL released,
     /// and raises its error.
     ///
-    /// A change of a setting can link the engine's program again,
-    /// so the sources of the modules that it reads are copied before the error is rendered
-    /// against them.
+    /// The engine's sources are copied before the error is rendered against them.
     fn change_setting<T: Send>(
         &self,
         py: Python<'_>,
@@ -278,23 +276,28 @@ impl Engine {
     /// A program reads its modules when it is linked (see `Engine`),
     /// so the engine's program keeps the module text that it has.
     /// Raises `TypeError` if `content` is neither a `str` nor `bytes`.
-    fn set_resource(&self, py: Python<'_>, name: &str, content: &Bound<'_, PyAny>) -> PyResult<()> {
+    fn register_resource(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        content: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
         let bytes: Vec<u8> = match content.extract::<String>() {
             Ok(text) => text.into_bytes(),
             Err(_) => content.extract::<Vec<u8>>()?,
         };
-        self.change_setting(py, |engine| engine.set_resource(name, bytes))
+        self.change_setting(py, |engine| engine.register_resource(name, bytes))
     }
 
-    /// Removes the resource that `set_resource` provided under `name`,
+    /// Removes the resource that `register_resource` provided under `name`,
     /// and returns whether there was one.
     ///
     /// The name then stands for its file or its URL alone, as a name that was never provided
     /// does, and the next `reason()` reads the imports of the resource again, from there.
     /// A program reads its modules when it is linked (see `Engine`),
     /// so the engine's program keeps the module text that it has.
-    fn remove_resource(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
-        self.change_setting(py, |engine| engine.remove_resource(name))
+    fn unregister_resource(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
+        self.change_setting(py, |engine| engine.unregister_resource(name))
     }
 
     /// Provides the text of a module under `name`, the name with which a `@use` refers to it,
@@ -305,8 +308,8 @@ impl Engine {
     /// A program reads its modules when it is linked (see `Engine`),
     /// so the engine's program keeps the module text that it has.
     /// Raises `DiagnosticsError` if `name` is not a module name.
-    fn set_module(&self, py: Python<'_>, name: &str, text: &str) -> PyResult<()> {
-        self.change_setting(py, |engine| engine.set_module(name, text))
+    fn register_module(&self, py: Python<'_>, name: &str, text: &str) -> PyResult<()> {
+        self.change_setting(py, |engine| engine.register_module(name, text))
     }
 
     /// Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
@@ -315,8 +318,8 @@ impl Engine {
     /// A program reads its modules when it is linked (see `Engine`),
     /// so the engine's program keeps the modules that it has.
     /// Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`.
-    fn set_module_root(&self, py: Python<'_>, name: &str, directory: &str) -> PyResult<()> {
-        self.change_setting(py, |engine| engine.set_module_root(name, directory))
+    fn register_module_root(&self, py: Python<'_>, name: &str, directory: &str) -> PyResult<()> {
+        self.change_setting(py, |engine| engine.register_module_root(name, directory))
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.
@@ -330,7 +333,9 @@ impl Engine {
     /// and `ValueError` for a null.
     /// Raises `DiagnosticsError` if the engine's program has a problem with the value,
     /// with code N6006 if it does not declare the parameter.
-    /// `set_program` raises with the same code for a program that does not declare it.
+    /// An engine without a program takes a value for any name,
+    /// and a program that does not declare the parameter is then set with the warning N6007,
+    /// which `reports` returns.
     fn set_parameter(&self, py: Python<'_>, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let value = to_value(value)?;
         let term = nemo::model::Term::value(&value)
@@ -360,13 +365,13 @@ impl Engine {
 
     /// Makes the engine read no files, and not standard input.
     ///
-    /// An `@import` then reads only a resource that is remote or that `set_resource` provided,
-    /// and `reason` raises `DiagnosticsError` with code N5513 for any other, which names the
-    /// resource.
-    /// A `@use` finds a module only among what `set_resource` and `set_module` provided.
+    /// An `@import` then reads only a resource that is remote or that `register_resource`
+    /// provided, and `reason` raises `DiagnosticsError` with code N5513 for any other,
+    /// which names the resource.
+    /// A `@use` finds a module only among what `register_resource` and `register_module` provided.
+    /// The engine's program keeps the modules that it has read,
+    /// and the rows that its imports have read from files.
     /// This cannot be taken back.
-    /// Raises `DiagnosticsError` if a module of the engine's program is only a file,
-    /// and the engine then reads files as before.
     fn forbid_file_access(&self, py: Python<'_>) -> PyResult<()> {
         self.change_setting(py, nemo::engine::Engine::forbid_file_access)
     }
@@ -719,13 +724,13 @@ impl Engine {
     /// Returns `None` for a predicate that the program never used,
     /// for one whose number of arguments is not known,
     /// and for one that is not kept in full (see `keep_predicates`).
-    fn column_types(&self, predicate: &str) -> PyResult<Option<Vec<String>>> {
+    fn argument_types(&self, predicate: &str) -> PyResult<Option<Vec<String>>> {
         let inner = self.lock()?;
         let engine = &inner.engine;
-        Ok(engine.column_types(predicate).map(|types| {
+        Ok(engine.argument_types(predicate).map(|types| {
             types
                 .iter()
-                .map(|datatype| engine.type_syntax(datatype).to_string())
+                .map(|datatype| engine.type_text(datatype))
                 .collect()
         }))
     }
@@ -831,13 +836,13 @@ impl Engine {
     /// rules, `store`, the time of adding the derived facts to their predicates, and
     /// `consolidate`, the time of merging a predicate's facts between rounds of rule
     /// applications.
-    fn timings(&self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
-        let timings = self.lock()?.engine.timings();
+    fn statistics(&self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        let statistics = self.lock()?.engine.statistics();
         Ok(std::collections::HashMap::from([
-            ("read", timings.read),
-            ("apply", timings.apply),
-            ("store", timings.store),
-            ("consolidate", timings.consolidate),
+            ("read", statistics.read),
+            ("apply", statistics.apply),
+            ("store", statistics.store),
+            ("consolidate", statistics.consolidate),
         ]))
     }
 
@@ -916,7 +921,7 @@ impl Cursor {
             let mut inner = self.engine.get().lock()?;
             let chunk = inner
                 .engine
-                .read_chunk(cursor, PredicateCursor::BUDGET)
+                .read_rows(cursor, PredicateCursor::DEFAULT_LIMIT)
                 .map_err(|diagnostic| inner.raise(py, diagnostic))?;
             buffered.extend(chunk.rows());
         }

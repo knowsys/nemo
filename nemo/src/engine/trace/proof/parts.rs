@@ -76,7 +76,7 @@ impl Engine {
             let table = self.whole_predicate(predicate)?.table;
             let mut cursor = self.cursor(predicate)?;
             loop {
-                let chunk = self.read_chunk(&mut cursor, BATCH)?;
+                let chunk = self.read_rows(&mut cursor, BATCH)?;
                 let rows: Vec<(TableId, Vec<DataValue>)> =
                     chunk.rows().map(|row| (table, row)).collect();
                 if rows.is_empty() {

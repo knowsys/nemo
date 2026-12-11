@@ -1,9 +1,9 @@
-//! Constant folding: the stage that evaluates the conditions without variables once.
+//! Constant folding: the transformation that evaluates the conditions without variables once.
 //!
 //! A condition of a rule body without variables has one value, whatever the rule matches.
-//! After the parameter stage, this includes every condition that reads only parameters,
+//! After the parameter transformation, this includes every condition that reads only parameters,
 //! such as `$enabled = true`.
-//! The stage evaluates each such condition:
+//! The transformation evaluates each such condition:
 //! one that holds is removed from its rule,
 //! and a rule with one that is false, or whose evaluation fails, is removed,
 //! since it never fires.
@@ -14,9 +14,11 @@
 //! it, and one with a type needs the program's `@type` definitions,
 //! so none of these is evaluated here.
 //!
-//! The stage runs before the registered stages, which then decide without the rules that never
+//! The transformation runs before the registered transformations,
+//! which then decide without the rules that never
 //! fire, so that such a rule reads no import.
-//! It reports nothing: the validation of the written program, which runs before the stages,
+//! It reports nothing: the validation of the written program,
+//! which runs before the transformations,
 //! reports a condition whose evaluation fails.
 //!
 //! A proof over a rule without its conditions that hold is a proof over the rule with them,
@@ -40,7 +42,7 @@ use crate::{
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
-/// The constant folding stage (see the module documentation).
+/// The constant folding transformation (see the module documentation).
 #[derive(Debug)]
 pub(crate) struct FoldConstants {
     /// The types that the program's `@type` definitions declare, by resolved label.
@@ -51,11 +53,11 @@ pub(crate) struct FoldConstants {
 }
 
 impl FoldConstants {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "fold";
 
-    /// Creates the stage, which evaluates conditions with the types that a program's `@type`
-    /// definitions declare, in `context`.
+    /// Creates the transformation, which evaluates conditions with the types that a program's
+    /// `@type` definitions declare, in `context`.
     pub(crate) fn new(referenced_types: ReferencedTypes, context: EvaluationContext) -> Self {
         Self {
             referenced_types,
@@ -64,24 +66,24 @@ impl FoldConstants {
     }
 }
 
-/// What one application of the stage notes:
+/// What one application of the transformation notes:
 /// the rules that it wrote without their conditions that hold.
 #[derive(Debug, Default)]
 pub(crate) struct FoldedRules {
-    /// The rules that the stage wrote, mapped to the rules that they replace.
+    /// The rules that the transformation wrote, mapped to the rules that they replace.
     replaced: HashMap<StatementId, StatementId>,
 }
 
-/// The names and declared types with which the stage evaluates a condition.
+/// The names and declared types with which the transformation evaluates a condition.
 struct Constants<'a, 'c> {
     /// The commit, whose base revision's scope resolves names.
     commit: &'a Commit<'c>,
-    /// The stage.
-    stage: &'a FoldConstants,
+    /// The transformation.
+    transformation: &'a FoldConstants,
 }
 
 /// Gives a condition's terms the names of the program's scope and its `@type` definitions.
-/// The stage evaluates no condition with a parameter, a blank node or a type.
+/// The transformation evaluates no condition with a parameter, a blank node or a type.
 impl TermResolver for Constants<'_, '_> {
     fn resolve(&self, identifier: &Identifier, _span: Option<Span>) -> Result<String, Diagnostic> {
         self.commit.resolve(identifier)
@@ -92,11 +94,11 @@ impl TermResolver for Constants<'_, '_> {
     }
 
     fn blank_node(&self, _label: &str) -> DataValue {
-        unreachable!("the stage evaluates no condition with a blank node")
+        unreachable!("the transformation evaluates no condition with a blank node")
     }
 
     fn referenced_types(&self) -> &ReferencedTypes {
-        &self.stage.referenced_types
+        &self.transformation.referenced_types
     }
 
     fn tested_type(
@@ -104,11 +106,11 @@ impl TermResolver for Constants<'_, '_> {
         _expression: &TypeExpression,
         _span: Option<Span>,
     ) -> Result<TestedType, Diagnostic> {
-        unreachable!("the stage evaluates no condition with a type")
+        unreachable!("the transformation evaluates no condition with a type")
     }
 
     fn context(&self) -> EvaluationContext {
-        self.stage.context
+        self.transformation.context
     }
 }
 
@@ -153,7 +155,7 @@ impl Transformation for FoldConstants {
 
             let constants = Constants {
                 commit: &*commit,
-                stage: self,
+                transformation: self,
             };
             let mut holding = Vec::new();
             let mut fires = true;
@@ -199,7 +201,7 @@ impl Transformation for FoldConstants {
     }
 
     /// A rule without its conditions that hold derives what it derived with them,
-    /// and a removed rule derived nothing, so the stage keeps every predicate whole.
+    /// and a removed rule derived nothing, so the transformation keeps every predicate whole.
     fn keeps_whole(&self, _record: &FoldedRules, _predicate: &str) -> bool {
         true
     }
@@ -211,20 +213,20 @@ mod tests {
 
     use crate::{
         model::Program,
-        pipeline::{Pipeline, Stages},
+        pipeline::{Pipeline, Transformations},
     };
 
-    /// Runs the stage over a program, and returns the text of the program that it wrote.
+    /// Runs the transformation over a program, and returns the text of the program that it wrote.
     fn folded(source: &str) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
         let mut pipeline = Pipeline::new(program);
-        let mut stages = Stages::new();
-        stages.push(FoldConstants::new(
+        let mut transformations = Transformations::new();
+        transformations.push(FoldConstants::new(
             ReferencedTypes::default(),
             EvaluationContext::now(),
         ));
-        let revision = pipeline.apply(&stages);
+        let revision = pipeline.apply(&transformations);
         pipeline.program(revision).to_string()
     }
 

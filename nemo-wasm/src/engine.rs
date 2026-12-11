@@ -65,8 +65,7 @@ impl Inner {
         call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic>,
     ) -> Result<T, JsValue> {
         let outcome = call(&mut self.engine);
-        // A change of a setting can link the engine's program again,
-        // so the sources of its modules are copied before the outcome is rendered against them.
+        // The engine's sources are copied before the outcome is rendered against them.
         self.sources.mirror(self.engine.sources());
         outcome.map_err(|diagnostic| self.throw(diagnostic))
     }
@@ -93,12 +92,11 @@ impl Inner {
 /// A method that throws leaves the engine as it was.
 ///
 /// A program reads the modules that its `@use` directives name when it is *linked*.
-/// `setProgram` links the program that it sets,
-/// `extendProgram` links the engine's program again with the statements that it adds,
-/// and `setParameter`, `unsetParameter`, `keepPredicates` and `keepImportColumns` link the
-/// engine's program again.
-/// A text that `setResource` or `setModule` provides and a resource that `removeResource`
-/// removes leave the engine's program as it is, and take effect when a program is linked next.
+/// Only two methods link a program: `setProgram` links the program that it sets,
+/// and `extendProgram` links the engine's program again with the statements that it adds.
+/// Until then the engine's program keeps the modules that it has read.
+/// A text that `registerResource` or `registerModule` provides and a resource that
+/// `unregisterResource` removes take effect when a program is linked next.
 /// So a module and the program that uses it change together:
 /// provide the module, then set the program.
 ///
@@ -419,9 +417,9 @@ impl NemoEngine {
     /// Creates an empty engine.
     ///
     /// Every `NOW()` in the engine's programs returns the instant at which the engine was created.
-    /// The engine reads no files: an `@import` reads a resource that `setResource` provided,
+    /// The engine reads no files: an `@import` reads a resource that `registerResource` provided,
     /// or a remote one, and throws with code N5513 for any other,
-    /// and a `@use` reads a module that `setResource` or `setModule` provided.
+    /// and a `@use` reads a module that `registerResource` or `registerModule` provided.
     #[wasm_bindgen(constructor)]
     pub fn new() -> NemoEngine {
         let mut inner = Inner::default();
@@ -499,18 +497,18 @@ impl NemoEngine {
     /// A program reads its modules when it is linked (see `NemoEngine`),
     /// so the engine's program keeps the module text that it has.
     /// Throws if `content` is neither a `Uint8Array` nor a string.
-    #[wasm_bindgen(js_name = "setResource")]
-    pub fn set_resource(
+    #[wasm_bindgen(js_name = "registerResource")]
+    pub fn register_resource(
         &mut self,
         name: &str,
         #[wasm_bindgen(unchecked_param_type = "Uint8Array | string")] content: &JsValue,
     ) -> Result<(), JsValue> {
-        let bytes = bytes_of(content, "setResource")?;
+        let bytes = bytes_of(content, "registerResource")?;
         self.state_mut()?
-            .change_setting(|engine| engine.set_resource(name, bytes))
+            .change_setting(|engine| engine.register_resource(name, bytes))
     }
 
-    /// Removes the resource that `setResource` provided under `name`,
+    /// Removes the resource that `registerResource` provided under `name`,
     /// and returns whether there was one.
     ///
     /// The name is then as one that was never provided:
@@ -519,10 +517,10 @@ impl NemoEngine {
     /// since the engine reads no files.
     /// A program reads its modules when it is linked (see `NemoEngine`),
     /// so the engine's program keeps the module text that it has.
-    #[wasm_bindgen(js_name = "removeResource")]
-    pub fn remove_resource(&mut self, name: &str) -> Result<bool, JsValue> {
+    #[wasm_bindgen(js_name = "unregisterResource")]
+    pub fn unregister_resource(&mut self, name: &str) -> Result<bool, JsValue> {
         self.state_mut()?
-            .change_setting(|engine| engine.remove_resource(name))
+            .change_setting(|engine| engine.unregister_resource(name))
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.
@@ -535,7 +533,9 @@ impl NemoEngine {
     /// Throws for a value that does not convert, and for a null.
     /// Throws if the engine's program has a problem with the value,
     /// with code N6006 if it does not declare the parameter.
-    /// `setProgram` throws with the same code for a program that does not declare it.
+    /// An engine without a program takes a value for any name,
+    /// and a program that does not declare the parameter is then set with the warning N6007,
+    /// which `reports` returns.
     #[wasm_bindgen(js_name = "setParameter")]
     pub fn set_parameter(
         &mut self,
@@ -569,10 +569,10 @@ impl NemoEngine {
     /// A program reads its modules when it is linked (see `NemoEngine`),
     /// so the engine's program keeps the module text that it has.
     /// Throws if `name` is not a module name.
-    #[wasm_bindgen(js_name = "setModule")]
-    pub fn set_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
+    #[wasm_bindgen(js_name = "registerModule")]
+    pub fn register_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
         self.state_mut()?
-            .change_setting(|engine| engine.set_module(name, text))
+            .change_setting(|engine| engine.register_module(name, text))
     }
 
     /// Makes imports keep every column, also the columns that no rule reads.
@@ -760,7 +760,7 @@ impl NemoEngine {
     /// The call is synchronous and returns at the fixpoint.
     /// A later call computes only what changed since.
     /// Each import is read once, so a later call does not read a resource again unless
-    /// `setResource` replaced it or `removeResource` removed it.
+    /// `registerResource` replaced it or `unregisterResource` removed it.
     /// If the call needs data from the network, it throws with code N6302.
     /// `reasonAsync` fetches that data, and `startReason` returns the requests for it.
     /// It also throws if the engine has no program, if an import cannot be read,
@@ -909,7 +909,7 @@ impl NemoEngine {
 
     /// Returns the rows of a predicate, as an array of arrays of converted values.
     ///
-    /// For large results, read them chunk by chunk through `cursor` and `readChunk` instead.
+    /// For large results, read them chunk by chunk through `cursor` and `readRows` instead.
     /// A predicate whose number of arguments is not known, such as an `@output` that no other
     /// statement names, has no rows.
     /// Throws for a predicate that the program does not have,
@@ -933,7 +933,7 @@ impl NemoEngine {
             .collect())
     }
 
-    /// Opens a `NemoCursor` over a predicate's rows, which `readChunk` reads.
+    /// Opens a `NemoCursor` over a predicate's rows, which `readRows` reads.
     ///
     /// Throws as `rows` does.
     pub fn cursor(&self, predicate: &str) -> Result<NemoCursor, JsValue> {
@@ -945,10 +945,10 @@ impl NemoEngine {
         Ok(NemoCursor { cursor })
     }
 
-    /// Returns the next `budget` rows of a cursor, or all that are left if they are fewer,
+    /// Returns the next `limit` rows of a cursor, or all that are left if they are fewer,
     /// which is an empty array once all rows have been read.
     ///
-    /// Without a budget, it returns up to 65536 rows.
+    /// Without a limit, it returns up to 65536 rows.
     /// A row is a plain object with its `entryId`, the number by which the explanation
     /// view's queries select the row, and its values in the forms that `forms` names:
     /// - `"values"`: converted to JavaScript values;
@@ -958,7 +958,7 @@ impl NemoEngine {
     ///   `@base` declarations.
     ///   `role` says what the part is in the value that it belongs to (`"content"`,
     ///   `"language"`, `"datatype"`, `"label"` or `"punctuation"`), and `type` is the type of
-    ///   that value as `columnTypes` writes it, such as `"int"` or `"date"`.
+    ///   that value as `argumentTypes` writes it, such as `"int"` or `"date"`.
     ///   `text` is the part as written, and the content of an IRI, a label and a datatype
     ///   have the `iri` that they name. The texts of a value's parts, one after the other,
     ///   are a term that the program reads back as the value, unless the value contains a
@@ -968,20 +968,20 @@ impl NemoEngine {
     /// Throws for a form of another name.
     // The TypeScript declaration is written by hand, since the type of a row depends on the
     // forms.
-    #[wasm_bindgen(js_name = "readChunk", skip_typescript)]
-    pub fn read_chunk(
+    #[wasm_bindgen(js_name = "readRows", skip_typescript)]
+    pub fn read_rows(
         &mut self,
         cursor: &mut NemoCursor,
-        budget: Option<usize>,
+        limit: Option<usize>,
         forms: Option<Vec<String>>,
     ) -> Result<Array, JsValue> {
         let forms = RowForms::of(forms.as_deref())?;
-        let budget = budget.unwrap_or(PredicateCursor::BUDGET);
+        let limit = limit.unwrap_or(PredicateCursor::DEFAULT_LIMIT);
         let mut inner = self.inner.borrow_mut();
         let first = cursor.cursor.position();
         let chunk = inner
             .engine
-            .read_chunk(&mut cursor.cursor, budget)
+            .read_rows(&mut cursor.cursor, limit)
             .map_err(|diagnostic| inner.throw(diagnostic))?;
 
         chunk
@@ -994,7 +994,7 @@ impl NemoEngine {
     /// Returns the parts of a value written in Nemo syntax, an array of
     /// `{role, type, text, iri?}`,
     /// with each IRI abbreviated by the program's `@prefix` and `@base` declarations,
-    /// as the form `"parts"` of `readChunk` has them.
+    /// as the form `"parts"` of `readRows` has them.
     ///
     /// `value` is converted as a value of `addRows` is.
     /// The name of a predicate is an IRI, so `{kind: "iri", value: name}` gives the name as
@@ -1075,14 +1075,14 @@ impl NemoEngine {
     /// Returns `undefined` for a predicate that the program never used,
     /// for one whose number of arguments is not known,
     /// and for one that is not kept in full (see `keepPredicates`).
-    #[wasm_bindgen(js_name = "columnTypes")]
-    pub fn column_types(&self, predicate: &str) -> Option<Vec<String>> {
+    #[wasm_bindgen(js_name = "argumentTypes")]
+    pub fn argument_types(&self, predicate: &str) -> Option<Vec<String>> {
         let state = self.state();
         let engine = &state.engine;
-        engine.column_types(predicate).map(|types| {
+        engine.argument_types(predicate).map(|types| {
             types
                 .iter()
-                .map(|datatype| engine.type_syntax(datatype).to_string())
+                .map(|datatype| engine.type_text(datatype))
                 .collect()
         })
     }
@@ -1097,7 +1097,7 @@ impl NemoEngine {
     )]
     pub fn export_files(&mut self) -> Result<Object, JsValue> {
         let mut inner = self.inner.borrow_mut();
-        let specs = inner.engine.exports().to_vec();
+        let specs = inner.engine.export_specs().to_vec();
         let tables = Object::new();
         for spec in specs {
             let bytes = inner
@@ -1202,7 +1202,7 @@ impl NemoEngine {
     }
 }
 
-/// The forms in which `readChunk` returns the values of a row.
+/// The forms in which `readRows` returns the values of a row.
 #[derive(Debug, Clone, Copy)]
 struct RowForms {
     /// Whether a row has its values converted to JavaScript values.
@@ -1214,7 +1214,7 @@ struct RowForms {
 }
 
 impl RowForms {
-    /// Returns the forms that the argument of `readChunk` names,
+    /// Returns the forms that the argument of `readRows` names,
     /// which are the values and the terms without an argument.
     ///
     /// Fails for a name that is not a form.
@@ -1288,7 +1288,7 @@ fn row_object(
 /// Returns the parts of a term as plain objects `{role, type, text, iri?}`.
 ///
 /// The `type` of a part is the name of the type of the value that the part belongs to,
-/// as `columnTypes` writes the type of a column that holds only such values.
+/// as `argumentTypes` writes the type of a column that holds only such values.
 fn parts_js(parts: &[TermPart]) -> Result<Array, JsValue> {
     parts
         .iter()
@@ -1311,7 +1311,7 @@ fn parts_js(parts: &[TermPart]) -> Result<Array, JsValue> {
         .collect()
 }
 
-/// A cursor over a predicate's rows, which the engine's `readChunk` reads.
+/// A cursor over a predicate's rows, which the engine's `readRows` reads.
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct NemoCursor {
@@ -1343,7 +1343,7 @@ impl NemoCursor {
     /// Moves the cursor past the next `rows` rows without reading them,
     /// or past all that are left if they are fewer.
     ///
-    /// The next `readChunk` goes straight to the row after them, however many were skipped,
+    /// The next `readRows` goes straight to the row after them, however many were skipped,
     /// so a new cursor reads any range of a predicate's rows.
     pub fn skip(&mut self, rows: usize) {
         self.cursor.skip(rows);

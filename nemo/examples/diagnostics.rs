@@ -52,7 +52,7 @@ fn main() {
     // The check also returns what its type analysis inferred,
     // for the statements that translate.
     let types = report.types().expect("the check reached the type analysis");
-    if let Some(columns) = types.predicate(&Identifier::bare("older")) {
+    if let Some(columns) = types.argument_types(&Identifier::bare("older")) {
         let columns: Vec<String> = columns
             .iter()
             .map(|column| TypeSyntax::of(column).to_string())
@@ -66,7 +66,7 @@ fn main() {
             .map(|(name, datatype)| format!("?{name}: {}", TypeSyntax::of(datatype)))
             .collect();
         let location = engine
-            .location(rule.span())
+            .span_location(rule.span())
             .expect("the rule is in the registered text");
         println!(
             "the rule on line {} binds {}",

@@ -1,5 +1,6 @@
 //! Traces and explanation queries: a fetched fact traces to its bindings, and the rules and
-//! remote premises of a rewritten program show as written, never the stage's own predicates.
+//! remote premises of a rewritten program show as written,
+//! never the transformation's own predicates.
 
 use nemo::{
     codes,
@@ -24,12 +25,12 @@ use super::{
 /// Returns the facts of a query response's node, rendered, with whether each carries an entry
 /// id.
 ///
-/// The response must name nothing a stage introduced.
+/// The response must name nothing a transformation introduced.
 fn node_facts(response: &[NodeResponse], address: &[usize]) -> Vec<(String, bool)> {
     let json = serde_json::to_string(response).expect("the response serializes");
     assert!(
         !json.contains("_query") && !json.contains("_bindings"),
-        "a stage's predicate shows: {json}"
+        "a transformation's predicate shows: {json}"
     );
     let node = response
         .iter()
@@ -261,7 +262,7 @@ event(?e) :- triple(?e, <urn:type>, <urn:Event>) .
 }
 
 #[test]
-fn predicates_a_stage_introduced_cannot_be_traced() {
+fn predicates_a_transformation_introduced_cannot_be_traced() {
     let mut engine = Engine::new();
     let endpoint = parents_generic();
     let program = parse_into(&mut engine, ANCESTORS_GENERIC);
@@ -273,13 +274,13 @@ fn predicates_a_stage_introduced_cannot_be_traced() {
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
     let rewritten = engine
-        .revisions()
+        .program_revisions()
         .pop()
         .expect("the program is loaded")
         .text;
     let start = rewritten
         .find("triple_query_")
-        .unwrap_or_else(|| panic!("the stage made a predicate: {rewritten}"));
+        .unwrap_or_else(|| panic!("the transformation made a predicate: {rewritten}"));
     let made = &rewritten[start..start + "triple_query_".len() + 8];
     let fact = Fact::parse(&format!("{made}(<urn:a>, <urn:b>) .")).expect("parses");
     let problem = engine.trace(&[fact]).expect_err("no such predicate");
@@ -288,7 +289,7 @@ fn predicates_a_stage_introduced_cannot_be_traced() {
 }
 
 /// A node query that fetches the facts of a rewritten import again, and fails to,
-/// reports the failure at the written import, and names nothing that the stage made.
+/// reports the failure at the written import, and names nothing that the transformation made.
 #[test]
 fn a_failed_fetch_of_a_query_names_the_written_import() {
     let mut engine = generic_ancestors();
@@ -325,7 +326,7 @@ fn a_failed_fetch_of_a_query_names_the_written_import() {
     let shown = format!("{problem:?}");
     assert!(
         !shown.contains("_query") && !shown.contains("_bindings"),
-        "a stage's predicate shows: {shown}"
+        "a transformation's predicate shows: {shown}"
     );
 }
 
@@ -374,7 +375,7 @@ fn shapeless_queries_expand_rewritten_rules_as_written() {
     let json = serde_json::to_string(&response).expect("the response serializes");
     assert!(
         !json.contains("_query") && !json.contains("_bindings"),
-        "a stage's predicate shows: {json}"
+        "a transformation's predicate shows: {json}"
     );
     let expansion = response
         .child_information
@@ -451,7 +452,7 @@ fn load_served(source: &str, endpoint: &Responder) -> Engine {
 }
 
 /// A trace through an import that the user bound with a `where` atom, and that the filter
-/// stage narrowed, names the written import.
+/// transformation narrowed, names the written import.
 #[test]
 fn a_narrowed_bound_import_traces_as_written() {
     let endpoint = Responder::endpoint(|_| String::from("?x\t?y\n<urn:1>\t<urn:3>\n"));
@@ -479,7 +480,7 @@ linked(?x) :- pair(?x, <urn:3>) .
 }
 
 /// A fact of a predicate that a rule over an import derives traces as a fact of the program,
-/// since the SPARQL stage folds no rule into a predicate that has facts.
+/// since the SPARQL transformation folds no rule into a predicate that has facts.
 #[test]
 fn a_fact_beside_a_rule_over_an_import_traces_as_input() {
     let endpoint = Responder::endpoint(|text| {

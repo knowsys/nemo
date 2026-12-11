@@ -349,7 +349,7 @@ impl<'a> ProgramWriter<'a> {
         predicate
     }
 
-    /// Marks a predicate of the program as an output, which the pipeline stages keep whole.
+    /// Marks a predicate of the program as an output, which the transformations keep whole.
     pub(super) fn output(&mut self, predicate: &Identifier) {
         self.statements
             .push(Statement::Directive(Directive::Output(OutputDirective {

@@ -199,11 +199,11 @@ fn imported_rows_pass_the_fact_gate() {
 #[test]
 fn imported_rows_keep_the_inferred_types() {
     let mut engine = run("@input p . p(1) . q(?x) :- p(?x) .");
-    let before = format!("{:?}", engine.column_types("p").expect("inferred"));
+    let before = format!("{:?}", engine.argument_types("p").expect("inferred"));
     engine
         .add_rows("p", vec![vec![DataValue::string("wide")]])
         .expect("an undeclared column takes any value");
-    let after = format!("{:?}", engine.column_types("p").expect("inferred"));
+    let after = format!("{:?}", engine.argument_types("p").expect("inferred"));
     assert_eq!(before, after, "the inferred types hold");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("q").expect("q").len(), 2);
@@ -236,7 +236,7 @@ fn extension_adds_facts_as_deltas() {
 
 /// After an extension, the revisions are those of the program as it is now:
 /// the statements of the program that was set followed by the extension's, and what the
-/// stages made of them.
+/// transformations made of them.
 #[test]
 fn revisions_after_an_extension_are_of_the_extended_program() {
     let mut engine = Engine::new();
@@ -247,10 +247,10 @@ fn revisions_after_an_extension_are_of_the_extended_program() {
         .extend_program(parse("r(?x) :- q(?x) ."))
         .expect("the program extends");
 
-    let revisions = engine.revisions();
+    let revisions = engine.program_revisions();
     let written: Vec<&str> = revisions
         .iter()
-        .filter(|revision| revision.stage == "written")
+        .filter(|revision| revision.transformation == "written")
         .map(|revision| revision.text.as_str())
         .collect();
     assert_eq!(
@@ -318,7 +318,7 @@ fn an_extension_stores_a_fact_once() {
 fn two_extensions_without_reasoning_between_them() {
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec())
+        .register_resource("p.csv", b"1,5\n2,7\n3,9\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -418,7 +418,7 @@ const USES_M: &str = "@use lib::m {} as m .\nq(?x) :- m::p(?x) .\n@output q .";
 fn an_extension_links_the_program_again() {
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p, ghost . p(1) .")
+        .register_module("lib::m", "@output p, ghost . p(1) .")
         .expect("the engine has no program");
     engine
         .set_program(parse(USES_M))
@@ -436,7 +436,7 @@ fn an_extension_links_the_program_again() {
 
     // The module has another text.
     engine
-        .set_module("lib::m", "@output p, ghost . p(2) . p(3) .")
+        .register_module("lib::m", "@output p, ghost . p(2) . p(3) .")
         .expect("the text is not linked");
     engine
         .extend_program(parse("s(?x) :- r(?x) .\n@output s ."))
@@ -456,7 +456,7 @@ fn an_extension_checks_the_bindings_of_a_changed_module() {
         |column: &str| format!("@input item({column}) .\n@output p .\np(?x) :- item(?x) .");
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", module("string"))
+        .register_module("lib::m", module("string"))
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -466,7 +466,7 @@ fn an_extension_checks_the_bindings_of_a_changed_module() {
     engine.reason().expect("reasoning reaches the fixpoint");
 
     engine
-        .set_module("lib::m", module("int"))
+        .register_module("lib::m", module("int"))
         .expect("the text is not linked");
     let refused = engine
         .extend_program(parse("e(\"b\") ."))
@@ -483,7 +483,7 @@ fn an_extension_keeps_the_sources_of_a_program_whose_modules_are_as_they_were() 
         |engine: &Engine| -> Vec<_> { engine.sources().map(|source| source.file).collect() };
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p . p(1) .")
+        .register_module("lib::m", "@output p . p(1) .")
         .expect("the engine has no program");
     engine
         .set_program(parse(USES_M))
@@ -503,7 +503,7 @@ fn an_extension_keeps_the_sources_of_a_program_whose_modules_are_as_they_were() 
 fn a_failed_extension_after_a_module_changed_leaves_the_engine_as_it_was() {
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p, ghost . p(1) .")
+        .register_module("lib::m", "@output p, ghost . p(1) .")
         .expect("the engine has no program");
     engine
         .set_program(parse(USES_M))
@@ -511,13 +511,13 @@ fn a_failed_extension_after_a_module_changed_leaves_the_engine_as_it_was() {
     engine.reason().expect("reasoning reaches the fixpoint");
 
     engine
-        .set_module("lib::m", "@output p, ghost . p(2) .")
+        .register_module("lib::m", "@output p, ghost . p(2) .")
         .expect("the text is not linked");
     engine
         .extend_program(parse("q(1, 2) ."))
         .expect_err("`q` has one argument");
     engine
-        .set_module("lib::m", "@output other . other(2) .")
+        .register_module("lib::m", "@output other . other(2) .")
         .expect("the text is not linked");
     let refused = engine
         .extend_program(parse("r(1) ."))
@@ -953,7 +953,7 @@ fn replacement_with_a_declared_arity_rebuilds_a_predicate_that_its_data_sized() 
     let import = "@import p from csv { resource: \"p.csv\" } . @output p .";
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,2\n".to_vec())
+        .register_resource("p.csv", b"1,2\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(import))
@@ -1127,37 +1127,38 @@ fn open_cursors_notice_recovery() {
         .add_rows("blocked", vec![row(&[1])])
         .expect("rows import");
     engine.reason().expect("recovery reasons");
-    assert!(!engine.is_cursor_valid(&cursor));
     let refusal = engine
-        .read_chunk(&mut cursor, 16)
+        .read_rows(&mut cursor, 16)
         .expect_err("the world shifted under the cursor");
     assert_eq!(refusal.code(), codes::CURSOR_INVALIDATED);
 }
 
+/// A check of another program leaves the engine's program,
+/// and the engine is at the fixpoint from a finished run until the next change.
 #[test]
-fn the_checks_tell_which_methods_fail() {
+fn a_check_leaves_the_program_and_a_change_ends_the_fixpoint() {
     let mut engine = Engine::new();
-    assert!(!engine.has_program());
     let refusal = engine.reason().expect_err("there is nothing to reason");
     assert_eq!(refusal.code(), codes::NO_PROGRAM);
 
     engine
         .set_program(parse("@input p . p(1) . q(?x) :- p(?x) ."))
         .expect("the program loads");
-    assert!(engine.has_program());
     let report = engine.check_program(parse("r(?x) :- s(?x, ?y) . s(1) ."));
     let found: Vec<Code> = report.diagnostics().iter().map(Diagnostic::code).collect();
     assert!(!found.is_empty(), "a check with a program finds problems");
-    assert!(engine.has_program(), "a check leaves the program");
+    let names: Vec<String> = engine
+        .predicates()
+        .into_iter()
+        .map(|predicate| predicate.name)
+        .collect();
+    assert_eq!(names, ["p", "q"], "a check leaves the program");
 
     assert!(!engine.is_at_fixpoint());
     engine.reason().expect("reasoning reaches the fixpoint");
     assert!(engine.is_at_fixpoint());
     engine.add_rows("p", vec![row(&[2])]).expect("rows import");
     assert!(!engine.is_at_fixpoint());
-
-    let cursor = engine.cursor("q").expect("the cursor opens");
-    assert!(engine.is_cursor_valid(&cursor));
 }
 
 #[test]

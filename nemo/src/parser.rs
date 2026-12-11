@@ -102,7 +102,7 @@ impl Program {
     /// with `file` as the source id of the spans.
     ///
     /// `file` is the id under which the text is registered,
-    /// as [Engine::add_source](crate::engine::Engine::add_source) returns it.
+    /// as [Engine::register_source](crate::engine::Engine::register_source) returns it.
     /// The spans of the components and diagnostics then point into the registered text.
     pub fn parse_with_file(source: &str, file: SourceId) -> (Program, Vec<Diagnostic>) {
         let (statements, diagnostics) = Parser::program(source, file);

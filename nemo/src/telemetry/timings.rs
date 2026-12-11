@@ -6,7 +6,7 @@ use nemo_physical::plan::{PhaseTimings, WorkCounts};
 ///
 /// Times are in nanoseconds.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct EngineTimings {
+pub struct EngineStatistics {
     /// The time spent reading the imports, summed over the runs.
     pub read: u64,
     /// The time spent inside plan executions, by phase.

@@ -6,7 +6,7 @@
 //! It evaluates the conditions without variables once, and marks a rule with a false or failing
 //! one as never firing.
 //! Since what the rules derive stays the same, tracing does not need to reverse it.
-//! The passes that change what is stored, fetched or derived are pipeline stages
+//! The passes that change what is stored, fetched or derived are transformations
 //! (see [transform](crate::engine::transform)).
 
 mod fold;

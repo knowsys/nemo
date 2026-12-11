@@ -52,7 +52,7 @@ def test_reasoning_and_rows():
     assert engine.row_count("ancestor") == 3
     assert engine.derived_fact_count == 3
     assert engine.input_fact_count == 2
-    assert engine.column_types("ancestor") == ["iri", "iri"]
+    assert engine.argument_types("ancestor") == ["iri", "iri"]
 
 
 def test_cursors_page_and_report_progress():
@@ -115,7 +115,7 @@ def test_an_engine_without_file_access_reads_only_what_it_is_given(tmp_path):
     assert report.code == "N5513"
 
     # The resource stands in for the file that the import would read.
-    engine.set_resource(report.fields["resource"], "7\n")
+    engine.register_resource(report.fields["resource"], "7\n")
     engine.reason()
     assert engine.rows("q") == [(7,)]
 
@@ -245,7 +245,7 @@ def test_set_parameter_gives_a_declared_parameter_its_value():
 
 def test_registered_resources_shadow_the_filesystem():
     engine = nmo.Engine()
-    engine.set_resource("data.csv", "a,1\nb,2\nc,3\n")
+    engine.register_resource("data.csv", "a,1\nb,2\nc,3\n")
     engine.set_program(
         nmo.Program.parse('@import p from csv { resource: "data.csv" } . q(?x) :- p(?x, ?y) .')
     )
@@ -256,8 +256,8 @@ def test_registered_resources_shadow_the_filesystem():
 def test_a_removed_resource_is_as_one_that_was_never_provided():
     engine = nmo.Engine()
     engine.forbid_file_access()
-    engine.set_resource("p.csv", "1\n")
-    engine.set_resource("r.csv", "5\n")
+    engine.register_resource("p.csv", "1\n")
+    engine.register_resource("r.csv", "5\n")
     engine.set_program(
         nmo.Program.parse(
             '@import p from csv { resource: "p.csv", format: (int) } .\n'
@@ -267,8 +267,8 @@ def test_a_removed_resource_is_as_one_that_was_never_provided():
     )
     engine.reason()
 
-    assert engine.remove_resource("p.csv")
-    assert not engine.remove_resource("p.csv")
+    assert engine.unregister_resource("p.csv")
+    assert not engine.unregister_resource("p.csv")
     with pytest.raises(nmo.DiagnosticsError) as refused:
         engine.reason()
     report = refused.value.diagnostics[0]
@@ -278,15 +278,15 @@ def test_a_removed_resource_is_as_one_that_was_never_provided():
     assert engine.rows("r") == [(5,)]
 
 
-def test_timings_count_the_time_of_reading_the_imports():
+def test_statistics_count_the_time_of_reading_the_imports():
     engine = nmo.Engine()
-    engine.set_resource("data.csv", "a,1\nb,2\n")
+    engine.register_resource("data.csv", "a,1\nb,2\n")
     engine.set_program(
         nmo.Program.parse('@import p from csv { resource: "data.csv" } . @output p .')
     )
-    assert engine.timings()["read"] == 0
+    assert engine.statistics()["read"] == 0
     engine.reason()
-    assert engine.timings()["read"] > 0
+    assert engine.statistics()["read"] > 0
 
 
 CLOSURE = """
@@ -305,35 +305,35 @@ USING_CLOSURE = """
 
 def test_registered_modules_shadow_the_filesystem():
     engine = nmo.Engine()
-    engine.set_module("lib::tc", CLOSURE)
+    engine.register_module("lib::tc", CLOSURE)
     engine.set_program(nmo.Program.parse(USING_CLOSURE.format(name="lib::tc")))
     engine.reason()
     assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
-        engine.set_module("lib/tc.rls", CLOSURE)
+        engine.register_module("lib/tc.rls", CLOSURE)
 
 
 def test_a_module_root_names_the_modules_in_its_directory(tmp_path):
     (tmp_path / "closure.rls").write_text(CLOSURE)
     engine = nmo.Engine()
-    engine.set_module_root("shared", str(tmp_path))
+    engine.register_module_root("shared", str(tmp_path))
     engine.set_program(nmo.Program.parse(USING_CLOSURE.format(name="shared::closure")))
     engine.reason()
     assert engine.row_count("out") == 3
     with pytest.raises(nmo.DiagnosticsError):
-        engine.set_module_root("a::b", str(tmp_path))
+        engine.register_module_root("a::b", str(tmp_path))
 
 
 def test_a_module_and_the_program_that_uses_it_change_together():
     uses = "@use lib::m {{}} as m .\nq(?x) :- m::{offered}(?x) .\n@output q ."
     engine = nmo.Engine()
-    engine.set_module("lib::m", "@output p . p(1) .")
+    engine.register_module("lib::m", "@output p . p(1) .")
     engine.set_program(nmo.Program.parse(uses.format(offered="p")))
     engine.reason()
     assert engine.rows("q") == [(1,)]
 
     # The engine's program does not fit this text, and keeps the text that it has.
-    engine.set_module("lib::m", "@output other . other(2) .")
+    engine.register_module("lib::m", "@output other . other(2) .")
     engine.reason()
     assert engine.rows("q") == [(1,)]
 
@@ -789,7 +789,7 @@ def test_retained_import_columns_trace_at_their_written_width():
     query = {"predicate": "p", "tableEntries": {"queries": [0]}}
 
     pruned = nmo.Engine()
-    pruned.set_resource("data.csv", "a,label,7\nb,other,2\n")
+    pruned.register_resource("data.csv", "a,label,7\nb,other,2\n")
     pruned.set_program(program)
     pruned.reason()
     # The rules never read `?label`: the import stores without it.
@@ -799,7 +799,7 @@ def test_retained_import_columns_trace_at_their_written_width():
     # Retained, the import keeps the column, and the premise of a derived fact shows it.
     retained = nmo.Engine()
     retained.keep_import_columns()
-    retained.set_resource("data.csv", "a,label,7\nb,other,2\n")
+    retained.register_resource("data.csv", "a,label,7\nb,other,2\n")
     retained.set_program(program)
     retained.reason()
     response = retained.tree_for_table(
@@ -821,7 +821,7 @@ def test_kept_predicates_are_stored_whole():
     with pytest.raises(ValueError):
         engine.keep_predicates("p")
     engine.keep_predicates(name for name in ["p"])
-    engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
+    engine.register_resource("data.csv", "a,label,7\nb,other,2\n")
     engine.set_program(program)
     engine.reason()
     assert len(engine.rows("p")) == 2
@@ -834,7 +834,7 @@ def test_keep_after_set_program_stores_what_the_program_left_out():
         "big(?x) :- p(?x, _, ?n), ?n > 5 . @output big ."
     )
     engine = nmo.Engine()
-    engine.set_resource("data.csv", "a,label,7\nb,other,2\n")
+    engine.register_resource("data.csv", "a,label,7\nb,other,2\n")
     engine.set_program(program)
     engine.reason()
     with pytest.raises(nmo.DiagnosticsError):

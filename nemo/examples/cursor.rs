@@ -35,7 +35,7 @@ fn main() {
     // An `@import` of a resource with a registered name reads the registered bytes
     // in place of a file.
     engine
-        .set_resource(
+        .register_resource(
             "thresholds.csv",
             "sensor7,40000\nsensor23,10000\n".as_bytes().to_vec(),
         )
@@ -53,7 +53,7 @@ fn main() {
     let (mut chunks, mut largest) = (0, 0);
     while !cursor.is_done() {
         let chunk = engine
-            .read_chunk(&mut cursor, 128)
+            .read_rows(&mut cursor, 128)
             .expect("the table is as it was when the cursor was opened");
         chunks += 1;
         // A chunk stores its values by column, which suits a sum, a maximum or a dataframe.
@@ -68,7 +68,7 @@ fn main() {
     // A chunk also returns its rows one by one.
     let mut cursor = engine.cursor("alert").expect("the program derives `alert`");
     let first = engine
-        .read_chunk(&mut cursor, 2)
+        .read_rows(&mut cursor, 2)
         .expect("the table is as it was when the cursor was opened");
     for row in first.rows() {
         println!("alert({}, {}) .", row[0], row[1]);
@@ -76,7 +76,7 @@ fn main() {
 
     // `export` writes the program's exports into a directory,
     // and `export_bytes` serializes one export into memory.
-    for spec in engine.exports().to_vec() {
+    for spec in engine.export_specs().to_vec() {
         let bytes = engine.export_bytes(&spec).expect("the export serializes");
         println!("{} holds {} bytes", spec.file_name(), bytes.len());
     }

@@ -27,7 +27,7 @@ fn rdf_exports_count_dropped_rows() {
 t("no subject", <http://example.org/p>, 2) .
 @export t to ntriples .
 "#);
-    let specs = engine.exports().to_vec();
+    let specs = engine.export_specs().to_vec();
     let bytes = engine.export_bytes(&specs[0]).expect("the export writes");
     let text = String::from_utf8(bytes).expect("text");
     assert_eq!(text.lines().count(), 1, "one row has an RDF form: {text}");

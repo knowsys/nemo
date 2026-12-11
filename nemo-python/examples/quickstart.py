@@ -34,4 +34,4 @@ for row in cursor:
 print(str(nmo.Iri("alice")), str(nmo.Iri("https://example.org/alice")))
 
 print(engine.predicates())
-print(engine.column_types("adult"))
+print(engine.argument_types("adult"))

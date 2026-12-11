@@ -1,4 +1,5 @@
-//! What one application of the stage records, and how it maps proofs back onto the rules as
+//! What one application of the transformation records,
+//! and how it maps proofs back onto the rules as
 //! the application read them.
 //!
 //! A rewritten rule keeps the written rule's local literals as they were written,
@@ -8,7 +9,7 @@
 //! each local literal has the premise that it had in the rewritten rule,
 //! and each remote atom becomes a fact of the input, which the endpoint returned.
 //! The binding rules and the bound imports are left behind.
-//! A rule that the stage folded into its import is recovered from the import's rows in the
+//! A rule that the transformation folded into its import is recovered from the import's rows in the
 //! same way, with every positive literal a remote atom.
 
 use std::collections::{HashMap, HashSet};
@@ -21,7 +22,7 @@ use crate::{
     },
 };
 
-/// What one application of the stage did: which written rule each statement that it wrote
+/// What one application of the transformation did: which written rule each statement that it wrote
 /// stands for, and which plain imports it removed.
 #[derive(Debug, Default)]
 pub(crate) struct SparqlRewriteRecord {
@@ -30,7 +31,7 @@ pub(crate) struct SparqlRewriteRecord {
     /// The written rules folded into their imports, by the resolved name of their head
     /// predicate.
     folded: HashMap<String, StatementId>,
-    /// The predicates of the plain imports that the stage removed, by resolved name.
+    /// The predicates of the plain imports that the transformation removed, by resolved name.
     removed: HashSet<String>,
 }
 
@@ -54,12 +55,12 @@ enum WrittenPremise {
 }
 
 impl SparqlRewriteRecord {
-    /// Records that the stage removed the plain import of a predicate.
+    /// Records that the transformation removed the plain import of a predicate.
     pub(super) fn removed(&mut self, predicate: String) {
         self.removed.insert(predicate);
     }
 
-    /// Returns whether the stage removed the plain import of a predicate.
+    /// Returns whether the transformation removed the plain import of a predicate.
     pub(super) fn has_removed(&self, predicate: &str) -> bool {
         self.removed.contains(predicate)
     }
@@ -140,7 +141,7 @@ fn recover_rewritten(
 ) -> ProofNode {
     let assignment = instance.assignment_by_variable();
     let Statement::Rule(rule) = context.statement(rewritten.written) else {
-        unreachable!("the stage rewrites rules only")
+        unreachable!("the transformation rewrites rules only")
     };
 
     // A summarized aggregate lists no premises, and neither does the written rule's instance.
@@ -185,7 +186,7 @@ fn recover_folded(
     context: &RecoveryContext<'_>,
 ) -> ProofNode {
     let Statement::Rule(rule) = context.statement(written) else {
-        unreachable!("the stage folds rules only")
+        unreachable!("the transformation folds rules only")
     };
 
     let assignment = rule.head[0]

@@ -7,7 +7,7 @@
 //! which can clone plain objects but not class instances.
 //! The tags keep different terms apart: an IRI is never the string with its characters.
 //! The kind of a dateTime, a date, a time and a duration is the name of its type,
-//! as `columnTypes` writes the type of a column that holds only such values:
+//! as `argumentTypes` writes the type of a column that holds only such values:
 //! `datetime`, `date`, `time`, and `daytimeduration`, `yearmonthduration` or `duration`.
 //!
 //! Values passed to the engine use the same forms, with one difference that JavaScript forces:

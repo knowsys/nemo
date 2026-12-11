@@ -5,9 +5,9 @@
 //! An extension appends to the written program, a replacement brings a new one,
 //! and a change of a setting writes the given programs again,
 //! as an extension does after a module of the engine's program changed.
-//! The pipeline stages run over the whole of it,
+//! The transformations run over the whole of it,
 //! so that the statements of the engine's program are rewritten with the change in view.
-//! The program that the stages make is compared with the engine's, statement by statement,
+//! The program that the transformations make is compared with the engine's, statement by statement,
 //! and the engine keeps what the statements of both programs stored:
 //!
 //! - A rule that both have keeps its progress: it continues its semi-naive evaluation where it
@@ -25,7 +25,7 @@
 //! - A predicate that no statement of both programs gives rows, derives or reads is rebuilt
 //!   too, so that the new program can use its name with another number of columns.
 //!
-//! Since the stages are deterministic, a program that only gains statements usually keeps
+//! Since the transformations are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 //!
 //! A replacement and a method that writes the given programs again accept changes of directives
@@ -68,7 +68,7 @@ use crate::{
             translate::{StagedProgram, staged_statements},
         },
     },
-    model::{ColumnDeclaration, Directive, Identifier, Program, Statement},
+    model::{ArgumentDeclaration, Directive, Identifier, Program, Statement},
     pipeline::{Pipeline, StatementId},
 };
 
@@ -128,7 +128,7 @@ where
 
 /// Returns the names of the columns that a declaration of a predicate states,
 /// or `None` if there is no declaration or it names no column.
-fn column_names(columns: Option<&[ColumnDeclaration]>) -> Option<Vec<Option<&str>>> {
+fn column_names(columns: Option<&[ArgumentDeclaration]>) -> Option<Vec<Option<&str>>> {
     let names: Vec<Option<&str>> = columns?
         .iter()
         .map(|column| column.name.as_deref())
@@ -143,8 +143,8 @@ fn column_names(columns: Option<&[ColumnDeclaration]>) -> Option<Vec<Option<&str
 /// A program that declares no name for the columns has no statement with named arguments of
 /// the predicate.
 fn name_columns_differently(
-    one: Option<&[ColumnDeclaration]>,
-    other: Option<&[ColumnDeclaration]>,
+    one: Option<&[ArgumentDeclaration]>,
+    other: Option<&[ArgumentDeclaration]>,
 ) -> bool {
     matches!(
         (column_names(one), column_names(other)),

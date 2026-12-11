@@ -1,9 +1,9 @@
-//! The rewrite stage keeps what a program means: each program runs twice against one endpoint
+//! The SPARQL rewrite keeps what a program means: each program runs twice against one endpoint
 //! that evaluates its queries over a fixed dataset, once as written and once as the rewrite
-//! stage makes it, and both runs must derive the same facts.
+//! transformation makes it, and both runs must derive the same facts.
 //!
 //! The endpoint keeps terms as written and labels each blank node the same in every response,
-//! as the rewrite assumes of a store (see the `sparql` stage).
+//! as the rewrite assumes of a store (see the `sparql` transformation).
 //! Its data holds values in Nemo's canonical terms, except under `ex:odd`,
 //! whose other spellings a binding or a constant misses by design,
 //! and under `ex:quantity`, which holds integers as decimals, as Wikidata does.
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use nemo::{
     codes,
     engine::Engine,
-    pipeline::{RevisionText, Stages},
+    pipeline::{RevisionText, Transformations},
 };
 use nemo_io::sparql::spargebra::SparqlParser;
 use nemo_physical::diagnostics::Code;
@@ -137,29 +137,31 @@ struct Run {
     bound: bool,
     /// The codes of the reports of the run.
     reports: Vec<Code>,
-    /// The program's revisions, as the stages wrote them.
+    /// The program's revisions, as the transformations wrote them.
     revisions: Vec<RevisionText>,
 }
 
-/// Runs a program against the endpoint, with or without the rewrite stage.
+/// Runs a program against the endpoint, with or without the SPARQL rewrite.
 fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) -> Run {
     let data = Arc::clone(dataset);
     let endpoint = Responder::endpoint(move |text| evaluate(&data, text));
     let mut engine = Engine::new();
     if !rewrite {
         engine
-            .set_stages(Stages::new())
+            .set_program_transformations(Transformations::new())
             .expect("the engine has no program");
     }
 
     let program = parse_into(&mut engine, source);
-    let stage = if rewrite { "rewritten" } else { "as written" };
+    let transformation = if rewrite { "rewritten" } else { "as written" };
     engine
         .set_program(program)
-        .unwrap_or_else(|problem| panic!("{stage}: the program is set: {problem:?}"));
+        .unwrap_or_else(|problem| panic!("{transformation}: the program is set: {problem:?}"));
     endpoint
         .serve(&mut engine, Engine::reason)
-        .unwrap_or_else(|problem| panic!("{stage}: the run reaches its fixpoint: {problem:?}"));
+        .unwrap_or_else(|problem| {
+            panic!("{transformation}: the run reaches its fixpoint: {problem:?}")
+        });
     let outputs = outputs
         .iter()
         .map(|&predicate| {
@@ -185,7 +187,7 @@ fn run(source: &str, outputs: &[&str], rewrite: bool, dataset: &Arc<Dataset>) ->
             .iter()
             .map(|report| report.code())
             .collect(),
-        revisions: engine.revisions(),
+        revisions: engine.program_revisions(),
     }
 }
 
@@ -202,7 +204,7 @@ fn mask_nulls(row: &str) -> String {
     masked
 }
 
-/// How the rewrite stage is expected to fetch a program's data.
+/// How the SPARQL rewrite is expected to fetch a program's data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExpectedFetch {
     /// Through a bound import, which reasoning fetches.
@@ -235,7 +237,7 @@ fn check(program: &str, outputs: &[&str], fetch: ExpectedFetch) {
         rewritten.queries
     );
 
-    // The stage writes the same program for the same program.
+    // The transformation writes the same program for the same program.
     let again = run(&source, outputs, true, &dataset);
     assert_eq!(rewritten.revisions, again.revisions);
 }
@@ -262,7 +264,7 @@ fn check_bound_import(query: &str, columns: &str, facts: &str, bindings: &str, h
     let dataset = dataset();
     let bound = run(&format!("{PREFIXES}{bound}"), &["out"], true, &dataset);
 
-    // The join stays as written: the rewrite stage would bind the plain import too.
+    // The join stays as written: the SPARQL rewrite would bind the plain import too.
     let joined = run(&format!("{PREFIXES}{joined}"), &["out"], false, &dataset);
     assert!(
         !joined.outputs[0].1.is_empty(),
@@ -412,7 +414,7 @@ fn check_condition_on(property: &str, condition: &str) -> Vec<String> {
 /// the program with the rule as the import's only reader, whose condition may be pushed,
 /// derives what it derives with a second, unfiltered reader, which keeps the condition local.
 ///
-/// The import may leave a variable unbound, so the rewrite stage leaves it alone.
+/// The import may leave a variable unbound, so the SPARQL rewrite leaves it alone.
 /// Returns the queries the condition went out with.
 fn compare_condition(property: &str, condition: &str) -> Vec<String> {
     let program = format!(

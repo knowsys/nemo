@@ -44,7 +44,7 @@ impl Engine {
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> CheckReport {
-        let file = match self.add_transient_source(name, text) {
+        let file = match self.register_transient_source(name, text) {
             Ok(file) => file,
             Err(refused) => return CheckReport::new(vec![refused], None),
         };
@@ -237,7 +237,7 @@ impl Engine {
     ) -> Result<InferredTypes, Diagnostic> {
         let mut program = linked.program;
         if checked == Checked::Program {
-            self.supply_parameters(&mut program)?;
+            self.supply_parameters(&mut program);
         }
         let pipeline = self.write(program);
 

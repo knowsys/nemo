@@ -9,7 +9,7 @@ use crate::{
         application::{LoggedApplication, PlanSkeletons},
         reason::FetchTally,
     },
-    telemetry::EngineTimings,
+    telemetry::EngineStatistics,
 };
 
 /// The run state of an engine.
@@ -75,7 +75,7 @@ pub(in crate::engine) struct RunState {
     /// A run that ends warns about the derivations that they dropped.
     pub(in crate::engine) dropped: HashMap<TableId, ErrorCounts>,
     /// The wall-clock times of the reasoning so far.
-    pub(in crate::engine) timings: EngineTimings,
+    pub(in crate::engine) timings: EngineStatistics,
 }
 
 impl RunState {

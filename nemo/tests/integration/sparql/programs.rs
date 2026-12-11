@@ -102,7 +102,7 @@ fn negated_remote_atoms_do_not_close_a_negative_cycle() {
     assert_eq!(engine.row_count("reach").expect("derived"), 3);
 }
 
-/// A declaration on an import the rewrite stage specializes is refused like on the import
+/// A declaration on an import the SPARQL rewrite specializes is refused like on the import
 /// itself, since its columns hold any term an endpoint returns.
 #[test]
 fn rewritten_imports_carry_their_declarations() {
@@ -447,8 +447,8 @@ kind(?t) :- event(_, ?t) .
 }
 
 #[test]
-fn an_import_the_stage_answers_at_its_endpoint_is_checked_as_written() {
-    // The stage queries `triple` at its endpoint and removes the import,
+fn an_import_the_transformation_answers_at_its_endpoint_is_checked_as_written() {
+    // The transformation queries `triple` at its endpoint and removes the import,
     // whose options are still checked.
     let source = ANCESTORS_GENERIC.replace(
         "?s ?p ?o WHERE { ?s ?p ?o }\"",
@@ -472,7 +472,7 @@ fn an_import_the_stage_answers_at_its_endpoint_is_checked_as_written() {
 
 #[test]
 fn a_rewritten_program_reports_what_reading_finds() {
-    // The file's width is found by reading it, in a program the stage
+    // The file's width is found by reading it, in a program the transformation
     // rewrote.
     let source = format!(
         "{ANCESTORS_GENERIC}@import extra from csv {{ resource: \"missing.csv\" }} .\n\
@@ -487,7 +487,7 @@ fn a_rewritten_program_reports_what_reading_finds() {
     assert_eq!(problem.code(), codes::UNREADABLE, "{problem:?}");
 }
 
-/// An extension of a program that the SPARQL stage rewrote is judged on the statements as
+/// An extension of a program that the SPARQL transformation rewrote is judged on the statements as
 /// written, and the stored imports of the rewritten program stay as they are.
 #[test]
 fn an_extension_after_the_rewrite_keeps_the_stored_imports() {
@@ -523,8 +523,8 @@ subject(?s) :- t(?s, _, _) .
     assert_eq!(engine.row_count("next").expect("derived"), 1);
 }
 
-/// A predicate that the written program derives stays readable when the SPARQL stage folds
-/// its rule into an import, since the filter stage leaves it whole.
+/// A predicate that the written program derives stays readable when the SPARQL transformation folds
+/// its rule into an import, since the filter transformation leaves it whole.
 #[test]
 fn a_folded_derived_predicate_stays_readable() {
     let endpoint = Responder::endpoint(|text| {

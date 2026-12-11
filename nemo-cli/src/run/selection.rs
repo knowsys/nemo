@@ -71,7 +71,7 @@ impl Selection {
         match self {
             Selection::None => Vec::new(),
             Selection::Declared => engine
-                .exports()
+                .export_specs()
                 .iter()
                 .map(|specification| specification.predicate.clone())
                 .collect(),

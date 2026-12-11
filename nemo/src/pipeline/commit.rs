@@ -1,8 +1,9 @@
 //! Commits: rewriting one revision into the next.
 //!
-//! A commit rewrites its *input*, the base revision it starts from, under the name of one stage.
+//! A commit changes its *input*, the base revision it starts from,
+//! under the name of one transformation.
 //! Keeping a statement is the default,
-//! and the stage adds, replaces and removes statements of any kind.
+//! and the transformation adds, replaces and removes statements of any kind.
 //! A new statement takes the place of a statement of the input or of one that the commit added:
 //! it stands where that statement stands,
 //! and takes that statement's span if it has none of its own,
@@ -32,7 +33,7 @@ fn stable_hash(text: &str) -> u32 {
 }
 
 /// A commit in progress, which rewrites the latest revision of a pipeline,
-/// its base revision, under the name of one stage.
+/// its base revision, under the name of one transformation.
 ///
 /// Keeping a statement is the default.
 /// The working list starts as the list of the base revision,
@@ -40,10 +41,10 @@ fn stable_hash(text: &str) -> u32 {
 ///
 /// # Example
 ///
-/// A stage that splits long rule bodies, added to an engine.
+/// A transformation that splits long rule bodies, added to an engine.
 /// The first two literals of a rule become a rule of their own, which defines a new predicate,
 /// and the rule reads that predicate in their place.
-/// The stage's record maps each rule that it wrote to the rule that it replaced,
+/// The transformation's record maps each rule that it wrote to the rule that it replaced,
 /// and it recovers a proof by putting the premises of the new predicate's fact in that fact's
 /// place.
 ///
@@ -138,9 +139,9 @@ fn stable_hash(text: &str) -> u32 {
 /// }
 ///
 /// let mut engine = Engine::new();
-/// let mut stages = engine.stages().clone();
-/// stages.push(SplitBodies);
-/// engine.set_stages(stages)?;
+/// let mut transformations = engine.program_transformations().clone();
+/// transformations.push(SplitBodies);
+/// engine.set_program_transformations(transformations)?;
 /// let (program, _) = Program::parse(
 ///     "e(1, 2) . e(2, 3) . f(3) . p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
 /// );
@@ -161,8 +162,8 @@ pub struct Commit<'a> {
     pipeline: &'a mut Pipeline,
     /// The revision being rewritten.
     base: RevisionId,
-    /// The name of the stage that makes the commit.
-    stage: &'static str,
+    /// The name of the transformation that makes the commit.
+    transformation: &'static str,
     /// The working list of live statements.
     statements: Vec<StatementId>,
     /// The name scope of the base revision, built on first use.
@@ -182,14 +183,14 @@ pub struct Commit<'a> {
 
 impl<'a> Commit<'a> {
     /// Starts a commit over the latest revision of a pipeline.
-    pub(crate) fn new(pipeline: &'a mut Pipeline, stage: &'static str) -> Self {
+    pub(crate) fn new(pipeline: &'a mut Pipeline, transformation: &'static str) -> Self {
         let base = pipeline.latest();
         let statements = pipeline.revision_statements(base).to_vec();
 
         Self {
             pipeline,
             base,
-            stage,
+            transformation,
             statements,
             scope: OnceCell::new(),
             protected: OnceCell::new(),
@@ -199,15 +200,15 @@ impl<'a> Commit<'a> {
     }
 
     /// Returns whether a predicate, given by its resolved name, is protected:
-    /// the stage must keep every fact that its input derives for the predicate.
+    /// the transformation must keep every fact that its input derives for the predicate.
     ///
     /// The protected predicates are those that the written program declares `@output` or
     /// exports. If it declares none, they are its intensional predicates
     /// (see [is_intensional](Self::is_intensional)).
     /// The predicates that the written program declares `@input` are protected too,
     /// and so are those that an engine is told to [keep](crate::engine::Engine::keep_predicates).
-    /// The written program is the one that the first stage read,
-    /// so a predicate stays protected if an earlier stage replaced its rules.
+    /// The written program is the one that the first transformation read,
+    /// so a predicate stays protected if an earlier transformation replaced its rules.
     pub fn is_protected(&self, predicate: &str) -> bool {
         let protected = self.protected.get_or_init(|| {
             let statements: Vec<&Statement> = self
@@ -222,7 +223,7 @@ impl<'a> Commit<'a> {
         protected.contains(predicate)
     }
 
-    /// Returns whether the stage must keep every column of every import,
+    /// Returns whether the transformation must keep every column of every import,
     /// as the engine is told to by
     /// [keep_import_columns](crate::engine::Engine::keep_import_columns).
     pub fn retains_import_columns(&self) -> bool {
@@ -232,8 +233,8 @@ impl<'a> Commit<'a> {
     /// Returns whether a predicate, given by its resolved name, is intensional in the written
     /// program: whether a rule or a fact of the program gives it facts.
     ///
-    /// The written program is the one that the first stage read,
-    /// so this holds of a predicate even if an earlier stage replaced its rules,
+    /// The written program is the one that the first transformation read,
+    /// so this holds of a predicate even if an earlier transformation replaced its rules,
     /// as by an import.
     pub fn is_intensional(&self, predicate: &str) -> bool {
         let intensional = self.intensional.get_or_init(|| {
@@ -268,14 +269,14 @@ impl<'a> Commit<'a> {
         self.scope().resolve(identifier, None)
     }
 
-    /// Returns a bare name for a predicate that the stage introduces,
+    /// Returns a bare name for a predicate that the transformation introduces,
     /// which no statement uses yet.
     ///
     /// The name is `stem`, an underscore, and eight hexadecimal digits that `meaning` determines.
     /// `meaning` says what the predicate stands for, such as the text of its definition
     /// without the head predicate.
-    /// So the predicate gets the same name in every program that the stage rewrites,
-    /// whatever else the stage introduces,
+    /// So the predicate gets the same name in every program that the transformation rewrites,
+    /// whatever else the transformation introduces,
     /// and an extension of the program keeps what the predicate derived.
     /// If the name is in use, as when two predicates stand for the same,
     /// it gets `_2`, `_3` and so on, the first number that makes it unused.
@@ -351,7 +352,7 @@ impl<'a> Commit<'a> {
     /// Finishes the commit, creating the revision.
     pub(crate) fn finish(self) -> RevisionId {
         self.pipeline.push_revision(ProgramRevision {
-            stage: Some(self.stage),
+            transformation: Some(self.transformation),
             application: None,
             statements: self.statements,
         })
@@ -385,8 +386,8 @@ impl<'a> Commit<'a> {
             .position(|&candidate| candidate == id)
             .unwrap_or_else(|| {
                 panic!(
-                    "the `{}` stage changed `{}`, which is not live",
-                    self.stage,
+                    "the `{}` transformation changed `{}`, which is not live",
+                    self.transformation,
                     self.pipeline.statement(id)
                 )
             })

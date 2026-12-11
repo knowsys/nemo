@@ -599,15 +599,15 @@ fn a_check_says_where_it_looked_for_module_files() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("app/lib/m.rls", module)
+        .register_resource("app/lib/m.rls", module)
         .expect("the engine has no program");
     engine
-        .set_resource("app/lib/inner.rls", b"@output p . p(1) .".to_vec())
+        .register_resource("app/lib/inner.rls", b"@output p . p(1) .".to_vec())
         .expect("the engine has no program");
 
     let source = "@use lib::m {} as m .\n@use gone::m {} as g .\nq(?x) :- m::p(?x) .";
     let file = engine
-        .add_source("app/main.rls", source)
+        .register_source("app/main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");

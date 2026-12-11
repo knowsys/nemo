@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::pipeline::{StatementId, recovery::StageApplication};
+use crate::pipeline::{StatementId, recovery::TransformationApplication};
 
 /// The id of one revision of a pipeline's program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,8 +23,9 @@ impl RevisionId {
 /// The program of one revision as text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RevisionText {
-    /// The name of the stage that made the revision, or `"written"` for the written program.
-    pub stage: &'static str,
+    /// The name of the transformation that made the revision,
+    /// or `"written"` for the written program.
+    pub transformation: &'static str,
     /// The program's text, which parses back to the same program,
     /// except for an internal import option, `skip_checked`, that no program can write.
     /// It lists the columns that the import reads without storing them, as positions counted
@@ -35,11 +36,11 @@ pub struct RevisionText {
 /// One revision: the program as a list of live statement versions.
 #[derive(Debug)]
 pub(crate) struct ProgramRevision {
-    /// The stage that produced it, or `None` for the written revision.
-    pub(crate) stage: Option<&'static str>,
-    /// The application of a stage that wrote it, with the stage's record,
-    /// or `None` for a revision that no stage of a stage list wrote.
-    pub(crate) application: Option<StageApplication>,
+    /// The transformation that produced it, or `None` for the written revision.
+    pub(crate) transformation: Option<&'static str>,
+    /// The application of a transformation that wrote it, with the transformation's record,
+    /// or `None` for a revision that no transformation of a list wrote.
+    pub(crate) application: Option<TransformationApplication>,
     /// The live statements, in program order.
     pub(crate) statements: Vec<StatementId>,
 }

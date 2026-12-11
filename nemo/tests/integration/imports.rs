@@ -14,7 +14,7 @@ use crate::common::{
 };
 
 /// An extension that reads rows the import left out reads the import again:
-/// the stages run over the extended program, and its import then selects these rows too.
+/// the transformations run over the extended program, and its import then selects these rows too.
 ///
 /// If the engine is told to keep the predicate, the import is not read again.
 #[test]
@@ -138,7 +138,7 @@ fn an_import_with_too_many_readers_is_loaded_whole() {
 fn an_option_given_twice_is_refused() {
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,5,6\n".to_vec())
+        .register_resource("p.csv", b"1,5,6\n".to_vec())
         .expect("the engine has no program");
     let refusal = engine
         .set_program(parse(
@@ -174,7 +174,7 @@ fn limits_and_term_column_formats_apply() {
         .expect("the engine has no program");
     // The resource stands in for a file in the import directory.
     engine
-        .set_resource(
+        .register_resource(
             directory
                 .join("graph.nt")
                 .to_str()
@@ -211,7 +211,7 @@ fn limits_and_term_column_formats_apply() {
     let (program, _) = Program::parse(bad);
     let mut engine = Engine::new();
     engine
-        .set_resource("graph.nt", "".as_bytes().to_vec())
+        .register_resource("graph.nt", "".as_bytes().to_vec())
         .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
@@ -245,7 +245,7 @@ fn reading_an_import_stored_partially_names_what_is_left_out() {
         engine.row_count("p").map_err(|refusal| refusal.code()),
         Err(codes::NOT_KEPT_IN_FULL)
     );
-    assert_eq!(engine.column_types("p"), None);
+    assert_eq!(engine.argument_types("p"), None);
     let fact = Fact::parse("p(1, x) .").expect("the fact parses");
     assert_eq!(
         engine
@@ -291,7 +291,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
     let (program, _) = Program::parse(&source(""));
     let mut engine = Engine::new();
     engine
-        .set_resource("data.csv", b"1,true\n".to_vec())
+        .register_resource("data.csv", b"1,true\n".to_vec())
         .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
@@ -316,7 +316,7 @@ fn a_declaration_chooses_no_format_for_its_import() {
 
     // The formats give the stored column types.
     let types: Vec<String> = engine
-        .column_types("p")
+        .argument_types("p")
         .expect("registered")
         .iter()
         .map(|datatype| TypeSyntax::of(datatype).to_string())
@@ -362,7 +362,7 @@ fn a_format_must_lie_within_the_declaration() {
         ));
         let mut engine = Engine::new();
         engine
-            .set_resource("n.csv", b"1\n".to_vec())
+            .register_resource("n.csv", b"1\n".to_vec())
             .expect("the engine has no program");
         let refusal = engine
             .set_program(program)
@@ -420,7 +420,7 @@ fn rows_with_a_missing_value_are_reported_apart() {
     assert_eq!(engine.rows("p").expect("registered").len(), 2);
     assert_eq!(reported_count(&engine, codes::MISSING_VALUE_ROWS), None);
     let types: Vec<String> = engine
-        .column_types("p")
+        .argument_types("p")
         .expect("registered")
         .iter()
         .map(|datatype| TypeSyntax::of(datatype).to_string())
@@ -555,7 +555,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     );
     let mut engine = Engine::new();
     engine
-        .set_resource("graph.nt", GRAPH.as_bytes().to_vec())
+        .register_resource("graph.nt", GRAPH.as_bytes().to_vec())
         .expect("the engine has no program");
     let refusal = engine
         .set_program(program)
@@ -626,7 +626,7 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     // The rows that fail a condition are left out silently.
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
     let types: Vec<String> = engine
-        .column_types("age")
+        .argument_types("age")
         .expect("registered")
         .iter()
         .map(|datatype| TypeSyntax::of(datatype).to_string())
@@ -878,15 +878,15 @@ fn request_headers_given_by_a_parameter_are_sent_as_written() {
     );
 }
 
-/// An import reads a resource registered with [set_resource](Engine::set_resource) instead
-/// of the file of that name.
+/// An import reads a resource registered with [register_resource](Engine::register_resource)
+/// instead of the file of that name.
 #[test]
 fn registered_resources_shadow_the_filesystem() {
     // No `data.csv` exists on disk.
     let program = parse("@import p from csv { resource: \"data.csv\" } . q(?x) :- p(?x, ?y) .");
     let mut engine = Engine::new();
     engine
-        .set_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec())
+        .register_resource("data.csv", "a,1\nb,2\nc,3\n".as_bytes().to_vec())
         .expect("the engine has no program");
     engine
         .set_program(program)
@@ -962,7 +962,7 @@ fn a_header_without_a_named_column_fails_the_import() {
     );
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"name,years\nalice,30\n".to_vec())
+        .register_resource("p.csv", b"name,years\nalice,30\n".to_vec())
         .expect("the engine has no program");
     let failure = engine
         .set_program(program)
@@ -1124,10 +1124,10 @@ same(?s) :- a(?s, ?p, ?o), b(?s, ?p, ?o) .
 
     let mut before = Engine::new();
     before
-        .set_resource("g.nt", GRAPH.to_vec())
+        .register_resource("g.nt", GRAPH.to_vec())
         .expect("the engine has no program");
     before
-        .set_resource("x.nt", Vec::<u8>::new())
+        .register_resource("x.nt", Vec::<u8>::new())
         .expect("the engine has no program");
     before
         .set_program(parse(SOURCE))
@@ -1137,7 +1137,7 @@ same(?s) :- a(?s, ?p, ?o), b(?s, ?p, ?o) .
 
     let mut engine = Engine::new();
     engine
-        .set_resource("g.nt", GRAPH.to_vec())
+        .register_resource("g.nt", GRAPH.to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(SOURCE))
@@ -1146,7 +1146,7 @@ same(?s) :- a(?s, ?p, ?o), b(?s, ?p, ?o) .
         .reason()
         .expect_err("x.nt is neither registered nor a file");
     engine
-        .set_resource("x.nt", Vec::<u8>::new())
+        .register_resource("x.nt", Vec::<u8>::new())
         .expect("no run is suspended");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(
@@ -1229,7 +1229,7 @@ fn an_import_warns_about_the_rows_that_its_condition_fails_for() {
     };
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"5\n\"\"\"abc\"\"\"\n".to_vec())
+        .register_resource("p.csv", b"5\n\"\"\"abc\"\"\"\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -1287,7 +1287,7 @@ fn bytes_registered_for_standard_input_leave_it_unread() {
 
     let mut registered = Engine::new();
     registered
-        .set_resource("", b"1\n".to_vec())
+        .register_resource("", b"1\n".to_vec())
         .expect("the engine has no program");
     registered
         .set_program(parse(SOURCE))

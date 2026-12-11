@@ -30,7 +30,7 @@ export type Value =
 
 /**
  * The kind of a dateTime, a date, a time and a duration, which is the name of its type as
- * `columnTypes` writes it.
+ * `argumentTypes` writes it.
  */
 export type TemporalKind =
   | "datetime"
@@ -54,7 +54,7 @@ export type TemporalKind =
 export type TermPartRole = "content" | "language" | "datatype" | "label" | "punctuation";
 
 /**
- * The name of the type of one value, as `columnTypes` writes the type of a column that
+ * The name of the type of one value, as `argumentTypes` writes the type of a column that
  * holds only such values.
  */
 export type ValueType =
@@ -87,7 +87,7 @@ export interface TermPart {
   iri?: string;
 }
 
-/** A form in which `readChunk` returns the values of a row. */
+/** A form in which `readRows` returns the values of a row. */
 export type RowForm = "values" | "terms" | "parts";
 
 /** The values of a row in each form. */
@@ -98,17 +98,17 @@ export interface RowValues {
 }
 
 /**
- * A row that `readChunk` returns: its entry id, the number by which the explanation view's
+ * A row that `readRows` returns: its entry id, the number by which the explanation view's
  * queries select the row, and its values in the forms `F`.
  */
 export type Row<F extends RowForm = RowForm> = { entryId: number } & Pick<RowValues, F>;
 
 export interface NemoEngine {
   /**
-   * Returns the next `budget` rows of a cursor, or all that are left if they are fewer,
+   * Returns the next `limit` rows of a cursor, or all that are left if they are fewer,
    * which is an empty array once all rows have been read.
    *
-   * Without a budget, it returns up to 65536 rows.
+   * Without a limit, it returns up to 65536 rows.
    * A row has its values in the forms that `forms` names:
    * - `"values"`: converted to JavaScript values;
    * - `"terms"`: each in Nemo syntax, as one string;
@@ -120,9 +120,9 @@ export interface NemoEngine {
    * Without `forms`, a row has its `values` and `terms`.
    * Throws for a form of another name.
    */
-  readChunk<F extends RowForm = "values" | "terms">(
+  readRows<F extends RowForm = "values" | "terms">(
     cursor: NemoCursor,
-    budget?: number | null,
+    limit?: number | null,
     forms?: F[],
   ): Row<F>[];
 }

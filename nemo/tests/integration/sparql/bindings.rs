@@ -1,5 +1,5 @@
 //! Bound imports follow the program's bindings to the fixpoint, one `VALUES` block per binding
-//! atom, are checked without fetching, and bind generic imports through the rewrite stage.
+//! atom, are checked without fetching, and bind generic imports through the SPARQL rewrite.
 
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::value::DataValue;
@@ -272,9 +272,9 @@ fn checks_validate_bound_imports_without_fetching() {
 }
 
 #[test]
-fn the_rewrite_stage_binds_generic_imports_before_reasoning() {
+fn the_sparql_rewrite_binds_generic_imports_before_reasoning() {
     let fetcher = Responder::endpoint(|text| {
-        // The stage specialised the query to the parent property and
+        // The transformation specialised the query to the parent property and
         // projected the two variables the rule reads.
         assert!(text.contains("<urn:parent>"), "{text}");
         assert!(text.starts_with("SELECT ?c ?p"), "{text}");

@@ -119,7 +119,7 @@ enum StoredExtent {
         filtered: bool,
     },
     /// This table holds, with every column, the facts that the program derives as a pipeline
-    /// stage rewrote it, and the stage does not keep the predicate whole.
+    /// transformation rewrote it, and the transformation does not keep the predicate whole.
     Narrowed(TableId),
     /// There is no table, since the rules query the predicate's import at its endpoint.
     Absent,
@@ -194,7 +194,7 @@ impl Engine {
     /// The extensional rows of a predicate count as input
     /// if a written fact, import, or `@input` produces facts for it.
     /// Every other row counts as derived,
-    /// so the rows of an import with which a pipeline stage replaced a written rule count as
+    /// so the rows of an import with which a transformation replaced a written rule count as
     /// derived.
     pub(in crate::engine) fn fact_counts(&self) -> FactCounts {
         let range = Revision(0)..Revision(self.run.step.max(1));
@@ -280,7 +280,8 @@ impl Engine {
         }
     }
 
-    /// Returns whether a predicate that every stage keeps whole has no number of arguments:
+    /// Returns whether a predicate that every transformation keeps whole has no number of
+    /// arguments:
     /// an output that no other statement names,
     /// or a predicate whose number of arguments only its rows show,
     /// from its imports or from [add_rows](Engine::add_rows), while it has none.
@@ -290,7 +291,7 @@ impl Engine {
         self.loaded.is_some()
             && self.names(predicate)
             && self.arity_of(predicate).is_none()
-            && self.narrowing_stages(predicate).is_empty()
+            && self.narrowing_transformations(predicate).is_empty()
     }
 
     /// Fails for a predicate of the program that no output needs,
@@ -301,7 +302,7 @@ impl Engine {
     pub(crate) fn refuse_unneeded(&self, predicate: &str) -> Result<(), Diagnostic> {
         if self.names(predicate)
             && self
-                .narrowing_stages(predicate)
+                .narrowing_transformations(predicate)
                 .contains(&UnusedStatements::NAME)
         {
             return Err(not_kept_in_full(predicate, StoredExtent::Unneeded));
@@ -314,7 +315,7 @@ impl Engine {
     /// stored facts have entry ids, which are their positions in the table.
     ///
     /// These are the predicates that are kept in full.
-    /// A predicate that a pipeline stage other than the filter pushdown narrowed has them
+    /// A predicate that a transformation other than the filter pushdown narrowed has them
     /// too, for the facts that the engine stores.
     pub(crate) fn entry_id_table(&self, predicate: &str) -> Option<Registered> {
         self.loaded.as_ref()?;
@@ -330,11 +331,11 @@ impl Engine {
         }
     }
 
-    /// Returns the names of the pipeline stages that rewrote the engine's program and do not
+    /// Returns the names of the transformations that rewrote the engine's program and do not
     /// keep a predicate whole.
     ///
-    /// No stage narrows a protected predicate.
-    fn narrowing_stages(&self, predicate: &str) -> Vec<&'static str> {
+    /// No transformation narrows a protected predicate.
+    fn narrowing_transformations(&self, predicate: &str) -> Vec<&'static str> {
         let Some(loaded) = &self.loaded else {
             return Vec::new();
         };
@@ -347,7 +348,7 @@ impl Engine {
             .applications()
             .iter()
             .filter(|application| !application.keeps_whole(predicate))
-            .map(|application| application.stage_name())
+            .map(|application| application.transformation_name())
             .collect()
     }
 
@@ -370,10 +371,10 @@ impl Engine {
     /// Returns how much the engine stores of the facts that the written program gives a
     /// predicate.
     fn stored_extent(&self, predicate: &str) -> StoredExtent {
-        // A declaration may register a predicate whose statements the stages removed:
+        // A declaration may register a predicate whose statements the transformations removed:
         // one that no output needs, a plain import whose readers the SPARQL rewrite made
         // query the endpoint, or one whose imports load into a predicate with fewer arguments.
-        let narrowing = self.narrowing_stages(predicate);
+        let narrowing = self.narrowing_transformations(predicate);
         if narrowing.contains(&UnusedStatements::NAME) {
             return StoredExtent::Unneeded;
         }

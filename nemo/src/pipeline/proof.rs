@@ -31,7 +31,7 @@ impl ProofNodeId {
 /// One column of a fact in a proof.
 ///
 /// A cell is a value that the evaluation computed, or a written term.
-/// A pipeline stage can copy a cell and [create](Self::written) one from a written term.
+/// A transformation can copy a cell and [create](Self::written) one from a written term.
 /// It cannot read one, since a proof transformation does not depend on values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProofCell {

@@ -6,7 +6,7 @@
 use nemo_physical::plan::{PhaseTimings, WorkCounts};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
-use crate::telemetry::EngineTimings;
+use crate::telemetry::EngineStatistics;
 
 /// One named number of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ impl PhaseTable {
     /// It lists the phases of plan execution, the time spent outside them (`glue`),
     /// the rest of the rule applications (`plan`), and the storing and consolidating around
     /// them.
-    pub fn of_run(timings: &EngineTimings) -> Self {
+    pub fn of_run(timings: &EngineStatistics) -> Self {
         let execution = &timings.execution;
         let mut rows = Self::named(execution);
         rows.extend([
@@ -112,7 +112,7 @@ impl WorkTable {
 
     /// Returns the table of the counters of a whole run:
     /// those of plan execution, then the engine's own.
-    pub fn of_run(timings: &EngineTimings) -> Self {
+    pub fn of_run(timings: &EngineStatistics) -> Self {
         let mut rows = Self::counted(&timings.counts);
         rows.extend([
             NamedCount::new("consolidated", timings.consolidated_rows),
@@ -150,8 +150,8 @@ mod tests {
 
     /// Returns an accounting with every number distinct, so that a row swapped with another
     /// shows.
-    fn timings() -> EngineTimings {
-        EngineTimings {
+    fn timings() -> EngineStatistics {
+        EngineStatistics {
             read: 9,
             execution: PhaseTimings {
                 order: 11,
@@ -181,7 +181,7 @@ mod tests {
     /// A run's phase table adds the glue, the plan, and the storing and consolidating
     /// to the phases of plan execution.
     #[test]
-    fn the_run_phases_add_the_glue_and_the_engine_stages() {
+    fn the_run_phases_add_the_glue_and_the_engine_transformations() {
         let table = PhaseTable::of_run(&timings());
 
         // The glue leaves `setup` out of the sum, since it is measured within `join`.

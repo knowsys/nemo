@@ -4,7 +4,7 @@ use serde::{Serialize, Serializer};
 
 use nemo::{
     pipeline::RevisionText,
-    telemetry::{EngineTimings, NamedCounts, PhaseTable, WorkTable},
+    telemetry::{EngineStatistics, NamedCounts, PhaseTable, WorkTable},
 };
 
 /// The facts about a run of a program that exist only once it is over.
@@ -43,12 +43,12 @@ pub(crate) struct RunFacts {
     /// The bytes used by the stored tables and the dictionary.
     pub(crate) memory: u64,
     /// The engine's cumulative accounting of its reasoning.
-    pub(crate) timings: EngineTimings,
+    pub(crate) timings: EngineStatistics,
     /// The evaluation errors by kind, for the kinds that occurred.
     pub(crate) errors: Vec<ErrorCount>,
     /// The stored predicates.
     pub(crate) predicates: Vec<PredicateSize>,
-    /// The program as written, and after every pipeline stage that rewrote it, in order.
+    /// The program as written, and after every transformation that changed it, in order.
     pub(crate) programs: Vec<RevisionText>,
 }
 
@@ -113,7 +113,7 @@ struct FactsView<'a> {
     errors: &'a [ErrorCount],
     /// The stored predicates.
     predicates: &'a [PredicateSize],
-    /// The program as written, and after every pipeline stage that rewrote it.
+    /// The program as written, and after every transformation that changed it.
     programs: &'a [RevisionText],
 }
 
@@ -170,9 +170,9 @@ mod tests {
     }
 
     /// Returns a program text.
-    fn text(stage: &'static str, text: &str) -> RevisionText {
+    fn text(transformation: &'static str, text: &str) -> RevisionText {
         RevisionText {
-            stage,
+            transformation,
             text: text.to_owned(),
         }
     }
@@ -192,7 +192,7 @@ mod tests {
         facts.programs.push(text("written", "p(1) .\n"));
         let out = serde_json::to_string(&facts).expect("the facts serialize");
         assert!(
-            out.contains("\"programs\":[{\"stage\":\"written\",\"text\":\"p(1) .\\n\"}]"),
+            out.contains("\"programs\":[{\"transformation\":\"written\",\"text\":\"p(1) .\\n\"}]"),
             "{out}"
         );
         assert!(out.starts_with("{\"stages\":{\"parse\":1,"), "{out}");
@@ -252,7 +252,7 @@ mod tests {
             derived: 6,
             applications: 7,
             memory: 8,
-            timings: EngineTimings {
+            timings: EngineStatistics {
                 read: 9,
                 execution: PhaseTimings {
                     order: 11,
@@ -297,8 +297,8 @@ mod tests {
              \"errors\":[{\"kind\":\"division by zero\",\"count\":2}],\
              \"predicates\":[{\"name\":\"p\",\"columns\":2,\"rows\":9},\
              {\"name\":\"q\",\"columns\":1,\"rows\":0}],\
-             \"programs\":[{\"stage\":\"written\",\"text\":\"p(1) .\\n\"},\
-             {\"stage\":\"sparql\",\"text\":\"p(1) .\\nq(1) .\\n\"}]}"
+             \"programs\":[{\"transformation\":\"written\",\"text\":\"p(1) .\\n\"},\
+             {\"transformation\":\"sparql\",\"text\":\"p(1) .\\nq(1) .\\n\"}]}"
         );
     }
 }

@@ -1,30 +1,31 @@
-//! The program pipeline: statement versions, revisions, and the stages that rewrite them.
+//! The program pipeline: statement versions, revisions, and the transformations that rewrite them.
 //!
 //! A [Pipeline] holds one program: its *statement versions*, and its *revisions*.
 //! A revision of the program is a list of statement versions, which are *live* in it.
 //! The first revision is the program as it was written.
-//! A *pipeline stage* ([Transformation]) rewrites the latest revision into the next one
+//! A *transformation* ([Transformation]) makes the next revision from the latest one
 //! through a [Commit].
 //! Keeping a statement is the default,
 //! so a statement leaves a revision only if a commit removes or replaces it.
 //!
-//! A revision that a stage wrote keeps the stage's *application*:
-//! the stage, the [record](Transformation::TransformationRecord) that it returned,
+//! A revision that a transformation wrote keeps the transformation's *application*:
+//! the transformation, the [record](Transformation::TransformationRecord) that it returned,
 //! and the statements that it wrote.
-//! A proof over the revision is mapped back onto the revision that the stage read by the
-//! stage itself, from its record ([recover_proof](Transformation::recover_proof)).
-//! A diagnostic about a statement that a stage wrote points into the written program through
-//! the spans of the statement's parts, which the stage copies from the parts that they stand
-//! for.
+//! A proof over the revision is mapped back onto the revision that the transformation read by the
+//! transformation itself, from its record ([recover_proof](Transformation::recover_proof)).
+//! A diagnostic about a statement that a transformation wrote points into the written program
+//! through the spans of the statement's parts,
+//! which the transformation copies from the parts that they stand for.
 //!
-//! An [Engine](crate::engine::Engine) runs its [stages](crate::engine::Engine::stages)
-//! over every program that it is given.
+//! An [Engine](crate::engine::Engine) runs its
+//! [program_transformations](crate::engine::Engine::program_transformations) over every program
+//! that it is given.
 
 mod commit;
 mod proof;
 mod recovery;
 mod revision;
-mod stage;
+mod transformation;
 
 pub use self::{
     commit::Commit,
@@ -34,19 +35,19 @@ pub use self::{
     },
     recovery::{RecoveredNodes, RecoveryContext},
     revision::{RevisionId, RevisionText},
-    stage::{Stages, Transformation},
+    transformation::{Transformation, Transformations},
 };
 
 pub(crate) use self::{
     proof::CellContent,
-    recovery::{ProgramNames, StageApplication, applied_rule, instantiate, ordered},
+    recovery::{ProgramNames, TransformationApplication, applied_rule, instantiate, ordered},
 };
 
 use std::{collections::HashSet, sync::Arc};
 
 use crate::{
     model::{Program, Span, Statement},
-    pipeline::{revision::ProgramRevision, stage::ErasedTransformation},
+    pipeline::{revision::ProgramRevision, transformation::ErasedTransformation},
 };
 
 /// The id of one statement version of a pipeline.
@@ -65,7 +66,7 @@ impl StatementId {
 /// The pipeline of one program: its statement versions and its revisions.
 ///
 /// The revisions form a chain: the first is the program as written,
-/// and a stage made each later one from the one before it.
+/// and a transformation made each later one from the one before it.
 /// Every statement version has an id, which is its number among those that the pipeline got.
 /// The written statements got theirs first, in program order,
 /// so the id of a written statement is its position in the written program.
@@ -75,10 +76,10 @@ pub struct Pipeline {
     statements: Vec<Statement>,
     /// The revisions, from the written one to the latest.
     revisions: Vec<ProgramRevision>,
-    /// The predicates that the stages keep whole beside the declared outputs of the written
-    /// program, by resolved name (see [Commit::is_protected]).
+    /// The predicates that the transformations keep whole beside the declared outputs of the
+    /// written program, by resolved name (see [Commit::is_protected]).
     kept: HashSet<String>,
-    /// Whether the stages keep every column of every import
+    /// Whether the transformations keep every column of every import
     /// (see [Commit::retains_import_columns]).
     every_column: bool,
 }
@@ -103,7 +104,7 @@ impl Pipeline {
             .map(|statement| pipeline.intern(statement))
             .collect();
         pipeline.push_revision(ProgramRevision {
-            stage: None,
+            transformation: None,
             application: None,
             statements,
         });
@@ -116,8 +117,8 @@ impl Pipeline {
         revision_at(0)
     }
 
-    /// Returns the latest revision: the one that the last stage made,
-    /// or the written one if no stage ran.
+    /// Returns the latest revision: the one that the last transformation made,
+    /// or the written one if no transformation ran.
     pub fn latest(&self) -> RevisionId {
         revision_at(self.revisions.len() - 1)
     }
@@ -153,7 +154,7 @@ impl Pipeline {
     }
 
     /// Returns the position of a statement in the written program, counted from 0,
-    /// or `None` for a statement version that a stage made.
+    /// or `None` for a statement version that a transformation made.
     pub(crate) fn written_index(&self, id: StatementId) -> Option<usize> {
         (id.index() < self.revisions[0].statements.len()).then_some(id.index())
     }
@@ -164,40 +165,42 @@ impl Pipeline {
         self.revisions[0].statements.get(index).copied()
     }
 
-    /// Starts a commit that rewrites the latest revision under the stage name `stage`.
+    /// Starts a commit that changes the latest revision under the name of the transformation
+    /// `transformation`.
     #[cfg(test)]
-    pub(crate) fn commit(&mut self, stage: &'static str) -> Commit<'_> {
-        Commit::new(self, stage)
+    pub(crate) fn commit(&mut self, transformation: &'static str) -> Commit<'_> {
+        Commit::new(self, transformation)
     }
 
-    /// Applies the stages of a list, in list order, each to the latest revision,
+    /// Applies the transformations of a list, in list order, each to the latest revision,
     /// and returns the revision that the last one made.
     ///
     /// # Panics
     ///
-    /// Panics if a stage runs before a stage that it requires.
-    pub fn apply(&mut self, stages: &Stages) -> RevisionId {
-        for stage in stages.entries() {
-            self.run(stage);
+    /// Panics if a transformation runs before a transformation that it requires.
+    pub fn apply(&mut self, transformations: &Transformations) -> RevisionId {
+        for transformation in transformations.entries() {
+            self.run(transformation);
         }
 
         self.latest()
     }
 
-    /// Runs one stage over the latest revision, after checking that the stages it requires
-    /// have run, and keeps the stage with its record for the revision that it writes.
-    fn run(&mut self, stage: &Arc<dyn ErasedTransformation>) {
-        for required in stage.requires() {
+    /// Runs one transformation over the latest revision,
+    /// after checking that the transformations it requires
+    /// have run, and keeps the transformation with its record for the revision that it writes.
+    fn run(&mut self, transformation: &Arc<dyn ErasedTransformation>) {
+        for required in transformation.requires() {
             assert!(
                 self.ran(required),
-                "the `{}` stage requires the `{required}` stage before it",
-                stage.name()
+                "the `{}` transformation requires the `{required}` transformation before it",
+                transformation.name()
             );
         }
 
         let base = self.latest();
-        let mut commit = Commit::new(self, stage.name());
-        let record = stage.apply(&mut commit);
+        let mut commit = Commit::new(self, transformation.name());
+        let record = transformation.apply(&mut commit);
         let revision = commit.finish();
 
         let read: HashSet<StatementId> = self.revision_statements(base).iter().copied().collect();
@@ -209,8 +212,8 @@ impl Pipeline {
             .collect();
         // Without a statement of its own, the revision has other statements only if it lost some.
         let changed = !created.is_empty() || written.len() != read.len();
-        self.revisions[revision.index()].application = Some(StageApplication::new(
-            Arc::clone(stage),
+        self.revisions[revision.index()].application = Some(TransformationApplication::new(
+            Arc::clone(transformation),
             record,
             created,
             changed,
@@ -218,7 +221,7 @@ impl Pipeline {
     }
 
     /// Returns the revisions whose program differs from that of the revision before:
-    /// the written revision, and each revision that a stage made by changing the program
+    /// the written revision, and each revision that a transformation made by changing the program
     /// that it read.
     pub(crate) fn distinct_revisions(&self) -> impl Iterator<Item = RevisionId> + '_ {
         self.revisions
@@ -228,14 +231,14 @@ impl Pipeline {
                 revision
                     .application
                     .as_ref()
-                    .is_none_or(StageApplication::changed_program)
+                    .is_none_or(TransformationApplication::changed_program)
             })
             .map(|(position, _)| revision_at(position))
     }
 
-    /// Returns the applications of the stages that changed the program,
+    /// Returns the applications of the transformations that changed the program,
     /// from the last to the first.
-    pub(crate) fn applications(&self) -> Vec<&StageApplication> {
+    pub(crate) fn applications(&self) -> Vec<&TransformationApplication> {
         self.revisions
             .iter()
             .rev()
@@ -244,7 +247,7 @@ impl Pipeline {
             .collect()
     }
 
-    /// Makes the stages keep the given predicates whole,
+    /// Makes the transformations keep the given predicates whole,
     /// as they keep the declared outputs of the written program.
     ///
     /// `predicates` are resolved names.
@@ -252,33 +255,33 @@ impl Pipeline {
         self.kept = predicates;
     }
 
-    /// Returns the predicates that the stages keep whole beside the declared outputs of the
-    /// written program (see [keep](Self::keep)).
+    /// Returns the predicates that the transformations keep whole beside the declared outputs of
+    /// the written program (see [keep](Self::keep)).
     pub(crate) fn kept(&self) -> &HashSet<String> {
         &self.kept
     }
 
-    /// Makes the stages keep every column of every import.
+    /// Makes the transformations keep every column of every import.
     pub(crate) fn retain_import_columns(&mut self) {
         self.every_column = true;
     }
 
-    /// Returns whether the stages keep every column of every import
+    /// Returns whether the transformations keep every column of every import
     /// (see [retain_import_columns](Self::retain_import_columns)).
     pub(crate) fn retains_import_columns(&self) -> bool {
         self.every_column
     }
 
-    /// Returns the stage that produced a revision, or `None` for the written revision.
-    pub fn stage(&self, revision: RevisionId) -> Option<&'static str> {
-        self.revisions[revision.index()].stage
+    /// Returns the transformation that produced a revision, or `None` for the written revision.
+    pub fn transformation(&self, revision: RevisionId) -> Option<&'static str> {
+        self.revisions[revision.index()].transformation
     }
 
-    /// Returns whether the named stage made one of the revisions.
-    pub(crate) fn ran(&self, stage: &str) -> bool {
+    /// Returns whether the named transformation made one of the revisions.
+    pub(crate) fn ran(&self, transformation: &str) -> bool {
         self.revisions
             .iter()
-            .any(|revision| revision.stage == Some(stage))
+            .any(|revision| revision.transformation == Some(transformation))
     }
 
     /// Returns the number of statement versions that the pipeline has.

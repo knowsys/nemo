@@ -9,28 +9,34 @@ use crate::{
         link::{InputBinding, InstanceNames},
         written::WrittenProgram,
     },
-    model::Program,
+    model::{Program, Term},
     pipeline::Pipeline,
 };
 
 /// The program that an engine holds: as it was given, as it was written,
-/// as the pipeline stages rewrote it, and as it was compiled.
+/// as the transformations rewrote it, and as it was compiled.
 #[derive(Debug)]
 pub(in crate::engine) struct LoadedProgram {
     /// The programs that the engine was given, unlinked:
     /// that of the last [set_program](Engine::set_program),
     /// then those of the [extend_program](Engine::extend_program) calls since.
     ///
-    /// A change of a setting that the program depends on links and stages them again,
-    /// and an extension links them again.
+    /// An extension links them again.
     pub(in crate::engine) given: Vec<Program>,
     /// The text of each module file that the given programs were linked with,
     /// by the name that the file is registered under.
     ///
     /// An extension appends to the program while linking reads these texts.
     pub(in crate::engine) modules: HashMap<String, String>,
+    /// The parameters that the written program itself declares,
+    /// each with the value that its declaration states.
+    ///
+    /// The written program has the value [set](Engine::set_parameter) for a parameter in the
+    /// place of the stated one,
+    /// so a change of a setting writes the program again with the stated values.
+    pub(in crate::engine) stated: Vec<(String, Option<Term>)>,
     /// The pipeline of the program: its written revision,
-    /// and the revisions that the pipeline stages made of it.
+    /// and the revisions that the transformations made of it.
     ///
     /// The compiled program was translated from the latest revision.
     pub(in crate::engine) pipeline: Pipeline,

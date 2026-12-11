@@ -1,8 +1,9 @@
 //! How the statements of a program use its predicates:
 //! what gives each predicate facts, which atoms read it, and which statements the outputs need.
 //!
-//! The stages that leave out statements or facts decide from it, each over its own input:
-//! - the [unused-statements stage](super::unused) removes the statements that no output needs;
+//! The transformations that leave out statements or facts decide from it, each over its own input:
+//! - the [unused-statements transformation](super::unused) removes the statements that no output
+//!   needs;
 //! - the [SPARQL rewrite](super::sparql_rewrite) makes the rules over an import ask its endpoint,
 //!   if only rule bodies read the import's predicate;
 //! - the [filter pushdown](super::filter_pushdown) narrows an import,
@@ -10,7 +11,7 @@
 //!
 //! Every fact of a predicate is needed if it is [protected](Commit::is_protected).
 //! Otherwise its readers say which facts are needed.
-//! Each stage adds the limits of what it can do,
+//! Each transformation adds the limits of what it can do,
 //! such as the SPARQL rewrite's, which cannot serve an import's `where` clause.
 
 use std::collections::{HashMap, HashSet};

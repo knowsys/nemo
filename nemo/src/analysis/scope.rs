@@ -317,7 +317,7 @@ impl NameScope {
     }
 
     /// Returns the resolved names of the protected predicates of a written program,
-    /// whose facts every pipeline stage keeps:
+    /// whose facts every transformation keeps:
     /// - those that its statements declare `@output` or export, or, if they declare none,
     ///   its [intensional predicates](Self::intensional_predicates);
     /// - those that its statements declare `@input`, so that the rows given to one are stored

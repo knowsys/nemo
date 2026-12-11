@@ -27,13 +27,13 @@ fn named(names: &[&str]) -> PredicateSelection {
 fn a_keep_after_the_load_brings_back_what_the_load_left_out() {
     let mut engine = Engine::new();
     engine
-        .set_resource("spare.csv", b"1\n3\n".to_vec())
+        .register_resource("spare.csv", b"1\n3\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec())
+        .register_resource("wide.csv", b"1,a\n1,b\n2,c\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("narrow.csv", b"1,5\n2,7\n".to_vec())
+        .register_resource("narrow.csv", b"1,5\n2,7\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -110,7 +110,7 @@ fn a_keep_reports_only_what_its_run_reads() {
         |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
     let mut engine = Engine::new();
     engine
-        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .register_resource("odd.csv", b"1\nx\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(

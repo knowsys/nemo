@@ -196,7 +196,7 @@ fn linking_removes_the_blocks() {
     let source = "p(1) .\n@module m { q(2) . }";
     let mut engine = Engine::new();
     let file = engine
-        .add_source("main.rls", source)
+        .register_source("main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -240,10 +240,10 @@ fn a_warning_in_a_block_used_twice_names_each_copy() {
 fn a_block_named_like_a_root_is_ambiguous() {
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", "nowhere")
+        .register_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     engine
-        .set_module("shared::tc", "@output p . p(1) .")
+        .register_module("shared::tc", "@output p . p(1) .")
         .expect("the name is a module name");
     let problem = run_in(
         engine,
@@ -311,7 +311,7 @@ fn a_use_in_a_block_is_resolved_beside_the_blocks_file() {
         let mut statements = Vec::new();
         for index in order {
             let file = engine
-                .add_source_file(&files[index])
+                .register_source_file(&files[index])
                 .expect("the file is readable");
             let (parsed, diagnostics) = engine.parse_source(file);
             assert!(diagnostics.is_empty(), "{diagnostics:?}");

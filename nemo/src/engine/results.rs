@@ -1,13 +1,13 @@
 //! Reading stored facts back: the program's [predicates], and paged access to their stored rows.
 //!
 //! [cursor](crate::engine::Engine::cursor) opens a [PredicateCursor],
-//! and [read_chunk](crate::engine::Engine::read_chunk) advances it
+//! and [read_rows](crate::engine::Engine::read_rows) advances it
 //! by one bounded, owned [RowChunk] at a time.
 //! The cursor holds no borrow of the engine, since each read borrows the engine only while it
 //! runs.
 //! So the cursor can be kept as plain data where Rust borrows cannot be held,
 //! such as in bindings to other languages,
-//! and memory stays bounded by the read budget rather than the predicate's size.
+//! and memory stays bounded by the limit of a read rather than the predicate's size.
 
 pub(super) mod export;
 pub(super) mod predicates;
@@ -40,7 +40,7 @@ use nemo_physical::{
 /// let mut cursor = engine.cursor("n")?;
 /// let mut read = 0;
 /// while !cursor.is_done() {
-///     let chunk = engine.read_chunk(&mut cursor, 2)?;
+///     let chunk = engine.read_rows(&mut cursor, 2)?;
 ///     assert!(chunk.len() <= 2);
 ///     read += chunk.len();
 /// }
@@ -72,7 +72,7 @@ pub struct PredicateCursor {
 
 impl PredicateCursor {
     /// The default number of rows per read.
-    pub const BUDGET: usize = 1 << 16;
+    pub const DEFAULT_LIMIT: usize = 1 << 16;
 
     /// Returns the number of rows that the cursor has passed: those delivered and those skipped.
     pub fn position(&self) -> usize {
@@ -92,7 +92,7 @@ impl PredicateCursor {
     /// Moves the cursor past the next `rows` rows without reading them,
     /// or past all that are left if they are fewer.
     ///
-    /// The next [read_chunk](crate::engine::Engine::read_chunk) goes straight to the row after
+    /// The next [read_rows](crate::engine::Engine::read_rows) goes straight to the row after
     /// them, however many rows were skipped, so a caller can read any range of the rows.
     pub fn skip(&mut self, rows: usize) {
         self.position = self.position.saturating_add(rows).min(self.rows);
@@ -114,7 +114,7 @@ impl PredicateCursor {
 /// engine.reason()?;
 ///
 /// let mut cursor = engine.cursor("pair")?;
-/// let chunk = engine.read_chunk(&mut cursor, 100)?;
+/// let chunk = engine.read_rows(&mut cursor, 100)?;
 /// assert_eq!((chunk.len(), chunk.arity()), (2, 2));
 /// assert!(chunk.column(0).contains(&DataValue::integer(3)));
 /// assert!(chunk.rows().all(|row| row.len() == 2));

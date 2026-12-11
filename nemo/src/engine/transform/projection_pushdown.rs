@@ -1,4 +1,5 @@
-//! Projection pushdown: the stage that makes an import leave out the columns that nothing reads.
+//! Projection pushdown: the transformation that makes an import leave out the columns that nothing
+//! reads.
 //!
 //! An atom reads a column of its predicate unless it has an anonymous variable there,
 //! or a universal variable that occurs nowhere else in its rule:
@@ -11,9 +12,10 @@
 //! its binding atoms bind them as the keys that its fetch sends, and its conditions test them.
 //! A named argument is placed at its column by the predicate's declaration.
 //!
-//! The stage applies to an imported predicate that nothing else gives facts,
+//! The transformation applies to an imported predicate that nothing else gives facts,
 //! that is not protected, and that the written program does not derive:
-//! such a predicate is kept in full even if an earlier stage replaced its rules by an import.
+//! such a predicate is kept in full even if an earlier transformation replaced its rules by an
+//! import.
 //! It leaves a predicate alone if the columns of one of its imports cannot be read off the
 //! directive: if its `format` option is not a list of format names,
 //! or if it names another number of columns than its format gives.
@@ -23,7 +25,7 @@
 //! After [keep_import_columns](crate::engine::Engine::keep_import_columns),
 //! it applies to no predicate.
 //!
-//! Each import of a predicate that the stage narrows is replaced by an import of a fresh
+//! Each import of a predicate that the transformation narrows is replaced by an import of a fresh
 //! predicate, which [only checks](ImportDirective::checked_only) the columns that nothing reads:
 //! it reads them as the written import does, so that a row that is malformed in one of them is
 //! dropped, but stores only the other columns.
@@ -32,11 +34,11 @@
 //! Rows that differ only in the columns left out become one stored row,
 //! which no atom can tell apart.
 //!
-//! A proof over the narrowed program becomes one over the program that the stage read:
-//! each statement that the stage rewrote becomes the statement that it replaced, with the same
-//! assignment, and each premise of a fresh predicate becomes a fact of the predicate that it
+//! A proof over the narrowed program becomes one over the program that the transformation read:
+//! each statement that the transformation rewrote becomes the statement that it replaced, with the
+//! same assignment, and each premise of a fresh predicate becomes a fact of the predicate that it
 //! stands for, with the atom's term at each column left out, holding as the premise held.
-//! The stage does not keep a narrowed predicate whole.
+//! The transformation does not keep a narrowed predicate whole.
 
 use std::collections::{HashMap, HashSet};
 
@@ -50,8 +52,8 @@ use crate::{
         uses::{Givers, ProgramUses},
     },
     model::{
-        Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, ImportDirective, Literal,
-        Rule, Statement, Term, TermKind, VariableKind, Walk,
+        ArgumentDeclaration, Atom, DeclareDirective, Directive, Identifier, ImportDirective,
+        Literal, Rule, Statement, Term, TermKind, VariableKind, Walk,
     },
     pipeline::{
         Commit, Justification, ProofCell, ProofDag, ProofNode, ProofNodeId, RecoveredNodes,
@@ -59,26 +61,26 @@ use crate::{
     },
 };
 
-/// The projection pushdown stage (see the module documentation).
+/// The projection pushdown transformation (see the module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct ProjectionPushdown;
 
 impl ProjectionPushdown {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "projection";
 }
 
-/// What one application of the stage notes:
+/// What one application of the transformation notes:
 /// the predicates whose imports leave out columns, and the statements that it rewrote.
 #[derive(Debug, Default)]
 pub(crate) struct LeftOutColumns {
     /// The narrowed predicates, by resolved name.
     narrowed: HashMap<String, Narrowing>,
-    /// The statements that the stage wrote, each mapped to the statement that it replaced.
+    /// The statements that the transformation wrote, each mapped to the statement that it replaced.
     replaced: HashMap<StatementId, StatementId>,
 }
 
-/// How the stage narrowed one predicate.
+/// How the transformation narrowed one predicate.
 #[derive(Debug)]
 struct Narrowing {
     /// The fresh predicate that the predicate's imports store their columns in.
@@ -89,14 +91,14 @@ struct Narrowing {
 
 impl LeftOutColumns {
     /// Returns the fresh predicate that the imports of a predicate, given by its resolved name,
-    /// load into, or `None` if the stage did not narrow it.
+    /// load into, or `None` if the transformation did not narrow it.
     #[cfg(test)]
     pub(crate) fn fresh(&self, predicate: &str) -> Option<&Identifier> {
         Some(&self.narrowed.get(predicate)?.fresh)
     }
 
     /// Returns the arguments that the imports of a predicate, given by its resolved name,
-    /// leave out, as positions counted from 0, or none if the stage did not narrow it.
+    /// leave out, as positions counted from 0, or none if the transformation did not narrow it.
     pub(crate) fn left_out(&self, predicate: &str) -> Vec<usize> {
         self.narrowed
             .get(predicate)
@@ -189,7 +191,7 @@ impl Transformation for ProjectionPushdown {
         record
     }
 
-    /// Each statement that the stage rewrote becomes the statement that it replaced,
+    /// Each statement that the transformation rewrote becomes the statement that it replaced,
     /// with each premise of a fresh predicate widened to the predicate that it stands for
     /// (see the module documentation).
     fn recover_proof(
@@ -206,7 +208,7 @@ impl Transformation for ProjectionPushdown {
             };
             let &written = record.replaced.get(&instance.statement)?;
 
-            // The stage replaced atoms and kept the literals in order,
+            // The transformation replaced atoms and kept the literals in order,
             // so the premises are those of the written rule's positive literals, in order.
             let rule = applied_rule(context.statement(written));
             let positives = rule.body.iter().filter_map(|literal| match literal {
@@ -234,7 +236,7 @@ impl Transformation for ProjectionPushdown {
         })
     }
 
-    /// The stage keeps every predicate whole except those whose imports leave out columns.
+    /// The transformation keeps every predicate whole except those whose imports leave out columns.
     fn keeps_whole(&self, record: &LeftOutColumns, predicate: &str) -> bool {
         !record.narrowed.contains_key(predicate)
     }
@@ -305,7 +307,7 @@ impl Widened {
 }
 
 /// Returns, per argument of an imported predicate, whether an atom or one of its imports
-/// reads it, or `None` if the stage leaves the predicate alone.
+/// reads it, or `None` if the transformation leaves the predicate alone.
 ///
 /// It is left alone if the statements do not fix its number of arguments or disagree on it
 /// (see [PredicateArguments]), if an atom names an argument that its declaration does not
@@ -439,16 +441,16 @@ impl<'a> AtomReads<'a> {
     }
 }
 
-/// How the stage rewrites the statements of its input.
+/// How the transformation rewrites the statements of its input.
 struct Rewrite<'a> {
     /// The narrowed predicates, by resolved name.
     narrowed: &'a HashMap<String, Narrowing>,
-    /// The arguments of the predicates of the stage's input.
+    /// The arguments of the predicates of the transformation's input.
     arguments: &'a PredicateArguments,
 }
 
 impl Rewrite<'_> {
-    /// Returns the narrowing of an atom's predicate, if the stage narrowed it,
+    /// Returns the narrowing of an atom's predicate, if the transformation narrowed it,
     /// with the predicate's resolved name.
     fn narrowing<'n>(
         &'n self,
@@ -460,7 +462,7 @@ impl Rewrite<'_> {
     }
 
     /// Returns an atom that reads the fresh predicate of its narrowed predicate,
-    /// or `None` if the stage did not narrow its predicate.
+    /// or `None` if the transformation did not narrow its predicate.
     fn atom(&self, commit: &Commit<'_>, atom: &Atom) -> Option<Atom> {
         let (narrowing, name) = self.narrowing(commit, &atom.predicate)?;
         let terms = self
@@ -525,7 +527,7 @@ impl Rewrite<'_> {
 
     /// Returns an import that stores only the columns that are read of its predicate,
     /// into the fresh predicate, and whose binding atoms read the fresh predicates of narrowed
-    /// predicates, or `None` if the stage narrowed neither its predicate nor its bindings.
+    /// predicates, or `None` if the transformation narrowed neither its predicate nor its bindings.
     fn import(&self, commit: &Commit<'_>, import: &ImportDirective) -> Option<ImportDirective> {
         let narrowing = self.narrowing(commit, &import.predicate);
         let bindings = self.atoms(commit, &import.bindings);
@@ -547,7 +549,7 @@ impl Rewrite<'_> {
 
     /// Returns the declaration of the fresh predicate of a narrowed predicate's declaration,
     /// with the types of the columns that its imports store,
-    /// or `None` if the stage did not narrow the declared predicate.
+    /// or `None` if the transformation did not narrow the declared predicate.
     fn declaration(
         &self,
         commit: &Commit<'_>,
@@ -559,7 +561,7 @@ impl Rewrite<'_> {
             .iter()
             .zip(&narrowing.left_out)
             .filter(|(_, left_out)| !**left_out)
-            .map(|(column, _)| ColumnDeclaration {
+            .map(|(column, _)| ArgumentDeclaration {
                 name: None,
                 datatype: column.datatype.clone(),
             })
@@ -579,22 +581,25 @@ mod tests {
 
     use crate::{
         model::Program,
-        pipeline::{Pipeline, Stages},
+        pipeline::{Pipeline, Transformations},
     };
 
-    /// Runs the stage over a program, after `prepare` has set up the program's pipeline
-    /// and the stages that run before it,
+    /// Runs the transformation over a program, after `prepare` has set up the program's pipeline
+    /// and the transformations that run before it,
     /// and returns the statements that they wrote, one per line, in program order.
     ///
     /// The eight digits of each fresh name are written as `#`.
-    fn written_with(source: &str, prepare: impl FnOnce(&mut Pipeline, &mut Stages)) -> String {
+    fn written_with(
+        source: &str,
+        prepare: impl FnOnce(&mut Pipeline, &mut Transformations),
+    ) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
         let mut pipeline = Pipeline::new(program.clone());
-        let mut stages = Stages::new();
-        prepare(&mut pipeline, &mut stages);
-        stages.push(ProjectionPushdown);
-        let revision = pipeline.apply(&stages);
+        let mut transformations = Transformations::new();
+        prepare(&mut pipeline, &mut transformations);
+        transformations.push(ProjectionPushdown);
+        let revision = pipeline.apply(&transformations);
 
         let read: Vec<String> = program.statements.iter().map(ToString::to_string).collect();
         pipeline
@@ -608,13 +613,13 @@ mod tests {
             .join("\n")
     }
 
-    /// Runs the stage over a program, and returns the statements that it wrote
+    /// Runs the transformation over a program, and returns the statements that it wrote
     /// (see [written_with]).
     fn written(source: &str) -> String {
         written_with(source, |_, _| {})
     }
 
-    /// A stage that adds the fact `p(1, 2) .` in front of the program.
+    /// A transformation that adds the fact `p(1, 2) .` in front of the program.
     struct AddFact;
 
     impl Transformation for AddFact {
@@ -631,7 +636,7 @@ mod tests {
         }
 
         fn recover_proof(&self, _: &(), _: &ProofDag, _: &RecoveryContext<'_>) -> ProofDag {
-            unreachable!("the stage's tests trace nothing")
+            unreachable!("the transformation's tests trace nothing")
         }
     }
 
@@ -738,8 +743,8 @@ mod tests {
         );
     }
 
-    /// The stage leaves a predicate whole if every fact of it is needed,
-    /// if a fact gives it facts too, in the written program or from an earlier stage,
+    /// The transformation leaves a predicate whole if every fact of it is needed,
+    /// if a fact gives it facts too, in the written program or from an earlier transformation,
     /// if a rule counts the matches of its body,
     /// if its atoms read none of its columns or all of them,
     /// and after `keep_import_columns`.
@@ -762,13 +767,13 @@ mod tests {
             ""
         );
         assert_eq!(
-            written_with(&source, |_, stages| stages.push(AddFact)),
+            written_with(&source, |_, transformations| transformations.push(AddFact)),
             "p(1, 2) ."
         );
         assert_ne!(
             written(&source),
             "",
-            "the stage narrows the import otherwise"
+            "the transformation narrows the import otherwise"
         );
     }
 }

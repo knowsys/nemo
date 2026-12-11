@@ -114,7 +114,7 @@ impl InputReader<'_> {
         let resource_width = ParquetReader::width(&input)?;
 
         // The resource has a column per argument of the predicate, whether the directive names
-        // the columns, a pipeline stage named them, or the rules fix the arity.
+        // the columns, a transformation named them, or the rules fix the arity.
         if resource_width != source_width {
             return Err(TranslationError::ParquetArity {
                 resource,

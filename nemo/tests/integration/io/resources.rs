@@ -113,7 +113,7 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
         .set_import_directory(directory.join("data"))
         .expect("the engine has no program");
     let file = engine
-        .add_source(directory.join("main.rls").display().to_string(), source)
+        .register_source(directory.join("main.rls").display().to_string(), source)
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -133,7 +133,7 @@ fn the_import_directory_moves_the_programs_imports_but_not_a_modules() {
 fn imports_of_one_document_agree_on_its_blank_nodes() {
     let mut engine = Engine::new();
     engine
-        .set_resource(
+        .register_resource(
             "https://example.org/graph.nt",
             "<urn:a> <urn:p> _:b .\n_:b <urn:q> <urn:c> .\n"
                 .as_bytes()
@@ -141,7 +141,7 @@ fn imports_of_one_document_agree_on_its_blank_nodes() {
         )
         .expect("the engine has no program");
     engine
-        .set_resource(
+        .register_resource(
             "https://example.org/other.nt",
             "_:b <urn:q> <urn:d> .\n".as_bytes().to_vec(),
         )

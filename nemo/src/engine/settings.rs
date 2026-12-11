@@ -9,7 +9,7 @@ use crate::{
         link::ModuleSources,
         remote::ClientSlot,
         resources::{FileAccess, Resources},
-        staging::EngineStages,
+        staging::EngineTransformations,
     },
     model::Term,
     telemetry::SinkSlot,
@@ -23,18 +23,18 @@ pub(in crate::engine) struct Settings {
     /// Whether imports are stored with every column,
     /// which [keep_import_columns](crate::engine::Engine::keep_import_columns) sets.
     ///
-    /// Otherwise the [projection stage](crate::engine::transform::projection_pushdown) makes
-    /// imports leave out the columns that nothing reads.
+    /// Otherwise the [projection transformation](crate::engine::transform::projection_pushdown)
+    /// makes imports leave out the columns that nothing reads.
     pub(in crate::engine) retain_import_columns: bool,
-    /// The pipeline stages that run over every program
-    /// (see [stages](crate::engine::Engine::stages)).
-    pub(in crate::engine) stages: EngineStages,
+    /// The transformations that run over every program
+    /// (see [program_transformations](crate::engine::Engine::program_transformations)).
+    pub(in crate::engine) transformations: EngineTransformations,
     /// The predicates that the engine keeps whole beside the program's outputs,
     /// as the calls of [keep_predicates](crate::engine::Engine::keep_predicates) select them,
     /// in call order.
     pub(in crate::engine) kept: Vec<PredicateSelection>,
     /// The in-memory resources registered through
-    /// [set_resource](crate::engine::Engine::set_resource), by name.
+    /// [register_resource](crate::engine::Engine::register_resource), by name.
     ///
     /// They are read in place of the files and the URLs of their names
     /// (see [access](Self::access)).
@@ -62,7 +62,7 @@ pub(in crate::engine) struct Settings {
     /// if one was [installed](crate::engine::Engine::set_telemetry).
     pub(in crate::engine) telemetry: SinkSlot,
     /// The client through which the plain methods send their requests
-    /// (see [set_client](crate::engine::Engine::set_client)).
+    /// (see [set_remote_client](crate::engine::Engine::set_remote_client)).
     pub(in crate::engine) client: ClientSlot,
 }
 

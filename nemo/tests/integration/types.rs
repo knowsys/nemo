@@ -165,7 +165,7 @@ fn iri_and_langstring_declare_like_any_base_type() {
         Program::parse("@declare said(who: iri, what: langstring) . said(alice, \"hi\"@en) .");
     let mut engine = Engine::new();
     engine.set_program(program).expect("the program loads");
-    let types = engine.column_types("said").expect("registered");
+    let types = engine.argument_types("said").expect("registered");
     let rendered: Vec<String> = types
         .iter()
         .map(|datatype| TypeSyntax::of(datatype).to_string())
@@ -217,10 +217,10 @@ fn a_union_admits_the_values_of_its_members() {
 fn conditions_narrow_what_a_rule_writes() {
     let rendered = |engine: &Engine, predicate: &str| -> Vec<String> {
         engine
-            .column_types(predicate)
+            .argument_types(predicate)
             .expect("registered")
             .iter()
-            .map(|datatype| engine.type_syntax(datatype).to_string())
+            .map(|datatype| engine.type_text(datatype))
             .collect()
     };
 
@@ -690,7 +690,7 @@ fn a_pattern_reads_the_definition_of_a_type_name() {
         "{roads} q(?x) :- road(segment(point(?x, ?y), ?end)) ."
     ));
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
-    let types = engine.column_types("q").expect("registered");
+    let types = engine.argument_types("q").expect("registered");
     assert_eq!(TypeSyntax::of(&types[0]).to_string(), "int");
 
     let engine = run(&format!(
@@ -830,7 +830,7 @@ q(?x, ?y) :- p(?x, ?y, _) .",
     );
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,2,3\n".to_vec())
+        .register_resource("p.csv", b"1,2,3\n".to_vec())
         .expect("the engine has no program");
     let problem = engine
         .set_program(program)
@@ -864,7 +864,7 @@ q(?x) :- p(?x, _) ."
         ));
         let mut engine = Engine::new();
         engine
-            .set_resource("p.csv", b"1\n".to_vec())
+            .register_resource("p.csv", b"1\n".to_vec())
             .expect("the engine has no program");
         let problem = engine
             .set_program(program)
@@ -914,7 +914,7 @@ fn inferred_types_are_readable() {
         located(point(?x, ?y)) :- edge(?x, ?y) .
     ");
     let types = engine
-        .column_types("reach")
+        .argument_types("reach")
         .expect("the predicate is known");
     assert_eq!(
         types,
@@ -926,13 +926,13 @@ fn inferred_types_are_readable() {
 
     // A structured column's type is written with its shape.
     let [located] = engine
-        .column_types("located")
+        .argument_types("located")
         .expect("the predicate is known")
     else {
         panic!("one column");
     };
 
-    assert_eq!(engine.type_syntax(located).to_string(), "point(int, int)");
+    assert_eq!(engine.type_text(located), "point(int, int)");
 }
 
 /// A typed parameter with a value outside its type is an error.
@@ -951,7 +951,7 @@ fn a_typed_parameter_rejects_a_value_outside_its_type() {
 fn origin_notes_name_the_written_column_of_a_pruned_import() {
     let mut engine = Engine::new();
     engine
-        .set_resource("c.csv", "a,1,b\n".as_bytes().to_vec())
+        .register_resource("c.csv", "a,1,b\n".as_bytes().to_vec())
         .expect("the engine has no program");
     let problem = engine
         .set_program(parse(
@@ -1057,7 +1057,7 @@ fn a_replaced_open_predicate_is_typed_by_its_facts() {
             .set_program(parse("p(1) . @output p ."))
             .expect("the replacement is set");
         let types: Vec<String> = engine
-            .column_types("p")
+            .argument_types("p")
             .expect("the facts register `p`")
             .iter()
             .map(|datatype| TypeSyntax::of(datatype).to_string())

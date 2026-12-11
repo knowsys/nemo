@@ -31,7 +31,7 @@ fn main() {
     // A `@use graph::closure` reads `graph/closure.rls` beside the program.
     // A text registered under the module's name is read instead of that file.
     engine
-        .set_module("graph::closure", CLOSURE)
+        .register_module("graph::closure", CLOSURE)
         .expect("`graph::closure` is a module name");
 
     // Setting the program makes a copy of each module that a `@use` names.

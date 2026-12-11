@@ -32,7 +32,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 [dev-dependencies]
 # The testcase corpus registers one test per program.
 libtest-mimic = "0.8"
-# An in-memory SPARQL endpoint, which the differential tests of the rewrite stage query:
+# An in-memory SPARQL endpoint, which the differential tests of the SPARQL rewrite query:
 # the data (oxrdf, oxttl), the evaluator, and its TSV results.
 oxrdf = "0.3"
 oxttl = "0.2"

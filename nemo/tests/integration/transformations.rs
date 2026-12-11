@@ -1,5 +1,5 @@
-//! Stages an embedder adds to the engine's pipeline: they run after the
-//! modules stage, at every load, and again over the whole program at every extension.
+//! Transformations that an embedder adds to the engine's: they run after the program is linked,
+//! at every load, and again over the whole program at every extension.
 
 use std::{
     collections::HashMap,
@@ -14,8 +14,8 @@ use nemo::{
         Statement, Term, TermKind, Variable, Walk,
     },
     pipeline::{
-        Commit, Justification, ProofDag, ProofNode, RecoveryContext, Stages, StatementId,
-        Transformation,
+        Commit, Justification, ProofDag, ProofNode, RecoveryContext, StatementId, Transformation,
+        Transformations,
     },
     telemetry::Recorder,
     trace::query::{TableEntriesForTreeNodesQuery, TreeForTableQuery},
@@ -23,14 +23,16 @@ use nemo::{
 
 use crate::common::{arities, parse, roles, rows};
 
-/// Appends a stage to the engine's stages.
-fn push_stage(engine: &mut Engine, stage: impl Transformation + 'static) {
-    let mut stages = engine.stages().clone();
-    stages.push(stage);
-    engine.set_stages(stages).expect("the stages are set");
+/// Appends a transformation to the engine's transformations.
+fn push_transformation(engine: &mut Engine, transformation: impl Transformation + 'static) {
+    let mut transformations = engine.program_transformations().clone();
+    transformations.push(transformation);
+    engine
+        .set_program_transformations(transformations)
+        .expect("the transformations are set");
 }
 
-/// A stage noting, per run, how many statements it sees.
+/// A transformation noting, per run, how many statements it sees.
 ///
 /// It rewrites nothing.
 struct Observe {
@@ -58,10 +60,10 @@ impl Transformation for Observe {
 }
 
 #[test]
-fn an_added_stage_runs_at_load_and_over_extensions() {
+fn an_added_transformation_runs_at_load_and_over_extensions() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut engine = Engine::new();
-    push_stage(&mut engine, Observe { seen: seen.clone() });
+    push_transformation(&mut engine, Observe { seen: seen.clone() });
     engine
         .set_program(parse(
             "noise(1) . keep(2) . out(?x) :- noise(?x) . out(?x) :- keep(?x) .",
@@ -75,7 +77,7 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
 
     assert_eq!(rows(&mut engine, "out"), ["1", "2", "3", "4"]);
 
-    // The stage runs over the loaded program, and again over it with the extension.
+    // The transformation runs over the loaded program, and again over it with the extension.
     assert_eq!(
         *seen
             .lock()
@@ -84,18 +86,18 @@ fn an_added_stage_runs_at_load_and_over_extensions() {
     );
 }
 
-/// A name identifies a stage, so the list refuses a second stage of a name,
-/// such as a stage of the user's own named like one of the engine's.
+/// A name identifies a transformation, so the list refuses a second transformation of a name,
+/// such as a transformation of the user's own named like one of the engine's.
 #[test]
-#[should_panic(expected = "a stage named `observe` already")]
-fn a_stage_list_refuses_a_second_stage_of_a_name() {
+#[should_panic(expected = "a transformation named `observe` already")]
+fn a_transformation_list_refuses_a_second_transformation_of_a_name() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut engine = Engine::new();
-    push_stage(&mut engine, Observe { seen: seen.clone() });
-    push_stage(&mut engine, Observe { seen });
+    push_transformation(&mut engine, Observe { seen: seen.clone() });
+    push_transformation(&mut engine, Observe { seen });
 }
 
-/// A stage of a given name that rewrites nothing.
+/// A transformation of a given name that changes nothing.
 struct Named(&'static str);
 
 impl Transformation for Named {
@@ -112,11 +114,12 @@ impl Transformation for Named {
     }
 }
 
-/// The engine tells its own stages from added ones by their names, so the list refuses an
-/// added stage with one of them: those of the two stages that run before the list,
-/// and those of its first stages, also once such a stage is removed.
+/// The engine tells its own transformations from added ones by their names, so the list refuses an
+/// added transformation with one of them:
+/// those of the two transformations that run before the list,
+/// and those of its first transformations, also once such a transformation is removed.
 #[test]
-fn a_stage_list_refuses_the_names_of_the_engines_stages() {
+fn a_transformation_list_refuses_the_names_of_the_engines_transformations() {
     for name in [
         "parameters",
         "fold",
@@ -126,65 +129,65 @@ fn a_stage_list_refuses_the_names_of_the_engines_stages() {
         "projection",
     ] {
         let refused = std::panic::catch_unwind(|| {
-            let mut stages = Engine::new().stages().clone();
-            stages.remove(name);
-            stages.push(Named(name));
+            let mut transformations = Engine::new().program_transformations().clone();
+            transformations.remove(name);
+            transformations.push(Named(name));
         })
         .expect_err("the name is refused");
         let message = refused
             .downcast_ref::<String>()
             .expect("the panic has a message");
         assert!(
-            message.contains(&format!("the stage name `{name}` is reserved")),
+            message.contains(&format!("the transformation name `{name}` is reserved")),
             "{message}"
         );
     }
 
     let mut engine = Engine::new();
-    push_stage(&mut engine, Named("mine"));
+    push_transformation(&mut engine, Named("mine"));
     assert_eq!(
-        engine.stages().names(),
+        engine.program_transformations().names(),
         ["unused", "sparql", "filter", "projection", "mine"]
     );
 
     // A list made apart from the engine's has no reserved names,
-    // so the engine refuses a stage of it that only has the name of one of its own.
+    // so the engine refuses a transformation of it that only has the name of one of its own.
     let refused = std::panic::catch_unwind(|| {
-        let mut stages = Stages::new();
-        stages.push(Named("sparql"));
+        let mut transformations = Transformations::new();
+        transformations.push(Named("sparql"));
         Engine::new()
-            .set_stages(stages)
+            .set_program_transformations(transformations)
             .expect("the engine has no program");
     })
-    .expect_err("the stage is refused");
+    .expect_err("the transformation is refused");
     let message = refused
         .downcast_ref::<String>()
         .expect("the panic has a message");
     assert!(
-        message.contains("has the name of one of the engine's own stages"),
+        message.contains("has the name of one of the engine's own transformations"),
         "{message}"
     );
 }
 
 #[test]
-fn the_engines_own_stages_take_neighbours() {
+fn the_engines_own_transformations_take_neighbours() {
     let mut engine = Engine::new();
     assert_eq!(
-        engine.stages().names(),
+        engine.program_transformations().names(),
         ["unused", "sparql", "filter", "projection"]
     );
-    let mut stages = engine.stages().clone();
-    stages.insert_before(
+    let mut transformations = engine.program_transformations().clone();
+    transformations.insert_before(
         "sparql",
         Observe {
             seen: Arc::new(Mutex::new(Vec::new())),
         },
     );
     engine
-        .set_stages(stages)
+        .set_program_transformations(transformations)
         .expect("the engine has no program");
     assert_eq!(
-        engine.stages().names(),
+        engine.program_transformations().names(),
         ["unused", "observe", "sparql", "filter", "projection"]
     );
 }
@@ -216,11 +219,11 @@ fn an_edit_before_the_load_is_the_program() {
     assert_eq!(rule.text, "out(?x) :- keep(?x) .");
 }
 
-/// The name that the splitting stages give the first two literals of the tests' long rule,
+/// The name that the splitting transformations give the first two literals of the tests' long rule,
 /// `e(?x, ?y), e(?y, ?z)`.
 const PART: &str = "part_406b99e5";
 
-/// What one application of a splitting stage did.
+/// What one application of a splitting transformation did.
 #[derive(Debug, Default)]
 struct Splits {
     /// The names of the predicates that the application made, in order.
@@ -320,7 +323,7 @@ fn recover_splits(splits: &Splits, proof: &ProofDag, context: &RecoveryContext<'
     })
 }
 
-/// A stage splitting long rule bodies, as [split_bodies] does.
+/// A transformation splitting long rule bodies, as [split_bodies] does.
 struct SplitBodies;
 
 impl Transformation for SplitBodies {
@@ -344,7 +347,7 @@ impl Transformation for SplitBodies {
     }
 }
 
-/// A stage splitting long rule bodies, as [split_bodies] does,
+/// A transformation splitting long rule bodies, as [split_bodies] does,
 /// which notes the names in every record that it is given back.
 struct RecordedSplit {
     /// The names of the records given back so far, in order.
@@ -376,14 +379,14 @@ impl Transformation for RecordedSplit {
     }
 }
 
-/// A stage recovers a proof with the record of the application that wrote the program.
-/// An extension runs the stage again over the whole program,
+/// A transformation recovers a proof with the record of the application that wrote the program.
+/// An extension runs the transformation again over the whole program,
 /// and the new application's record covers the loaded rules and the extension's.
 #[test]
-fn a_stage_recovers_a_proof_with_the_record_of_its_application() {
+fn a_transformation_recovers_a_proof_with_the_record_of_its_application() {
     let given_back = Arc::new(Mutex::new(Vec::new()));
     let mut engine = Engine::new();
-    push_stage(
+    push_transformation(
         &mut engine,
         RecordedSplit {
             given_back: given_back.clone(),
@@ -433,7 +436,7 @@ fn a_stage_recovers_a_proof_with_the_record_of_its_application() {
 #[test]
 fn a_folded_rule_traces_as_written() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, SplitBodies);
+    push_transformation(&mut engine, SplitBodies);
     engine
         .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
@@ -469,12 +472,12 @@ fn a_folded_rule_traces_as_written() {
 }
 
 /// The total that telemetry reports for a run is the engine's number of derived facts,
-/// which leaves out the rows of a predicate that a stage made.
+/// which leaves out the rows of a predicate that a transformation made.
 #[test]
 fn telemetry_counts_the_derived_facts_of_the_written_program() {
     let recorder = Arc::new(Recorder::new());
     let mut engine = Engine::new();
-    push_stage(&mut engine, SplitBodies);
+    push_transformation(&mut engine, SplitBodies);
     engine.set_telemetry(recorder.clone());
     engine
         .set_program(parse(
@@ -493,7 +496,7 @@ fn telemetry_counts_the_derived_facts_of_the_written_program() {
 #[test]
 fn queries_over_a_folded_rule_name_the_written_rule() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, SplitBodies);
+    push_transformation(&mut engine, SplitBodies);
     engine
         .set_program(parse(
             "e(1, 2) . e(2, 3) . e(5, 6) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
@@ -532,7 +535,7 @@ fn queries_over_a_folded_rule_name_the_written_rule() {
 #[test]
 fn the_listings_name_the_written_predicates_only() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, SplitBodies);
+    push_transformation(&mut engine, SplitBodies);
     engine
         .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
@@ -564,7 +567,7 @@ fn the_listings_name_the_written_predicates_only() {
     );
 }
 
-/// A stage replacing the rule of `event` by an import of what it
+/// A transformation replacing the rule of `event` by an import of what it
 /// derives.
 ///
 /// Its record is the rule that it replaced, if it replaced one.
@@ -611,7 +614,7 @@ impl Transformation for Precomputed {
             return proof.clone();
         };
         let Statement::Rule(rule) = context.statement(written) else {
-            unreachable!("the stage replaces a rule")
+            unreachable!("the transformation replaces a rule")
         };
 
         context.recover_node_by_node(proof, |id, recovered| {
@@ -654,11 +657,11 @@ impl Transformation for Precomputed {
 }
 
 #[test]
-fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
+fn a_rule_a_transformation_replaces_by_an_import_stays_derived_and_whole() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, Precomputed);
+    push_transformation(&mut engine, Precomputed);
     engine
-        .set_resource("events.csv", b"1,2\n3,4\n".to_vec())
+        .register_resource("events.csv", b"1,2\n3,4\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -689,7 +692,7 @@ fn a_rule_a_stage_replaces_by_an_import_stays_derived_and_whole() {
     );
 }
 
-/// A stage that applies another only to a program without `@output` directives,
+/// A transformation that applies another only to a program without `@output` directives,
 /// so that an extension that adds one changes how the loaded program is rewritten.
 struct UnlessOutput<T>(T);
 
@@ -730,12 +733,12 @@ where
     }
 }
 
-/// An extension that changes how a stage rewrites a loaded rule derives that rule's facts
+/// An extension that changes what a transformation makes of a loaded rule derives that rule's facts
 /// again, and drops what only the rewritten rule and its new predicate derived.
 #[test]
 fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, UnlessOutput(SplitBodies));
+    push_transformation(&mut engine, UnlessOutput(SplitBodies));
     engine
         .set_program(parse(
             "e(1, 2) . e(2, 3) . f(3) .\np(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
@@ -751,7 +754,7 @@ fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
     let split_at = step(&response);
     assert_eq!(engine.derived_fact_count(), 1);
 
-    // With an output, the stage leaves the rule as written.
+    // With an output, the transformation leaves the rule as written.
     engine
         .extend_program(parse("@output p ."))
         .expect("the extension loads");
@@ -769,15 +772,15 @@ fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
     assert_eq!(engine.derived_fact_count(), 1);
 }
 
-/// An extension after which a stage no longer replaces a rule by an import rebuilds the
+/// An extension after which a transformation no longer replaces a rule by an import rebuilds the
 /// import's predicate: its rows are dropped, the rule derives it,
 /// and what was derived from the import's rows is derived again.
 #[test]
 fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, UnlessOutput(Precomputed));
+    push_transformation(&mut engine, UnlessOutput(Precomputed));
     engine
-        .set_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec())
+        .register_resource("events.csv", b"1,2\n3,4\n5,6\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -801,7 +804,7 @@ fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     assert_eq!(rows(&mut engine, "kind"), ["2", "4"]);
 }
 
-/// A stage that narrows the rule of `r` to the pairs that start at `a`,
+/// A transformation that narrows the rule of `r` to the pairs that start at `a`,
 /// which is all that the protected `out` reads of `r`.
 ///
 /// It does not say that it keeps `r` whole, so a node query derives `r` again.
@@ -870,12 +873,12 @@ impl Transformation for NarrowedStart {
 }
 
 /// A node query shows what the written program derives,
-/// also for a predicate that a stage narrowed and did not keep whole:
+/// also for a predicate that a transformation narrowed and did not keep whole:
 /// the query derives it again, and the facts that the engine did not store have no entry id.
 #[test]
 fn a_query_derives_a_narrowed_predicate_again() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, NarrowedStart);
+    push_transformation(&mut engine, NarrowedStart);
     engine
         .set_program(parse(
             "e(a, b) . e(c, d) .\n\
@@ -916,13 +919,13 @@ fn a_query_derives_a_narrowed_predicate_again() {
     );
 }
 
-/// The facts of a predicate that a stage narrowed and did not keep whole cannot be read,
+/// The facts of a predicate that a transformation narrowed and did not keep whole cannot be read,
 /// since the engine has only a part of what the written program derives for it.
 /// A protected predicate is read as before.
 #[test]
 fn the_facts_of_a_narrowed_predicate_are_not_read() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, NarrowedStart);
+    push_transformation(&mut engine, NarrowedStart);
     engine
         .set_program(parse(
             "e(a, b) . e(c, d) .\n\
@@ -939,7 +942,7 @@ fn the_facts_of_a_narrowed_predicate_are_not_read() {
     assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
     let refused = engine.cursor("r").expect_err("a part of `r` is missing");
     assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
-    assert!(engine.column_types("r").is_none());
+    assert!(engine.argument_types("r").is_none());
 
     // A fact of `r` that the engine does not store is not said to be underivable.
     let fact = Fact::parse("r(c, d) .").expect("the fact parses");
@@ -947,7 +950,7 @@ fn the_facts_of_a_narrowed_predicate_are_not_read() {
     assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
 }
 
-/// A stage defining a predicate by a rule that translation refuses:
+/// A transformation defining a predicate by a rule that translation refuses:
 /// its head variable `?y` occurs in no body literal.
 struct UnsafeDefinition;
 
@@ -981,15 +984,15 @@ impl Transformation for UnsafeDefinition {
 
 #[test]
 #[should_panic(
-    expected = "the pipeline stages `unsafe-definition` wrote a program that translation refuses"
+    expected = "the transformations `unsafe-definition` wrote a program that translation refuses"
 )]
-fn a_stage_writing_what_translation_refuses_panics() {
+fn a_transformation_writing_what_translation_refuses_panics() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, UnsafeDefinition);
+    push_transformation(&mut engine, UnsafeDefinition);
     let _ = engine.set_program(parse("keep(1) .\nout(?x) :- keep(?x) ."));
 }
 
-/// A stage that removes the rules of `r`, and says nothing about keeping predicates whole.
+/// A transformation that removes the rules of `r`, and says nothing about keeping predicates whole.
 struct RemoveR;
 
 impl Transformation for RemoveR {
@@ -1014,12 +1017,12 @@ impl Transformation for RemoveR {
     }
 }
 
-/// The facts of a predicate whose rules a stage removed cannot be read,
-/// since a stage that only removes statements is asked what it keeps whole too.
+/// The facts of a predicate whose rules a transformation removed cannot be read,
+/// since a transformation that only removes statements is asked what it keeps whole too.
 #[test]
-fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
+fn a_transformation_that_only_removes_is_asked_what_it_keeps_whole() {
     let mut engine = Engine::new();
-    push_stage(&mut engine, RemoveR);
+    push_transformation(&mut engine, RemoveR);
     engine
         .set_program(parse(
             "r(a) . s(b) . r(?x) :- s(?x) . q(?x) :- s(?x) . @output q .",
@@ -1030,19 +1033,20 @@ fn a_stage_that_only_removes_is_asked_what_it_keeps_whole() {
     assert_eq!(refused.code(), codes::NOT_KEPT_IN_FULL, "{refused:?}");
 }
 
-/// Stages set after the program take effect for it at once, as stages set before do.
+/// Transformations set after the program take effect for it at once,
+/// as transformations set before do.
 #[test]
-fn stages_set_after_the_program_take_effect_at_once() {
+fn transformations_set_after_the_program_take_effect_at_once() {
     let source = "s(1) . s(2) . r(?x) :- s(?x) . q(?x) :- r(?x) . @output q .";
     let mut before = Engine::new();
-    push_stage(&mut before, RemoveR);
+    push_transformation(&mut before, RemoveR);
     before
         .set_program(parse(source))
         .expect("the program is set");
     before.reason().expect("reasoning reaches the fixpoint");
     assert!(
         rows(&mut before, "q").is_empty(),
-        "the stage removes the rule of `r`"
+        "the transformation removes the rule of `r`"
     );
 
     let mut engine = Engine::new();
@@ -1052,7 +1056,7 @@ fn stages_set_after_the_program_take_effect_at_once() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
 
-    push_stage(&mut engine, RemoveR);
+    push_transformation(&mut engine, RemoveR);
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), rows(&mut before, "q"));
 }

@@ -62,7 +62,7 @@ pub(in crate::engine) struct QueryProgram {
     pub(in crate::engine) statements: Vec<Statement>,
     /// The resolved names of the stored predicates that the program reads.
     ///
-    /// Only rule bodies read them, so no stage can rewrite what gives them their rows.
+    /// Only rule bodies read them, so no transformation can rewrite what gives them their rows.
     pub(in crate::engine) stored: Vec<String>,
     /// The rows that the program's input predicates get.
     pub(in crate::engine) inputs: Vec<InputRows>,
@@ -212,8 +212,8 @@ impl Engine {
         let mut pipeline = Pipeline::new(Program::new(statements));
         let parameters = self.translation.globals.clone();
         let referenced_types = self.translation.referenced_types.clone();
-        let stages = self.stages_with(&parameters, referenced_types, &pipeline);
-        pipeline.apply(&stages);
+        let transformations = self.transformations_with(&parameters, referenced_types, &pipeline);
+        pipeline.apply(&transformations);
 
         // The query program's statements have the spans of the written statements that they
         // copy or stand for, so its problems are presented as problems of these.
@@ -228,7 +228,7 @@ impl Engine {
             })
     }
 
-    /// Translates and runs the query program of a pipeline that the stages ran over,
+    /// Translates and runs the query program of a pipeline that the transformations ran over,
     /// whose input rows are stored at the revision `start` and whose parameters have the given
     /// values, and reads its predicates.
     ///
@@ -249,6 +249,8 @@ impl Engine {
             kind: LoadKind::Load,
             given: Vec::new(),
             modules: HashMap::new(),
+            linked: false,
+            stated: Vec::new(),
             pipeline,
             bindings: Vec::new(),
             instances: InstanceNames::default(),
@@ -267,6 +269,7 @@ impl Engine {
         self.loaded = Some(LoadedProgram {
             given: load.given,
             modules: load.modules,
+            stated: load.stated,
             pipeline: load.pipeline,
             written: staged_program.written,
             bindings: load.bindings,

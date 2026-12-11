@@ -52,7 +52,11 @@ impl Engine {
     ///
     /// Returns a parse error if `name` is not a module name,
     /// and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
-    pub fn set_module(&mut self, name: &str, text: impl Into<String>) -> Result<(), Diagnostic> {
+    pub fn register_module(
+        &mut self,
+        name: &str,
+        text: impl Into<String>,
+    ) -> Result<(), Diagnostic> {
         let module = ModuleName::parse(name)?;
         let text: String = text.into();
         if u32::try_from(text.len()).is_err() {
@@ -81,7 +85,7 @@ impl Engine {
     ///
     /// Returns [NOT_A_ROOT_NAME](crate::codes::NOT_A_ROOT_NAME) if `name` is not a single
     /// plain name, or is `super`.
-    pub fn set_module_root(
+    pub fn register_module_root(
         &mut self,
         name: &str,
         directory: impl Into<PathBuf>,

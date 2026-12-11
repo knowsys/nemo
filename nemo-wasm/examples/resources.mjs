@@ -21,7 +21,7 @@ const engine = new NemoEngine();
 
 // An `@import` of a resource with a registered name reads the registered content,
 // a string or a `Uint8Array`, such as a file that the user picked.
-engine.setResource("cities.csv", "Dresden,563000\nPrague,1357000\nVienna,1973000\n");
+engine.registerResource("cities.csv", "Dresden,563000\nPrague,1357000\nVienna,1973000\n");
 
 // Rows from JavaScript go in as arrays of values, before the program is set or after it,
 // to a predicate that the program declares with `@input`.

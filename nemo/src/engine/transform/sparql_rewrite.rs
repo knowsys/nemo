@@ -1,10 +1,10 @@
-//! The SPARQL rewrite stage, which turns rules over plain `sparql` imports into rules over
+//! The SPARQL rewrite, which turns rules over plain `sparql` imports into rules over
 //! bound imports, so that the endpoint is asked only for what the rules need.
 //!
 //! A *plain* import is a `sparql` import without a `where` clause.
 //! It fetches the whole query result, however little of it the rules read.
 //! A *bound* import has atoms in its `where` clause, whose rows restrict what it fetches.
-//! This stage rewrites each rule that reads plain imports:
+//! This transformation rewrites each rule that reads plain imports:
 //!
 //! - The rule's atoms over one endpoint that share variables are merged into one query.
 //!   Their patterns are instantiated at the atoms, with constants substituted and private
@@ -25,7 +25,7 @@
 //! as Wikidata's label service binds `?xLabel` for `?x`.
 //! A rule that only copies a bound import into its head is folded into the import itself.
 //! A plain import that a rule read before the rewrite and no rule reads after it is removed.
-//! Everything that the stage writes is program syntax,
+//! Everything that the transformation writes is program syntax,
 //! and the revision it produces prints and parses back to itself.
 //!
 //! Queries whose result cannot be restricted, such as those with a `LIMIT`, are left alone.
@@ -89,7 +89,7 @@
 //!   whether its body shows it or its status and headers do
 //!   ([SparqlReader::read](nemo_io::sparql::SparqlReader::read)).
 //!
-//! The stage surveys the program into a [RewriteContext],
+//! The transformation surveys the program into a [RewriteContext],
 //! rewrites each [rule] over the [components] of its body,
 //! and emits the [statements] that replace it.
 
@@ -111,19 +111,19 @@ use crate::{
 
 use self::{context::RewriteContext, recovery::SparqlRewriteRecord, rule::RuleRewrite};
 
-/// The SPARQL rewrite stage (see the module documentation).
+/// The SPARQL rewrite (see the module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct SparqlRewrite;
 
 impl SparqlRewrite {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "sparql";
 
     /// Removes each candidate import that a rule read before the rewrite and no rule reads
     /// after it, since the rewritten rules query its endpoint directly.
     ///
     /// `read_before` contains the predicates that the rules read before the rewrite.
-    /// An import that no rule read stays, and is fetched as without the stage.
+    /// An import that no rule read stays, and is fetched as without the transformation.
     /// The record notes the predicates of the removed imports.
     fn remove_unread(
         &self,
@@ -216,7 +216,7 @@ impl Transformation for SparqlRewrite {
 
     /// The rewritten rules derive what the written ones derive,
     /// and a folded rule's import delivers what the rule derived.
-    /// A plain import that the stage removed is not stored at all,
+    /// A plain import that the transformation removed is not stored at all,
     /// so it keeps every predicate whole but those of the removed imports.
     fn keeps_whole(&self, record: &SparqlRewriteRecord, predicate: &str) -> bool {
         !record.has_removed(predicate)
@@ -264,7 +264,7 @@ fn write(
 }
 
 /// Returns whether a program has a plain `sparql` import and a rule,
-/// which decides whether the stage looks any further.
+/// which decides whether the transformation looks any further.
 fn used(statements: &[Statement]) -> bool {
     let mut imports = false;
     let mut rules = false;
@@ -288,7 +288,7 @@ fn is_sparql(import: &ImportDirective) -> bool {
 
 /// Returns whether an import directive is a plain `sparql` import: one without a `where` clause.
 ///
-/// The stage gives a rewritten import other columns,
+/// The transformation gives a rewritten import other columns,
 /// so it leaves alone an import whose conditions read its columns.
 fn is_plain(import: &ImportDirective) -> bool {
     is_sparql(import) && import.bindings.is_empty() && import.conditions.is_empty()
@@ -301,27 +301,27 @@ mod tests {
     use std::collections::HashMap;
 
     use crate::{
-        pipeline::{Pipeline, Stages},
+        pipeline::{Pipeline, Transformations},
         testing::parse,
     };
 
-    /// Runs the stage over a program, and returns the revision's text,
-    /// with the predicates that the stage made [numbered](numbered_names).
+    /// Runs the transformation over a program, and returns the revision's text,
+    /// with the predicates that the transformation made [numbered](numbered_names).
     ///
-    /// The stage runs twice, over two copies of the program,
+    /// The transformation runs twice, over two copies of the program,
     /// and must write the same program both times.
     fn rewrite(source: &str) -> String {
         let text = rewrite_once(source);
         assert_eq!(
             rewrite_once(source),
             text,
-            "the stage writes the same program for the same program"
+            "the transformation writes the same program for the same program"
         );
 
         numbered_names(&text)
     }
 
-    /// Returns a text in which each name that the stage made, such as `t_query_1a2b3c4d`,
+    /// Returns a text in which each name that the transformation made, such as `t_query_1a2b3c4d`,
     /// is replaced by its stem and role followed by a number, such as `t_query1`.
     ///
     /// The names of one stem and role are numbered from 1 in the order in which the text first
@@ -374,14 +374,14 @@ mod tests {
         result
     }
 
-    /// Runs the stage once over a program, and returns the revision's text.
+    /// Runs the transformation once over a program, and returns the revision's text.
     fn rewrite_once(source: &str) -> String {
         let program = parse(source);
         assert!(used(&program.statements));
         let mut pipeline = Pipeline::new(program);
-        let mut stages = Stages::new();
-        stages.push(SparqlRewrite);
-        let revision = pipeline.apply(&stages);
+        let mut transformations = Transformations::new();
+        transformations.push(SparqlRewrite);
+        let revision = pipeline.apply(&transformations);
         let program = pipeline.program(revision);
         let text = program.to_string();
 
@@ -415,7 +415,7 @@ mod tests {
     }
 
     /// The predicates that a rule's rewrite makes have the same names
-    /// whatever other rules the program has, even rules that the stage rewrites alike.
+    /// whatever other rules the program has, even rules that the transformation rewrites alike.
     #[test]
     fn a_rule_names_its_predicates_the_same_in_every_program() {
         let later = "later(?e, ?n) :- sportsEvent(?e), t(?e, wdt:P3, ?n) .\n";

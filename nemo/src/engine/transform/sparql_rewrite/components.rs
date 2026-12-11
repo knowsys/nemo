@@ -30,7 +30,7 @@ pub(super) struct RemoteAtom {
     /// Whether the atom's arguments are only distinct variables, anonymous ones included.
     ///
     /// Such an atom reads the candidate import's one fetch, whose unread columns the
-    /// [projection stage](crate::engine::transform::projection_pushdown) leaves out,
+    /// [projection transformation](crate::engine::transform::projection_pushdown) leaves out,
     /// rather than a fetch of its own.
     pub(super) plain: bool,
     /// Whether the rule reads the atom negatively.

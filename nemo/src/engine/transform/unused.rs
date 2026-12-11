@@ -1,4 +1,4 @@
-//! The stage that removes the statements that no output needs.
+//! The transformation that removes the statements that no output needs.
 //!
 //! It removes the rules, facts and imports that no output
 //! [needs](super::uses::ProgramUses::unneeded), and keeps every other directive.
@@ -13,15 +13,15 @@
 //! An import is needed if its predicate is needed,
 //! and it reads the predicates of the binding atoms of its `where` clause.
 //!
-//! The stage runs before the SPARQL rewrite, so that the rewrite sees only what an output
-//! needs: the rewrite leaves alone an import that the `where` clause of another import reads,
+//! This transformation runs before the SPARQL rewrite, which then sees only what an output needs:
+//! the SPARQL rewrite leaves alone an import that the `where` clause of another import reads,
 //! so an import that no output needs could keep the rules over another one from asking its
 //! endpoint, and that one would be fetched whole.
-//! The engine also says of a predicate that the stage left out that no output needs it,
+//! The engine also says of a predicate that this transformation left out that no output needs it,
 //! rather than that its endpoint is asked for what the rules need.
-//! The rewrite itself removes the plain imports whose readers it made query the endpoint.
+//! The SPARQL rewrite itself removes the plain imports whose readers it made query the endpoint.
 //!
-//! The stage removes statements and changes none,
+//! The transformation removes statements and changes none,
 //! so a proof over the program that it wrote is a proof over the program that it read.
 //! It keeps no predicate whole whose statements it removed.
 
@@ -32,16 +32,17 @@ use crate::{
     pipeline::{Commit, ProofDag, RecoveryContext, Transformation},
 };
 
-/// The stage that removes the statements that no output needs (see the module documentation).
+/// The transformation that removes the statements that no output needs (see the module
+/// documentation).
 #[derive(Debug, Default)]
 pub(crate) struct UnusedStatements;
 
 impl UnusedStatements {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "unused";
 }
 
-/// What one application of the stage notes: the predicates whose statements it removed.
+/// What one application of the transformation notes: the predicates whose statements it removed.
 #[derive(Debug, Default)]
 pub(crate) struct LeftOut {
     /// The predicates, by resolved name.
@@ -66,8 +67,8 @@ impl Transformation for UnusedStatements {
         left_out
     }
 
-    /// The program that the stage wrote has a subset of the statements of the one that it read,
-    /// so a proof over it is a proof over that one.
+    /// The program that the transformation wrote has a subset of the statements of the one that it
+    /// read, so a proof over it is a proof over that one.
     fn recover_proof(
         &self,
         _record: &LeftOut,
@@ -77,7 +78,7 @@ impl Transformation for UnusedStatements {
         proof.clone()
     }
 
-    /// The stage removes every statement that gives a predicate facts, or none,
+    /// The transformation removes every statement that gives a predicate facts, or none,
     /// so it keeps whole every predicate but those whose statements it removed.
     fn keeps_whole(&self, record: &LeftOut, predicate: &str) -> bool {
         !record.predicates.contains(predicate)
@@ -90,19 +91,19 @@ mod tests {
 
     use crate::{
         model::Program,
-        pipeline::{Pipeline, Stages},
+        pipeline::{Pipeline, Transformations},
     };
 
-    /// Runs the stage over a program whose predicates `kept` the engine is told to keep,
+    /// Runs the transformation over a program whose predicates `kept` the engine is told to keep,
     /// and returns the statements that it removed, one per line, in program order.
     fn removed(source: &str, kept: &[&str]) -> String {
         let (program, problems) = Program::parse(source);
         assert!(problems.is_empty(), "{source}: {problems:?}");
         let mut pipeline = Pipeline::new(program.clone());
-        let mut stages = Stages::new();
-        stages.push(UnusedStatements);
+        let mut transformations = Transformations::new();
+        transformations.push(UnusedStatements);
         pipeline.keep(kept.iter().map(|&name| name.to_owned()).collect());
-        let revision = pipeline.apply(&stages);
+        let revision = pipeline.apply(&transformations);
 
         let kept: HashSet<String> = pipeline
             .program(revision)

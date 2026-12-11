@@ -71,4 +71,4 @@ except ValueError as refused:
     print("refused:", refused)
 
 # The inferred column types, in the syntax of `@declare`.
-print(engine.column_types("owned"))
+print(engine.argument_types("owned"))

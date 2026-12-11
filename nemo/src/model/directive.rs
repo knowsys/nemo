@@ -10,7 +10,7 @@ mod using;
 
 pub use self::{
     declare::{
-        BaseType, ColumnDeclaration, DeclareDirective, TypeDirective, TypeExpression, TypeLabel,
+        ArgumentDeclaration, BaseType, DeclareDirective, TypeDirective, TypeExpression, TypeLabel,
     },
     define::DefineDirective,
     external::ExternDirective,

@@ -3,13 +3,13 @@
 //! and the source columns of an import.
 //!
 //! The functions read the statements of one program, as one revision of the pipeline holds
-//! them. A pipeline stage may change what the statements fix,
+//! them. A transformation may change what the statements fix,
 //! so whoever needs the arguments of a revision collects them from that revision.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    Atom, ColumnDeclaration, Directive, Identifier, ImportDirective, Literal, Statement, Term,
+    ArgumentDeclaration, Atom, Directive, Identifier, ImportDirective, Literal, Statement, Term,
     Variable,
 };
 
@@ -22,7 +22,7 @@ pub(crate) struct PredicateArguments {
     conflicting: HashSet<String>,
     /// The columns that the first declaration of each predicate states,
     /// by a `@declare` or by an `@input` with columns.
-    declared: HashMap<String, Vec<ColumnDeclaration>>,
+    declared: HashMap<String, Vec<ArgumentDeclaration>>,
 }
 
 impl PredicateArguments {
@@ -89,7 +89,7 @@ impl PredicateArguments {
 
     /// Returns the columns that the declaration of a predicate states,
     /// or `None` if it has no declaration.
-    pub(crate) fn declared(&self, predicate: &str) -> Option<&[ColumnDeclaration]> {
+    pub(crate) fn declared(&self, predicate: &str) -> Option<&[ArgumentDeclaration]> {
         self.declared.get(predicate).map(Vec::as_slice)
     }
 
@@ -127,7 +127,7 @@ impl PredicateArguments {
 
     /// Notes a declaration of a predicate, which fixes its number of arguments.
     /// A second declaration is an error of the program, and only the first one is kept.
-    fn declare(&mut self, predicate: Option<String>, columns: &[ColumnDeclaration]) {
+    fn declare(&mut self, predicate: Option<String>, columns: &[ArgumentDeclaration]) {
         self.fix(predicate.clone(), columns.len());
         if let Some(predicate) = predicate {
             self.declared

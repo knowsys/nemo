@@ -67,7 +67,7 @@ fn parents() -> Responder {
 }
 
 /// The ancestor program as the paper writes it: over the generic
-/// triple import, with the rewrite stage doing the binding.
+/// triple import, with the SPARQL rewrite doing the binding.
 const ANCESTORS_GENERIC: &str = r#"
 @import triple from sparql {
     endpoint: <http://example.org/sparql>,
@@ -106,12 +106,12 @@ fn generic_ancestors() -> Engine {
     engine
 }
 
-/// A response's JSON, which must name nothing a stage introduced.
+/// A response's JSON, which must name nothing a transformation introduced.
 fn written_only(response: &TraceResponse) -> String {
     let json = serde_json::to_string(response).expect("the response serializes");
     assert!(
         !json.contains("_query") && !json.contains("_bindings"),
-        "a stage's predicate shows: {json}"
+        "a transformation's predicate shows: {json}"
     );
     json
 }

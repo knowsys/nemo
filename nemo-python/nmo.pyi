@@ -56,7 +56,7 @@ class TermPart:
 
     `role` says what the part is in the value that it belongs to: its `"content"`,
     a `"language"` tag, a `"datatype"`, the `"label"` of a tuple or a map, or `"punctuation"`.
-    `type` is the type of that value, as `column_types` writes the type of a column that holds
+    `type` is the type of that value, as `argument_types` writes the type of a column that holds
     only such values, such as `"int"`, `"string"` or `"date"`.
     `text` is the part as it is written, and `iri` the IRI that it names, if it is the content
     of an IRI, a label or a datatype.
@@ -266,13 +266,13 @@ class Engine:
     raise `DiagnosticsError` with code N6304.
 
     A program reads the modules that its `@use` directives name when it is *linked*.
-    `set_program` links the program that it sets,
-    `extend_program` links the engine's program again with the statements that it adds,
-    and `set_parameter`, `unset_parameter`, `keep_predicates`, `keep_import_columns` and
-    `forbid_file_access` link the engine's program again.
-    A module file that changes on disk, a text that `set_resource` or `set_module` provides,
-    a resource that `remove_resource` removes and a root that `set_module_root` declares
-    leave the engine's program as it is, and take effect when a program is linked next.
+    Only two methods link a program: `set_program` links the program that it sets,
+    and `extend_program` links the engine's program again with the statements that it adds.
+    Until then the engine's program keeps the modules that it has read.
+    A module file that changes on disk, a text that `register_resource` or `register_module`
+    provides, a resource that `unregister_resource` removes,
+    a root that `register_module_root` declares and `forbid_file_access`
+    take effect when a program is linked next.
     So a module and the program that uses it change together:
     provide the module, then set the program.
 
@@ -308,7 +308,7 @@ class Engine:
         The facts that the program states or imports for the predicate stay.
         """
         ...
-    def set_resource(self, name: str, content: str | bytes) -> None:
+    def register_resource(self, name: str, content: str | bytes) -> None:
         """Provides a resource in memory under `name`.
 
         The resource stands in for the file or the URL of that name:
@@ -325,8 +325,8 @@ class Engine:
         Raises `TypeError` if `content` is neither a `str` nor `bytes`.
         """
         ...
-    def remove_resource(self, name: str) -> bool:
-        """Removes the resource that `set_resource` provided under `name`,
+    def unregister_resource(self, name: str) -> bool:
+        """Removes the resource that `register_resource` provided under `name`,
         and returns whether there was one.
 
         The name then stands for its file or its URL alone, as a name that was never provided
@@ -335,7 +335,7 @@ class Engine:
         so the engine's program keeps the module text that it has.
         """
         ...
-    def set_module(self, name: str, text: str) -> None:
+    def register_module(self, name: str, text: str) -> None:
         """Provides the text of a module under `name`, the name with which a `@use` refers to it,
         such as `lib::tc`.
 
@@ -346,7 +346,7 @@ class Engine:
         Raises `DiagnosticsError` if `name` is not a module name.
         """
         ...
-    def set_module_root(self, name: str, directory: str) -> None:
+    def register_module_root(self, name: str, directory: str) -> None:
         """Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
 
         Declaring a name again replaces its directory.
@@ -367,7 +367,9 @@ class Engine:
         and `ValueError` for a null.
         Raises `DiagnosticsError` if the engine's program has a problem with the value,
         with code N6006 if it does not declare the parameter.
-        `set_program` raises with the same code for a program that does not declare it.
+        An engine without a program takes a value for any name,
+        and a program that does not declare the parameter is then set with the warning N6007,
+        which `reports` returns.
         """
         ...
     def unset_parameter(self, name: str) -> bool:
@@ -391,13 +393,13 @@ class Engine:
     def forbid_file_access(self) -> None:
         """Makes the engine read no files, and not standard input.
 
-        An `@import` then reads only a resource that is remote or that `set_resource` provided,
-        and `reason` raises `DiagnosticsError` with code N5513 for any other, which names the
-        resource.
-        A `@use` finds a module only among what `set_resource` and `set_module` provided.
+        An `@import` then reads only a resource that is remote or that `register_resource`
+        provided, and `reason` raises `DiagnosticsError` with code N5513 for any other,
+        which names the resource.
+        A `@use` finds a module only among what `register_resource` and `register_module` provided.
+        The engine's program keeps the modules that it has read,
+        and the rows that its imports have read from files.
         This cannot be taken back.
-        Raises `DiagnosticsError` if a module of the engine's program is only a file,
-        and the engine then reads files as before.
         """
         ...
     def keep_import_columns(self) -> None:
@@ -607,7 +609,7 @@ class Engine:
         `reason()` has read a row of it.
         """
         ...
-    def column_types(self, predicate: str) -> list[str] | None:
+    def argument_types(self, predicate: str) -> list[str] | None:
         """Returns the inferred types of a predicate's arguments, each written as in a type
         declaration, such as `int`.
 
@@ -674,7 +676,7 @@ class Engine:
     def memory_bytes(self) -> int:
         """Returns the number of bytes of memory that the engine's facts currently use."""
         ...
-    def timings(self) -> dict[str, int]:
+    def statistics(self) -> dict[str, int]:
         """Returns the wall-clock time that reasoning spent in each of its phases, in nanoseconds.
 
         The keys are `read`, the time of reading the imports, `apply`, the time of applying the

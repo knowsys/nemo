@@ -8,10 +8,10 @@ use crate::common::{count, run};
 /// Returns the column types of a predicate as the engine writes them.
 fn types_of(engine: &Engine, predicate: &str) -> Vec<String> {
     engine
-        .column_types(predicate)
+        .argument_types(predicate)
         .expect("registered")
         .iter()
-        .map(|datatype| engine.type_syntax(datatype).to_string())
+        .map(|datatype| engine.type_text(datatype))
         .collect()
 }
 

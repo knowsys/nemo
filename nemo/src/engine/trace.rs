@@ -78,7 +78,7 @@ impl Engine {
     /// with the checks that a fact of the program gets: its name, its arity and its values.
     ///
     /// Nothing is stored or registered.
-    /// A fact is an error if its predicate is unknown, was introduced by a pipeline stage,
+    /// A fact is an error if its predicate is unknown, was introduced by a transformation,
     /// or is not stored with all its facts.
     /// The first error is returned.
     /// The facts are given from outside the program, so an error has no label,

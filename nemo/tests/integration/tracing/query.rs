@@ -445,7 +445,7 @@ fn rules_are_found_by_their_statement_id() {
 #[test]
 fn a_query_leaves_the_engine_as_it_was() {
     let mut engine = chain();
-    let revisions = engine.revisions();
+    let revisions = engine.program_revisions();
     let reports = engine.reports().len();
     let derived = engine.derived_fact_count();
     let trace = |engine: &mut Engine| {
@@ -459,7 +459,7 @@ fn a_query_leaves_the_engine_as_it_was() {
         .tree_for_table(tree("reach", vec![EntryQuery::Terms("a, c".into())]))
         .expect("the query answers");
 
-    assert_eq!(engine.revisions(), revisions);
+    assert_eq!(engine.program_revisions(), revisions);
     assert_eq!(engine.reports().len(), reports);
     assert_eq!(engine.derived_fact_count(), derived);
     assert_eq!(trace(&mut engine), traced);
@@ -557,7 +557,7 @@ fn a_node_query_records_no_telemetry() {
     let mut engine = Engine::new();
     engine.set_telemetry(counting.clone());
     engine
-        .set_resource("p.csv", b"1,5\n2,6\n".to_vec())
+        .register_resource("p.csv", b"1,5\n2,6\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -569,7 +569,7 @@ fn a_node_query_records_no_telemetry() {
     engine.reason().expect("reasoning reaches the fixpoint");
     let before = counting.0.load(Ordering::Relaxed);
 
-    // The filter stage narrows `p`, so the query reads its import again.
+    // The filter transformation narrows `p`, so the query reads its import again.
     engine
         .table_entries_for_tree_nodes(by_rule("q", 1))
         .expect("the query answers");

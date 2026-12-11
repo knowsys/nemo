@@ -87,13 +87,13 @@ pub(crate) struct ValidationSetup<'a> {
     /// in the validation of a program that is loaded.
     ///
     /// A predicate that the written program derives is kept in full,
-    /// even if a pipeline stage replaced its rules by an import.
+    /// even if a transformation replaced its rules by an import.
     pub(crate) written: Option<&'a WrittenProgram>,
-    /// The predicates of the written program that every pipeline stage kept whole,
+    /// The predicates of the written program that every transformation kept whole,
     /// each with its number of columns, in the validation of a program that is loaded.
     ///
     /// The validation registers those that the statements do not, after the statements.
-    /// The stages removed every statement that gives such a predicate facts,
+    /// The transformations removed every statement that gives such a predicate facts,
     /// as constant folding removes a rule that never fires,
     /// so the predicate has no facts, and is kept in full as an empty table.
     pub(crate) whole: &'a [(String, usize)],
@@ -125,30 +125,30 @@ pub(crate) struct ValidationSetup<'a> {
 /// What a validation is for, which decides what happens to the problems that it finds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ValidationPurpose<'a> {
-    /// The validation of a written program before the pipeline stages run over it.
+    /// The validation of a written program before the transformations run over it.
     ///
     /// The first error ends the validation, and the warnings are reported.
     Validate,
-    /// The validation of the program that the pipeline stages made from a written program
+    /// The validation of the program that the transformations made from a written program
     /// that passed its [validation](Self::Validate), whose data is then stored.
     ///
-    /// An error is a bug of the stages or of the validation, and panics.
+    /// An error is a bug of the transformations or of the validation, and panics.
     /// The exception is an error in a statement that calls a nondeterministic function,
     /// since this validation evaluates the statement anew: it is returned.
     /// A warning was already reported for the written program, and is dropped.
     Load {
-        /// The names of the stages that changed the program.
-        stages: &'a [&'static str],
+        /// The names of the transformations that changed the program.
+        transformations: &'a [&'static str],
     },
-    /// The validation of the program that the pipeline stages made from a program that the
+    /// The validation of the program that the transformations made from a program that the
     /// engine wrote to answer a node query, whose data is then stored for the query's run.
     ///
     /// It goes as for [Load](Self::Load), except that an error is returned as an internal
     /// error: the query program had no validation of its own, and the query leaves the engine
     /// as it was whatever happens, so its writer's bug need not end the process.
     Query {
-        /// The names of the stages that changed the program.
-        stages: &'a [&'static str],
+        /// The names of the transformations that changed the program.
+        transformations: &'a [&'static str],
     },
     /// A check.
     ///
@@ -156,9 +156,12 @@ pub(crate) enum ValidationPurpose<'a> {
     Check,
 }
 
-/// Returns the names of pipeline stages for a message, as in `` `sparql`, `filter` ``.
-fn stage_names(stages: &[&str]) -> String {
-    let names: Vec<String> = stages.iter().map(|stage| format!("`{stage}`")).collect();
+/// Returns the names of transformations for a message, as in `` `sparql`, `filter` ``.
+fn transformation_names(transformations: &[&str]) -> String {
+    let names: Vec<String> = transformations
+        .iter()
+        .map(|transformation| format!("`{transformation}`"))
+        .collect();
     names.join(", ")
 }
 
@@ -291,7 +294,7 @@ impl<'a> Validator<'a> {
         self.setup.purpose == ValidationPurpose::Check
     }
 
-    /// Returns whether the validation is that of a program that the pipeline stages made,
+    /// Returns whether the validation is that of a program that the transformations made,
     /// whose data is then stored.
     fn is_staged(&self) -> bool {
         matches!(
@@ -316,19 +319,21 @@ impl<'a> Validator<'a> {
                 Ok(())
             }
             ValidationPurpose::Validate => Err(problem),
-            ValidationPurpose::Query { stages } => Err(Diagnostic::internal(format!(
-                "translation refuses the program of a node query, as the pipeline stages [{}] \
+            ValidationPurpose::Query { transformations } => Err(Diagnostic::internal(format!(
+                "translation refuses the program of a node query, as the transformations [{}] \
                  wrote it: {problem}",
-                stage_names(stages)
+                transformation_names(transformations)
             ))),
-            ValidationPurpose::Load { stages: [] } => {
+            ValidationPurpose::Load {
+                transformations: [],
+            } => {
                 panic!("translation refuses a program that passed as it was written: {problem}")
             }
-            ValidationPurpose::Load { stages } => {
+            ValidationPurpose::Load { transformations } => {
                 panic!(
-                    "the pipeline stages {} wrote a program that translation refuses, \
+                    "the transformations {} wrote a program that translation refuses, \
                      though its written program passed: {problem}",
-                    stage_names(stages)
+                    transformation_names(transformations)
                 )
             }
         }
@@ -350,7 +355,7 @@ impl<'a> Validator<'a> {
     }
 
     /// Reports a warning about the program's statements,
-    /// except in the validation of a program that the pipeline stages made,
+    /// except in the validation of a program that the transformations made,
     /// since the warnings about its written program were already reported,
     /// or are no concern of the user for a query program.
     pub(super) fn warn(&mut self, warning: Diagnostic) {
@@ -617,7 +622,8 @@ impl<'a> Validator<'a> {
 
                 // A statement that calls a nondeterministic function is evaluated anew by
                 // every validation. So this validation may find a problem in a value that the
-                // written program's validation did not compute, which is no bug of a stage.
+                // written program's validation did not compute,
+                // which is no bug of a transformation.
                 if self.is_staged() && is_volatile(statement) {
                     return Err(problem);
                 }

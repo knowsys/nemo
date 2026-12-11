@@ -213,8 +213,8 @@ impl Linker<'_> {
     /// Reads a module's text, unless a linking of the same call did,
     /// and returns the source id it is registered under.
     ///
-    /// A text registered with [set_module](crate::engine::Engine::set_module) is used instead
-    /// of the file, and otherwise a resource registered under the file's path.
+    /// A text registered with [register_module](crate::engine::Engine::register_module) is
+    /// used instead of the file, and otherwise a resource registered under the file's path.
     /// The source is named by the module file's path in every case.
     pub(super) fn read(
         &mut self,

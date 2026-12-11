@@ -182,9 +182,9 @@ fn named_columns_are_counted_against_the_file() {
 }
 
 /// A file with another number of columns than its predicate is refused with the same error,
-/// whether the pipeline stages name the import's columns or not.
+/// whether the transformations name the import's columns or not.
 #[test]
-fn a_file_of_another_width_is_refused_alike_when_a_stage_names_its_columns() {
+fn a_file_of_another_width_is_refused_alike_when_a_transformation_names_its_columns() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     let mut engine = run("p(1, \"alpha\") .\n@export p to parquet .\n");
@@ -279,7 +279,7 @@ fn a_parquet_import_reads_registered_bytes() {
 
     let mut before = Engine::new();
     before
-        .set_resource("q.parquet", bytes.clone())
+        .register_resource("q.parquet", bytes.clone())
         .expect("the engine has no program");
     before
         .set_program(parse(source))
@@ -292,7 +292,7 @@ fn a_parquet_import_reads_registered_bytes() {
         .set_program(parse(source))
         .expect("the program is set");
     after
-        .set_resource("q.parquet", bytes)
+        .register_resource("q.parquet", bytes)
         .expect("no run is suspended");
     after.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(after.rows("q").expect("q is imported").len(), 2);

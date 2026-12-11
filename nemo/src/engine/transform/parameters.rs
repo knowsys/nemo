@@ -1,7 +1,8 @@
-//! The parameter stage: every parameter of a program is replaced by its value.
+//! The parameter transformation: every parameter of a program is replaced by its value.
 //!
-//! The engine runs the stage before the registered stages, with the values that the validation
-//! of the written program resolved, so that no other stage and no translation sees a
+//! The engine runs the transformation before the registered transformations,
+//! with the values that the validation
+//! of the written program resolved, so that no other transformation and no translation sees a
 //! parameter.
 //! A statement that reads a parameter is replaced by one that reads the value in its place,
 //! at the position where the parameter is written,
@@ -18,25 +19,25 @@ use crate::{
     pipeline::{Commit, ProofDag, RecoveryContext, StatementId, Transformation},
 };
 
-/// The stage that replaces every parameter of a program by its value.
+/// The transformation that replaces every parameter of a program by its value.
 #[derive(Debug)]
 pub(crate) struct SubstituteParameters {
     /// The term that stands for each parameter, by name.
     terms: HashMap<String, Term>,
 }
 
-/// What the parameter stage changed: the statement that each replacing statement replaces.
+/// What the parameter transformation changed: the statement that each replacing statement replaces.
 #[derive(Debug, Default)]
 pub(crate) struct SubstitutionRecord {
-    /// The statements that the stage wrote, mapped to the statements that they replace.
+    /// The statements that the transformation wrote, mapped to the statements that they replace.
     replaced: HashMap<StatementId, StatementId>,
 }
 
 impl SubstituteParameters {
-    /// The stage's name.
+    /// The transformation's name.
     pub(crate) const NAME: &'static str = "parameters";
 
-    /// Creates the stage for the given values of the parameters, by name.
+    /// Creates the transformation for the given values of the parameters, by name.
     ///
     /// `written` contains the `@parameter` directives of the program.
     /// A value is put in place of its parameter as a term that evaluates to it.
@@ -152,7 +153,7 @@ impl Transformation for SubstituteParameters {
         context.recover_replaced_statements(proof, &record.replaced)
     }
 
-    /// The stage changes no predicate's facts, so it keeps every predicate whole.
+    /// The transformation changes no predicate's facts, so it keeps every predicate whole.
     fn keeps_whole(&self, _record: &SubstitutionRecord, _predicate: &str) -> bool {
         true
     }

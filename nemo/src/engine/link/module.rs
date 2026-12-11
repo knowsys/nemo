@@ -17,7 +17,7 @@ use crate::{
         location::Location,
     },
     model::{
-        Atom, ColumnDeclaration, DeclareDirective, Directive, Identifier, Literal, ModuleBlock,
+        ArgumentDeclaration, Atom, DeclareDirective, Directive, Identifier, Literal, ModuleBlock,
         OptionValue, PrefixDirective, Span, Statement, Term, TermKind, UseDirective,
     },
 };
@@ -411,7 +411,7 @@ impl InstantiatedModule {
 
     /// Returns the columns that the module declares for an input, given by its resolved name,
     /// with the span of the declaration: an `@input` with columns, or a `@declare`.
-    fn input_declaration(&self, input: &str) -> Option<(&[ColumnDeclaration], Option<Span>)> {
+    fn input_declaration(&self, input: &str) -> Option<(&[ArgumentDeclaration], Option<Span>)> {
         self.statements
             .iter()
             .find_map(|statement| match statement {

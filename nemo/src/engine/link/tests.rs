@@ -24,12 +24,12 @@ fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
     let mut engine = Engine::new();
     for (name, text) in modules {
         engine
-            .set_module(name, *text)
+            .register_module(name, *text)
             .expect("the name is a module name");
     }
 
     let file = engine
-        .add_source("main.rls", program)
+        .register_source("main.rls", program)
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -40,7 +40,7 @@ fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
 /// Sets and reasons over a program in an engine with registered module roots and texts.
 fn run_in(mut engine: Engine, program: &str) -> Result<Engine, Diagnostic> {
     let file = engine
-        .add_source("main.rls", program)
+        .register_source("main.rls", program)
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -53,7 +53,7 @@ fn run_in(mut engine: Engine, program: &str) -> Result<Engine, Diagnostic> {
 fn link_in(directory: &Path, program: &str) -> Result<Program, Diagnostic> {
     let mut engine = Engine::new();
     let file = engine
-        .add_source(directory.join("main.rls").to_string_lossy(), program)
+        .register_source(directory.join("main.rls").to_string_lossy(), program)
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -352,7 +352,7 @@ fn a_modules_import_does_not_take_the_using_programs_base() {
     // loaded against, this refers to the file next to the module.
     let mut engine = Engine::new();
     engine
-        .set_module(
+        .register_module(
             "lib::loader",
             "@output rows . @import rows from csv { resource: \"data.csv\" } .",
         )
@@ -360,7 +360,7 @@ fn a_modules_import_does_not_take_the_using_programs_base() {
     let source = "@use lib::loader {} as l .
 seen(?x) :- l::rows(?x) .";
     let file = engine
-        .add_source("main.rls", source)
+        .register_source("main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -581,7 +581,8 @@ fn a_reference_to_an_alias_the_program_does_not_have_is_reported() {
     );
 }
 
-/// A module text registered with [set_module](Engine::set_module) is read instead of a file.
+/// A module text registered with [register_module](Engine::register_module) is read instead
+/// of a file.
 #[test]
 fn a_module_registered_in_memory_is_used_instead_of_the_disk() {
     // Nothing is on disk here at all.
@@ -619,14 +620,14 @@ fn the_identity_of_a_path_ignores_the_steps_that_lead_nowhere() {
 fn a_modules_import_reads_from_where_the_module_is() {
     let mut engine = Engine::new();
     engine
-        .set_module(
+        .register_module(
             "lib::loader",
             "@output rows . @import rows from csv { resource: \"data.csv\" } .",
         )
         .expect("the text is small");
     let source = "@use lib::loader {} as l .\nseen(?x) :- l::rows(?x) .";
     let file = engine
-        .add_source("main.rls", source)
+        .register_source("main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -651,7 +652,7 @@ fn a_module_chain_deeper_than_the_limit_is_an_error() {
     let mut engine = Engine::new();
     for level in 0..MAX_DEPTH + 2 {
         engine
-            .set_module(
+            .register_module(
                 &format!("m{level}"),
                 format!(
                     "@output p . @use m{} {{}} as n .\np(?x) :- n::p(?x) .",
@@ -663,7 +664,7 @@ fn a_module_chain_deeper_than_the_limit_is_an_error() {
 
     let source = "@use m0 {} as m .";
     let file = engine
-        .add_source("main.rls", source)
+        .register_source("main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -776,7 +777,7 @@ fn the_syntax_errors_of_a_module_file_are_all_reported_in_the_file() {
     for program in ["@use lib {} as a .", "@use lib::blk {} as a ."] {
         let mut engine = Engine::new();
         engine
-            .set_module("lib", module)
+            .register_module("lib", module)
             .expect("the name is a module name");
         let report = engine.check_program_text("main.rls", program);
         let errors: Vec<&Diagnostic> = report
@@ -813,7 +814,7 @@ fn a_check_registers_each_module_file_once() {
         ),
     ] {
         engine
-            .set_module(name, text)
+            .register_module(name, text)
             .expect("the name is a module name");
     }
 
@@ -849,7 +850,7 @@ fn a_check_registers_each_module_file_once() {
 fn a_check_reports_the_syntax_errors_of_a_module_file_once() {
     let mut engine = Engine::new();
     engine
-        .set_module("lib", "@output q .\nq(2 .\nq(3 .\n")
+        .register_module("lib", "@output q .\nq(2 .\nq(3 .\n")
         .expect("the name is a module name");
     let report = engine.check_program_text(
         "main.rls",
@@ -975,13 +976,13 @@ fn super_can_lead_above_the_programs_directory() {
 fn a_root_names_its_modules_from_anywhere() {
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", "nowhere")
+        .register_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     engine
-        .set_module("shared::closure", CLOSURE)
+        .register_module("shared::closure", CLOSURE)
         .expect("the name is a module name");
     engine
-        .set_module("lib::tc", forwarding("shared::closure"))
+        .register_module("lib::tc", forwarding("shared::closure"))
         .expect("the name is a module name");
     let engine = run_in(
         engine,
@@ -997,10 +998,10 @@ fn a_root_names_its_modules_from_anywhere() {
 fn a_single_name_never_names_a_root() {
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", "nowhere")
+        .register_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     engine
-        .set_module("shared", "@output p . p(1) .")
+        .register_module("shared", "@output p . p(1) .")
         .expect("the name is a module name");
     let engine = run_in(engine, "@use shared {} as s .\nq(?x) :- s::p(?x) .")
         .expect("`shared` is the module next to the program");
@@ -1012,10 +1013,10 @@ fn a_single_name_never_names_a_root() {
 fn super_cannot_lead_out_of_a_root() {
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", "nowhere")
+        .register_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     engine
-        .set_module(
+        .register_module(
             "shared::tc",
             "@output p . @use super::outside {} as o . p(?x) :- o::p(?x) .",
         )
@@ -1032,7 +1033,7 @@ fn super_cannot_lead_out_of_a_root() {
 fn a_root_and_a_directory_of_its_name_are_ambiguous() {
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", "nowhere")
+        .register_module_root("shared", "nowhere")
         .expect("`shared` names a root");
     for (name, text) in [
         ("shared::closure", CLOSURE.to_owned()),
@@ -1040,7 +1041,7 @@ fn a_root_and_a_directory_of_its_name_are_ambiguous() {
         ("lib::tc", forwarding("shared::closure")),
     ] {
         engine
-            .set_module(name, text)
+            .register_module(name, text)
             .expect("the name is a module name");
     }
 
@@ -1057,13 +1058,13 @@ fn a_root_is_named_by_one_plain_name() {
     let mut engine = Engine::new();
     for name in ["a::b", "super", "super::a", "", "\"a\""] {
         let problem = engine
-            .set_module_root(name, "nowhere")
+            .register_module_root(name, "nowhere")
             .expect_err("it is not a root name");
         assert_eq!(problem.code(), codes::NOT_A_ROOT_NAME, "{name:?}");
     }
 
     let problem = engine
-        .set_module("lib/tc.rls", CLOSURE)
+        .register_module("lib/tc.rls", CLOSURE)
         .expect_err("a path is not a module name");
     assert_eq!(problem.code(), codes::EXPECTED, "{problem:?}");
 }
@@ -1073,10 +1074,10 @@ fn a_root_is_named_by_one_plain_name() {
 fn registering_a_module_again_replaces_its_text() {
     let mut engine = Engine::new();
     engine
-        .set_module("constants", "@output pi . pi(3) .")
+        .register_module("constants", "@output pi . pi(3) .")
         .expect("the name is a module name");
     engine
-        .set_module("constants", "@output pi . pi(3) . pi(4) .")
+        .register_module("constants", "@output pi . pi(3) . pi(4) .")
         .expect("the name is a module name");
     let engine = run_in(
         engine,
@@ -1152,10 +1153,10 @@ fn a_root_reads_its_modules_from_its_directory() {
     let link = |source: &str| {
         let mut engine = Engine::new();
         engine
-            .set_module_root("shared", library.path())
+            .register_module_root("shared", library.path())
             .expect("`shared` names a root");
         let file = engine
-            .add_source(program.path().join("main.rls").to_string_lossy(), source)
+            .register_source(program.path().join("main.rls").to_string_lossy(), source)
             .expect("the text is small");
         let (parsed, diagnostics) = Program::parse_with_file(source, file);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1177,7 +1178,7 @@ fn an_unregistered_program_shares_no_file_id_with_its_modules() {
     let mut engine = Engine::new();
     for name in ["sub::a", "sub::b"] {
         engine
-            .set_module(name, CLOSURE)
+            .register_module(name, CLOSURE)
             .expect("the name is a module name");
     }
 
@@ -1210,7 +1211,7 @@ anc(?p) :- parent(?c, ?p) .
 "#;
     let mut engine = Engine::new();
     engine
-        .set_module("family", module)
+        .register_module("family", module)
         .expect("the name is a module name");
     let (parsed, diagnostics) = Program::parse("@use family as f .");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1248,7 +1249,7 @@ fn a_modules_query_is_read_in_the_modules_scope() {
 "#;
     let mut engine = Engine::new();
     engine
-        .set_module("lib", module)
+        .register_module("lib", module)
         .expect("the name is a module name");
     let (parsed, diagnostics) = Program::parse(
         "@prefix ex: <http://program.example/> .\n@base <http://program.example/> .\n\
@@ -1278,7 +1279,7 @@ fn a_modules_query_does_not_take_the_using_programs_prefixes() {
 "#;
     let mut engine = Engine::new();
     engine
-        .set_module("lib", module)
+        .register_module("lib", module)
         .expect("the name is a module name");
     let (parsed, diagnostics) =
         Program::parse("@prefix ex: <http://program.example/> .\n@use lib .");
@@ -1305,10 +1306,10 @@ fn an_instance_keeps_the_keywords_of_its_import_options() {
 "#;
     let mut engine = Engine::new();
     engine
-        .set_module("lib::rows", module)
+        .register_module("lib::rows", module)
         .expect("the name is a module name");
     engine
-        .set_resource("https://example.org/rows.csv", b"a,1,x\nb,2,y\n".to_vec())
+        .register_resource("https://example.org/rows.csv", b"a,1,x\nb,2,y\n".to_vec())
         .expect("the engine has no program");
 
     let engine = run_in(

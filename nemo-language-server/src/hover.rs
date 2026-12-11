@@ -52,7 +52,7 @@ pub(crate) fn signature(document: &Document, occurrence: &Occurrence) -> String 
         Some(types) => {
             let columns: Vec<String> = types
                 .iter()
-                .map(|datatype| document.types().type_syntax(datatype).to_string())
+                .map(|datatype| document.types().type_text(datatype))
                 .collect();
             format!("{name}({})", columns.join(", "))
         }
@@ -135,7 +135,7 @@ fn mention(document: &Document, mention: &Mention) -> Option<String> {
                 VariableKind::Universal => {
                     let rule = document.slice(*rule);
                     let datatype = document.types().variable(rule, &variable.name)?;
-                    document.types().type_syntax(datatype).to_string()
+                    document.types().type_text(datatype)
                 }
                 VariableKind::Global | VariableKind::Anonymous => return None,
             };

@@ -108,7 +108,7 @@ pub struct TermPart {
     /// What the part is in the value that it belongs to: its `"content"`, a `"language"` tag,
     /// a `"datatype"`, the `"label"` of a tuple or a map, or `"punctuation"`.
     pub role: String,
-    /// The type of that value, as `column_types` writes the type of a column that holds only
+    /// The type of that value, as `argument_types` writes the type of a column that holds only
     /// such values, such as `"int"`, `"string"` or `"date"`.
     #[pyo3(name = "type")]
     pub datatype: String,

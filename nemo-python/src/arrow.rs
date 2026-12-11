@@ -74,7 +74,7 @@ pub(crate) fn stream(
     let mut chunks = Vec::new();
     while !cursor.is_done() {
         let chunk = engine
-            .read_chunk(&mut cursor, 1 << 16)
+            .read_rows(&mut cursor, 1 << 16)
             .map_err(|diagnostic| crate::errors::raise(py, vec![diagnostic], sources))?;
         if chunk.is_empty() {
             break;

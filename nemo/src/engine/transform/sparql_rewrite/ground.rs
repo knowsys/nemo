@@ -20,7 +20,7 @@ impl RewriteContext {
     /// Constants are resolved in the scope.
     /// Returns `None` for any other term, such as a structured term, an operation or a blank
     /// node.
-    /// A program has no parameters here, since the parameter stage replaced them.
+    /// A program has no parameters here, since the parameter transformation replaced them.
     fn value(&self, kind: &TermKind) -> Option<DataValue> {
         match kind {
             TermKind::Constant(name) => Some(DataValue::iri(self.scope.resolve(name, None).ok()?)),

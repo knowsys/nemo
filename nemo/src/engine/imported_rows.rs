@@ -2,7 +2,7 @@
 //! blocks of values, one per predicate, with the types of their columns.
 //!
 //! A predicate that receives them is an `@input` of the program,
-//! which is how the pipeline stages know of them.
+//! which is how the transformations know of them.
 //! The translation checks a block against the program as a whole,
 //! reading values one by one only where the column types do not already show that they pass.
 

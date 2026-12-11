@@ -71,7 +71,7 @@ pub use self::{
     recorder::{Recorder, RuleSummary},
     stream::{LogSink, TARGET},
     tables::{NamedCount, NamedCounts, PhaseTable, WorkTable},
-    timings::EngineTimings,
+    timings::EngineStatistics,
 };
 pub use nemo_physical::stopwatch::Stopwatch;
 

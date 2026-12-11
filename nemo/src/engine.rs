@@ -12,7 +12,8 @@
 //!
 //! The engine computes only what the program's outputs need.
 //! The outputs are the predicates that the program declares with `@output`
-//! ([declared_outputs](Engine::declared_outputs)) or exports ([exports](Engine::exports)).
+//! ([declared_outputs](Engine::declared_outputs)) or exports
+//! ([export_specs](Engine::export_specs)).
 //! If it declares none, they are all predicates that have rules or facts.
 //! An output is *kept in full*: the engine has every one of its facts.
 //! The result methods, tracing and exports refuse a predicate that is not kept in full.
@@ -43,29 +44,27 @@
 //! # Modules
 //!
 //! A program reads the modules that its `@use` directives name when it is *linked*.
-//! Only these methods link the engine's program:
+//! Only two methods link the engine's program:
 //!
 //! - [set_program](Engine::set_program) links the program that it sets.
 //! - [extend_program](Engine::extend_program) links the engine's program again,
 //!   with the statements that it adds.
-//! - [set_parameter](Engine::set_parameter), [unset_parameter](Engine::unset_parameter),
-//!   [keep_predicates](Engine::keep_predicates),
-//!   [keep_import_columns](Engine::keep_import_columns), [set_stages](Engine::set_stages) and
-//!   [forbid_file_access](Engine::forbid_file_access) link the engine's program again.
 //!
+//! Until then the engine's program keeps the modules that it has read.
 //! A module file that changes on disk,
-//! a text registered through [set_resource](Engine::set_resource) or
-//! [set_module](Engine::set_module),
-//! a resource removed through [remove_resource](Engine::remove_resource)
-//! and a root declared through [set_module_root](Engine::set_module_root)
-//! leave the engine's program as it is, and take effect when a program is linked next.
+//! a text registered through [register_resource](Engine::register_resource) or
+//! [register_module](Engine::register_module),
+//! a resource removed through [unregister_resource](Engine::unregister_resource),
+//! a root declared through [register_module_root](Engine::register_module_root)
+//! and [forbid_file_access](Engine::forbid_file_access)
+//! take effect when a program is linked next.
 //! So a module and the program that uses it can change together:
 //! register the module, then set the program.
 //!
 //! # Data from the network
 //!
 //! [reason](Engine::reason) fetches remote data through the engine's
-//! [client](Engine::set_client).
+//! [client](Engine::set_remote_client).
 //! [start_reason](Engine::start_reason) sends nothing and returns the requests instead,
 //! so that they can be sent in another way (see [remote]).
 //! Reasoning is then *suspended* until [resume](Engine::resume) has the responses,
@@ -86,11 +85,11 @@
 //! and the predicate's name in the module, as in `closure::reach`.
 //! The path of a predicate of a module that another module uses has the aliases of both
 //! `@use`s, as in `closure::inner::step`.
-//! [set_stages](Engine::set_stages) adds rewrites of your own.
+//! [set_program_transformations](Engine::set_program_transformations) adds rewrites of your own.
 
 // The engine's submodules, in the order a program passes through them:
 // - `link` instantiates the modules a program uses, before the program is staged.
-// - `transform` contains the engine's own pipeline stages.
+// - `transform` contains the engine's own transformations.
 // - `compile` translates statements into executable rules.
 // - `evaluate` reads the imports and applies the rules until the fixpoint.
 // - `trace` explains why a fact holds.
@@ -168,8 +167,8 @@ use crate::{
         stores::Stores,
     },
     model::{Directive, Fact, Identifier, Program, SourceId, Statement, Term},
-    pipeline::{RevisionText, Stages},
-    telemetry::{EngineEvent, EngineTimings, EventSink},
+    pipeline::{RevisionText, Transformations},
+    telemetry::{EngineEvent, EngineStatistics, EventSink},
     trace::{
         TraceResponse, WrittenRule,
         query::{
@@ -293,7 +292,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
-    pub fn add_source(
+    pub fn register_source(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
@@ -302,10 +301,10 @@ impl Engine {
         Ok(self.sources.add(name, text))
     }
 
-    /// Registers a source text for one call, as [add_source](Self::add_source) does,
+    /// Registers a source text for one call, as [register_source](Self::register_source) does,
     /// except that the source is dropped once the engine holds nothing that points into it
     /// (see [sources](Self::sources)).
-    pub(in crate::engine) fn add_transient_source(
+    pub(in crate::engine) fn register_transient_source(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
@@ -333,7 +332,7 @@ impl Engine {
     ///
     /// Returns [SOURCE_UNREADABLE](crate::codes::SOURCE_UNREADABLE) if the file cannot be read,
     /// and [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) if it is 4 GiB or larger.
-    pub fn add_source_file(&mut self, path: &Path) -> Result<SourceId, Diagnostic> {
+    pub fn register_source_file(&mut self, path: &Path) -> Result<SourceId, Diagnostic> {
         let name = path.display().to_string();
         let text = std::fs::read_to_string(path).map_err(|error| {
             EngineError::SourceUnreadable {
@@ -344,7 +343,7 @@ impl Engine {
             .with_resource(name.clone())
         })?;
 
-        self.add_source(name, text)
+        self.register_source(name, text)
     }
 
     /// Parses a registered source with its own source id.
@@ -354,8 +353,8 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics for an id that [add_source](Self::add_source) or
-    /// [add_source_file](Self::add_source_file) did not return.
+    /// Panics for an id that [register_source](Self::register_source) or
+    /// [register_source_file](Self::register_source_file) did not return.
     pub fn parse_source(&self, file: SourceId) -> (Program, Vec<Diagnostic>) {
         let text = self
             .source_text(file)
@@ -370,21 +369,21 @@ impl Engine {
 
     /// Returns the text registered under a source id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
-    pub fn source_text(&self, file: SourceId) -> Option<&str> {
+    pub(crate) fn source_text(&self, file: SourceId) -> Option<&str> {
         self.sources.text(file)
     }
 
     /// Returns the name registered under a source id, or `None` for an id under which no source
     /// is registered (see [sources](Self::sources)).
-    pub fn source_name(&self, file: SourceId) -> Option<&str> {
+    pub(crate) fn source_name(&self, file: SourceId) -> Option<&str> {
         self.sources.file_name(file)
     }
 
     /// Returns every registered source, so that a diagnostic can be rendered against the text that
     /// it points into.
     ///
-    /// Besides the sources registered with [add_source](Self::add_source) and
-    /// [add_source_file](Self::add_source_file), the engine registers sources itself:
+    /// Besides the sources registered with [register_source](Self::register_source) and
+    /// [register_source_file](Self::register_source_file), the engine registers sources itself:
     ///
     /// - the texts given to [set_program_text](Self::set_program_text) and the other methods that
     ///   take a program as text,
@@ -411,7 +410,7 @@ impl Engine {
     /// Returns the location where a span starts in a registered source:
     /// the name of the source, the line and the column.
     /// Returns `None` for a span whose source id the engine did not hand out.
-    pub fn location(&self, span: Span) -> Option<Location> {
+    pub fn span_location(&self, span: Span) -> Option<Location> {
         self.sources.location(span)
     }
 
@@ -461,7 +460,7 @@ impl Engine {
     /// resource of an import lies in).
     /// Two writings of one path, as `./data/p.csv` and `data/p.csv`, name one resource.
     /// The empty name stands for standard input.
-    /// A text registered through [set_module](Self::set_module) takes precedence over the
+    /// A text registered through [register_module](Self::register_module) takes precedence over the
     /// resource of the module's file.
     /// This serves data and modules that exist only in memory.
     ///
@@ -474,7 +473,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns only the errors that [every change](crate::engine#changes) can return.
-    pub fn set_resource(
+    pub fn register_resource(
         &mut self,
         name: impl Into<String>,
         bytes: impl Into<Arc<[u8]>>,
@@ -514,7 +513,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns only the errors that [every change](crate::engine#changes) can return.
-    pub fn remove_resource(&mut self, name: &str) -> Result<bool, Diagnostic> {
+    pub fn unregister_resource(&mut self, name: &str) -> Result<bool, Diagnostic> {
         self.refuse_while_suspended("removing a resource")?;
         let Some(previous) = self.settings.resources.remove(name) else {
             return Ok(false);
@@ -543,6 +542,9 @@ impl Engine {
     ///
     /// Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if the engine's program does
     /// not declare the parameter, and otherwise the first problem of the program with the value.
+    /// An engine without a program takes a value for any name,
+    /// and a program that does not declare the parameter is then set with an
+    /// [UNUSED_PARAMETER_VALUE](crate::codes::UNUSED_PARAMETER_VALUE) warning.
     ///
     /// # Example
     ///
@@ -570,6 +572,9 @@ impl Engine {
         self.refuse_while_suspended("setting a parameter")?;
         let name = parameter_name(name).to_owned();
         let value = value.into();
+        if let Some(problem) = self.undeclared_parameter(&name) {
+            return Err(problem);
+        }
         if self.settings.parameters.get(&name) == Some(&value) {
             return Ok(());
         }
@@ -610,30 +615,24 @@ impl Engine {
     /// Makes the engine read no files, and not standard input.
     ///
     /// An import of a resource that is neither remote nor registered through
-    /// [set_resource](Self::set_resource) then fails with
+    /// [register_resource](Self::register_resource) then fails with
     /// [NO_SUCH_RESOURCE](crate::codes::NO_SUCH_RESOURCE), which names the resource.
     /// A `@use` finds a module file only among the registered resources and the texts
-    /// registered through [set_module](Self::set_module).
+    /// registered through [register_module](Self::register_module).
     /// This suits an engine that has no files to read,
     /// and one that must not read the files of its machine.
     /// It cannot be taken back.
     ///
-    /// The engine's program is linked again, so each of its modules must be registered.
-    /// The rows that its imports have read from files stay.
+    /// The engine's program keeps the modules that it has read,
+    /// and the rows that its imports have read from files.
     ///
     /// # Errors
     ///
-    /// Returns the first problem of the engine's program without files, such as
-    /// [NO_SUCH_MODULE](crate::codes::NO_SUCH_MODULE) for a module that is only a file.
-    /// The engine then reads files as before.
+    /// Returns only the errors that [every change](crate::engine#changes) can return.
     pub fn forbid_file_access(&mut self) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("forbidding file access")?;
-        if self.settings.forbids_files {
-            return Ok(());
-        }
-
         self.settings.forbids_files = true;
-        self.restage(|settings| settings.forbids_files = false)
+        Ok(())
     }
 
     /// Makes imports keep every column, also the columns that no rule reads.
@@ -672,22 +671,25 @@ impl Engine {
         self.located(kept)
     }
 
-    /// Returns the stages that rewrite every program before the engine evaluates it.
+    /// Returns the transformations that rewrite every program before the engine evaluates it.
     ///
-    /// A stage is a [Transformation](crate::pipeline::Transformation).
-    /// The list starts with the engine's own stages: `unused`, `sparql`, `filter` and `projection`.
+    /// A transformation is a [Transformation](crate::pipeline::Transformation).
+    /// The list starts with the engine's own transformations: `unused`, `sparql`, `filter` and
+    /// `projection`.
     /// Two more, `parameters` and `fold`, run before the list.
-    /// The names of these six stages are reserved, so the list refuses an added stage that has one,
-    /// as it refuses a second stage of any name.
-    pub fn stages(&self) -> &Stages {
-        &self.settings.stages.list
+    /// The names of these six transformations are reserved,
+    /// so the list refuses an added transformation that
+    /// has one, as it refuses a second transformation of any name.
+    pub fn program_transformations(&self) -> &Transformations {
+        &self.settings.transformations.list
     }
 
-    /// Sets the stages that rewrite every program before the engine evaluates it.
+    /// Sets the transformations that rewrite every program before the engine evaluates it.
     ///
-    /// To add, remove or move a stage, change a copy of [stages](Self::stages) and set it.
-    /// A stage must write a program that the engine accepts whenever it accepts the program that
-    /// the stage read.
+    /// To add, remove or move a transformation, change a copy of
+    /// [program_transformations](Self::program_transformations) and set it.
+    /// A transformation must write a program that the engine accepts whenever it accepts the
+    /// program that the transformation read.
     ///
     /// # Example
     ///
@@ -695,10 +697,10 @@ impl Engine {
     /// use nemo::engine::Engine;
     ///
     /// let mut engine = Engine::new();
-    /// let mut stages = engine.stages().clone();
-    /// stages.remove("sparql");
-    /// engine.set_stages(stages)?;
-    /// assert_eq!(engine.stages().names(), ["unused", "filter", "projection"]);
+    /// let mut transformations = engine.program_transformations().clone();
+    /// transformations.remove("sparql");
+    /// engine.set_program_transformations(transformations)?;
+    /// assert_eq!(engine.program_transformations().names(), ["unused", "filter", "projection"]);
     /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
     /// ```
     ///
@@ -708,16 +710,19 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// - Panics if a stage has the name of one of the engine's own stages but is not that
-    ///   stage.
-    /// - Panics if a stage writes a program that the engine refuses.
-    ///   While such a stage is set, the other methods that make a
+    /// - Panics if a transformation has the name of one of the engine's own transformations but is
+    ///   not that transformation.
+    /// - Panics if a transformation writes a program that the engine refuses.
+    ///   While such a transformation is set, the other methods that make a
     ///   [change](crate::engine#changes) panic too.
-    pub fn set_stages(&mut self, stages: Stages) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("setting the stages")?;
-        let previous = self.settings.stages.list.clone();
-        self.settings.stages.set(stages);
-        self.restage(|settings| settings.stages.list = previous)
+    pub fn set_program_transformations(
+        &mut self,
+        transformations: Transformations,
+    ) -> Result<(), Diagnostic> {
+        self.refuse_while_suspended("setting the transformations")?;
+        let previous = self.settings.transformations.list.clone();
+        self.settings.transformations.set(transformations);
+        self.restage(|settings| settings.transformations.list = previous)
     }
 
     /// Sends the engine's telemetry [EngineEvent]s to the given sink.
@@ -741,7 +746,8 @@ impl Engine {
     /// The call checks the program and reads the modules that its `@use` directives name.
     /// A module's file is looked up relative to the file that contains the `@use`,
     /// or to the working directory for a program without a file
-    /// (see also [set_module_root](Self::set_module_root) and [set_module](Self::set_module)).
+    /// (see also [register_module_root](Self::register_module_root) and
+    /// [register_module](Self::register_module)).
     /// Each module is checked on its own,
     /// for every value of the declared types of its inputs and parameters,
     /// and each `@use` must bind the module's inputs to predicates that fit them.
@@ -759,15 +765,14 @@ impl Engine {
     ///   [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) for a `@use` that binds an
     ///   input of a module to a predicate with another number of arguments,
     ///   or with values of other types than the input declares.
-    /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
-    ///   [set](Self::set_parameter) for a parameter that the program does not declare.
     /// - Returns the problem of a row added through [add_rows](Self::add_rows) that does not fit
     ///   the program.
     ///
     /// # Panics
     ///
-    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program into
-    /// one that the engine refuses.
+    /// Panics if a transformation added through
+    /// [set_program_transformations](Self::set_program_transformations) writes a program that the
+    /// engine refuses.
     pub fn set_program(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("setting the program")?;
         let set = self.begin_set(program);
@@ -794,9 +799,6 @@ impl Engine {
     ///   binds one of its prefixes to another IRI, or declares one of its parameters again.
     ///   These would change the meaning of the program's statements,
     ///   so they need [set_program](Self::set_program).
-    /// - Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if a value is
-    ///   [set](Self::set_parameter) for a parameter that neither the extension nor the program
-    ///   declares.
     /// - Returns the first problem of the extension,
     ///   or of a module that the extension or the engine's program uses.
     /// - Returns [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) if the extension
@@ -805,8 +807,9 @@ impl Engine {
     ///
     /// # Panics
     ///
-    /// Panics if a stage added through [set_stages](Self::set_stages) rewrites the program into
-    /// one that the engine refuses.
+    /// Panics if a transformation added through
+    /// [set_program_transformations](Self::set_program_transformations) writes a program that the
+    /// engine refuses.
     pub fn extend_program(&mut self, program: Program) -> Result<(), Diagnostic> {
         self.refuse_while_suspended("extending the program")?;
         let extended = self.begin_extension(program);
@@ -943,7 +946,7 @@ impl Engine {
     /// [start_reason](Self::start_reason) needs no client.
     ///
     /// Returns the client that was set before, which can be set again later.
-    pub fn set_client(
+    pub fn set_remote_client(
         &mut self,
         client: Option<Box<dyn Client + Send>>,
     ) -> Option<Box<dyn Client + Send>> {
@@ -1011,7 +1014,7 @@ impl Engine {
     ///
     /// A later call computes only what changed since.
     /// Each import is read once, so a later call does not notice a file that changed in between.
-    /// Remote data is fetched through the engine's [client](Self::set_client).
+    /// Remote data is fetched through the engine's [client](Self::set_remote_client).
     /// A call that returns an error keeps the work that it finished,
     /// and the next call continues from there.
     ///
@@ -1126,7 +1129,7 @@ impl Engine {
         })
     }
 
-    /// Returns the types of the values that each column of a predicate can hold,
+    /// Returns the types of the values that each argument of a predicate can hold,
     /// as the type analysis inferred them.
     ///
     /// Each type is an upper bound, which includes the types of the nested fields of tuples
@@ -1134,22 +1137,23 @@ impl Engine {
     /// Returns `None` for a name the program never used,
     /// for a predicate whose number of arguments is not known,
     /// and for a predicate that is not [kept in full](Self::keep_predicates).
-    /// [type_syntax](Self::type_syntax) writes a type in declaration syntax.
-    pub fn column_types(&self, predicate: &str) -> Option<&[Type]> {
+    /// [type_text](Self::type_text) writes a type in declaration syntax.
+    pub fn argument_types(&self, predicate: &str) -> Option<&[Type]> {
         let table = self.whole_predicate(predicate).ok()?.table;
 
         self.loaded.as_ref()?.compiled.types.columns_of(table)
     }
 
-    /// Returns the display of a type of the engine's program in declaration syntax.
+    /// Returns a type of the engine's program in declaration syntax.
     ///
     /// A type that contains itself, such as the type of a list, is written with an equation:
     /// `T where T = nil() | cons(int, T)`.
-    pub fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
+    pub fn type_text(&self, datatype: &Type) -> String {
         match &self.loaded {
             Some(loaded) => TypeSyntax::within(datatype, &loaded.compiled.types),
             None => TypeSyntax::of(datatype),
         }
+        .to_string()
     }
 
     /// Returns the number of facts that the program was given: the facts that it states,
@@ -1176,7 +1180,7 @@ impl Engine {
         let mut cursor = self.cursor(predicate)?;
         let mut rows = Vec::with_capacity(cursor.remaining());
         while !cursor.is_done() {
-            let chunk = self.read_chunk(&mut cursor, PredicateCursor::BUDGET)?;
+            let chunk = self.read_rows(&mut cursor, PredicateCursor::DEFAULT_LIMIT)?;
             rows.extend(chunk.rows());
         }
 
@@ -1185,9 +1189,7 @@ impl Engine {
 
     /// Returns whether a cursor still reads the rows it was opened on,
     /// which holds while its predicate's rows do not change.
-    ///
-    /// [read_chunk](Self::read_chunk) refuses a cursor that is not valid.
-    pub fn is_cursor_valid(&self, cursor: &PredicateCursor) -> bool {
+    pub(crate) fn is_cursor_valid(&self, cursor: &PredicateCursor) -> bool {
         // A cursor without a table was opened on a predicate without rows,
         // and is valid while the predicate has none.
         let Some(table) = cursor.table else {
@@ -1228,7 +1230,7 @@ impl Engine {
 
     /// Returns the program's export directives as specifications, in directive order,
     /// or none before [set_program](Self::set_program).
-    pub fn exports(&self) -> &[ExportSpec] {
+    pub fn export_specs(&self) -> &[ExportSpec] {
         self.loaded
             .as_ref()
             .map_or(&[], |loaded| loaded.compiled.exports.as_slice())
@@ -1246,7 +1248,7 @@ impl Engine {
     /// Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program,
     /// and the failure to write a file.
     pub fn export(&mut self, directory: impl AsRef<Path>) -> Result<(), Diagnostic> {
-        let specs = self.exports().to_vec();
+        let specs = self.export_specs().to_vec();
         self.export_only(directory, &specs)
     }
 
@@ -1376,11 +1378,6 @@ impl Engine {
         Some(trace::proof::written_rule(self, statement))
     }
 
-    /// Returns whether the engine holds a program, which most methods need.
-    pub fn has_program(&self) -> bool {
-        self.loaded.is_some()
-    }
-
     /// Returns a value in term syntax that the program reads back as the same value,
     /// for example in a fact given to [trace](Self::trace).
     ///
@@ -1445,43 +1442,43 @@ impl Engine {
     }
 
     /// Returns the wall-clock times and work counts of the reasoning so far.
-    pub fn timings(&self) -> EngineTimings {
-        let mut timings = self.run.timings;
-        timings.stored_orders = self
+    pub fn statistics(&self) -> EngineStatistics {
+        let mut statistics = self.run.timings;
+        statistics.stored_orders = self
             .stores
             .predicates
             .values()
             .map(|registered| self.stores.manager.stored_orders(registered.table) as u64)
             .sum();
-        timings
+        statistics
     }
 
     /// Returns the number of bytes that the stored facts occupy.
     ///
     /// The buffers of a rule application are not counted.
-    /// [EngineTimings::counts] has their peak size.
+    /// [EngineStatistics::counts] has their peak size.
     pub fn memory_bytes(&self) -> usize {
         self.stores.manager.memory_bytes() + self.stores.dictionary.memory().total()
     }
 
     /// Returns the [written program](crate::engine#the-written-program),
-    /// and the program after every stage that rewrote it (see [stages](Self::stages)),
-    /// each as text.
+    /// and the program after every transformation that changed it
+    /// (see [program_transformations](Self::program_transformations)), each as text.
     ///
-    /// The written program has the stage name `written`.
+    /// The written program has the transformation name `written`.
     /// After an [extension](Self::extend_program), it is the program that was set
     /// followed by the extension.
     /// Returns none before [set_program](Self::set_program).
-    pub fn revisions(&self) -> Vec<RevisionText> {
+    pub fn program_revisions(&self) -> Vec<RevisionText> {
         let Some(LoadedProgram { pipeline, .. }) = &self.loaded else {
             return Vec::new();
         };
 
-        // A stage that rewrote nothing is left out.
+        // A transformation that rewrote nothing is left out.
         pipeline
             .distinct_revisions()
             .map(|revision| RevisionText {
-                stage: pipeline.stage(revision).unwrap_or("written"),
+                transformation: pipeline.transformation(revision).unwrap_or("written"),
                 text: pipeline.program(revision).to_string(),
             })
             .collect()
@@ -1490,8 +1487,8 @@ impl Engine {
     /// Returns the texts of the rules that the engine evaluates, by position.
     ///
     /// A rule's position is its index among these rules,
-    /// which are the written rules after the stages rewrote them
-    /// (see [stages](Self::stages)).
+    /// which are the written rules after the transformations rewrote them
+    /// (see [program_transformations](Self::program_transformations)).
     /// Telemetry events name rules by their position,
     /// while traces name them by statement index (see [written_rule](Self::written_rule)).
     /// An import with a `where` clause is a rule here too, rendered as its directive.

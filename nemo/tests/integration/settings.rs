@@ -20,10 +20,10 @@ s(?x) :- r(?x) .
 fn a_resource_registered_after_the_program_is_read_again() {
     let mut before = Engine::new();
     before
-        .set_resource("p.csv", b"2\n3\n".to_vec())
+        .register_resource("p.csv", b"2\n3\n".to_vec())
         .expect("the engine has no program");
     before
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     before
         .set_program(parse(TWO_IMPORTS))
@@ -33,10 +33,10 @@ fn a_resource_registered_after_the_program_is_read_again() {
     let mut engine = Engine::new();
     let reads = Reads::install(&mut engine);
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -46,10 +46,10 @@ fn a_resource_registered_after_the_program_is_read_again() {
     assert_eq!(reads.take(), ["p.csv", "r.csv"]);
 
     engine
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the program takes the bytes");
     engine
-        .set_resource("p.csv", b"2\n3\n".to_vec())
+        .register_resource("p.csv", b"2\n3\n".to_vec())
         .expect("the program takes the bytes");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(
@@ -76,7 +76,7 @@ s(?x) :- r(?x) .
     std::fs::write(second.path().join("p.csv"), "2\n3\n").expect("the temp file writes");
     let load = |engine: &mut Engine| {
         engine
-            .set_resource("https://example.org/r.csv", b"5\n".to_vec())
+            .register_resource("https://example.org/r.csv", b"5\n".to_vec())
             .expect("the engine has no program");
         engine
             .set_program(parse(SOURCE))
@@ -125,7 +125,7 @@ fn a_module_text_set_after_the_program_is_read_by_the_next_program() {
     };
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p . p(1) .")
+        .register_module("lib::m", "@output p . p(1) .")
         .expect("the engine has no program");
     engine
         .set_program(parse(&uses("p")))
@@ -135,7 +135,7 @@ fn a_module_text_set_after_the_program_is_read_by_the_next_program() {
 
     // The engine's program does not fit this text.
     engine
-        .set_module("lib::m", "@output other . other(2) . other(3) .")
+        .register_module("lib::m", "@output other . other(2) . other(3) .")
         .expect("the text is not linked");
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
@@ -150,43 +150,44 @@ fn a_module_text_set_after_the_program_is_read_by_the_next_program() {
     assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
 }
 
-/// A setting that stages the engine's program again links it with its modules as they are:
-/// with a text registered since the program was set, which the program must fit.
+/// A change of a setting reads no module:
+/// the engine's program keeps the modules that it was linked with,
+/// and the warning of linking them, also when the program does not fit a text registered since.
+/// An extension links the program again, with that text.
 #[test]
-fn a_setting_links_the_program_with_its_modules_as_they_are() {
+fn a_setting_leaves_the_program_with_the_modules_that_it_read() {
+    let reported =
+        |engine: &Engine| -> Vec<Code> { engine.reports().iter().map(Diagnostic::code).collect() };
     let source = "@parameter $limit: int = 5 .\n\
                   @use lib::m {} as m .\n\
                   q(?x) :- m::p(?x), ?x < $limit .\n\
                   @output q .";
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p . p(1) . p(2) .")
+        .register_module("lib::m", "@output p, ghost . p(1) . p(2) .")
         .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program is set");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
 
+    // The engine's program does not fit this text.
     engine
-        .set_module("lib::m", "@output p . p(1) . p(2) . p(3) .")
+        .register_module("lib::m", "@output other . other(1) .")
         .expect("the text is not linked");
     engine
-        .set_parameter("limit", 4)
-        .expect("the program fits the text");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), ["1", "2", "3"]);
-
-    // The engine's program does not fit this text, so the setting is refused.
-    engine
-        .set_module("lib::m", "@output other . other(1) .")
-        .expect("the text is not linked");
-    let refused = engine
         .set_parameter("limit", 2)
+        .expect("the setting reads no module");
+    assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
+    engine.reason().expect("reasoning reaches the fixpoint");
+    assert_eq!(rows(&mut engine, "q"), ["1"]);
+
+    let refused = engine
+        .extend_program(parse("r(1) ."))
         .expect_err("the module offers no `p`");
     assert_eq!(refused.code(), codes::NOT_OFFERED);
-    engine.reason().expect("reasoning reaches the fixpoint");
-    assert_eq!(rows(&mut engine, "q"), ["1", "2", "3"], "the limit is 4");
 }
 
 /// A module root set after the program leaves the engine's program as it is,
@@ -207,7 +208,7 @@ fn a_module_root_set_after_the_program_is_read_by_the_next_program() {
 
     let mut engine = Engine::new();
     engine
-        .set_module_root("shared", first.path())
+        .register_module_root("shared", first.path())
         .expect("the engine has no program");
     engine
         .set_program(parse(&uses("p")))
@@ -217,7 +218,7 @@ fn a_module_root_set_after_the_program_is_read_by_the_next_program() {
 
     // The engine's program does not fit the module of this root.
     engine
-        .set_module_root("shared", second.path())
+        .register_module_root("shared", second.path())
         .expect("the root is not linked");
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
@@ -238,7 +239,7 @@ fn the_warnings_of_a_read_import_outlast_a_setting() {
     let mut engine = Engine::new();
     let reads = Reads::install(&mut engine);
     engine
-        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .register_resource("odd.csv", b"1\nx\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -273,7 +274,7 @@ fn a_resource_set_after_an_import_read_no_rows_is_read() {
 
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", Vec::<u8>::new())
+        .register_resource("p.csv", Vec::<u8>::new())
         .expect("the engine has no program");
     engine
         .set_program(parse(SOURCE))
@@ -282,7 +283,7 @@ fn a_resource_set_after_an_import_read_no_rows_is_read() {
     assert!(rows(&mut engine, "p").is_empty());
 
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the program takes the bytes");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "p"), ["1"]);
@@ -300,10 +301,10 @@ fn the_warnings_of_linking_outlast_a_resource_read_again() {
 
     let mut engine = Engine::new();
     engine
-        .set_module("promises", "@output real, ghost . real(1) .")
+        .register_module("promises", "@output real, ghost . real(1) .")
         .expect("the engine has no program");
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(source))
@@ -312,7 +313,7 @@ fn the_warnings_of_linking_outlast_a_resource_read_again() {
     assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
 
     engine
-        .set_resource("p.csv", b"2\n".to_vec())
+        .register_resource("p.csv", b"2\n".to_vec())
         .expect("the program takes the bytes");
     assert_eq!(reported(&engine), [codes::OFFERS_UNWRITTEN]);
 
@@ -327,10 +328,10 @@ fn the_warnings_of_linking_outlast_a_resource_read_again() {
 fn a_resource_that_is_read_again_ends_the_fixpoint() {
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -339,11 +340,11 @@ fn a_resource_that_is_read_again_ends_the_fixpoint() {
     assert!(engine.is_at_fixpoint());
 
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the bytes are those registered");
     assert!(engine.is_at_fixpoint(), "the same bytes");
     engine
-        .set_resource("p.csv", b"2\n".to_vec())
+        .register_resource("p.csv", b"2\n".to_vec())
         .expect("the program takes the bytes");
     assert!(!engine.is_at_fixpoint(), "new bytes");
 
@@ -363,10 +364,10 @@ fn a_removed_resource_is_read_as_one_that_was_never_registered() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -377,7 +378,7 @@ fn a_removed_resource_is_read_as_one_that_was_never_registered() {
     // The name is a path, in any writing.
     assert!(
         engine
-            .remove_resource("./p.csv")
+            .unregister_resource("./p.csv")
             .expect("no reasoning is suspended")
     );
     assert!(!engine.is_at_fixpoint(), "an import is read again");
@@ -388,13 +389,13 @@ fn a_removed_resource_is_read_as_one_that_was_never_registered() {
 
     assert!(
         !engine
-            .remove_resource("p.csv")
+            .unregister_resource("p.csv")
             .expect("no reasoning is suspended"),
         "nothing is registered under the name"
     );
 
     engine
-        .set_resource("p.csv", b"2\n".to_vec())
+        .register_resource("p.csv", b"2\n".to_vec())
         .expect("the resource is registered");
     engine.reason().expect("both resources are registered");
     assert_eq!(reads.take(), ["p.csv"]);
@@ -415,7 +416,7 @@ fn an_import_reads_its_file_once_its_resource_is_removed() {
 
     let mut engine = Engine::new();
     engine
-        .set_resource(name, b"1\n".to_vec())
+        .register_resource(name, b"1\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(&source))
@@ -425,7 +426,7 @@ fn an_import_reads_its_file_once_its_resource_is_removed() {
 
     assert!(
         engine
-            .remove_resource(name)
+            .unregister_resource(name)
             .expect("no reasoning is suspended")
     );
     engine.reason().expect("the file is read");
@@ -441,7 +442,7 @@ fn an_engine_without_file_access_reads_only_registered_resources() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("r.csv", b"5\n".to_vec())
+        .register_resource("r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -455,7 +456,7 @@ fn an_engine_without_file_access_reads_only_registered_resources() {
     assert_eq!(refused.message(), "cannot find resource `p.csv`");
 
     engine
-        .set_resource("p.csv", b"1\n".to_vec())
+        .register_resource("p.csv", b"1\n".to_vec())
         .expect("the resource is registered");
     engine.reason().expect("both resources are registered");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
@@ -494,7 +495,7 @@ fn a_use_reads_a_module_from_a_registered_resource() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("lib/m.rls", b"@output p . p(1) .".to_vec())
+        .register_resource("lib/m.rls", b"@output p . p(1) .".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(&uses("p")))
@@ -504,7 +505,7 @@ fn a_use_reads_a_module_from_a_registered_resource() {
 
     // The engine's program does not fit this text.
     engine
-        .set_resource(
+        .register_resource(
             "lib/m.rls",
             b"@output other . other(2) . other(3) .".to_vec(),
         )
@@ -524,7 +525,7 @@ fn a_use_reads_a_module_from_a_registered_resource() {
 
     assert!(
         engine
-            .remove_resource("lib/m.rls")
+            .unregister_resource("lib/m.rls")
             .expect("no reasoning is suspended")
     );
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
@@ -561,7 +562,7 @@ fn an_engine_without_file_access_finds_no_module_file() {
 
     // A resource that is no text cannot be a module.
     engine
-        .set_resource("lib/m.rls", vec![0xff, 0xfe])
+        .register_resource("lib/m.rls", vec![0xff, 0xfe])
         .expect("the engine has no program");
     let refused = engine
         .set_program(parse(&source))
@@ -581,7 +582,7 @@ fn a_module_reads_its_imports_next_to_its_resource() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("lib/data.rls", module)
+        .register_resource("lib/data.rls", module)
         .expect("the engine has no program");
     engine
         .set_program(parse(source))
@@ -593,14 +594,14 @@ fn a_module_reads_its_imports_next_to_its_resource() {
 
     // A resource of that name beside the program is not the module's.
     engine
-        .set_resource("numbers.csv", b"7\n".to_vec())
+        .register_resource("numbers.csv", b"7\n".to_vec())
         .expect("the resource is registered");
     engine
         .reason()
         .expect_err("the data is not next to the module");
 
     engine
-        .set_resource("lib/numbers.csv", b"1\n2\n".to_vec())
+        .register_resource("lib/numbers.csv", b"1\n2\n".to_vec())
         .expect("the resource is registered");
     engine.reason().expect("the data is next to the module");
     assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
@@ -619,15 +620,15 @@ fn a_registered_resource_is_found_across_steps_up() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("lib/data.rls", module)
+        .register_resource("lib/data.rls", module)
         .expect("the engine has no program");
     engine
-        .set_resource("numbers.csv", b"4\n".to_vec())
+        .register_resource("numbers.csv", b"4\n".to_vec())
         .expect("the engine has no program");
 
     // The program lies in `app`, so `super::lib::data` is the file `lib/data.rls`.
     let file = engine
-        .add_source("app/main.rls", source)
+        .register_source("app/main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -646,10 +647,10 @@ fn a_resource_is_found_under_any_writing_of_its_path() {
         .expect("no reasoning is suspended");
     // The program imports `p.csv` and `r.csv`.
     engine
-        .set_resource("./p.csv", b"1\n".to_vec())
+        .register_resource("./p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("data/../r.csv", b"5\n".to_vec())
+        .register_resource("data/../r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -660,7 +661,7 @@ fn a_resource_is_found_under_any_writing_of_its_path() {
 
     // Registering the path in another writing replaces the bytes, which are read again.
     engine
-        .set_resource("p.csv", b"2\n".to_vec())
+        .register_resource("p.csv", b"2\n".to_vec())
         .expect("the resource is replaced");
     engine.reason().expect("the resource is read again");
     assert_eq!(rows(&mut engine, "q"), ["2"]);
@@ -671,7 +672,7 @@ fn a_resource_is_found_under_any_writing_of_its_path() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("p.csv", b"3\n".to_vec())
+        .register_resource("p.csv", b"3\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -691,20 +692,20 @@ fn a_module_reads_a_resource_registered_after_the_program() {
         br#"@import p from csv { resource: "numbers.csv", format: (int) } . @output p ."#.to_vec();
     let mut engine = Engine::new();
     engine
-        .set_resource("lib/data.rls", module)
+        .register_resource("lib/data.rls", module)
         .expect("the engine has no program");
     engine
         .set_program(parse(source))
         .expect("the program is set");
 
     engine
-        .set_resource("lib/numbers.csv", b"1\n2\n".to_vec())
+        .register_resource("lib/numbers.csv", b"1\n2\n".to_vec())
         .expect("the resource is registered");
     engine.reason().expect("the data is registered");
     assert_eq!(rows(&mut engine, "q"), ["1", "2"]);
 
     engine
-        .set_resource("lib/numbers.csv", b"3\n".to_vec())
+        .register_resource("lib/numbers.csv", b"3\n".to_vec())
         .expect("the resource is replaced");
     engine.reason().expect("the data is read again");
     assert_eq!(rows(&mut engine, "q"), ["3"]);
@@ -725,14 +726,14 @@ fn a_program_and_its_module_read_one_file_as_one_resource() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("app/lib/data.rls", module)
+        .register_resource("app/lib/data.rls", module)
         .expect("the engine has no program");
     engine
-        .set_resource("app/p.csv", b"1\n2\n".to_vec())
+        .register_resource("app/p.csv", b"1\n2\n".to_vec())
         .expect("the engine has no program");
 
     let file = engine
-        .add_source("app/main.rls", source)
+        .register_source("app/main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -753,10 +754,10 @@ fn a_resource_under_an_import_directory_is_named_by_its_path_there() {
         .set_import_directory("data")
         .expect("the engine has no program");
     engine
-        .set_resource("data/p.csv", b"1\n".to_vec())
+        .register_resource("data/p.csv", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
-        .set_resource("data/r.csv", b"5\n".to_vec())
+        .register_resource("data/r.csv", b"5\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(TWO_IMPORTS))
@@ -780,7 +781,7 @@ fn a_resource_under_an_import_directory_is_named_by_its_path_there() {
 fn a_resource_named_as_a_module_file_is_read_again_as_data() {
     let mut engine = Engine::new();
     engine
-        .set_resource("p.rls", b"1\n".to_vec())
+        .register_resource("p.rls", b"1\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -791,7 +792,7 @@ fn a_resource_named_as_a_module_file_is_read_again_as_data() {
     assert_eq!(rows(&mut engine, "p"), ["1"]);
 
     engine
-        .set_resource("p.rls", b"2\n".to_vec())
+        .register_resource("p.rls", b"2\n".to_vec())
         .expect("the resource is replaced");
     engine.reason().expect("the resource is read again");
     assert_eq!(rows(&mut engine, "p"), ["2"]);
@@ -819,11 +820,11 @@ fn a_module_from_a_resource_is_one_module_under_any_writing_of_its_path() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("app/lib/lists.rls", module)
+        .register_resource("app/lib/lists.rls", module)
         .expect("the engine has no program");
 
     let file = engine
-        .add_source("app/main.rls", source)
+        .register_source("app/main.rls", source)
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -845,7 +846,7 @@ fn a_module_reads_the_bytes_registered_for_standard_input() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
     engine
-        .set_resource("lib/data.rls", module)
+        .register_resource("lib/data.rls", module)
         .expect("the engine has no program");
     engine
         .set_program(parse(source))
@@ -857,17 +858,17 @@ fn a_module_reads_the_bytes_registered_for_standard_input() {
     assert_eq!(refused.field("resource"), Some("<stdin>"));
 
     engine
-        .set_resource("", b"4\n".to_vec())
+        .register_resource("", b"4\n".to_vec())
         .expect("the resource is registered");
     engine.reason().expect("the bytes are registered");
     assert_eq!(rows(&mut engine, "q"), ["4"]);
 }
 
-/// Forbidding file access links the engine's program again:
-/// a program whose module is a file is refused and keeps its access,
-/// and one whose modules are registered goes on.
+/// Forbidding file access leaves the engine's program with the modules that it read from
+/// files, and governs what is read from then on:
+/// an extension, which links the program again, finds a module only if it is registered.
 #[test]
-fn forbidding_file_access_links_the_program_again() {
+fn forbidding_file_access_governs_the_reads_that_follow() {
     let directory = TempDirectory::new();
     std::fs::create_dir(directory.path().join("lib")).expect("the temp directory is made");
     std::fs::write(directory.path().join("lib/m.rls"), "@output p . p(1) .")
@@ -877,33 +878,37 @@ fn forbidding_file_access_links_the_program_again() {
     let name = main.to_str().expect("the temp path is UTF-8");
 
     let mut engine = Engine::new();
-    let file = engine.add_source(name, &source).expect("the text is small");
+    let file = engine
+        .register_source(name, &source)
+        .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     engine.set_program(program).expect("the module is a file");
 
-    let refused = engine
+    engine
         .forbid_file_access()
-        .expect_err("the module is only a file");
-    assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
-
-    // The engine still reads files, so its program can be staged again.
+        .expect("no reasoning is suspended");
     engine
         .keep_import_columns()
-        .expect("the module is still found");
+        .expect("a setting reads no module");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    // With the module registered, the program needs no file.
+    let refused = engine
+        .extend_program(parse("r(1) ."))
+        .expect_err("the module is only a file");
+    assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
+
+    // With the module registered, linking needs no file.
     let module = directory.path().join("lib/m.rls");
     engine
-        .set_resource(
+        .register_resource(
             module.to_str().expect("the temp path is UTF-8"),
             b"@output p . p(2) .".to_vec(),
         )
         .expect("no reasoning is suspended");
     engine
-        .forbid_file_access()
+        .extend_program(parse("r(1) ."))
         .expect("the module is registered");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["2"]);

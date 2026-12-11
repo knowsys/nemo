@@ -191,7 +191,7 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
     // Registering the source under its path lets a `@use` resolve
     // relative to the case's directory.
     let file = engine
-        .add_source(path.to_string_lossy(), text.clone())
+        .register_source(path.to_string_lossy(), text.clone())
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(&text, file);
     errors(&diagnostics)?;
@@ -255,7 +255,12 @@ fn results(
     checked: Vec<String>,
 ) -> Result<Results, String> {
     let mut predicates: BTreeSet<String> = checked.into_iter().collect();
-    predicates.extend(engine.exports().iter().map(|spec| spec.predicate.clone()));
+    predicates.extend(
+        engine
+            .export_specs()
+            .iter()
+            .map(|spec| spec.predicate.clone()),
+    );
     predicates.extend(expected.keys().cloned());
 
     let mut results = Results::new();

@@ -194,14 +194,14 @@ impl Display for TypeExpression {
 
 /// A column declaration, which is a type with an optional name, such as `name: string`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ColumnDeclaration {
+pub struct ArgumentDeclaration {
     /// The column's name, if declared.
     pub name: Option<String>,
     /// The column's type.
     pub datatype: TypeExpression,
 }
 
-impl Display for ColumnDeclaration {
+impl Display for ArgumentDeclaration {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         if let Some(name) = &self.name {
             write!(f, "{name}: ")?;
@@ -244,7 +244,7 @@ pub struct DeclareDirective {
     /// The declared predicate.
     pub predicate: Identifier,
     /// The columns, which fix the arity.
-    pub columns: Vec<ColumnDeclaration>,
+    pub columns: Vec<ArgumentDeclaration>,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
 }

@@ -12,7 +12,7 @@ use crate::{
         variables::variable_terms,
     },
     model::{
-        Atom, ColumnDeclaration, DeclareDirective, DirectiveOption, Identifier, ImportDirective,
+        ArgumentDeclaration, Atom, DeclareDirective, DirectiveOption, Identifier, ImportDirective,
         Literal, Operation, Operator, Rule, Term, TermKind, Variable, VariableKind,
     },
 };
@@ -153,7 +153,7 @@ impl RewriteContext {
     ) -> Option<DeclareDirective> {
         let mut columns = Vec::with_capacity(projected.len());
         for variable in projected {
-            let mut column: Option<&ColumnDeclaration> = None;
+            let mut column: Option<&ArgumentDeclaration> = None;
             for atom in atoms {
                 for (position, binding) in atom.bindings.iter().enumerate() {
                     if !matches!(binding, Binding::Variable(bound) if bound == variable) {
@@ -168,7 +168,7 @@ impl RewriteContext {
                 }
             }
 
-            columns.push(ColumnDeclaration {
+            columns.push(ArgumentDeclaration {
                 name: None,
                 datatype: column?.datatype.clone(),
             });

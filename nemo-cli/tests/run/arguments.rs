@@ -90,7 +90,8 @@ fn a_parameter_takes_the_value_the_command_line_gives_it() {
 }
 
 /// A setting for a parameter that the program does not declare fails the run,
-/// with the error that names the parameters the program declares.
+/// with the error that names the parameters the program declares,
+/// and without a warning about the same value.
 #[test]
 fn a_setting_for_an_undeclared_parameter_fails_the_run() {
     let directory = workspace("undeclared-param");
@@ -108,6 +109,7 @@ fn a_setting_for_an_undeclared_parameter_fails_the_run() {
         outcome.stderr
     );
     assert!(outcome.stderr.contains("`$limit`"), "{}", outcome.stderr);
+    assert!(!outcome.stderr.contains("N6007"), "{}", outcome.stderr);
 }
 
 #[test]

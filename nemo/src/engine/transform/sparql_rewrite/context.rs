@@ -1,7 +1,7 @@
 //! What the SPARQL rewrite knows of the program: its name scope, the candidate imports,
 //! how its statements use its predicates, and the declarations and dependencies of these.
 //!
-//! A *candidate* is a plain import over which the stage may rewrite rules.
+//! A *candidate* is a plain import over which the transformation may rewrite rules.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +21,7 @@ use crate::{
     pipeline::StatementId,
 };
 
-/// A plain import over which the stage may rewrite rules.
+/// A plain import over which the transformation may rewrite rules.
 pub(super) struct CandidateImport {
     /// The directive's statement.
     pub(super) id: StatementId,
@@ -59,7 +59,7 @@ impl CandidateImport {
     }
 }
 
-/// What the stage knows of the program while rewriting it.
+/// What the transformation knows of the program while rewriting it.
 pub(super) struct RewriteContext {
     /// The name scope.
     pub(super) scope: NameScope,

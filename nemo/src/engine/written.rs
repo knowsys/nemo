@@ -1,16 +1,17 @@
-//! The written program: the program as loaded, before the pipeline stages rewrite it.
+//! The written program: the program as loaded, before the transformations rewrite it.
 //!
 //! Results, traces and diagnostics refer to statements by *statement index*:
 //! a statement's position in the written program, counted from 0,
 //! which the program's pipeline gives for a statement
 //! ([written_index](crate::pipeline::Pipeline::written_index)).
 //! The indices follow from the program text alone, and an extension appends to them.
-//! The pipeline stages rewrite the program into the compiled program,
+//! The transformations rewrite the program into the compiled program,
 //! and results are mapped back onto the written statements.
-//! No user wrote a predicate that a stage made,
-//! so a diagnostic names the written predicate that the stage's statement stands for instead.
+//! No user wrote a predicate that a transformation made,
+//! so a diagnostic names the written predicate that the transformation's statement stands for
+//! instead.
 //! Whether a predicate is intensional or extensional also follows the written program,
-//! however the stages rewrote its rules.
+//! however the transformations rewrote its rules.
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,20 +39,20 @@ pub(crate) struct WrittenProgram {
     outputs: Vec<String>,
     /// The protected predicates (see [is_protected](Self::is_protected)).
     protected: HashSet<String>,
-    /// The predicates that the pipeline stages made.
-    stage_made: StageMadePredicates,
+    /// The predicates that the transformations made.
+    transformation_made: TransformationMadePredicates,
 }
 
-/// The predicates that pipeline stages made of a written program,
+/// The predicates that transformations made of a written program,
 /// each with the written predicate that diagnostics name in its place.
 #[derive(Debug, Clone)]
-pub(crate) struct StageMadePredicates(Vec<StageMade>);
+pub(crate) struct TransformationMadePredicates(Vec<TransformationMade>);
 
-/// A predicate that a pipeline stage made, as a diagnostic names it.
+/// A predicate that a transformation made, as a diagnostic names it.
 #[derive(Debug, Clone)]
-struct StageMade {
+struct TransformationMade {
     /// The names under which a diagnostic may refer to the predicate:
-    /// as the stage wrote it, and resolved.
+    /// as the transformation wrote it, and resolved.
     spellings: Vec<String>,
     /// The resolved name of the written predicate that diagnostics name in its place.
     written: String,
@@ -84,7 +85,7 @@ enum PredicateUse {
 
 impl WrittenProgram {
     /// Collects the written program of a pipeline,
-    /// and the predicates that the pipeline stages made on the way to its latest revision.
+    /// and the predicates that the transformations made on the way to its latest revision.
     pub(crate) fn new(pipeline: &Pipeline) -> Self {
         let texts = || {
             pipeline
@@ -112,7 +113,8 @@ impl WrittenProgram {
             .statements(pipeline.latest())
             .filter(|&(id, _)| pipeline.written_index(id).is_none())
             .map(|(_, statement)| statement);
-        let stage_made = StageMadePredicates::among(texts(), made, &scope, &predicates);
+        let transformation_made =
+            TransformationMadePredicates::among(texts(), made, &scope, &predicates);
 
         Self {
             predicates,
@@ -120,7 +122,7 @@ impl WrittenProgram {
             declared_outputs,
             outputs,
             protected,
-            stage_made,
+            transformation_made,
         }
     }
 
@@ -133,13 +135,13 @@ impl WrittenProgram {
         &self,
         pipeline: &'a Pipeline,
         statements: impl Iterator<Item = &'a Statement>,
-    ) -> StageMadePredicates {
+    ) -> TransformationMadePredicates {
         let written = || {
             pipeline
                 .statements(pipeline.written())
                 .map(|(_, statement)| statement)
         };
-        StageMadePredicates::among(
+        TransformationMadePredicates::among(
             written(),
             statements,
             &NameScope::of(written()),
@@ -158,7 +160,7 @@ impl WrittenProgram {
         self.predicates.keys().map(String::as_str)
     }
 
-    /// Returns whether a predicate is protected: every pipeline stage keeps all of its facts.
+    /// Returns whether a predicate is protected: every transformation keeps all of its facts.
     ///
     /// The protected predicates are those that the written statements declare `@output` or
     /// export, or, if they declare none, the intensional predicates,
@@ -212,17 +214,18 @@ impl WrittenProgram {
     }
 
     /// Returns a diagnostic that names written predicates only
-    /// (see [StageMadePredicates::present]).
+    /// (see [TransformationMadePredicates::present]).
     pub(crate) fn present(&self, diagnostic: Diagnostic) -> Diagnostic {
-        self.stage_made.present(diagnostic)
+        self.transformation_made.present(diagnostic)
     }
 }
 
-impl StageMadePredicates {
+impl TransformationMadePredicates {
     /// Returns the predicates that the statements `made` define beyond those of the `written`
     /// statements, each with the written predicate that diagnostics name in its place.
     ///
-    /// A statement that a stage wrote has the span of the written statement that it stands for.
+    /// A statement that a transformation wrote has the span of the written statement that it stands
+    /// for.
     /// The predicate that it defines, if the written program does not have it,
     /// is named as the predicate of that written statement:
     /// that of a fact or an import, or that of a rule's one head.
@@ -240,7 +243,7 @@ impl StageMadePredicates {
             }
         }
 
-        let mut found: Vec<StageMade> = Vec::new();
+        let mut found: Vec<TransformationMade> = Vec::new();
         for statement in made {
             let Some(stood_for) = statement.span().and_then(|span| at.get(&span)) else {
                 continue;
@@ -266,7 +269,7 @@ impl StageMadePredicates {
             if !spellings.contains(&name) {
                 spellings.push(name);
             }
-            found.push(StageMade { spellings, written });
+            found.push(TransformationMade { spellings, written });
         }
 
         Self(found)
@@ -274,8 +277,8 @@ impl StageMadePredicates {
 
     /// Returns a diagnostic that names written predicates only.
     ///
-    /// Each predicate that a stage made is named as the written predicate that its statement
-    /// stands for: in each field that names it, and in the text where it is quoted.
+    /// Each predicate that a transformation made is named as the written predicate that its
+    /// statement stands for: in each field that names it, and in the text where it is quoted.
     pub(crate) fn present(&self, diagnostic: Diagnostic) -> Diagnostic {
         if self.0.is_empty() {
             return diagnostic;

@@ -18,7 +18,7 @@ fn engine_with(modules: &[(&str, &str)]) -> Engine {
     let mut engine = Engine::new();
     for (name, text) in modules {
         engine
-            .set_module(name, *text)
+            .register_module(name, *text)
             .expect("the name is a module name");
     }
 
@@ -288,7 +288,9 @@ fn a_check_reports_a_binding_of_another_arity_once() {
 fn joined(engine: &mut Engine, texts: &[(&str, &str)]) -> Program {
     let mut statements = Vec::new();
     for (name, text) in texts {
-        let file = engine.add_source(*name, *text).expect("the text is small");
+        let file = engine
+            .register_source(*name, *text)
+            .expect("the text is small");
         let (parsed, diagnostics) = engine.parse_source(file);
         assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
         statements.extend(parsed.statements);

@@ -19,7 +19,7 @@ use crate::{
     analysis::hidden::Hidden,
     engine::compile::translation::parameters::ParametersWithoutValue,
     model::{
-        Atom, ColumnDeclaration, Directive, Identifier, InputDirective, Literal, Rule, Statement,
+        ArgumentDeclaration, Atom, Directive, Identifier, InputDirective, Literal, Rule, Statement,
         Substitution, Term, TermKind, Variable, VariableKind, Walk,
     },
     pipeline::StatementId,
@@ -126,7 +126,7 @@ fn rewrite_statement(
             first.then_some(Statement::Directive(Directive::Input(InputDirective {
                 predicate,
                 columns: datatype.map(|datatype| {
-                    vec![ColumnDeclaration {
+                    vec![ArgumentDeclaration {
                         name: None,
                         datatype,
                     }]

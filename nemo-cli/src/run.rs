@@ -21,6 +21,7 @@ use std::{
 };
 
 use nemo::{
+    codes::{UNKNOWN_PARAMETER, UNUSED_PARAMETER_VALUE},
     diagnostics::render::{Renderer, SourceTexts},
     engine::{Engine, ExportSpec, PredicateSelection},
     model::{Directive, Fact, Identifier, Program, SourceId, Statement},
@@ -32,7 +33,7 @@ use crate::{
     arguments::{Arguments, Report},
     error::CliError,
     explain, logging,
-    run::selection::Selection,
+    run::{parameters::Parameter, selection::Selection},
     stdout,
 };
 
@@ -203,12 +204,13 @@ impl<'a> Run<'a> {
         }
         let recorder = self.observe(&mut engine, level)?;
 
-        let Some(program) = self.program(&mut engine, &mut times)? else {
+        let Some((program, parameters)) = self.program(&mut engine, &mut times)? else {
             return Ok(ExitCode::FAILURE);
         };
         self.set(
             &mut engine,
             program,
+            &parameters,
             &traced.facts,
             &mut times,
             recorder.as_deref(),
@@ -271,7 +273,7 @@ impl<'a> Run<'a> {
                 }
                 .diagnostic());
             };
-            engine.set_module_root(name.trim(), directory)?;
+            engine.register_module_root(name.trim(), directory)?;
         }
         if self.arguments.traces() {
             // A trace names facts by all their columns, so the imports keep the columns
@@ -333,18 +335,19 @@ impl<'a> Run<'a> {
     /// Reads and parses the programs into one program, and gives the engine the `--param`
     /// values.
     ///
-    /// Returns `None` if a program failed to parse, after showing its diagnostics.
+    /// Returns the program with the `--param` settings,
+    /// or `None` if a program failed to parse, after showing its diagnostics.
     fn program(
         &mut self,
         engine: &mut Engine,
         times: &mut Times,
-    ) -> Result<Option<Program>, Diagnostic> {
+    ) -> Result<Option<(Program, Vec<Parameter>)>, Diagnostic> {
         // The engine assigns the source ids, since it also reads files that the command line
         // does not name: the modules that a program uses. Registering every text through
         // the engine before parsing gives all files one numbering.
         let mut programs = Vec::with_capacity(self.arguments.programs.len());
         for path in &self.arguments.programs {
-            let file = engine.add_source_file(path).map_err(|problem| {
+            let file = engine.register_source_file(path).map_err(|problem| {
                 if Arguments::is_option_value(path) {
                     problem.with_hint("write an option's value with `=`, as `-P=idb`")
                 } else {
@@ -367,7 +370,7 @@ impl<'a> Run<'a> {
             self.supply(engine, parameter)?;
         }
         times.parse = start.elapsed();
-        Ok(Some(program))
+        Ok(Some((program, parameters)))
     }
 
     /// Parses the programs into one program and shows their diagnostics,
@@ -390,6 +393,9 @@ impl<'a> Run<'a> {
     ///
     /// The engine's reports are shown before an error is returned,
     /// so that a failed stage still shows the warnings that came before the failure.
+    /// A `--param` setting for a parameter that the program does not declare fails the run:
+    /// the engine sets such a program with a warning, and refuses the value once the program
+    /// is set, so each of the `parameters` is given again then.
     /// Each `@input` of a program that is set gets a warning,
     /// since a run gives no rows to it.
     /// The recorder, if there is one, receives the texts of the compiled program's rules.
@@ -399,6 +405,7 @@ impl<'a> Run<'a> {
         &mut self,
         engine: &mut Engine,
         program: Program,
+        parameters: &[Parameter],
         traced: &[Fact],
         times: &mut Times,
         recorder: Option<&Recorder>,
@@ -420,12 +427,21 @@ impl<'a> Run<'a> {
         } else {
             engine.keep_predicates(PredicateSelection::Named(predicates))
         }
-        .and_then(|()| engine.set_program(program));
+        .and_then(|()| engine.set_program(program))
+        .and_then(|()| {
+            parameters
+                .iter()
+                .try_for_each(|parameter| self.supply(engine, parameter))
+        });
         times.program = start.elapsed();
         // Linking reads the program's modules, so their sources are copied before any
         // diagnostic is shown against them.
         self.sources.mirror(engine.sources());
-        self.reports(engine);
+        // The error for a setting says what the engine's warning about its value says.
+        let refused = matches!(&set, Err(problem) if problem.code() == UNKNOWN_PARAMETER);
+        self.reports_where(engine, |report| {
+            !(refused && report.code() == UNUSED_PARAMETER_VALUE)
+        });
         set?;
         for input in &inputs {
             self.show(input);
@@ -443,7 +459,7 @@ impl<'a> Run<'a> {
     fn reason(&self, engine: &mut Engine, times: &mut Times) -> Result<(), Diagnostic> {
         let start = Instant::now();
         let reasoned = engine.reason();
-        times.read = Duration::from_nanos(engine.timings().read);
+        times.read = Duration::from_nanos(engine.statistics().read);
         times.reason = start.elapsed().saturating_sub(times.read);
         self.reports(engine);
         reasoned
@@ -493,9 +509,17 @@ impl<'a> Run<'a> {
 
     /// Shows the engine's reports that have not been shown yet.
     fn reports(&self, engine: &Engine) {
+        self.reports_where(engine, |_| true);
+    }
+
+    /// Shows the engine's reports that have not been shown yet and that `shown` selects.
+    /// The others count as shown.
+    fn reports_where(&self, engine: &Engine, shown: impl Fn(&Diagnostic) -> bool) {
         let reports = engine.reports();
         for report in &reports[self.shown.get().min(reports.len())..] {
-            self.show(report);
+            if shown(report) {
+                self.show(report);
+            }
         }
         self.shown.set(reports.len());
     }

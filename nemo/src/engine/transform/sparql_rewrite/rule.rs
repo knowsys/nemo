@@ -59,7 +59,7 @@ impl RewriteContext {
     /// A rule stays as written if rewriting would not reduce what it fetches,
     /// if it uses named arguments, or if it counts its body matches.
     pub(super) fn rewrite(&self, rule: &Rule, commit: &mut Commit<'_>) -> Option<RuleRewrite> {
-        // Named arguments are resolved only at translation, so the stage
+        // Named arguments are resolved only at translation, so the transformation
         // leaves rules using them alone.
         let labeled = rule
             .head
@@ -85,7 +85,7 @@ impl RewriteContext {
 
 /// One rule's rewrite in progress.
 pub(super) struct RuleRewriter<'a, 'c> {
-    /// What the stage knows of the program.
+    /// What the transformation knows of the program.
     pub(super) context: &'a RewriteContext,
     /// The commit from which fresh names are taken.
     commit: &'a mut Commit<'c>,

@@ -12,7 +12,7 @@ use std::fmt::{self, Display, Formatter};
 /// and the parts after a file name its blocks and the blocks inside them.
 /// Each `super` goes one directory up from the file's directory.
 /// If a name has two or more parts and its first part names a
-/// [module root](crate::engine::Engine::set_module_root),
+/// [module root](crate::engine::Engine::register_module_root),
 /// the name refers to a module inside that root instead.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ModuleName {

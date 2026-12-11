@@ -64,18 +64,18 @@ impl ScratchStores {
     }
 }
 
-/// What a program method knows about the program of a pipeline that the stages ran over,
+/// What a program method knows about the program of a pipeline that the transformations ran over,
 /// beside the pipeline: the program is translated from the pipeline's latest revision.
 pub(super) struct StagedProgram {
     /// The written program, which diagnostics refer to.
     pub(super) written: WrittenProgram,
-    /// The pipeline stages that changed the written program, in order.
-    pub(super) stages: Vec<&'static str>,
-    /// The written predicates that every pipeline stage kept whole,
+    /// The transformations that changed the written program, in order.
+    pub(super) transformations: Vec<&'static str>,
+    /// The written predicates that every transformation kept whole,
     /// each with its number of arguments, as the written statements fix it.
     pub(super) whole: Vec<(String, usize)>,
     /// Whether the engine wrote the program to answer a node query,
-    /// so that no validation of its own preceded the stages.
+    /// so that no validation of its own preceded the transformations.
     pub(super) query: bool,
 }
 
@@ -103,7 +103,7 @@ pub(super) struct Checkpoint {
 }
 
 /// Returns the statements of a pipeline's latest revision, in program order:
-/// the program as the pipeline stages left it, which a program method translates.
+/// the program as the transformations left it, which a program method translates.
 pub(super) fn staged_statements(pipeline: &Pipeline) -> Vec<&Statement> {
     pipeline
         .statements(pipeline.latest())
@@ -112,7 +112,7 @@ pub(super) fn staged_statements(pipeline: &Pipeline) -> Vec<&Statement> {
 }
 
 impl Engine {
-    /// Returns what a program method knows about the program of a pipeline that the stages
+    /// Returns what a program method knows about the program of a pipeline that the transformations
     /// ran over.
     pub(super) fn staged_program(&self, pipeline: &Pipeline) -> StagedProgram {
         let written = WrittenProgram::new(pipeline);
@@ -130,10 +130,10 @@ impl Engine {
 
         StagedProgram {
             written,
-            stages: applications
+            transformations: applications
                 .iter()
                 .rev()
-                .map(|application| application.stage_name())
+                .map(|application| application.transformation_name())
                 .collect(),
             whole,
             query: false,
@@ -217,11 +217,11 @@ impl Engine {
     ) -> Result<TranslatedProgram, Diagnostic> {
         let purpose = if program.query {
             ValidationPurpose::Query {
-                stages: &program.stages,
+                transformations: &program.transformations,
             }
         } else {
             ValidationPurpose::Load {
-                stages: &program.stages,
+                transformations: &program.transformations,
             }
         };
 
@@ -283,7 +283,7 @@ impl Engine {
     /// The statements are judged on their own, as a first program of them would be judged,
     /// so that their problems are reported against the statements as written.
     /// What depends on the stored tables, such as whether the stored values fit a new
-    /// declaration, is judged by the translation of the program that the pipeline stages make
+    /// declaration, is judged by the translation of the program that the transformations make
     /// of them.
     /// That translation then reports only these problems.
     ///

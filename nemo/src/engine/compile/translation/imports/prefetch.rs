@@ -33,7 +33,7 @@ impl Validator<'_> {
     /// whose directive gives `options`, or `None` for an import that needs none.
     ///
     /// An import needs no request if a run read its data already, if its resource is local or
-    /// registered through [set_resource](crate::engine::Engine::set_resource),
+    /// registered through [register_resource](crate::engine::Engine::register_resource),
     /// or if it fetches in its rule applications, as an import with atoms in its `where`
     /// clause does.
     pub(super) fn import_request(
@@ -66,7 +66,7 @@ impl Validator<'_> {
         }
 
         // Bytes registered under the resource name take precedence over the network,
-        // so data added through set_resource is not fetched again.
+        // so data added through register_resource is not fetched again.
         let resource = options.resource().filter(|resource| {
             Request::is_remote(resource) && !self.setup.resources.contains_key(resource)
         })?;

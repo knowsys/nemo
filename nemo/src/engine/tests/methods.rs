@@ -55,7 +55,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
 
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p . p(0) .")
+        .register_module("lib::m", "@output p . p(0) .")
         .expect("the engine has no program");
     engine
         .set_program_text("main.rls", program(0))
@@ -85,12 +85,16 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
 
     assert_eq!(rows(&mut engine, "q"), [["5"]]);
 
-    // Changes of settings, which stage the program again, leave it level too.
+    // A changed module, which the program reads when it is set again,
+    // and changes of settings, which stage the program again, leave it level too.
     let mut settled = None;
     for round in 1..6 {
         engine
-            .set_module("lib::m", format!("@output p . p({round}) ."))
+            .register_module("lib::m", format!("@output p . p({round}) ."))
             .expect("the name is a module name");
+        engine
+            .set_program_text("main.rls", program(5))
+            .unwrap_or_else(|problems| panic!("{problems:?}"));
         engine
             .set_parameter("floor", if round % 2 == 0 { 0 } else { 1 })
             .expect("the program takes the value");
@@ -111,7 +115,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
     // An engine without a program stays level over its checks.
     let mut engine = Engine::new();
     engine
-        .set_module("lib::m", "@output p . p(0) .")
+        .register_module("lib::m", "@output p . p(0) .")
         .expect("the engine has no program");
     let mut settled = None;
     for round in 0..4 {

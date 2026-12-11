@@ -21,7 +21,7 @@
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::model::{
-    Aggregate, Atom, Attribute, BaseDirective, ColumnDeclaration, DeclareDirective,
+    Aggregate, ArgumentDeclaration, Atom, Attribute, BaseDirective, DeclareDirective,
     DefineDirective, Directive, DirectiveOption, ExportDirective, ExternDirective, Fact,
     Identifier, ImportDirective, InputDirective, Literal, Operation, OptionValue, OutputDirective,
     ParameterDirective, PrefixDirective, Rule, Span, Statement, Term, TermKind, TypeDirective,
@@ -521,11 +521,11 @@ fn directive(
 /// The column's name is matched by its spelling, as the label of a named argument is,
 /// and is not renamed.
 fn column(
-    column: &mut ColumnDeclaration,
+    column: &mut ArgumentDeclaration,
     rename: &mut impl IdentifierRenaming,
     span: Option<Span>,
 ) -> Result<(), Diagnostic> {
-    let ColumnDeclaration { name: _, datatype } = column;
+    let ArgumentDeclaration { name: _, datatype } = column;
     self::datatype(datatype, rename, span)
 }
 

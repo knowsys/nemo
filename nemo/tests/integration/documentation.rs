@@ -128,7 +128,7 @@ fn disagreement(written: &str) -> Option<String> {
     let types = report.types().expect("the analysis ran");
     let shown = |name: &str| {
         let types = types
-            .predicate(&Identifier::bare(name))
+            .argument_types(&Identifier::bare(name))
             .expect("the predicate is typed");
         types
             .iter()

@@ -140,9 +140,7 @@ fn cursors_page_through_the_rows() {
     let mut paged = Vec::new();
     let mut reads = 0;
     while !cursor.is_done() {
-        let chunk = engine
-            .read_chunk(&mut cursor, 3)
-            .expect("the read succeeds");
+        let chunk = engine.read_rows(&mut cursor, 3).expect("the read succeeds");
         assert!(!chunk.is_empty() && chunk.len() <= 3);
         assert_eq!(chunk.arity(), 2);
         assert_eq!(chunk.column(0).len(), chunk.len());
@@ -156,7 +154,7 @@ fn cursors_page_through_the_rows() {
     // An exhausted cursor keeps reading empty chunks, never errors.
     assert!(
         engine
-            .read_chunk(&mut cursor, 3)
+            .read_rows(&mut cursor, 3)
             .expect("an exhausted cursor is not an error")
             .is_empty()
     );
@@ -177,16 +175,12 @@ fn a_cursor_skips_to_a_row() {
     let mut cursor = engine.cursor("path").expect("the predicate exists");
     cursor.skip(4);
     assert_eq!((cursor.position(), cursor.remaining()), (4, 6));
-    let chunk = engine
-        .read_chunk(&mut cursor, 3)
-        .expect("the read succeeds");
+    let chunk = engine.read_rows(&mut cursor, 3).expect("the read succeeds");
     assert_eq!(chunk.rows().collect::<Vec<_>>(), all[4..7]);
 
     // Skipping adds to what was read.
     cursor.skip(2);
-    let chunk = engine
-        .read_chunk(&mut cursor, 3)
-        .expect("the read succeeds");
+    let chunk = engine.read_rows(&mut cursor, 3).expect("the read succeeds");
     assert_eq!(chunk.rows().collect::<Vec<_>>(), all[9..]);
 
     let mut cursor = engine.cursor("path").expect("the predicate exists");
@@ -195,7 +189,7 @@ fn a_cursor_skips_to_a_row() {
     assert_eq!(cursor.position(), 10);
     assert!(
         engine
-            .read_chunk(&mut cursor, 3)
+            .read_rows(&mut cursor, 3)
             .expect("an exhausted cursor is not an error")
             .is_empty()
     );
@@ -420,7 +414,7 @@ fn cursors_notice_later_work_on_their_table() {
     ");
     let mut cursor = engine.cursor("t").expect("the predicate exists");
     let first = engine
-        .read_chunk(&mut cursor, 1)
+        .read_rows(&mut cursor, 1)
         .expect("the first row reads");
     assert_eq!(first.len(), 1);
     engine
@@ -428,13 +422,12 @@ fn cursors_notice_later_work_on_their_table() {
         .expect("the rows land");
     engine.reason().expect("reasoning continues");
     let refusal = engine
-        .read_chunk(&mut cursor, 1)
+        .read_rows(&mut cursor, 1)
         .expect_err("the table gained blocks since the cursor opened");
     assert_eq!(refusal.code(), codes::CURSOR_INVALIDATED, "{refusal:?}");
 }
 
-/// A cursor on a predicate that a replacement rebuilt is not valid,
-/// and a read through it returns an error.
+/// A read through a cursor on a predicate that a replacement rebuilt returns an error.
 #[test]
 fn cursors_notice_a_replacement_that_rebuilds_their_predicate() {
     let mut engine = run("p(1) . p(2) . q(?x) :- p(?x) .");
@@ -444,9 +437,8 @@ fn cursors_notice_a_replacement_that_rebuilds_their_predicate() {
     engine
         .set_program(parse("p(1) . p(3) . q(?x) :- p(?x) ."))
         .expect("the program loads");
-    assert!(!engine.is_cursor_valid(&cursor));
     let refusal = engine
-        .read_chunk(&mut cursor, 1)
+        .read_rows(&mut cursor, 1)
         .expect_err("the table that the cursor was opened on is dropped");
     assert_eq!(refusal.code(), codes::CURSOR_INVALIDATED, "{refusal:?}");
 }
@@ -495,10 +487,11 @@ fn a_registered_source_shares_no_file_id_with_an_unregistered_program() {
         .set_program(parse("p(1) ."))
         .expect("the program loads");
     let file = engine
-        .add_source("later.rls", "q(1) .")
+        .register_source("later.rls", "q(1) .")
         .expect("the text is small");
     assert_ne!(file, SourceId::new(0));
-    assert_eq!(engine.source_name(SourceId::new(0)), None);
+    let registered: Vec<SourceId> = engine.sources().map(|source| source.file).collect();
+    assert_eq!(registered, [file]);
 }
 
 /// A trace fails until a run has reached the fixpoint,
@@ -573,8 +566,11 @@ fn a_text_with_errors_fails_with_what_parsing_reported() {
     );
 
     // The spans point into the registered text.
-    let file = refused[0].labels()[0].span.file;
-    assert_eq!(engine.source_name(file), Some("test.rls"));
+    let location = engine
+        .span_location(refused[0].labels()[0].span)
+        .expect("the text is registered");
+    assert_eq!(location.source.as_deref(), Some("test.rls"));
+    assert_eq!((location.line, location.column), (1, 5));
     assert!(engine.predicates().is_empty(), "nothing loaded");
 }
 
@@ -697,7 +693,7 @@ fn a_replacement_drops_the_reports_about_the_replaced_program() {
 
     let mut engine = Engine::new();
     engine
-        .set_module("promises", "@output real, ghost . real(1) .")
+        .register_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
         .set_program_text(
@@ -735,10 +731,10 @@ fn a_replacement_that_drops_a_read_import_keeps_its_own_reports() {
 
     let mut engine = Engine::new();
     engine
-        .set_module("promises", "@output real, ghost . real(1) .")
+        .register_module("promises", "@output real, ghost . real(1) .")
         .expect("the name is a module name");
     engine
-        .set_resource("odd.csv", b"1\nx\n".to_vec())
+        .register_resource("odd.csv", b"1\nx\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -759,12 +755,12 @@ fn a_replacement_that_drops_a_read_import_keeps_its_own_reports() {
 }
 
 /// A cursor on a predicate whose number of arguments only its import gives reads no rows
-/// until a run reads a row of the import, and is valid until then.
+/// until a run reads a row of the import.
 #[test]
 fn a_cursor_on_a_predicate_that_no_run_sized_reads_no_rows() {
     let mut engine = Engine::new();
     engine
-        .set_resource("p.csv", b"1,2\n".to_vec())
+        .register_resource("p.csv", b"1,2\n".to_vec())
         .expect("the engine has no program");
     engine
         .set_program(parse(
@@ -776,14 +772,12 @@ fn a_cursor_on_a_predicate_that_no_run_sized_reads_no_rows() {
     assert!(cursor.is_done());
     assert!(
         engine
-            .read_chunk(&mut cursor, PredicateCursor::BUDGET)
+            .read_rows(&mut cursor, PredicateCursor::DEFAULT_LIMIT)
             .expect("the cursor is valid")
             .is_empty()
     );
-    assert!(engine.is_cursor_valid(&cursor));
 
     engine.reason().expect("reasoning reaches the fixpoint");
-    assert!(!engine.is_cursor_valid(&cursor), "`p` has a row now");
     assert_eq!(engine.cursor("p").expect("`p` has a row").remaining(), 1);
 }
 
@@ -797,28 +791,25 @@ fn an_output_that_no_other_statement_names_has_no_rows() {
         .expect("the program is set");
     assert_eq!(engine.outputs(), ["q", "p"]);
 
-    let reads_no_rows = |engine: &mut Engine, when: &str| -> PredicateCursor {
+    let reads_no_rows = |engine: &mut Engine, when: &str| {
         let rows = engine.row_count("q").expect("`q` is an output");
         assert_eq!(rows, 0, "{when}");
         let mut cursor = engine.cursor("q").expect("`q` is an output");
         assert!(cursor.is_done(), "{when}");
-        assert!(engine.is_cursor_valid(&cursor), "{when}");
         let chunk = engine
-            .read_chunk(&mut cursor, PredicateCursor::BUDGET)
+            .read_rows(&mut cursor, PredicateCursor::DEFAULT_LIMIT)
             .expect("the cursor is valid");
         assert!(chunk.is_empty(), "{when}");
         let rows = engine.rows("q").expect("`q` is an output");
         assert!(rows.is_empty(), "{when}");
-        assert!(engine.column_types("q").is_none(), "{when}");
+        assert!(engine.argument_types("q").is_none(), "{when}");
         assert_eq!(engine.predicate("q"), None, "{when}");
         assert_eq!(arities(engine), [("p".into(), 1)], "{when}");
-        cursor
     };
 
-    let cursor = reads_no_rows(&mut engine, "before a run");
+    reads_no_rows(&mut engine, "before a run");
     engine.reason().expect("reasoning reaches the fixpoint");
     reads_no_rows(&mut engine, "after a run");
-    assert!(engine.is_cursor_valid(&cursor), "`q` has no rows still");
 }
 
 /// An `@input` that no statement gives a number of arguments has no rows until rows are added,
@@ -905,7 +896,7 @@ fn a_change_that_leaves_work_ends_the_fixpoint() {
     }
 
     engine
-        .set_resource("t.csv", b"7\n".to_vec())
+        .register_resource("t.csv", b"7\n".to_vec())
         .expect("no import reads the resource");
     assert!(engine.is_at_fixpoint(), "a resource that no import reads");
     engine

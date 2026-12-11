@@ -37,9 +37,9 @@ run against the built module, for example `python examples/quickstart.py`.
 ## The engine
 
 - Input: `add_rows` gives rows to a predicate declared with `@input`,
-  `set_resource` provides the bytes of an `@import` resource and `remove_resource` takes them back,
-  `set_parameter` sets a `@parameter`, and `set_module` and `set_module_root` provide the modules
-  of `@use`.
+  `register_resource` provides the bytes of an `@import` resource and `unregister_resource`
+  takes them back, `set_parameter` sets a `@parameter`,
+  and `register_module` and `register_module_root` provide the modules of `@use`.
   Each of them can be called before or after `set_program`.
   Providing a module leaves the engine's program as it is, so a module and the program that
   uses it change together: provide the module, then set the program.

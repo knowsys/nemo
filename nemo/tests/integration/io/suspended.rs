@@ -120,7 +120,7 @@ fn two_responses_under_one_id_panic() {
 #[test]
 fn a_run_without_a_client_reads_nothing() {
     let mut engine = Engine::new();
-    engine.set_client(None);
+    engine.set_remote_client(None);
     engine
         .set_program(parse(
             r#"@import p from csv { resource: "https://example.org/p.csv" } .
@@ -133,7 +133,6 @@ fn a_run_without_a_client_reads_nothing() {
     assert_eq!(problem.code(), codes::NO_CLIENT, "{problem:?}");
     assert_eq!(problem.field("first"), Some("https://example.org/p.csv"));
     assert!(engine.pending_requests().is_empty(), "nothing is suspended");
-    assert!(engine.has_program());
     assert_eq!(engine.row_count("p"), Ok(0));
 }
 
@@ -260,7 +259,7 @@ s(?x) :- q(?x, ?y) ."#,
 fn a_run_asks_for_its_unregistered_remote_resources() {
     let mut engine = Engine::new();
     engine
-        .set_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec())
+        .register_resource("https://example.org/known.csv", "7\n".as_bytes().to_vec())
         .expect("the engine has no program");
     let program = parse(
         r#"@prefix ex: <https://example.org/> .
@@ -348,7 +347,7 @@ fn a_suspended_run_refuses_changes_until_discarded() {
         ("discarding derived facts", engine.discard_derived_facts()),
         (
             "removing a resource",
-            engine.remove_resource("p.csv").map(drop),
+            engine.unregister_resource("p.csv").map(drop),
         ),
     ];
     // The message says what is refused in words, since the frontends name the methods

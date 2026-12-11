@@ -28,7 +28,7 @@ use crate::{
 
 /// One export: the predicate, and the file and serialization to write it to.
 ///
-/// [exports](Engine::exports) returns the program's export directives in this form.
+/// [export_specs](Engine::export_specs) returns the program's export directives in this form.
 ///
 /// # Example
 ///

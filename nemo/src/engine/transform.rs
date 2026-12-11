@@ -1,10 +1,9 @@
-//! Program transformations: the engine's own pipeline stages,
-//! which a loaded program passes through before compilation.
+//! The engine's own transformations, which a loaded program passes through before compilation.
 //!
-//! The parameter stage (`parameters`) runs first, before the registered stages,
+//! The parameter transformation (`parameters`) runs first, before the registered transformations,
 //! and replaces the program's parameters by their values.
-//! Constant folding (`fold`) follows it, also before the registered stages.
-//! The registered stages are, by default, the removal of what no output needs (`unused`),
+//! Constant folding (`fold`) follows it, also before the registered transformations.
+//! The registered transformations are, by default, the removal of what no output needs (`unused`),
 //! the SPARQL rewrite (`sparql_rewrite`), the filter pushdown (`filter_pushdown`),
 //! and the projection pushdown (`projection_pushdown`), which leaves out the import columns
 //! that nothing reads.
@@ -21,7 +20,7 @@ pub(super) mod uses;
 
 /// Returns the arguments of the predicates of a commit's program, as its statements fix them.
 ///
-/// A stage collects them from the program that it reads, before it changes anything.
+/// A transformation collects them from the program that it reads, before it changes anything.
 fn arguments(commit: &Commit<'_>) -> PredicateArguments {
     PredicateArguments::of(
         commit.ids().into_iter().map(|id| commit.statement(id)),

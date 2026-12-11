@@ -30,7 +30,7 @@ impl Run<'_> {
     ///
     /// These are the stage times, the counts of facts and rule applications, the memory,
     /// the reasoning timings, the dropped rows, the size of each predicate,
-    /// and the program's text after each pipeline stage.
+    /// and the program's text after each transformation.
     fn facts(&self, engine: &Engine, times: Times) -> RunFacts {
         let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
         let errors = engine
@@ -67,10 +67,10 @@ impl Run<'_> {
             derived: engine.derived_fact_count() as u64,
             applications: engine.rule_application_count(),
             memory: engine.memory_bytes() as u64,
-            timings: engine.timings(),
+            timings: engine.statistics(),
             errors,
             predicates,
-            programs: engine.revisions(),
+            programs: engine.program_revisions(),
         }
     }
 

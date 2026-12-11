@@ -20,7 +20,7 @@ fn a_seed_fact_does_not_make_consolidation_quadratic() {
     let engine = run(&chain(n));
     assert_eq!(engine.derived_fact_count(), n - 1);
 
-    let rewritten = engine.timings().consolidated_rows;
+    let rewritten = engine.statistics().consolidated_rows;
 
     // The quadratic schedule rewrites about n²/2 rows (8.4 M here); the
     // two-level one measures just under n·√n (243 k).
@@ -55,7 +55,7 @@ fn an_existential_rule_that_waited_reads_no_earlier_rows_again() {
 
     // Reading only the new rows collects about 5 rows per round (10 k here);
     // reading from an earlier block boundary measures 262 k.
-    let collected = engine.timings().counts.rows;
+    let collected = engine.statistics().counts.rows;
     let ceiling = (16 * n) as u64;
     assert!(
         collected <= ceiling,

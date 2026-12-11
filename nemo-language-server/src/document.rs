@@ -12,7 +12,8 @@ use nemo::{
     diagnostics::Utf16Lines,
     engine::{Engine, InferredTypes, ModuleLookups},
     model::{
-        Atom, ColumnDeclaration, Directive, Identifier, Literal, Program, SourceId, Span, Statement,
+        ArgumentDeclaration, Atom, Directive, Identifier, Literal, Program, SourceId, Span,
+        Statement,
     },
     values::TypeSyntax,
 };
@@ -103,7 +104,7 @@ pub(crate) struct KnownTypes {
 impl KnownTypes {
     /// Returns the types of a predicate's columns, if they are known.
     pub(crate) fn predicate(&self, name: &Identifier) -> Option<&[Type]> {
-        self.inferred.as_ref()?.predicate(name)
+        self.inferred.as_ref()?.argument_types(name)
     }
 
     /// Returns the type of the variable `name` of the rule whose text is `rule`, if it is known.
@@ -117,12 +118,12 @@ impl KnownTypes {
             .map(|(_, datatype)| datatype)
     }
 
-    /// Returns the display of one of these types in declaration syntax,
+    /// Returns one of these types in declaration syntax,
     /// with an equation for each type that contains itself.
-    pub(crate) fn type_syntax<'a>(&'a self, datatype: &'a Type) -> TypeSyntax<'a> {
+    pub(crate) fn type_text(&self, datatype: &Type) -> String {
         match &self.inferred {
-            Some(inferred) => inferred.type_syntax(datatype),
-            None => TypeSyntax::of(datatype),
+            Some(inferred) => inferred.type_text(datatype),
+            None => TypeSyntax::of(datatype).to_string(),
         }
     }
 }
@@ -168,7 +169,7 @@ impl Document {
                 || String::from("this document"),
                 |path| path.display().to_string(),
             );
-            let registered = engine.add_source(name.clone(), text.clone());
+            let registered = engine.register_source(name.clone(), text.clone());
             match registered {
                 Ok(registered) => debug_assert!(
                     registered == DOCUMENT,
@@ -184,7 +185,7 @@ impl Document {
                     .is_some_and(|extension| extension == "rls")
                 {
                     let name = other.display().to_string();
-                    let _ = engine.set_resource(name, buffer.as_bytes().to_vec());
+                    let _ = engine.register_resource(name, buffer.as_bytes().to_vec());
                 }
             }
             // The check reads the modules relative to the document's path.
@@ -555,7 +556,7 @@ fn derivation_comments(program: &Program, text: &str) -> HashMap<Key, Vec<String
 }
 
 /// Returns a predicate with its declared columns, as `person(name: string, age: int)`.
-fn signature(predicate: &Identifier, columns: &[ColumnDeclaration]) -> String {
+fn signature(predicate: &Identifier, columns: &[ArgumentDeclaration]) -> String {
     let columns: Vec<String> = columns.iter().map(ToString::to_string).collect();
     format!("{predicate}({})", columns.join(", "))
 }

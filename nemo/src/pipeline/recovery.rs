@@ -1,5 +1,5 @@
-//! Recovering proofs: the applications of stages that the pipeline keeps,
-//! and what a stage may use when it maps a proof back onto the program it read.
+//! Recovering proofs: the applications of transformations that the pipeline keeps,
+//! and what a transformation may use when it maps a proof back onto the program it read.
 
 mod instance;
 
@@ -16,7 +16,7 @@ use crate::{
     model::{Atom, Identifier, Literal, Statement, Term, Variable},
     pipeline::{
         AbsentFact, Justification, Pipeline, ProofCell, ProofDag, ProofNode, ProofNodeId,
-        RuleInstance, StatementId, stage::ErasedTransformation,
+        RuleInstance, StatementId, transformation::ErasedTransformation,
     },
 };
 
@@ -34,12 +34,12 @@ pub(crate) trait ProgramNames {
     fn positional(&self, atom: &Atom) -> Vec<Term>;
 }
 
-/// One application of a stage: the stage, the record that it returned,
+/// One application of a transformation: the transformation, the record that it returned,
 /// and the statements that it wrote.
-pub(crate) struct StageApplication {
-    /// The stage.
-    stage: Arc<dyn ErasedTransformation>,
-    /// The record that the stage returned from the application.
+pub(crate) struct TransformationApplication {
+    /// The transformation.
+    transformation: Arc<dyn ErasedTransformation>,
+    /// The record that the transformation returned from the application.
     record: Box<dyn Any + Send + Sync>,
     /// The statements of the revision that the application wrote
     /// which the revision that it read does not have.
@@ -49,26 +49,26 @@ pub(crate) struct StageApplication {
     changed: bool,
 }
 
-impl fmt::Debug for StageApplication {
+impl fmt::Debug for TransformationApplication {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StageApplication")
-            .field("stage", &self.stage.name())
+        f.debug_struct("TransformationApplication")
+            .field("transformation", &self.transformation.name())
             .field("created", &self.created)
             .finish_non_exhaustive()
     }
 }
 
-impl StageApplication {
-    /// Creates the application of a stage that returned `record` and wrote `created`,
+impl TransformationApplication {
+    /// Creates the application of a transformation that returned `record` and wrote `created`,
     /// and that `changed` the program it read or left it as it was.
     pub(crate) fn new(
-        stage: Arc<dyn ErasedTransformation>,
+        transformation: Arc<dyn ErasedTransformation>,
         record: Box<dyn Any + Send + Sync>,
         created: HashSet<StatementId>,
         changed: bool,
     ) -> Self {
         Self {
-            stage,
+            transformation,
             record,
             created,
             changed,
@@ -81,13 +81,13 @@ impl StageApplication {
         self.changed
     }
 
-    /// Returns the name of the stage that was applied.
-    pub(crate) fn stage_name(&self) -> &'static str {
-        self.stage.name()
+    /// Returns the name of the transformation that was applied.
+    pub(crate) fn transformation_name(&self) -> &'static str {
+        self.transformation.name()
     }
 
-    /// Returns the record that the stage returned from the application,
-    /// or `None` if the stage's records are not of type `R`.
+    /// Returns the record that the transformation returned from the application,
+    /// or `None` if the transformation's records are not of type `R`.
     pub(crate) fn record<R: Any>(&self) -> Option<&R> {
         self.record.downcast_ref()
     }
@@ -95,7 +95,8 @@ impl StageApplication {
     /// Returns whether the program that the application wrote derives every fact of a
     /// predicate, given by its resolved name, that the program it read derives.
     pub(crate) fn keeps_whole(&self, predicate: &str) -> bool {
-        self.stage.keeps_whole(self.record.as_ref(), predicate)
+        self.transformation
+            .keeps_whole(self.record.as_ref(), predicate)
     }
 
     /// Returns a proof over the program that the application wrote
@@ -114,12 +115,12 @@ impl StageApplication {
             created: &self.created,
         };
 
-        self.stage
+        self.transformation
             .recover_proof(self.record.as_ref(), proof, &context)
     }
 }
 
-/// What a stage may use when it [recovers](crate::pipeline::Transformation::recover_proof)
+/// What a transformation may use when it [recovers](crate::pipeline::Transformation::recover_proof)
 /// a proof of one of its applications.
 pub struct RecoveryContext<'a> {
     /// The pipeline, for the statements.
@@ -255,11 +256,12 @@ impl RecoveryContext<'_> {
         recovered.result.pruned()
     }
 
-    /// Recovers a proof over statements that the stage put in place of statements that derive
-    /// the same facts from the same premises, such as a statement with a value in place of a
+    /// Recovers a proof over statements that the transformation put in place of statements that
+    /// derive the same facts from the same premises, such as a statement with a value in place of a
     /// parameter, or an import with one more condition.
     ///
-    /// `replaced` maps each statement that the stage wrote to the statement that it replaced.
+    /// `replaced` maps each statement that the transformation wrote to the statement that it
+    /// replaced.
     /// A node that a written statement derived becomes a node of the replaced statement,
     /// with the same assignment and premises.
     pub fn recover_replaced_statements(

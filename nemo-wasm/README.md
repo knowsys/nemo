@@ -15,7 +15,7 @@ const program = NemoProgram.parse(`
 console.log(program.ok, program.predicates);
 
 const engine = new NemoEngine();
-engine.setResource("data.csv", "a,1\nb,2\n");
+engine.registerResource("data.csv", "a,1\nb,2\n");
 engine.addRows("extra", [["a", 1]]);
 engine.setProgram(program);
 await engine.reasonAsync();
@@ -35,11 +35,12 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
 
 ## The engine
 
-- Input: `setResource` provides the bytes or text of a file by its name, for an `@import` of that
-  resource and for a `@use` of the module in that file (`lib/tc.rls` for `@use lib::tc`),
-  `addRows` gives rows to a predicate declared with `@input`, `setParameter` sets a `@parameter`,
-  and `setModule` provides a module by the name that a `@use` writes. `removeResource` takes a
-  resource back. Each of them can be called before or after `setProgram`. Providing a module
+- Input: `registerResource` provides the bytes or text of a file by its name, for an `@import`
+  of that resource and for a `@use` of the module in that file (`lib/tc.rls` for
+  `@use lib::tc`), `addRows` gives rows to a predicate declared with `@input`,
+  `setParameter` sets a `@parameter`, and `registerModule` provides a module by the name that
+  a `@use` writes. `unregisterResource` takes a resource back.
+  Each of them can be called before or after `setProgram`. Providing a module
   leaves the engine's program as it is, so a module and the program that uses it change
   together: provide the module, then set the program. The engine reads no files, so it finds
   only what it was given.
@@ -48,7 +49,7 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   applies the rules, and the forms of `reason` described below. `checkProgram` reports the
   diagnostics of a program without reading any data.
   `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
-- Results: `rows`, `cursor` with `readChunk`, `rowCount`, `predicates`, `exportFiles` (the program's
+- Results: `rows`, `cursor` with `readRows`, `rowCount`, `predicates`, `exportFiles` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
 - Tracing: `trace`, `traceAscii`, `writtenRule`, and `treeForTable` and
   `tableEntriesForTreeNodes`, the queries of the Nemo web application's explanation view.
@@ -107,21 +108,21 @@ Strings, booleans and doubles are JS strings, booleans and numbers. Integers are
 ```
 
 A duration without months has the kind `"daytimeduration"`, and one of months only the kind
-`"yearmonthduration"`. These kinds are the names of the types, as `columnTypes` writes them.
+`"yearmonthduration"`. These kinds are the names of the types, as `argumentTypes` writes them.
 
 The same forms are accepted as input, except nulls. A number with an integral value is read as an
 integer, so an integral double is written `{kind: "double", value}`.
 
 A cursor row is `{entryId, values, terms}`: the entry id by which the explanation view's queries
 select the fact, the values in these forms, and the values in Nemo syntax.
-`readChunk(cursor, budget, forms)` returns `budget` rows, or all that are left if they are fewer,
+`readRows(cursor, limit, forms)` returns `limit` rows, or all that are left if they are fewer,
 and `cursor.skip(rows)` moves a cursor to any row without reading the rows before it.
 Its `forms` choose what a row has, among `"values"`, `"terms"` and `"parts"`.
 
 The `parts` of a row are for showing its values: each value is an array of the parts of its Nemo
 syntax, `{role, type, text, iri?}`. A part's `role` says what it is in the value that it belongs
 to: its `"content"`, a `"language"` tag, a `"datatype"`, the `"label"` of a tuple or a map, or
-`"punctuation"`. Its `type` is the type of that value as `columnTypes` writes it, such as
+`"punctuation"`. Its `type` is the type of that value as `argumentTypes` writes it, such as
 `"int"`, `"string"` or `"date"`, and for a part of an element of a tuple the type of the element.
 Its `text` is the part as written, and the content of an IRI, a label and a datatype have the
 `iri` that they name. Each IRI is abbreviated by the program's `@prefix` and `@base`
