@@ -455,7 +455,7 @@ impl<'a> Lexer<'a> {
     /// `<` starts an IRI if a `>` follows before any whitespace,
     /// unless it follows an operand, as in `?x<?y`.
     /// An IRI that contains the character U+0000, written directly or as an escape,
-    /// becomes an error token, and so does an [IRI with whitespace](Self::spaced_iri).
+    /// becomes an error token, and so does an [IRI that is not closed](Self::unclosed_iri).
     fn less_or_iri(&mut self, start: usize) {
         let rest = &self.bytes[start + 1..];
         let closes = if self.follows_operand() {
@@ -476,10 +476,10 @@ impl<'a> Lexer<'a> {
                     self.push(TokenKind::Iri, start);
                 }
             }
-            None => match self.spaced_iri(rest) {
-                Some(length) => {
-                    self.position = start + 1 + length + 1;
-                    self.error(start, ParseError::WhitespaceInIri);
+            None => match self.unclosed_iri(rest) {
+                Some((length, problem)) => {
+                    self.position = start + 1 + length;
+                    self.error(start, problem);
                 }
                 None => {
                     self.position += 1;
@@ -489,13 +489,16 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Returns the length of the text between a `<` and the next `>` on its line,
-    /// if the two can only be meant as an IRI with whitespace in it.
+    /// Returns the length of the text after a `<` that can only be meant as an IRI,
+    /// although no `>` closes it before whitespace, and the problem of that IRI.
     ///
     /// `rest` is the input after the `<`.
-    /// The two are meant as an IRI where a term starts:
+    /// A `<` is meant as an IRI where a term starts:
     /// a `<` compares only after an operand, a name or a closing bracket.
-    fn spaced_iri(&self, rest: &[u8]) -> Option<usize> {
+    /// With a `>` later on its line, the IRI has whitespace in it and ends with the `>`.
+    /// Without one, the IRI is not terminated, and ends before the next whitespace.
+    /// A `<` that whitespace or a `=` directly follows is not read as an IRI.
+    fn unclosed_iri(&self, rest: &[u8]) -> Option<(usize, ParseError)> {
         let after_name = self
             .tokens
             .last()
@@ -504,9 +507,20 @@ impl<'a> Lexer<'a> {
             return None;
         }
 
-        rest.iter()
+        let closed = rest
+            .iter()
             .take_while(|&&byte| byte != b'\n')
-            .position(|&byte| byte == b'>')
+            .position(|&byte| byte == b'>');
+        if let Some(length) = closed {
+            return Some((length + 1, ParseError::WhitespaceInIri));
+        }
+
+        let length = rest
+            .iter()
+            .take_while(|byte| !byte.is_ascii_whitespace())
+            .count();
+        let written = length > 0 && rest[0] != b'=';
+        written.then_some((length, ParseError::UnterminatedIri))
     }
 
     /// Emits a token from `start` to the current position.

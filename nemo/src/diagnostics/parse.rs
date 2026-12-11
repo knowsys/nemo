@@ -11,7 +11,9 @@ diagnostic_kinds! {
                         position, or a text that must be a statement of one kind, such as a \
                         fact to trace, is a statement of another kind. The message names what \
                         was expected there and what was found, and the label points at what \
-                        was found.";
+                        was found. If a statement lacks its last part, such as its `.`, the \
+                        next statement is what was found, and the label points at the end of \
+                        the statement that lacks the part.";
         UnexpectedCharacter { character: char }
             => UNEXPECTED_CHARACTER = 1002, error, "unexpected character `{character}`",
                explain "The text contains a character that does not start any word or \
@@ -65,6 +67,10 @@ diagnostic_kinds! {
                explain "An IRI written between angle brackets contains a space or a tab. \
                         No IRI contains whitespace.",
                hint "percent-encode a space as `%20`";
+        UnterminatedIri
+            => UNTERMINATED_IRI = 1109, error, "unterminated IRI",
+               explain "An IRI begins with `<` where a term is expected, and no `>` closes it \
+                        on its line.";
         ExpectedAtom
             => EXPECTED_ATOM = 1201, error, "expected an atom",
                explain "Something other than an atom appears where a head or body atom is \

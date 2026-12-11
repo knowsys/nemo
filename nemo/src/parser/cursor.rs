@@ -147,15 +147,13 @@ impl<'a> Parser<'a> {
     ///
     /// A statement that does not parse becomes a diagnostic,
     /// and parsing resumes where the next statement begins (see [recover](Self::recover)).
+    /// If that is at or before the token at which the statement failed,
+    /// the diagnostic is that of [the statement alone](Self::problem_alone),
+    /// so that it lies in the statement, and not in the one after it.
     /// A statement that fails only because it reaches a token that the lexer rejected
     /// adds no diagnostic, since the lexer has already reported one.
-    /// Parsing may resume before the token at which a statement failed.
-    /// A statement that then fails at or before that token adds no diagnostic either,
-    /// since the token has one.
     pub(super) fn statements_until(&mut self, end: &TokenKind) -> Vec<Statement> {
         let mut statements = Vec::new();
-        // The furthest position at which a statement failed.
-        let mut failure = None;
         while !self.at(end) && !self.at(&TokenKind::End) {
             let begin = self.position;
             match self.statement() {
@@ -163,18 +161,42 @@ impl<'a> Parser<'a> {
                 Err(diagnostic) => {
                     let repeats_lexer =
                         self.at(&TokenKind::Error) && diagnostic.code() == codes::EXPECTED;
-                    let repeats_parser = failure.is_some_and(|failure| self.position <= failure);
-                    if !repeats_lexer && !repeats_parser {
-                        self.diagnostics.push(diagnostic);
+                    let alone = if self.recover(begin) {
+                        self.problem_alone(begin)
+                    } else {
+                        None
+                    };
+                    match alone {
+                        Some(problem) => self.diagnostics.push(problem),
+                        None if repeats_lexer => {}
+                        None => self.diagnostics.push(diagnostic),
                     }
-
-                    failure = failure.max(Some(self.position));
-                    self.recover(begin);
                 }
             }
         }
 
         statements
+    }
+
+    /// Returns the problem of the statement whose tokens are those from `begin` up to the
+    /// current position, where the next statement begins.
+    ///
+    /// The statement is parsed again without the tokens after it,
+    /// so the problem says what the statement lacks where it ends.
+    fn problem_alone(&self, begin: usize) -> Option<Diagnostic> {
+        let last = self.tokens[self.position - 1].span;
+        let mut tokens = self.tokens[begin..self.position].to_vec();
+        tokens.push(Token {
+            kind: TokenKind::End,
+            span: Span {
+                start: last.end,
+                ..last
+            },
+        });
+
+        Self::over(self.source, tokens, self.depth, "the next statement")
+            .statement()
+            .err()
     }
 
     /// Runs `parse` inside one more `@module` block,
@@ -424,10 +446,19 @@ impl<'a> Parser<'a> {
     /// block, so that the block's other statements are parsed.
     /// The `}` of a map or of options that the broken statement opened does not close the
     /// block.
-    fn recover(&mut self, begin: usize) {
+    /// A `@module` that does not parse ends [with its block](Self::block_end),
+    /// whose statements are not those of the file.
+    ///
+    /// Returns whether the next statement begins at or before the token at which the broken
+    /// one failed, so that this token is not part of the broken statement.
+    fn recover(&mut self, begin: usize) -> bool {
         let failure = self.position;
-        let indentation = self.indentation(begin);
+        if let Some(end) = self.block_end(begin) {
+            self.position = end;
+            return false;
+        }
 
+        let indentation = self.indentation(begin);
         let line_start = (begin + 1..=failure)
             .rev()
             .find(|&index| self.starts_line(index));
@@ -435,7 +466,7 @@ impl<'a> Parser<'a> {
             && self.begins_statement(start, indentation)
         {
             self.position = start;
-            return;
+            return true;
         }
 
         let mut braces = self.tokens[begin..failure]
@@ -447,22 +478,50 @@ impl<'a> Parser<'a> {
             });
         loop {
             match self.peek() {
-                TokenKind::End => return,
+                TokenKind::End => return false,
                 TokenKind::Dot => {
                     self.advance();
-                    return;
+                    return false;
                 }
                 _ if self.position > begin && self.begins_statement(self.position, indentation) => {
-                    return;
+                    return self.position == failure;
                 }
                 TokenKind::BraceOpen => braces += 1,
-                TokenKind::BraceClose if braces == 0 && self.blocks > 0 => return,
+                TokenKind::BraceClose if braces == 0 && self.blocks > 0 => return false,
                 TokenKind::BraceClose => braces = braces.saturating_sub(1),
                 _ => {}
             }
 
             self.advance();
         }
+    }
+
+    /// Returns the position after the block of a `@module` that begins at the token `begin`
+    /// and did not parse, if the `{` of the block is on the line of the `@module`.
+    ///
+    /// The block ends with the `}` that closes its `{`, or with the input.
+    fn block_end(&self, begin: usize) -> Option<usize> {
+        let module = &self.tokens[begin];
+        if module.kind != TokenKind::At || self.marked_text(module) != "module" {
+            return None;
+        }
+
+        let line = self.line(module.span.start);
+        let open = (begin + 1..self.tokens.len())
+            .take_while(|&index| self.line(self.tokens[index].span.start) == line)
+            .find(|&index| self.tokens[index].kind == TokenKind::BraceOpen)?;
+
+        let mut braces = 0usize;
+        for (index, token) in self.tokens.iter().enumerate().skip(open) {
+            match token.kind {
+                TokenKind::BraceOpen => braces += 1,
+                TokenKind::BraceClose if braces == 1 => return Some(index + 1),
+                TokenKind::BraceClose => braces -= 1,
+                _ => {}
+            }
+        }
+
+        Some(self.tokens.len() - 1)
     }
 
     /// Returns whether a statement begins at the token at `index`,

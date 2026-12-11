@@ -712,20 +712,123 @@ fn a_statement_without_its_dot_ends_where_the_next_one_begins() {
     }
 }
 
-/// A line that is indented deeper than the broken statement continues it,
-/// and so does a line that fails at the token at which the broken statement failed.
+/// A line that is indented deeper than the broken statement continues it:
+/// `r(?y) .` is not a fact.
 #[test]
 fn the_lines_of_a_broken_statement_are_not_statements() {
+    let source = "p(?x) :-\n    q(?x ?y),\n    r(?y) .\ns(1) .";
+    let (program, diagnostics) = Program::parse(source);
+    assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+    assert_eq!(program.to_string(), "s(1) .", "{source}");
+}
+
+/// Returns the one problem of parsing a text, with what it expected, what it found,
+/// and the text that its label covers together with the offset of the label.
+fn one_problem(source: &str) -> (String, String, &str, usize) {
+    let (_, diagnostics) = Program::parse(source);
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{source}: {diagnostics:?}");
+    };
+    let span = problem.labels()[0].span;
+    (
+        problem.field("expected").unwrap_or_default().to_owned(),
+        problem.field("found").unwrap_or_default().to_owned(),
+        &source[span.start as usize..span.end as usize],
+        span.start as usize,
+    )
+}
+
+/// The problem of a statement that ends where the next one begins lies at the end of the
+/// statement, and says what the statement lacks there.
+#[test]
+fn the_problem_of_a_statement_without_its_end_lies_at_its_end() {
+    for (source, last, expected) in [
+        // The statement fails at the first token of the next one.
+        (
+            "p(?x) :- q(?x)\nr(1) .",
+            "q(?x)",
+            "`.` at the end of the rule",
+        ),
+        // It fails after it has read the start of the next statement as its own,
+        // where it expected the `.` of the rule too.
+        ("p(?x) :- q(?x),\nr(?y) :- s(?y) .", "q(?x),", "a term"),
+        ("p(?x,\nq(1) .\nr(2) .", "p(?x,", "a term"),
+        // A directive begins a statement in the middle of a line.
+        ("p(1) @output p .", "p(1)", "`.` at the end of the fact"),
+    ] {
+        let (was_expected, found, covered, offset) = one_problem(source);
+        assert_eq!(was_expected, expected, "{source}");
+        assert_eq!(found, "the next statement", "{source}");
+        assert_eq!(covered, "", "{source}");
+        let end = source.find(last).expect("the text is in the source") + last.len();
+        assert_eq!(offset, end, "{source}");
+    }
+
+    // A statement that fails before the next one begins has its problem where it failed.
+    let (_, found, covered, _) = one_problem("p(?x :- q(?x) @output p .");
+    assert_eq!((found.as_str(), covered), ("`:-`", ":-"));
+
+    // A token that the lexer rejected has the lexer's problem alone.
+    let (_, diagnostics) = Program::parse("p(?x, ?) @output p .");
+    let reported: Vec<_> = diagnostics.iter().map(Diagnostic::code).collect();
+    assert_eq!(reported, [codes::MARKER_WITHOUT_NAME]);
+}
+
+/// Each of two statements that do not parse has its problem,
+/// also if the first one fails at the token at which the second one fails.
+#[test]
+fn a_statement_after_a_broken_one_has_its_own_problem() {
+    let source = "p(?x) :- q(?x),\nr(?x) s(?x) .\ns(1) .";
+    let (program, diagnostics) = Program::parse(source);
+    let found: Vec<_> = diagnostics
+        .iter()
+        .map(|problem| problem.field("found"))
+        .collect();
+    assert_eq!(
+        found,
+        [Some("the next statement"), Some("`s`")],
+        "{diagnostics:?}"
+    );
+    assert_eq!(program.to_string(), "s(1) .");
+}
+
+/// A `@module` that does not parse is one problem and takes its block along,
+/// so that the statements of the block are not read as those of the file around it.
+#[test]
+fn a_module_that_does_not_parse_takes_its_block_along() {
     for source in [
-        // `r(?y) .` is not a fact.
-        "p(?x) :-\n    q(?x ?y),\n    r(?y) .\ns(1) .",
-        // `r(?x) s(?x) .` fails at `s` as the rule does, which is reported once.
-        "p(?x) :- q(?x),\nr(?x) s(?x) .\ns(1) .",
+        "@module {\n    @output p .\n    p(1) .\n}\nq(2) .",
+        "@module super {\n    p(1) .\n}\nq(2) .",
+        "@module m n {\n    p(1) .\n}\nq(2) .",
+        // The braces of a map and of a block inside the block are not those of the block.
+        "@module {\n    p({a: 1}) .\n    @module n { p(1) . }\n}\nq(2) .",
     ] {
         let (program, diagnostics) = Program::parse(source);
         assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
-        assert_eq!(program.to_string(), "s(1) .", "{source}");
+        assert_eq!(program.to_string(), "q(2) .", "{source}");
     }
+
+    // The block of a `@module` inside a block ends inside that block.
+    let source = "@module outer {\n    @module {\n        p(1) .\n    }\n    q(2) .\n}";
+    let (program, diagnostics) = Program::parse(source);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        program.to_string(),
+        Program::parse("@module outer {\n    q(2) .\n}")
+            .0
+            .to_string()
+    );
+
+    // A `{` on a later line is not that of the `@module`.
+    let (program, diagnostics) = Program::parse("@module m\nq({a: 1}) .\nr(2) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(program.to_string(), "q({a: 1}) .\nr(2) .");
+
+    // A block without its `}` extends to the end of the input, as that of a `@module`
+    // that parses does.
+    let (program, diagnostics) = Program::parse("@module {\n    p(1) .\nq(2) .");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(program.statements.is_empty(), "{:?}", program.statements);
 }
 
 /// A `@module` block ends at its `}` without a `.`, and the statements after it still parse.
@@ -840,6 +943,14 @@ fn blocks_nested_deeper_than_the_limit_are_an_error() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let (_, diagnostics) = Program::parse(&nested(MAX_BLOCK_NESTING + 1));
+    let [problem] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(problem.code(), codes::BLOCKS_TOO_DEEP, "{problem:?}");
+
+    // The block that is nested too deeply is left out with its statements.
+    let filled = nested(MAX_BLOCK_NESTING + 1).replace("{}", "{ p(1) . }");
+    let (_, diagnostics) = Program::parse(&filled);
     let [problem] = diagnostics.as_slice() else {
         panic!("{diagnostics:?}");
     };
@@ -1595,6 +1706,47 @@ fn whitespace_in_an_iri_is_one_error() {
             "{source}: {written}"
         );
         assert_eq!(program.to_string(), "good(1) .", "{source}");
+    }
+}
+
+/// An IRI without its `>`, where a term starts, is one error up to the next whitespace,
+/// and the statements around it still parse.
+#[test]
+fn an_unterminated_iri_is_one_error() {
+    for source in [
+        "@prefix owl: <http://www.w3.org/2002/07/owl#\ngood(1) .",
+        "@prefix owl: <http://www.w3.org/2002/07/owl# .\ngood(1) .",
+        "@base <http://www.w3.org/\ngood(1) .",
+        "p(?x) :- q(?x, <http://www.w3.org/a\ngood(1) .",
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].code(),
+            codes::UNTERMINATED_IRI,
+            "{source}: {diagnostics:?}"
+        );
+
+        let span = diagnostics[0].labels()[0].span;
+        let written = &source[span.start as usize..span.end as usize];
+        assert!(
+            written.starts_with("<http://www.w3.org/") && !written.contains([' ', '\n']),
+            "{source}: {written}"
+        );
+        assert_eq!(program.to_string(), "good(1) .", "{source}");
+    }
+
+    // A `<` that a space or a `=` follows is a comparison that lacks its left side.
+    for source in ["p(?x) :- q(?x), < 3 .", "p(?x) :- q(?x), <=3 ."] {
+        let (_, diagnostics) = Program::parse(source);
+        let reported: Vec<_> = diagnostics.iter().map(Diagnostic::code).collect();
+        assert_eq!(reported, [codes::EXPECTED], "{source}: {diagnostics:?}");
+    }
+
+    // After an operand or a name, a `<` compares.
+    for source in ["p(?x) :- q(?x), ?x <3 .", "p(?x) :- q(?x), ?x = a <b ."] {
+        let (_, diagnostics) = Program::parse(source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
     }
 }
 
