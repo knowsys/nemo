@@ -40,7 +40,7 @@ use nemo_physical::{
 
 use crate::{
     analysis::PredicateDeclaration,
-    diagnostics::TypeError,
+    diagnostics::{self, TypeError},
     engine::{compile::compiled::CompiledRule, stores::Registered},
     model::Span,
 };
@@ -93,9 +93,22 @@ pub(crate) struct AnalysisInputs<'a> {
     ///
     /// An error can then say which types the change widened.
     pub(crate) previous: Option<&'a HashMap<TableId, Vec<Type>>>,
+    /// Whether the program is [incomplete](crate::model::Program::incomplete).
+    pub(crate) incomplete: bool,
 }
 
 impl AnalysisInputs<'_> {
+    /// Returns a finding that a further fact or declaration of the program could make wrong,
+    /// as a problem of something [missing](crate::diagnostics::missing):
+    /// with a further fact, a rule that can never fire may fire,
+    /// and a type test that every value passes may fail,
+    /// and with a declaration of what an input holds, a value may be shown to fit.
+    /// The analysis does not tell which of these findings would hold whichever statements the
+    /// program gets, so each of them is passed here.
+    fn missing(&self, finding: Diagnostic) -> Diagnostic {
+        diagnostics::missing(finding, self.incomplete)
+    }
+
     /// Returns the types that each table's columns start from.
     ///
     /// An open predicate, which is an `@input` or an import whose column types are not known
@@ -349,16 +362,18 @@ pub(crate) fn analyze(
 
         // The types of a rule with an `asType` call whose value is not shown to fit say
         // nothing about its rows, so nothing else is told about such a rule.
-        let mut found = unshown_casts(rule, &context, &columns);
+        let mut found: Vec<Diagnostic> = unshown_casts(rule, &context, &columns)
+            .into_iter()
+            .map(|cast| inputs.missing(cast))
+            .collect();
         if found.is_empty() {
             match never_fires_warning(rule, &context, &joined, &columns) {
-                Some(warning) => found.push(warning),
+                Some(warning) => found.push(inputs.missing(warning)),
                 None => {
                     let tests = condition_tests(rule, &joined, referenced);
                     found.extend(type_name_clashes(rule, &context, &joined, &columns));
-                    found.extend(passing_type_tests(
-                        rule, &context, &joined, &columns, &tests,
-                    ));
+                    let passing = passing_type_tests(rule, &context, &joined, &columns, &tests);
+                    found.extend(passing.into_iter().map(|test| inputs.missing(test)));
 
                     // A clash is reported once, at the rule column that has it,
                     // and the writes are checked without it.

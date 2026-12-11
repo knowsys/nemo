@@ -87,6 +87,8 @@ struct Details {
     notes: Vec<String>,
     /// The hints on what to do about the problem.
     hints: Vec<String>,
+    /// Whether a problem that is already reported may cause this one.
+    cause_reported: bool,
 }
 
 impl Diagnostic {
@@ -135,6 +137,7 @@ impl Diagnostic {
             fields: Vec::new(),
             notes: Vec::new(),
             hints: Vec::new(),
+            cause_reported: false,
         }))
     }
 
@@ -197,6 +200,22 @@ impl Diagnostic {
     pub fn without_labels(mut self) -> Self {
         self.0.labels.clear();
         self
+    }
+
+    /// Marks the problem as one that a problem which is already reported may cause:
+    /// fixing that problem may be all that this one needs.
+    ///
+    /// Whoever collects the reports can then leave this problem out.
+    #[doc(hidden)]
+    pub fn with_reported_cause(mut self) -> Self {
+        self.0.cause_reported = true;
+        self
+    }
+
+    /// Returns whether a problem that is already reported may cause this one.
+    #[doc(hidden)]
+    pub fn has_reported_cause(&self) -> bool {
+        self.0.cause_reported
     }
 
     /// Rewrites every sentence of the diagnostic:

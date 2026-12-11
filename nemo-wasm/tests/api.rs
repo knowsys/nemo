@@ -1060,6 +1060,27 @@ fn a_program_text_is_set_under_its_name() {
     assert_eq!(engine.row_count("ancestor").expect("registered"), 3);
 }
 
+/// A check of a text with a statement that does not parse reports that statement,
+/// and not what the program lacks without it.
+#[wasm_bindgen_test]
+fn a_check_does_not_report_what_a_broken_statement_may_give() {
+    // `p(1` does not parse, and without it the rule could never fire.
+    let program = NemoProgram::parse(String::from("p(1\nq(?x) :- p(?x) ."), None);
+    let diagnostics: Array = NemoEngine::new()
+        .check_program(&program)
+        .expect("the check runs")
+        .into();
+    let codes: Vec<Option<String>> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            Reflect::get(&diagnostic, &JsValue::from_str("code"))
+                .expect("a code")
+                .as_string()
+        })
+        .collect();
+    assert_eq!(codes, [Some(String::from("N1001"))]);
+}
+
 /// A program joined from two texts keeps each statement with the text that it was parsed
 /// from, so a diagnostic names the text and the line of its statement.
 #[wasm_bindgen_test]

@@ -813,6 +813,8 @@ impl Engine {
 
     /// Returns the engine's program as [set_program](Self::set_program) was given it,
     /// or `None` for an engine without a program.
+    /// The engine's program is not [incomplete](Program::incomplete),
+    /// also if the given one was.
     ///
     /// # Example
     ///
@@ -857,6 +859,16 @@ impl Engine {
     /// Every `@module` block of the program is checked, also one that no `@use` names.
     /// Each module that the program uses is checked on its own, as `set_program` does,
     /// and an error of it is reported once, in the module's text.
+    ///
+    /// For an [incomplete](Program::incomplete) program, the check leaves out problems that
+    /// `set_program` would return, since a statement that did not parse may be what the
+    /// program lacks.
+    /// It does not report that something is missing that a statement could give,
+    /// such as the declaration of a prefix or of a parameter,
+    /// or the facts without which a rule can never fire.
+    /// Nor does it report a problem with a `@use` of one of the program's `@module` blocks,
+    /// or with a name that is read through such a `@use`,
+    /// since the block may lack a statement too.
     pub fn check_program(&mut self, program: Program) -> CheckReport {
         let mark = self.reports.mark();
         let paths = link::block_paths(&program);

@@ -57,9 +57,11 @@ impl NemoProgram {
     > {
         let mut parsed = Vec::with_capacity(self.sources.len());
         let mut diagnostics = Vec::new();
+        let mut incomplete = false;
         for source in &self.sources {
             let (program, problems) =
                 engine.parse_program_text(source.name.clone(), source.text.clone())?;
+            incomplete |= program.incomplete;
             parsed.push(program.statements);
             diagnostics.extend(problems);
         }
@@ -68,8 +70,12 @@ impl NemoProgram {
             .iter()
             .map(|&(text, statement)| parsed[text][statement].clone())
             .collect();
+        let program = nemo::model::Program {
+            incomplete,
+            ..nemo::model::Program::new(statements)
+        };
 
-        Ok((nemo::model::Program::new(statements), diagnostics))
+        Ok((program, diagnostics))
     }
 
     /// Returns the parsed program, whose spans are in file 0 of each statement's own text.

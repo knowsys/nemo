@@ -28,15 +28,24 @@ pub(super) struct ProgramBlocks<'p> {
     /// Statements of the program, of which a copy reads the `@module` blocks,
     /// and the `@prefix` directives beside them.
     statements: &'p [Statement],
+    /// Whether the program is [incomplete](Program::incomplete),
+    /// so that a block or a statement of a block may be missing in it.
+    pub(super) incomplete: bool,
 }
 
 impl<'p> ProgramBlocks<'p> {
     /// Returns the blocks among statements of a program,
+    /// which is [incomplete](Program::incomplete) if `incomplete` is true,
     /// and adds to `taken` a problem for each block whose name an earlier block beside it has.
-    pub(super) fn of(statements: &'p [Statement], taken: &mut Vec<Diagnostic>) -> Self {
+    pub(super) fn of(
+        statements: &'p [Statement],
+        incomplete: bool,
+        taken: &mut Vec<Diagnostic>,
+    ) -> Self {
         Self {
             blocks: Blocks::of(statements, taken),
             statements,
+            incomplete,
         }
     }
 
@@ -74,6 +83,7 @@ pub(super) fn take_blocks(program: Program) -> (Vec<Statement>, Program) {
     let program = Program {
         statements: kept,
         span: program.span,
+        incomplete: program.incomplete,
     };
     (copied, program)
 }

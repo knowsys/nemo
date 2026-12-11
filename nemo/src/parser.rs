@@ -32,7 +32,7 @@ mod name;
 mod statement;
 mod term;
 
-use nemo_physical::diagnostics::Diagnostic;
+use nemo_physical::diagnostics::{Diagnostic, Severity};
 
 use crate::{
     diagnostics::ParseError,
@@ -92,6 +92,7 @@ impl Program {
     ///
     /// A statement that does not parse becomes a diagnostic,
     /// and the program contains every statement that parses.
+    /// A program whose text has an error is [incomplete](Program::incomplete).
     /// The spans of the components and diagnostics have the source id 0,
     /// as those of the other `parse` functions do.
     /// [parse_with_file](Self::parse_with_file) parses a text that is registered with an
@@ -108,7 +109,14 @@ impl Program {
     /// The spans of the components and diagnostics then point into the registered text.
     pub fn parse_with_file(source: &str, file: SourceId) -> (Program, Vec<Diagnostic>) {
         let (statements, diagnostics) = Parser::program(source, file);
-        (Program::new(statements), diagnostics)
+        let incomplete = diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity() == Severity::Error);
+        let program = Program {
+            incomplete,
+            ..Program::new(statements)
+        };
+        (program, diagnostics)
     }
 }
 

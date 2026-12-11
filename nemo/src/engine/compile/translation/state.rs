@@ -129,15 +129,17 @@ impl TranslationState {
         span: Option<Span>,
     ) -> Result<DataValue, Diagnostic> {
         self.globals.get(name).cloned().ok_or_else(|| {
-            TranslationError::UndefinedParameter {
-                name: name.to_owned(),
-            }
-            .at(span)
+            self.scope.missing(
+                TranslationError::UndefinedParameter {
+                    name: name.to_owned(),
+                }
+                .at(span),
+            )
         })
     }
 
     /// Returns what the normalization of a statement reads:
-    /// `resolver` for its terms, the declarations and prefixes of this state,
+    /// `resolver` for its terms, the declarations and the name scope of this state,
     /// and `text` for the text written at a span, which a hint can quote.
     pub(crate) fn normalization_context<'a>(
         &'a self,
@@ -147,7 +149,7 @@ impl TranslationState {
         NormalizationContext {
             resolver,
             declarations: &self.declarations,
-            prefixes: self.scope.prefixes(),
+            scope: &self.scope,
             text,
         }
     }

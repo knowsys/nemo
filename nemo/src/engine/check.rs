@@ -51,13 +51,13 @@ impl Engine {
     }
 
     /// Runs a check: links the program, and validates the written program in stores apart
-    /// from the engine's, with every problem reported.
+    /// from the engine's, going on after each problem.
     ///
     /// Returns the types that the validation's type analysis inferred,
     /// adds to `reached` the paths of the program's blocks that the check covers:
     /// those that a `@use` copies, the copies that a problem lies in included,
     /// and adds to `modules` the modules that the program instantiates.
-    /// A `@use` that does not link is reported, and the rest of the program is checked.
+    /// After a `@use` that does not link, the rest of the program is checked.
     /// Fails for a problem that ends the check early.
     /// `files` are the module files of the check, which each of its linkings reads through.
     pub(in crate::engine) fn check_inner(
@@ -190,12 +190,15 @@ impl Engine {
                 }
             }
 
+            // A module that a program instantiates is complete: a module file that does not
+            // parse and a block of an incomplete program are not instantiated.
             let pipeline = self.write(statements);
             self.check_written(
                 &pipeline,
                 Checked::Block,
                 &linked.bindings,
                 &linked.prefixes_around,
+                false,
             )
             .map(|_| ())
             .map_err(|problem| vec![problem])
@@ -222,7 +225,7 @@ impl Engine {
     }
 
     /// Validates a linked program in stores apart from the engine's,
-    /// with every problem reported, and returns the types that the type analysis inferred.
+    /// going on after each problem, and returns the types that the type analysis inferred.
     ///
     /// `given` is the program that the check was given, which `linked` is or is a block of,
     /// and `files` the module files of the check, whose sources its later linkings need.
@@ -234,6 +237,7 @@ impl Engine {
         files: &ModuleFiles,
     ) -> Result<InferredTypes, Diagnostic> {
         let mut program = linked.program;
+        let incomplete = program.incomplete;
         if checked == Checked::Program {
             self.supply_parameters(&mut program);
         }
@@ -249,6 +253,7 @@ impl Engine {
             checked,
             &linked.bindings,
             &linked.prefixes_around,
+            incomplete,
         )?;
 
         let program = WrittenProgram::new(&pipeline);

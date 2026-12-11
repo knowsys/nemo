@@ -102,6 +102,14 @@ impl Validator<'_> {
                     declared: shown(&declared),
                 }
                 .at(binding.at);
+
+                // If the predicate holds some values of the declared type, a declaration
+                // of what an `@input` of the program holds may show that it holds no others.
+                let problem = if held[position].overlaps(&declared, types) {
+                    self.state.scope.missing(problem)
+                } else {
+                    problem
+                };
                 self.report_or_fail(declared_here(problem, binding))?;
                 if let Some(at) = binding.at {
                     unfit.push(at);

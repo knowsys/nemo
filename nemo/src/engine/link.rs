@@ -7,8 +7,15 @@
 //! A problem with one `@use`, one statement or one block of the program is reported,
 //! and linking goes on without it,
 //! so that one such problem does not hide the other problems of the program.
-//! A predicate that the problem of a `@use` leaves unknown may have any facts,
+//! A predicate that a `@use` that does not link leaves unknown may have any facts,
 //! so the statements that read it are checked, and none of them reports the problem again.
+//!
+//! In an [incomplete](Program::incomplete) program, a `@use`, a block or a statement of a
+//! block may be what did not parse.
+//! So a `@use` of a block of the program does not link, and has no problem of its own.
+//! An alias that no `@use` has is read as that of a `@use` that does not link.
+//! A module that is found nowhere is not reported if its name may be that of a block
+//! (see [find](Linker::find)).
 //!
 //! A copy of a module, a file or a block, is a clone of the module's statements:
 //! those that the engine was given, for a block of the program,
@@ -163,7 +170,7 @@ impl Engine {
         self.sources.reserve_files(&program);
         let (copied, program) = take_blocks(program);
         let mut taken = Vec::new();
-        let blocks = ProgramBlocks::of(&copied, &mut taken);
+        let blocks = ProgramBlocks::of(&copied, program.incomplete, &mut taken);
         let mut linker = self.linker(blocks, reached, files);
         for problem in taken {
             linker.report(problem);
@@ -188,7 +195,7 @@ impl Engine {
         files: &mut ModuleFiles,
     ) -> Linked {
         self.sources.reserve_files(program);
-        let blocks = ProgramBlocks::of(&program.statements, &mut Vec::new());
+        let blocks = ProgramBlocks::of(&program.statements, program.incomplete, &mut Vec::new());
         let mut linked = self
             .linker(blocks, reached, files)
             .link(block_program(program, path), path);
@@ -217,7 +224,7 @@ impl Engine {
         };
 
         let mut reached = HashSet::new();
-        let empty = ProgramBlocks::of(&[], &mut Vec::new());
+        let empty = ProgramBlocks::of(&[], false, &mut Vec::new());
         let mut linker = self.linker(empty, &mut reached, files);
         let tree = location.tree(&module.tree, linker.roots).to_path_buf();
         let file = linker
@@ -312,6 +319,7 @@ fn block_program(program: &Program, path: &[String]) -> Program {
     Program {
         statements: statements.clone(),
         span,
+        incomplete: program.incomplete,
     }
 }
 
@@ -359,10 +367,13 @@ struct Linker<'a> {
 /// and the names of the blocks down to the module.
 type ModuleKey = (PathBuf, Vec<String>);
 
-/// The problems of a `@use` for which linking makes no copy, of which there is at least one.
+/// The problems of a `@use` for which linking makes no copy.
 ///
 /// If the `@use` reads a module file that does not parse, every error of the parse is one
 /// of them.
+/// There is at least one, except for a `@use` of a `@module` block of an
+/// [incomplete](Program::incomplete) program, which has none of its own
+/// (see [find](Linker::find)).
 struct UseProblems(Vec<Diagnostic>);
 
 impl From<Diagnostic> for UseProblems {
@@ -380,7 +391,7 @@ pub(in crate::engine) struct Linked {
     ///
     /// Linking leaves out the copy of a `@use` that does not link,
     /// and each statement that does not resolve.
-    /// A predicate that the problem of a `@use` leaves unknown is an input of the linked
+    /// A predicate that a `@use` that does not link leaves unknown is an input of the linked
     /// program, which may have any facts.
     pub(in crate::engine) program: Program,
     /// The modules that the program instantiates, each once,
@@ -498,9 +509,11 @@ impl Linker<'_> {
     ) -> Program {
         // A program without a `@use` instantiates nothing. A qualified name
         // in it belongs to no instantiation, and translation reports it.
+        // In an incomplete program, a `@use` may be a statement that did not parse.
+        let incomplete = program.incomplete;
         let is_use =
             |statement: &Statement| matches!(statement, Statement::Directive(Directive::Use(_)));
-        if !program.statements.iter().any(is_use) {
+        if !incomplete && !program.statements.iter().any(is_use) {
             return Program {
                 statements: program
                     .statements
@@ -508,6 +521,7 @@ impl Linker<'_> {
                     .filter(|statement| !matches!(statement, Statement::Module(_)))
                     .collect(),
                 span: program.span,
+                incomplete: program.incomplete,
             };
         }
 
@@ -566,6 +580,12 @@ impl Linker<'_> {
         // An alias stands for the `@use` that links with it, whichever other `@use` takes it.
         unlinked.retain(|alias| !instances.by_alias.contains_key(alias));
 
+        // In an incomplete program, an alias that no `@use` has may be that of a `@use` that
+        // did not parse, which is a `@use` that does not link.
+        let is_unlinked = |alias: &str| {
+            unlinked.contains(alias) || (incomplete && !instances.by_alias.contains_key(alias))
+        };
+
         // A `@use` may bind an input to a name that another instance offers,
         // which is known once every instance is.
         // What a `@use` that does not link would offer has no known facts to fit an input.
@@ -574,7 +594,7 @@ impl Linker<'_> {
         let mut bindings = Vec::with_capacity(self.bindings.len());
         for mut binding in std::mem::take(&mut self.bindings) {
             if let Identifier::Qualified { module, name } = &binding.predicate {
-                if unlinked.contains(module) {
+                if is_unlinked(module) {
                     continue;
                 }
 
@@ -652,7 +672,7 @@ impl Linker<'_> {
              -> Result<Option<Identifier>, Diagnostic> {
                 match identifier {
                     Identifier::Qualified { module, name } => {
-                        let of_unlinked = unlinked.contains(module);
+                        let of_unlinked = is_unlinked(module);
                         names_unlinked |= of_unlinked;
                         let resolved = match role {
                             IdentifierRole::Predicate if of_unlinked => None,
@@ -709,6 +729,7 @@ impl Linker<'_> {
         Program {
             statements,
             span: program.span,
+            incomplete: program.incomplete,
         }
     }
 }

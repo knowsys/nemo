@@ -500,6 +500,15 @@ class Engine:
         It uses the engine's settings and the rows added through `add_rows`,
         as `set_program` does.
         Every `@module` block of the program is checked, also one that no `@use` names.
+
+        For a program that is not `ok`, a statement that did not parse may be what the
+        program lacks.
+        The check then does not report that something is missing that a statement could give,
+        such as the declaration of a prefix or of a parameter,
+        or the facts without which a rule can never fire.
+        Nor does it report a problem with a `@use` of one of the program's `@module` blocks,
+        or with a name that is read through such a `@use`,
+        since the block may lack a statement too.
         """
         ...
     def reason(self) -> None:

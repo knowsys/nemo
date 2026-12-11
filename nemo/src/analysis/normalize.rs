@@ -35,7 +35,7 @@ use nemo_physical::{
 
 use crate::{
     analysis::{
-        PredicateDeclaration, TermResolver, constant_value,
+        NameScope, PredicateDeclaration, TermResolver, constant_value,
         hidden::Hidden,
         terms::{destructure, is_pattern, is_structured, mentions},
     },
@@ -52,8 +52,8 @@ pub(crate) struct NormalizationContext<'a> {
     pub(crate) resolver: &'a dyn TermResolver,
     /// The declared columns, by resolved predicate name.
     pub(crate) declarations: &'a HashMap<String, PredicateDeclaration>,
-    /// The declared prefixes, mapped to their IRIs.
-    pub(crate) prefixes: &'a HashMap<String, String>,
+    /// The name scope of the program.
+    pub(crate) scope: &'a NameScope,
     /// The text written at a span, which a hint can quote.
     pub(crate) text: &'a dyn Fn(Span) -> Option<String>,
 }
@@ -708,6 +708,7 @@ fn place_arguments(
             predicate: predicate.to_string(),
         }
         .at(span);
+        let problem = context.scope.missing(problem);
         return Err(hint_prefixed_name(problem, labels, terms, context));
     };
 
@@ -778,7 +779,7 @@ fn hint_prefixed_name(
                 .unwrap_or_else(|| term.to_string()),
             _ => return None,
         };
-        (context.prefixes.contains_key(label) && NameKind::Local.admits(&local))
+        (context.scope.prefixes().contains_key(label) && NameKind::Local.admits(&local))
             .then_some((label, local))
     });
     let Some((label, local)) = mistaken else {

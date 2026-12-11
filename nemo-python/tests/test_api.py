@@ -161,6 +161,13 @@ def test_check_collects_without_setting():
     assert any(report.code == "N2101" for report in reports)
 
 
+def test_check_does_not_report_what_a_broken_statement_may_give():
+    # `p(1` does not parse, and without it the rule could never fire.
+    program = nmo.Program.parse("p(1\nq(?x) :- p(?x) .")
+    reports = nmo.Engine().check_program(program)
+    assert [report.code for report in reports] == ["N1001"]
+
+
 VALUES = [
     "plain text",
     'with "quotes" and \\ escapes',

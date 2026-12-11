@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use nemo_physical::diagnostics::Diagnostic;
 
 use crate::{
-    diagnostics::ModuleError,
+    diagnostics::{self, ModuleError},
     engine::link::{
         Linker, UseProblems,
         files::identity,
@@ -126,6 +126,13 @@ impl Linker<'_> {
     /// for a name that leads out of a root,
     /// and for a name that begins with a root while a module of the same name is in scope
     /// or lies next to the file.
+    ///
+    /// In an [incomplete](crate::model::Program::incomplete) program,
+    /// a `@use` of a block of the program does not link, without a problem of its own,
+    /// since what the block takes and offers is not known.
+    /// A name that begins with neither `super` nor a root and leads to no module may be the
+    /// name of a block that did not parse,
+    /// so its problem is one of something [missing](diagnostics::missing).
     pub(super) fn find(
         &mut self,
         directive: &UseDirective,
@@ -148,12 +155,17 @@ impl Linker<'_> {
                 parents: 0,
                 segments: Vec::new(),
             };
-            return self.find_in(directory, 1, directive, program);
+            return self.find_in(directory, 1, directive, program, false);
         }
 
+        let in_incomplete_program = context.file.is_none() && self.program.incomplete;
         if name.parents == 0
             && let Some(depth) = context.depth_of(&name.segments[0])
         {
+            if in_incomplete_program {
+                return Err(UseProblems(Vec::new()));
+            }
+
             let mut blocks = context.path[..depth].to_vec();
             let inside = context
                 .blocks
@@ -177,16 +189,23 @@ impl Linker<'_> {
             }
             .at(directive.span)
         })?;
-        self.find_in(directory, 0, directive, program)
+        // A name without `super` steps that no block in scope begins with may be the name of
+        // a block that did not parse.
+        let block_may_be_missing = in_incomplete_program && name.parents == 0;
+        self.find_in(directory, 0, directive, program, block_may_be_missing)
     }
 
     /// Finds the module that the parts of a name from `first` on lead to from a directory.
+    ///
+    /// `block_may_be_missing` says whether the name may be that of a block of the program
+    /// that did not parse.
     fn find_in(
         &mut self,
         directory: Location,
         first: usize,
         directive: &UseDirective,
         program: &Path,
+        block_may_be_missing: bool,
     ) -> Result<Definition, UseProblems> {
         let parts = &directive.module.segments[first..];
         let mut location = directory;
@@ -198,7 +217,8 @@ impl Linker<'_> {
             let Some(next) = parts.get(index + 1) else {
                 if !self.exists(&location, program) {
                     let tree = location.tree(program, self.roots);
-                    return Err(self.missing(&location, tree, directive, lacking).into());
+                    let problem = self.missing(&location, tree, directive, lacking);
+                    return Err(diagnostics::missing(problem, block_may_be_missing).into());
                 }
 
                 return Ok(Definition {

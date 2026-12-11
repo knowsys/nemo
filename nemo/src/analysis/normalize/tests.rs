@@ -82,7 +82,7 @@ fn normalized_with(
     let context = NormalizationContext {
         resolver: &terms,
         declarations: &declarations,
-        prefixes: terms.scope.prefixes(),
+        scope: &terms.scope,
         text: &no_text,
     };
     let rule = program
@@ -189,7 +189,7 @@ fn a_pattern_is_destructured() {
     let context = NormalizationContext {
         resolver: &terms,
         declarations: &declarations,
-        prefixes: terms.scope.prefixes(),
+        scope: &terms.scope,
         text: &no_text,
     };
     let normalized = normalize(rule, &context).expect("normalizes");

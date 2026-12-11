@@ -8,13 +8,18 @@
 //! where the block uses one of them.
 //! A linked program has one scope,
 //! since the statements of its module instances contain resolved names.
+//!
+//! A scope knows whether its program is [incomplete](crate::model::Program::incomplete),
+//! so that a problem of something that a statement could give the program,
+//! such as an undeclared prefix, can be marked as one of something
+//! [missing](NameScope::missing).
 
 use std::collections::{HashMap, HashSet};
 
 use nemo_physical::{diagnostics::Diagnostic, value::IriAbbreviations};
 
 use crate::{
-    diagnostics::{ModuleError, TranslationError},
+    diagnostics::{self, ModuleError, TranslationError},
     model::{BaseDirective, Directive, Identifier, PrefixDirective, Span, Statement},
 };
 
@@ -30,6 +35,9 @@ pub(crate) struct NameScope {
     /// The `@prefix` directives of the file and the blocks around a block, innermost last,
     /// which the block does not read.
     around: Vec<PrefixDirective>,
+    /// Whether the scope is that of an [incomplete](crate::model::Program::incomplete)
+    /// program.
+    incomplete: bool,
 }
 
 impl NameScope {
@@ -78,6 +86,24 @@ impl NameScope {
     pub(crate) fn with_prefixes_around(mut self, around: Vec<PrefixDirective>) -> Self {
         self.around = around;
         self
+    }
+
+    /// Returns the scope as that of an [incomplete](crate::model::Program::incomplete)
+    /// program, if `incomplete` is true.
+    pub(crate) fn of_incomplete_program(mut self, incomplete: bool) -> Self {
+        self.incomplete = incomplete;
+        self
+    }
+
+    /// Returns whether the scope is that of an incomplete program.
+    pub(crate) fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    /// Returns `problem`, which says that the scope's program is missing something that a
+    /// statement could give it, marked as [missing](crate::diagnostics::missing) marks it.
+    pub(crate) fn missing(&self, problem: Diagnostic) -> Diagnostic {
+        diagnostics::missing(problem, self.incomplete)
     }
 
     /// Returns a problem for each `@base` and each `@prefix` among the statements whose IRI
@@ -203,10 +229,12 @@ impl NameScope {
     /// If the file or a block around the scope's block declares the prefix,
     /// the problem shows the innermost such directive, and says that the block does not read it.
     pub(crate) fn undeclared_prefix(&self, prefix: &str, span: Option<Span>) -> Diagnostic {
-        let problem = TranslationError::UndeclaredPrefix {
-            prefix: prefix.to_owned(),
-        }
-        .at(span);
+        let problem = self.missing(
+            TranslationError::UndeclaredPrefix {
+                prefix: prefix.to_owned(),
+            }
+            .at(span),
+        );
         let Some(outside) = self
             .around
             .iter()

@@ -19,7 +19,7 @@ use crate::{
 /// The parameters that a validation has no value for.
 ///
 /// They are the parameters declared without a value, those with a problem that the validation
-/// reported, and those whose value reads one of these.
+/// found, and those whose value reads one of these.
 /// The validation reads such a parameter as any value of its declared type.
 #[derive(Debug, Default)]
 pub(crate) struct ParametersWithoutValue {
@@ -112,12 +112,11 @@ impl Validator<'_> {
                     && !parameters.iter().any(|other| other.variable.name == *read)
             });
             if let Some(read) = undefined {
-                self.report_or_fail(
-                    TranslationError::UndefinedParameter {
-                        name: read.to_owned(),
-                    }
-                    .at(parameter_span(value, read).or(parameter.span)),
-                )?;
+                let problem = TranslationError::UndefinedParameter {
+                    name: read.to_owned(),
+                }
+                .at(parameter_span(value, read).or(parameter.span));
+                self.report_or_fail(self.state.scope.missing(problem))?;
                 self.unvalued.insert(name);
             }
         }

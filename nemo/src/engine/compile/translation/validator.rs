@@ -120,6 +120,9 @@ pub(crate) struct ValidationSetup<'a> {
     ///
     /// A check, which looks at the program on its own, leaves them out.
     pub(crate) imported: &'a [RowBlock],
+    /// Whether the program is [incomplete](crate::model::Program::incomplete),
+    /// which only a program that is checked can be.
+    pub(crate) incomplete: bool,
 }
 
 /// What a validation is for, which decides what happens to the problems that it finds.
@@ -154,7 +157,9 @@ pub(crate) enum ValidationPurpose<'a> {
     },
     /// A check.
     ///
-    /// Every problem is reported, and the validation goes on.
+    /// Every problem is reported, except one of something
+    /// [missing](crate::diagnostics::missing) in an incomplete program,
+    /// and the validation goes on.
     Check,
 }
 
@@ -497,7 +502,8 @@ impl<'a> Validator<'a> {
         }
 
         self.state.scope = NameScope::of(statements.iter().copied())
-            .with_prefixes_around(self.setup.prefixes_around.to_vec());
+            .with_prefixes_around(self.setup.prefixes_around.to_vec())
+            .of_incomplete_program(self.setup.incomplete);
         let scope = &self.state.scope;
         self.state.arguments =
             PredicateArguments::of(statements.iter().copied(), |name| scope.lookup(name));
@@ -671,8 +677,8 @@ impl<'a> Validator<'a> {
             &self.analysis_inputs(),
         );
 
-        // A predicate that does not fit the input it is bound to is reported at its `@use`,
-        // and what it causes in the module's copy is not reported again.
+        // A predicate that does not fit the input it is bound to has its problem at its `@use`,
+        // and what it causes in the module's copy is not reported.
         let unfit = self.check_binding_types(&types)?;
         for types::TypeFinding { rule, diagnostic } in findings {
             let problem = match rule {
@@ -738,6 +744,7 @@ impl<'a> Validator<'a> {
             },
             open: &self.state.open,
             previous: self.previous_types.as_ref(),
+            incomplete: self.state.scope.is_incomplete(),
         }
     }
 

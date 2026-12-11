@@ -91,10 +91,12 @@ impl TranslationState {
             TypeExpression::Base(BaseType::Map) => Type::of(ValueDomain::Map),
             TypeExpression::Named(identifier) => {
                 let Some(name) = self.type_name(identifier, span)? else {
-                    return Err(TranslationError::UnknownType {
-                        name: identifier.to_string(),
-                    }
-                    .at(span));
+                    return Err(self.scope.missing(
+                        TranslationError::UnknownType {
+                            name: identifier.to_string(),
+                        }
+                        .at(span),
+                    ));
                 };
 
                 match place {

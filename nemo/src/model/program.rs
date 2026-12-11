@@ -45,6 +45,17 @@ pub struct Program {
     pub statements: Vec<Statement>,
     /// The source position, or `None` for a component built programmatically.
     pub span: Option<Span>,
+    /// Whether the text that the program was parsed from has an error,
+    /// so that the program may lack statements of the text.
+    ///
+    /// [check_program](crate::engine::Engine::check_program) does not report that such a
+    /// program lacks something that a statement could give it.
+    /// [set_program](crate::engine::Engine::set_program) sets the statements that the
+    /// program has, and the engine's program is then not incomplete.
+    /// Whoever builds a program from statements of an incomplete program sets this field,
+    /// since that program may lack statements too.
+    /// Equality ignores the field, as it ignores the span.
+    pub incomplete: bool,
 }
 
 span_ignoring_eq!(Program: statements);
@@ -55,6 +66,7 @@ impl Program {
         Self {
             statements,
             span: None,
+            incomplete: false,
         }
     }
 

@@ -49,7 +49,7 @@ pub(in crate::engine) use self::query::{
 use self::translate::StagedProgram;
 use crate::{
     analysis::NameScope,
-    diagnostics::EngineError,
+    diagnostics::{self, EngineError},
     engine::{
         Engine, PredicateSelection, check,
         compile::compiled::CompiledProgram,
@@ -184,7 +184,14 @@ pub(in crate::engine) struct StagedLoad {
 
 impl Engine {
     /// Sets a program: the first, or one that replaces the engine's.
+    ///
+    /// A program is set with the statements that it has, so the engine links and holds it as
+    /// a complete one, in which what is missing is a problem.
     pub(in crate::engine) fn begin_set(&mut self, program: Program) -> Result<(), Vec<Diagnostic>> {
+        let program = Program {
+            incomplete: false,
+            ..program
+        };
         let kind = if self.loaded.is_some() {
             LoadKind::Replace
         } else {
@@ -731,8 +738,8 @@ impl Engine {
     ///
     /// Only the declarations of the program itself are given values.
     /// The values of a module instance's parameters come from its `@use`.
-    /// A value whose parameter is not declared is reported with a warning,
-    /// and waits for a program that declares the parameter.
+    /// A value whose parameter is not declared waits for a program that declares the
+    /// parameter, with a warning that the declaration is [missing](diagnostics::missing).
     pub(in crate::engine) fn supply_parameters(
         &mut self,
         program: &mut Program,
@@ -766,6 +773,7 @@ impl Engine {
         for name in unused {
             let warning = EngineError::UnusedParameterValue { name: name.clone() }.diagnostic();
             let warning = with_declared_parameters(warning, &declared);
+            let warning = diagnostics::missing(warning, program.incomplete);
             self.reports.add_unused_value_report(warning, &self.sources);
         }
 

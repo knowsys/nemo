@@ -693,6 +693,18 @@ mod tests {
         assert_eq!(document.symbols().occurrences("p", &[]).count(), 1);
     }
 
+    /// What a document lacks without a statement that does not parse is not reported,
+    /// so the error of that statement is the only problem here.
+    #[test]
+    fn a_document_does_not_report_what_it_lacks_without_a_broken_statement() {
+        // Without the fact that is being written, the rule could never fire.
+        let document = Document::new("p(1\nq(?x) :- p(?x) .\n".to_string(), None, &[]);
+        let [problem] = document.diagnostics() else {
+            panic!("expected the one problem: {:?}", document.diagnostics());
+        };
+        assert_eq!(problem.code(), nemo::codes::EXPECTED);
+    }
+
     /// The check finds a problem that parsing cannot, without reading the imported data,
     /// and labels it in the document.
     #[test]

@@ -47,6 +47,23 @@ pub(crate) use self::{
     translation::TranslationError, types::TypeError,
 };
 
+/// Returns `problem`, which says that a program is missing something that a statement could
+/// give it, such as the definition of a name, the facts without which a rule can never fire,
+/// or the declaration that shows that a value fits.
+///
+/// In an [incomplete](crate::model::Program::incomplete) program,
+/// a statement that did not parse may give it, and the parse reported that statement.
+/// The problem is then marked as one that a reported problem may cause,
+/// and does not become a report.
+/// A problem that is known to hold whichever statements the program gets is not passed here.
+pub(crate) fn missing(problem: Diagnostic, incomplete: bool) -> Diagnostic {
+    if incomplete {
+        problem.with_reported_cause()
+    } else {
+        problem
+    }
+}
+
 /// The name of the diagnostic field that names the predicate a problem is about.
 const PREDICATE: &str = "predicate";
 

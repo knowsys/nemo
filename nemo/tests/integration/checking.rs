@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use nemo::{codes, engine::Engine, model::Program};
-use nemo_physical::diagnostics::{Code, Diagnostic};
+use nemo_physical::{
+    diagnostics::{Code, Diagnostic},
+    value::DataValue,
+};
 
 use crate::common::{check, count, one_error, parse};
 
@@ -385,6 +388,241 @@ fn a_condition_on_an_import_without_column_names_is_checked() {
 /// Returns the codes of the problems that a check of a program finds.
 fn found(source: &str) -> Vec<Code> {
     check(source).iter().map(Diagnostic::code).collect()
+}
+
+/// The check of a text with a statement that does not parse does not report what the
+/// program lacks without that statement, which the check of the same statements as a
+/// complete program reports.
+/// A problem that no statement could mend is still reported.
+#[test]
+fn a_check_does_not_report_what_an_incomplete_program_lacks() {
+    // The module `lib::m` is a registered text, which is complete whatever the program lacks.
+    let checked = |program: Program| -> Vec<Code> {
+        let mut engine = Engine::new();
+        engine
+            .register_module(
+                "lib::m",
+                "@input e .\n@declare e(n: int) .\n@output p .\np(?x) :- e(?x) .\n",
+            )
+            .expect("the name is a module name");
+        let report = engine.check_program(program);
+        report.diagnostics().iter().map(Diagnostic::code).collect()
+    };
+
+    // In each text, one statement is cut short and does not parse.
+    for (text, lacked) in [
+        (
+            "@prefix ex: <http://example.org/>\nq(ex:a) .",
+            codes::UNDECLARED_PREFIX,
+        ),
+        (
+            "@parameter $limit =\nq(?x) :- p(?x), ?x < $limit .\np(1) .",
+            codes::UNDEFINED_PARAMETER,
+        ),
+        (
+            "@parameter $b =\n@parameter $a = $b .\np($a) .",
+            codes::UNDEFINED_PARAMETER,
+        ),
+        ("p(1\nq(?x) :- p(?x) .", codes::NEVER_FIRES),
+        (
+            "@type city = iri\np(a) .\nq(?x) :- p(?x), isType(?x, city) .",
+            codes::UNKNOWN_TYPE,
+        ),
+        (
+            "@type city = iri .\np(a) .\nq(?x) :- p(?x), isType(?x, city) .\np(1",
+            codes::CONDITION_ALWAYS_TRUE,
+        ),
+        (
+            "@declare p(n: int\np(1) .\nq(?x) :- p(n: ?x) .",
+            codes::NAMED_ARGUMENTS_UNDECLARED,
+        ),
+        ("@module m\n@use m as a .", codes::NO_SUCH_MODULE),
+        (
+            "@module m { @output r . r(1) . }\n@use m as a\n@use m as b .\nq(?x) :- a::r(?x) .",
+            codes::UNKNOWN_MODULE,
+        ),
+        (
+            "@use m as a\nq(?x) :- a::r(?x) .",
+            codes::QUALIFIED_WITHOUT_MODULES,
+        ),
+        (
+            "@use lib::m as a\n@use lib::m { e: a::p } as b .\nq(?x) :- b::p(?x) .",
+            codes::UNKNOWN_MODULE,
+        ),
+        (
+            "@module m {\n    @output r\n    r(1) .\n}\n@use m as a .\nq(?x) :- a::r(?x) .",
+            codes::NOT_OFFERED,
+        ),
+        (
+            "@module m {\n    @output r .\n    r(1\n}\n@use m as a .",
+            codes::OFFERS_UNWRITTEN,
+        ),
+        (
+            "@module m {\n    @input e\n    @output r .\n    r(1) .\n}\ne(1) .\n@use m { e: e } as a .",
+            codes::NO_SUCH_INPUT,
+        ),
+        (
+            "@module m {\n    @parameter $k\n    @output r .\n    r(1) .\n}\n@use m { $k: 1 } as a .",
+            codes::NO_SUCH_PARAMETER,
+        ),
+        (
+            "@input q .\n@declare q(n: int\n@declare p(n: int) .\np(?x) :- q(?x) .",
+            codes::RULE_MAY_WRITE_OUTSIDE,
+        ),
+        (
+            "@type city = string .\n@input q .\n@declare q(n: string\np(asType(?x, city)) :- q(?x) .",
+            codes::CAST_NOT_SHOWN,
+        ),
+        (
+            "@input s .\n@declare s(n: int\n@use lib::m { e: s } as b .\nq(?x) :- b::p(?x) .",
+            codes::BINDING_OUTSIDE_INPUT,
+        ),
+        // A block that no `@use` of the program names is checked on its own.
+        (
+            "@module m {\n    @prefix ex: <http://example.org/>\n    q(ex:a) .\n}",
+            codes::UNDECLARED_PREFIX,
+        ),
+        (
+            "@module a {\n    @output r\n    r(1) .\n}\n\
+             @module b {\n    @use a as x .\n    q(?y) :- x::r(?y) .\n}",
+            codes::NOT_OFFERED,
+        ),
+    ] {
+        let (program, problems) = Program::parse(text);
+        assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+        assert!(program.incomplete, "{text}");
+        assert_eq!(checked(program.clone()), [], "{text}");
+
+        let whole = Program {
+            incomplete: false,
+            ..program
+        };
+        assert!(checked(whole).contains(&lacked), "{text}");
+    }
+
+    // The head variable `?y` is not bound, whatever the program lacks.
+    let (program, _) = Program::parse("p(1\nq(?x, ?y) :- p(?x) .");
+    assert_eq!(checked(program), [codes::UNSAFE_VARIABLE]);
+}
+
+/// Returns the codes of the problems that an engine's check of a program finds.
+fn found_by(engine: &mut Engine, source: &str) -> Vec<Code> {
+    let report = engine.check_program(parse(source));
+    report.diagnostics().iter().map(Diagnostic::code).collect()
+}
+
+/// Returns the codes of the problems that an engine's check finds in a text with one
+/// statement that does not parse, without the error of that statement.
+fn found_beside_one_broken_statement(engine: &mut Engine, text: &str) -> Vec<Code> {
+    let (program, problems) = Program::parse(text);
+    assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+    let report = engine.check_program(program);
+    report.diagnostics().iter().map(Diagnostic::code).collect()
+}
+
+/// The check of a text with a statement that does not parse reports what no statement
+/// could mend: what follows from the statements that the program has,
+/// and what a module outside the text offers and takes.
+#[test]
+fn a_check_of_an_incomplete_program_reports_what_no_statement_mends() {
+    // In each text, the last statement lacks its `)` and does not parse.
+    // The condition fails whichever facts `q` has.
+    assert_eq!(
+        found_beside_one_broken_statement(
+            &mut Engine::new(),
+            "q(1) .\np(?x) :- q(?x), 1/0 > 0 .\nr(1"
+        ),
+        [codes::NEVER_FIRES]
+    );
+
+    // The rule writes a string into an argument that is declared as an integer.
+    assert_eq!(
+        found_beside_one_broken_statement(
+            &mut Engine::new(),
+            "@declare p(n: int) .\nq(\"a\") .\np(?x) :- q(?x) .\nr(1"
+        ),
+        [codes::RULE_WRITES_OUTSIDE]
+    );
+
+    // The module is a registered text, which offers no `q`.
+    let mut engine = Engine::new();
+    engine
+        .register_module(
+            "lib::m",
+            "@input e .\n@declare e(n: int) .\n@output p .\np(?x) :- e(?x) .\n",
+        )
+        .expect("the name is a module name");
+    assert_eq!(
+        found_beside_one_broken_statement(
+            &mut engine,
+            "@use lib::m { e: f } as m .\nf(1) .\nr(?x) :- m::q(?x) .\ns(1"
+        ),
+        [codes::NOT_OFFERED]
+    );
+
+    // The module's input holds integers, and `f` holds a string, whatever else it holds.
+    assert_eq!(
+        found_beside_one_broken_statement(
+            &mut engine,
+            "@use lib::m { e: f } as m .\nf(\"a\") .\nr(?x) :- m::p(?x) .\ns(1"
+        ),
+        [codes::BINDING_OUTSIDE_INPUT]
+    );
+}
+
+/// The check of a text with a statement that does not parse does not report that the
+/// program has no parameter for a value that is set, or no input for rows that are given:
+/// the statement may declare it.
+#[test]
+fn a_check_of_an_incomplete_program_accepts_what_the_engine_was_given() {
+    let mut engine = Engine::new();
+    engine
+        .set_parameter("limit", 5)
+        .expect("the engine has no program");
+    assert_eq!(
+        found_beside_one_broken_statement(&mut engine, "@parameter $limit: int = 1\np(1) ."),
+        []
+    );
+    assert_eq!(
+        found_by(&mut engine, "p(1) ."),
+        [codes::UNUSED_PARAMETER_VALUE]
+    );
+
+    let mut engine = Engine::new();
+    engine
+        .add_rows("q", [vec![DataValue::integer(1)]])
+        .expect("the rows are kept for a program");
+    assert_eq!(
+        found_beside_one_broken_statement(&mut engine, "@input q\np(?x) :- q(?x) ."),
+        []
+    );
+    assert!(found_by(&mut engine, "p(?x) :- q(?x) .").contains(&codes::FACTS_WITHOUT_INPUT));
+}
+
+/// Setting an incomplete program sets the statements that it has,
+/// so what they lack is an error, as in any program,
+/// and the engine's program is not incomplete.
+#[test]
+fn setting_an_incomplete_program_reports_what_it_lacks() {
+    // The `@output` of the block lacks its ` .` and does not parse.
+    let (program, problems) = Program::parse(
+        "@module m {\n    @output r\n    r(1) .\n}\n@use m as a .\nq(?x) :- a::r(?x) .",
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(program.incomplete);
+
+    let errors = Engine::new()
+        .set_program(program)
+        .expect_err("the block offers no `r`");
+    let found: Vec<Code> = errors.iter().map(Diagnostic::code).collect();
+    assert!(found.contains(&codes::NOT_OFFERED), "{errors:?}");
+
+    // The second fact lacks its `)`, and the first is the program that is set.
+    let (program, _) = Program::parse("p(1) .\nq(1");
+    let mut engine = Engine::new();
+    engine.set_program(program).expect("the fact is a program");
+    let held = engine.program().expect("the engine has a program");
+    assert!(!held.incomplete);
 }
 
 /// A check finds the problems of each `@module` block, once:

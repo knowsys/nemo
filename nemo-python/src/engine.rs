@@ -45,8 +45,10 @@ fn attach(
 {
     let mut parsed = Vec::with_capacity(texts.len());
     let mut diagnostics = Vec::new();
+    let mut incomplete = false;
     for (name, text) in texts {
         let (program, problems) = engine.parse_program_text(name, text)?;
+        incomplete |= program.incomplete;
         parsed.push(program.statements);
         diagnostics.extend(problems);
     }
@@ -54,8 +56,12 @@ fn attach(
         .iter()
         .map(|&(text, statement)| parsed[text][statement].clone())
         .collect();
+    let program = nemo::model::Program {
+        incomplete,
+        ..nemo::model::Program::new(statements)
+    };
 
-    Ok((nemo::model::Program::new(statements), diagnostics))
+    Ok((program, diagnostics))
 }
 
 /// The state behind the engine's lock: the engine,
@@ -497,6 +503,15 @@ impl Engine {
     /// It uses the engine's settings and the rows added through `add_rows`,
     /// as `set_program` does.
     /// Every `@module` block of the program is checked, also one that no `@use` names.
+    ///
+    /// For a program that is not `ok`, a statement that did not parse may be what the
+    /// program lacks.
+    /// The check then does not report that something is missing that a statement could give,
+    /// such as the declaration of a prefix or of a parameter,
+    /// or the facts without which a rule can never fire.
+    /// Nor does it report a problem with a `@use` of one of the program's `@module` blocks,
+    /// or with a name that is read through such a `@use`,
+    /// since the block may lack a statement too.
     fn check_program(&self, program: &Program) -> PyResult<Vec<Diagnostic>> {
         let mut inner = self.lock()?;
         let Inner {

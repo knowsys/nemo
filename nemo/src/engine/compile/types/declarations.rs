@@ -189,6 +189,9 @@ impl WriteContext<'_> {
             }
             .at(self.source.span)
             .with_predicate(name);
+
+            // A declaration of what an input holds may show that the values fit.
+            let problem = self.inputs.missing(problem);
             return match origin {
                 Some(origin) => self.explain(problem, origin, column),
                 None => problem,

@@ -4,6 +4,9 @@
 //! Every label of a report has its location if its file is registered,
 //! since the functions that add a report or a label locate it in the engine's [Sources].
 //!
+//! A problem that a statement which did not parse may cause does not become a report.
+//! The place that finds the problem marks it (see [missing](crate::diagnostics::missing)).
+//!
 //! A call that wants its own reports apart from the earlier ones takes a [ReportMark] when
 //! it begins. The reports *since* the mark are then the call's own,
 //! also when earlier reports are dropped in between.
@@ -99,8 +102,13 @@ impl Reports {
         self.make(sources.locate(diagnostic), Owner::UnusedValue);
     }
 
-    /// Adds a new report that belongs to `owner`.
+    /// Adds a new report that belongs to `owner`,
+    /// unless the diagnostic is marked as one that a reported problem may cause.
     fn make(&mut self, diagnostic: Diagnostic, owner: Owner) {
+        if diagnostic.has_reported_cause() {
+            return;
+        }
+
         let number = self.made;
         self.made += 1;
         self.push(diagnostic, Entry { owner, number });

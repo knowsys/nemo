@@ -380,19 +380,22 @@ impl Engine {
 
     /// Validates the written revision of a pipeline that is checked, in stores apart from the
     /// engine's,
-    /// reporting every problem, and returns the compiled program and the predicates
+    /// going on after each problem, and returns the compiled program and the predicates
     /// registered for it.
     /// `bindings` are the inputs of modules that the program's own `@use`s bind,
     /// whose bound predicates the validation checks.
     /// `prefixes_around` are the `@prefix` directives around a `@module` block that is checked
     /// as a program of its own, innermost last, which a problem with a prefix that the block
     /// does not declare shows.
+    /// `incomplete` says whether the program is
+    /// [incomplete](crate::model::Program::incomplete).
     pub(in crate::engine) fn check_written(
         &mut self,
         pipeline: &Pipeline,
         checked: Checked,
         bindings: &[InputBinding],
         prefixes_around: &[PrefixDirective],
+        incomplete: bool,
     ) -> Result<(CompiledProgram, HashMap<String, Registered>), Diagnostic> {
         // The rows given through `add_rows` are those that wait for a program,
         // or those that the engine's program holds. A block has none.
@@ -403,6 +406,7 @@ impl Engine {
             self.scratch_translation_parts(ValidationPurpose::Check, &mut scratch);
         setup.bindings = bindings;
         setup.prefixes_around = prefixes_around;
+        setup.incomplete = incomplete;
         if checked == Checked::Block {
             setup.imported = &[];
         } else if let Some(held) = &held {
@@ -493,6 +497,7 @@ impl Engine {
                 previous_types: None,
                 context: self.context,
                 imported: self.unloaded_rows.blocks(),
+                incomplete: false,
             },
             ReadingSetup {
                 access: self.settings.access(),

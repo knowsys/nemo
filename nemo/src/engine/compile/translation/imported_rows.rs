@@ -21,10 +21,11 @@ impl<'a> Validator<'a> {
     pub(crate) fn register_imported_rows(&mut self, block: &RowBlock) -> Result<(), Diagnostic> {
         let name = block.predicate();
         if !self.state.inputs.contains(name) {
-            return Err(EngineError::FactsWithoutInput {
+            let problem = EngineError::FactsWithoutInput {
                 predicate: name.to_owned(),
             }
-            .diagnostic());
+            .diagnostic();
+            return Err(self.state.scope.missing(problem));
         }
 
         let table = self
