@@ -28,18 +28,19 @@ use crate::{
 /// These are values outside the `@declare` of the column they go into.
 /// A write that shares no value with the declaration violates it outright,
 /// and a write that shares some values is not shown to fit.
+/// The error of such a write names the values that are not shown to fit.
 /// The error says where the values come from.
-/// `columns` contains the types of the rule's columns,
-/// and `referenced` what the types refer to, with the types of the table columns.
+/// `columns` contains the types of the rule's columns.
 pub(super) fn declaration_violations(
     rule: &CompiledRule,
     source: RuleSourceInfo<'_>,
     columns: &[Type],
     inputs: &AnalysisInputs<'_>,
-    referenced: &ReferencedTypes,
+    analyzed: AnalyzedTypes<'_>,
     table_names: &TableNames<'_>,
     problems: &mut Vec<Diagnostic>,
 ) {
+    let AnalyzedTypes { referenced, placed } = analyzed;
     let declared = &inputs.declared;
     let context = WriteContext {
         rule,
@@ -69,10 +70,36 @@ pub(super) fn declaration_violations(
             if let Some(column) = column
                 && !written.is_subset(column, referenced)
             {
-                problems.push(context.outside_declaration(name, written, column, origin));
+                let declared = Declared {
+                    column,
+                    placed: placed
+                        .get(&table)
+                        .and_then(|columns| columns.get(position))
+                        .unwrap_or(column),
+                };
+                problems.push(context.outside_declaration(name, written, declared, origin));
             }
         },
     );
+}
+
+/// The types that the analysis found, with the declared types as it reads them.
+#[derive(Clone, Copy)]
+pub(super) struct AnalyzedTypes<'a> {
+    /// What the types refer to, with the types of the table columns.
+    pub(super) referenced: &'a ReferencedTypes,
+    /// The declared column types of each table that has a declaration,
+    /// with every tuple and map of them at a place of a written type.
+    pub(super) placed: &'a HashMap<TableId, Vec<Type>>,
+}
+
+/// The declared type of a column.
+#[derive(Clone, Copy)]
+struct Declared<'a> {
+    /// The type as the declaration writes it.
+    column: &'a Type,
+    /// The type with every tuple and map of it at a place of a written type.
+    placed: &'a Type,
 }
 
 /// What the explanation of a rule's write needs:
@@ -96,17 +123,18 @@ struct WriteContext<'a> {
 
 impl WriteContext<'_> {
     /// Returns the error for a write of `written` into a column of the predicate `name`,
-    /// which its declaration gives the type `column`, and which `written` is not within.
+    /// which its declaration gives the type `declared`, and which `written` is not within.
     ///
     /// `origin` is the rule column that the write takes its values from, if there is one.
     fn outside_declaration(
         &self,
         name: &str,
         written: &Type,
-        column: &Type,
+        declared: Declared<'_>,
         origin: Option<usize>,
     ) -> Diagnostic {
         let referenced = self.referenced;
+        let column = declared.column;
         let written_syntax = TypeSyntax::within(written, referenced).to_string();
         let declared_syntax = TypeSyntax::within(column, referenced).to_string();
 
@@ -123,7 +151,8 @@ impl WriteContext<'_> {
                  `asType(…, {declared_syntax})`"
             ),
         };
-        if column.intersect(written).name_clash().is_some() {
+        let met = declared.placed.intersect_within(written, referenced);
+        if met.name_clash_within(referenced).is_some() {
             return TypeError::RuleWritesOutside {
                 written: written_syntax,
                 name: name.to_owned(),
@@ -149,9 +178,12 @@ impl WriteContext<'_> {
             };
         }
 
-        if written.intersects(column) {
+        if written.overlaps(column, referenced) {
+            let outside = written.part_outside(column, referenced);
             let problem = TypeError::RuleMayWriteOutside {
-                written: written_syntax,
+                written: outside.map_or(written_syntax, |outside| {
+                    TypeSyntax::within(&outside, referenced).to_string()
+                }),
                 name: name.to_owned(),
                 declared: declared_syntax,
             }
@@ -180,7 +212,7 @@ impl WriteContext<'_> {
         // If the declared type has no tuples, and a tuple arrives whose label is close
         // to a builtin's name, the label was probably meant as a call.
         if !column.domains().contains(ValueDomain::Tuple)
-            && let Some(hint) = builtin_hint(written)
+            && let Some(hint) = builtin_hint(&referenced.resolved(written))
         {
             problem = problem.with_hint(hint);
         }
@@ -241,7 +273,7 @@ impl WriteContext<'_> {
         let narrowed: Vec<Type> = held
             .iter()
             .zip(&needed)
-            .map(|(held, needed)| held.intersect(needed))
+            .map(|(held, needed)| held.intersect_within(needed, referenced))
             .collect();
         let fits = |inputs: &[Type]| {
             computed
@@ -256,7 +288,8 @@ impl WriteContext<'_> {
             // so look for one input whose type test does.
             for (position, &input) in computed.inputs.iter().enumerate() {
                 for (domains, ..) in &ESTABLISHING {
-                    let tested = narrowed[position].intersect(&Type::of_domains(*domains));
+                    let tested = narrowed[position]
+                        .intersect_within(&Type::of_domains(*domains), referenced);
                     if tested.is_empty() || narrowed[position].is_subset(&tested, referenced) {
                         continue;
                     }
@@ -395,7 +428,7 @@ fn establishing_hint(
     }
 
     let allowed = required.domains();
-    let kept = held.domains() & allowed;
+    let kept = referenced.domains_of(held) & allowed;
     let fitting = |domains: DomainSet| kept.is_subset(domains) && domains.is_subset(allowed);
     let single = ESTABLISHING
         .iter()

@@ -51,9 +51,13 @@ pub(crate) struct TranslationState {
     pub(crate) type_definitions: HashMap<String, TypeExpression>,
     /// The type names, each with the type names that it fits, by type name.
     pub(crate) type_names: HashMap<String, TypeName>,
-    /// The types of the type names.
+    /// The types of the type names, and the places that the `seeds` refer to.
+    ///
+    /// The places describe what the tables store, and persist with the `seeds`.
     pub(crate) referenced_types: ReferencedTypes,
     /// Per table, the initial column types from the facts and import formats.
+    ///
+    /// Every tuple and map in them is a place in `referenced_types`.
     pub(crate) seeds: HashMap<TableId, Vec<Type>>,
     /// The imported predicates whose column types are not known before loading,
     /// and the `@input` predicates.
@@ -78,7 +82,7 @@ impl TranslationState {
         self.arguments = PredicateArguments::default();
         self.type_definitions.clear();
         self.type_names.clear();
-        self.referenced_types = ReferencedTypes::default();
+        self.referenced_types.clear_definitions();
         self.inputs.clear();
     }
 

@@ -30,18 +30,6 @@ impl Shape for TupleShape {
         self.elements.len().cmp(&other.elements.len())
     }
 
-    fn merge(&self, other: &Self) -> Self {
-        Self {
-            label: self.label.clone(),
-            elements: self
-                .elements
-                .iter()
-                .zip(&other.elements)
-                .map(|(left, right)| left.union(right))
-                .collect(),
-        }
-    }
-
     fn intersect(&self, other: &Self, component: Component<'_>) -> Option<Self> {
         if self.elements.len() != other.elements.len() {
             return None;
@@ -76,21 +64,24 @@ impl Shape for TupleShape {
         self.elements.iter()
     }
 
-    fn with_components(&self, change: impl Fn(&Type) -> Type) -> Self {
+    fn with_component(&self, position: usize, component: Type) -> Self {
+        let mut elements = self.elements.clone();
+        elements[position] = component;
+
+        Self {
+            label: self.label.clone(),
+            elements,
+        }
+    }
+
+    fn with_components(&self, change: &mut dyn FnMut(&Type) -> Type) -> Self {
         Self {
             label: self.label.clone(),
             elements: self.elements.iter().map(change).collect(),
         }
     }
 
-    fn capped(&self, depth: usize) -> Self {
-        Self {
-            label: self.label.clone(),
-            elements: self
-                .elements
-                .iter()
-                .map(|element| element.capped(depth - 1))
-                .collect(),
-        }
+    fn into_type(self) -> Type {
+        Type::tuple(self)
     }
 }

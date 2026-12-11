@@ -61,18 +61,16 @@ impl Display for TypeSyntax<'_> {
         let mut writer = Writer {
             types: self.types,
             letters: Vec::new(),
+            contained: Vec::new(),
         };
-        writer.write(f, self.datatype, None)?;
+        writer.write(f, self.datatype)?;
 
         // Writing an equation can add letters, whose equations follow.
         let mut written = 0;
-        while let Some(reference) = writer.letters.get(written).cloned() {
+        while let Some(lettered) = writer.letters.get(written).cloned() {
             let joint = if written == 0 { "where" } else { "and" };
             write!(f, " {joint} {} = ", Letter(written))?;
-            match self.types.and_then(|types| types.referenced(&reference)) {
-                Some(referenced) => writer.write(f, referenced, Some(&reference))?,
-                None => f.write_str(BaseType::Any.name())?,
-            }
+            writer.write_out(f, &lettered)?;
             written += 1;
         }
 
@@ -98,28 +96,42 @@ impl Display for Letter {
 struct Writer<'a> {
     /// What the type refers to, if it is known.
     types: Option<&'a ReferencedTypes>,
-    /// The table columns that the written text refers to by a letter, in the order of their
-    /// letters.
-    letters: Vec<Reference>,
+    /// The types that the written text gives a letter, in the order of their letters.
+    ///
+    /// Each is as [read](Writer::read) returns it.
+    letters: Vec<Type>,
+    /// For the types that were asked about, whether they contain themselves.
+    contained: Vec<(Type, bool)>,
 }
 
 impl Writer<'_> {
     /// Writes a type.
     ///
-    /// `defined` is the table column whose equation the type is the right side of.
-    /// Any other type that equals the type of a table column it refers to is written as that
-    /// column's letter.
-    fn write(
-        &mut self,
-        f: &mut Formatter<'_>,
-        datatype: &Type,
-        defined: Option<&Reference>,
-    ) -> fmt::Result {
-        if defined.is_none()
-            && let Some(column) = self.same_column(datatype)
-        {
-            return write!(f, "{}", self.letter(&column));
+    /// A type that contains itself, in a component at any level of what its references
+    /// stand for, is written as a letter, whose equation follows the type.
+    /// Any other type is written out.
+    fn write(&mut self, f: &mut Formatter<'_>, datatype: &Type) -> fmt::Result {
+        let datatype = self.read(datatype);
+        if self.contains_itself(&datatype) {
+            return write!(f, "{}", self.letter(&datatype));
         }
+
+        self.write_out(f, &datatype)
+    }
+
+    /// Returns a type without the parts that have no value.
+    fn read(&self, datatype: &Type) -> Type {
+        match self.types {
+            Some(types) => datatype.without_valueless(types),
+            None => datatype.clone(),
+        }
+    }
+
+    /// Writes a type out: its domains, its shapes, and the shapes of what its references
+    /// stand for. Only a type name is written as the name.
+    fn write_out(&mut self, f: &mut Formatter<'_>, datatype: &Type) -> fmt::Result {
+        let (written, named, unknown) = self.standing(datatype);
+        let datatype = &written;
 
         let mut first = true;
         let mut separate = |f: &mut Formatter<'_>| -> fmt::Result {
@@ -130,25 +142,30 @@ impl Writer<'_> {
             Ok(())
         };
 
+        // A reference that is not known may stand for any value.
+        if unknown {
+            return f.write_str(BaseType::Any.name());
+        }
+
         // The values with a type name are written as the type name alone.
-        let mut named = DomainSet::EMPTY;
+        let mut named_domains = DomainSet::EMPTY;
         let mut names: Vec<&TypeName> = Vec::new();
         for (domain, of_domain) in datatype.type_names() {
-            named = named.with(domain);
+            named_domains = named_domains.with(domain);
             for name in of_domain {
                 if !names.contains(&name) {
                     names.push(name);
                 }
             }
         }
-        for name in names {
+        for name in names.iter().copied().chain(&named) {
             separate(f)?;
             f.write_str(name.as_str())?;
         }
 
         let mut domains = datatype.domains();
         for domain in ValueDomain::ALL {
-            if named.contains(domain) {
+            if named_domains.contains(domain) {
                 domains = domains.without(domain);
             }
         }
@@ -195,14 +212,6 @@ impl Writer<'_> {
             }
         }
 
-        for reference in self.kept_references(datatype.references(), defined) {
-            separate(f)?;
-            match reference {
-                Reference::Named(name) => f.write_str(name.as_str())?,
-                column @ Reference::Column(..) => write!(f, "{}", self.letter(column))?,
-            }
-        }
-
         if first {
             f.write_str("no value")?;
         }
@@ -210,12 +219,53 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Returns the letter of a table column, a new one if the column has none yet.
-    fn letter(&mut self, column: &Reference) -> Letter {
-        let index = match self.letters.iter().position(|known| known == column) {
+    /// Returns what a type stands for one level down: its own domains and shapes with those
+    /// of what its references stand for, the type names that it refers to,
+    /// and whether it refers to something that is not known.
+    ///
+    /// A type name that the other parts already cover is left out.
+    fn standing(&self, datatype: &Type) -> (Type, Vec<TypeName>, bool) {
+        let mut written = datatype.without_references();
+        let mut named: Vec<TypeName> = Vec::new();
+        let mut unknown = false;
+        for reference in datatype.references() {
+            match (reference, self.types) {
+                (Reference::Named(name), _) => named.push(name.clone()),
+                (other, Some(types)) => match types.referenced(other) {
+                    Some(standing) => {
+                        let read = standing.without_valueless(types);
+                        let (inner, inner_named, inner_unknown) = self.standing(&read);
+
+                        // The tuples and maps under a type name are written as the name,
+                        // apart from those of the other references.
+                        let mut plain = DomainSet::ANY;
+                        for (domain, names) in inner.type_names() {
+                            if DomainSet::STRUCTURED.contains(domain) {
+                                plain = plain.without(domain);
+                                named.extend(names.iter().cloned());
+                            }
+                        }
+                        written = written.union(&inner.intersect(&Type::of_domains(plain)));
+                        named.extend(inner_named);
+                        unknown |= inner_unknown;
+                    }
+                    None => unknown = true,
+                },
+                (_, None) => unknown = true,
+            }
+        }
+        named.sort();
+        named.dedup();
+
+        (written, named, unknown)
+    }
+
+    /// Returns the letter of a type, a new one if the type has none yet.
+    fn letter(&mut self, datatype: &Type) -> Letter {
+        let index = match self.letters.iter().position(|known| known == datatype) {
             Some(index) => index,
             None => {
-                self.letters.push(column.clone());
+                self.letters.push(datatype.clone());
                 self.letters.len() - 1
             }
         };
@@ -223,69 +273,37 @@ impl Writer<'_> {
         Letter(index)
     }
 
-    /// Returns a table column that the type refers to, directly or through other columns,
-    /// and whose type is the same as the type.
-    fn same_column(&self, datatype: &Type) -> Option<Reference> {
-        let types = self.types?;
-        if !datatype.references().is_empty() {
-            return None;
+    /// Returns whether a type contains itself: whether a component, at any level,
+    /// of the shapes that the type stands for is the type again.
+    fn contains_itself(&mut self, datatype: &Type) -> bool {
+        if datatype.references().is_empty() {
+            return false;
+        }
+        if let Some((_, contained)) = self.contained.iter().find(|(known, _)| known == datatype) {
+            return *contained;
         }
 
-        let mut reached: Vec<&Reference> = Vec::new();
-        let mut pending: Vec<&Type> = vec![datatype];
+        let mut reached: Vec<Type> = Vec::new();
+        let mut pending: Vec<Type> = vec![datatype.clone()];
+        let mut contained = false;
         while let Some(reading) = pending.pop() {
-            for reference in reading.references() {
-                if matches!(reference, Reference::Column(..)) && !reached.contains(&reference) {
-                    reached.push(reference);
-                    pending.extend(types.referenced(reference));
+            let (written, _, _) = self.standing(&reading);
+            for component in components(&written) {
+                let component = self.read(component);
+                if component == *datatype {
+                    contained = true;
+                    pending.clear();
+                    break;
+                }
+                if !component.references().is_empty() && !reached.contains(&component) {
+                    reached.push(component.clone());
+                    pending.push(component);
                 }
             }
-            pending.extend(components(reading));
         }
+        self.contained.push((datatype.clone(), contained));
 
-        // A column with a letter goes first, so that one type is written as one letter.
-        reached.sort_by_key(|reference| {
-            self.letters
-                .iter()
-                .position(|known| known == *reference)
-                .unwrap_or(usize::MAX)
-        });
-        reached
-            .into_iter()
-            .find(|reference| types.referenced(reference) == Some(datatype))
-            .cloned()
-    }
-
-    /// Returns the references of a type without each one whose values another one contains.
-    ///
-    /// Of two references that contain each other, the one that `defined` gives stays,
-    /// or else the first.
-    fn kept_references<'r>(
-        &self,
-        references: &'r [Reference],
-        defined: Option<&Reference>,
-    ) -> Vec<&'r Reference> {
-        let Some(types) = self.types else {
-            return references.iter().collect();
-        };
-        let contains = |outer: &Reference, inner: &Reference| {
-            Type::reference(inner.clone()).is_subset(&Type::reference(outer.clone()), types)
-        };
-
-        references
-            .iter()
-            .enumerate()
-            .filter(|&(index, reference)| {
-                !references.iter().enumerate().any(|(other_index, other)| {
-                    other_index != index
-                        && contains(other, reference)
-                        && (!contains(reference, other)
-                            || Some(other) == defined
-                            || (Some(reference) != defined && other_index < index))
-                })
-            })
-            .map(|(_, reference)| reference)
-            .collect()
+        contained
     }
 
     /// Writes a tuple shape as `label(t1, t2)`.
@@ -300,7 +318,7 @@ impl Writer<'_> {
                 f.write_str(", ")?;
             }
 
-            self.write(f, element, None)?;
+            self.write(f, element)?;
         }
 
         f.write_str(")")
@@ -329,7 +347,7 @@ impl Writer<'_> {
             }
 
             f.write_str(": ")?;
-            self.write(f, value, None)?;
+            self.write(f, value)?;
         }
 
         f.write_str("}")

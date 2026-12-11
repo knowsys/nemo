@@ -6,11 +6,11 @@ use crate::value::{DomainSet, ValueDomain, typing::TypeName};
 ///
 /// A domain without an entry has no type name.
 /// The entries are sorted by domain.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(super) struct Names(Vec<(ValueDomain, Naming)>);
 
 /// What is known of the type names of the values of one domain.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Naming {
     /// Every value has one of these type names.
     ///

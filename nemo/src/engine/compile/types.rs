@@ -2,18 +2,20 @@
 //! columns.
 //!
 //! A monotone fixpoint computes, per predicate column,
-//! an upper bound on the [types](Type) of the values that it can hold,
-//! with tuple and map types refined to their element types up to a fixed depth.
-//! The facts and import formats give the initial types, and the rules propagate them:
-//! body variables intersect the columns that they join,
-//! and heads take the union of what their rules can write.
+//! an upper bound on the [types](Type) of the values that it can hold.
+//! The type of a column is a set of scalar domains and of places.
+//! A tuple or a map is described by the place where the program makes it:
+//! a fact, a constant, or an instruction of a rule that builds a structure.
+//! The place has the shape of the structure, with what each of its fields can be,
+//! which is a set of domains and places again.
+//! So the type of a list is a place whose field refers to the place itself,
+//! and no type grows with the depth of the values that a recursion builds.
+//! The places are kept in the table that the types refer to, a [ReferencedTypes].
 //!
-//! A rule that builds a structure around a value of its own recursion would build a deeper
-//! type in every round.
-//! The type of such a structure refers to the table column that the value is read from,
-//! in place of a copy of that column's type, so the type of a list contains itself.
-//! The analysis therefore keeps the column types in the table that the types refer to,
-//! a [ReferencedTypes].
+//! The facts and import formats give the initial types, and the rules propagate them:
+//! a body variable has the places of the columns that it joins that can be places of all
+//! of them, and a head takes what its rules can write.
+//! A test against a type that the program writes narrows a place exactly, at every level.
 //!
 //! The warnings are proofs against this over-approximation, so they have no false positives:
 //! a rule whose body no value can match at some position *cannot* fire,
@@ -39,16 +41,13 @@ use nemo_physical::{
 use crate::{
     analysis::PredicateDeclaration,
     diagnostics::TypeError,
-    engine::{
-        compile::{compiled::CompiledRule, strata::Recursion},
-        stores::Registered,
-    },
+    engine::{compile::compiled::CompiledRule, stores::Registered},
     model::Span,
 };
 
 use self::{
-    columns::{AnalyzedRule, condition_tests, each_write, joined_columns, rule_columns},
-    declarations::declaration_violations,
+    columns::{RuleColumns, RulePlaces, condition_tests, each_write, rule_columns, tested_types},
+    declarations::{AnalyzedTypes, declaration_violations},
     proofs::{
         ProofContext, never_fires_warning, passing_type_tests, type_name_clashes, unshown_casts,
     },
@@ -102,10 +101,16 @@ impl AnalysisInputs<'_> {
     /// An open predicate, which is an `@input` or an import whose column types are not known
     /// before loading, can hold whatever its declaration allows, or anything without one.
     /// Every other table starts from the column types of its facts and imports.
-    fn initial_types(&self) -> HashMap<TableId, Vec<Type>> {
+    ///
+    /// A tuple or map that a declaration writes gets a place of its own in `types`,
+    /// as the place of a written type.
+    fn initial_types(&self, types: &mut ReferencedTypes) -> HashMap<TableId, Vec<Type>> {
         self.predicates
             .iter()
-            .map(|(name, &registered)| (registered.table, self.initial_columns(name, registered)))
+            .map(|(name, &registered)| {
+                let columns = self.initial_columns(name, registered, Some(&mut *types));
+                (registered.table, columns)
+            })
             .collect()
     }
 
@@ -114,28 +119,41 @@ impl AnalysisInputs<'_> {
     /// An open predicate may hold anything that its declaration allows,
     /// and any other predicate what its seeds say,
     /// with the type names that its declaration gives.
-    fn initial_columns(&self, name: &str, Registered { table, width }: Registered) -> Vec<Type> {
-        let declared = self.declared_columns(name, width);
+    ///
+    /// If `places` is given, a tuple or map that the declaration writes gets a place of its
+    /// own there, as the place of a written type.
+    /// The seeds have their structures at places already.
+    fn initial_columns(
+        &self,
+        name: &str,
+        Registered { table, width }: Registered,
+        mut places: Option<&mut ReferencedTypes>,
+    ) -> Vec<Type> {
+        let declared: Option<Vec<Type>> = self.declared_columns(name, width).map(|declared| {
+            declared
+                .iter()
+                .map(|written| match places.as_deref_mut() {
+                    Some(places) => places.placed_written(written),
+                    None => written.clone(),
+                })
+                .collect()
+        });
         if self.open.contains(name) {
-            return match declared {
-                Some(declared) => declared.to_vec(),
-                None => vec![Type::ANY; width],
-            };
+            return declared.unwrap_or_else(|| vec![Type::ANY; width]);
         }
+        let Some(seeds) = self.seeds.get(&table) else {
+            return vec![Type::EMPTY; width];
+        };
+        let Some(declared) = declared else {
+            return seeds.clone();
+        };
 
-        self.seeds.get(&table).map_or_else(
-            || vec![Type::EMPTY; width],
-            |seeds| {
-                seeds
-                    .iter()
-                    .enumerate()
-                    .map(|(position, seed)| match declared {
-                        Some(declared) => seed.written_into(&declared[position]),
-                        None => seed.clone(),
-                    })
-                    .collect()
-            },
-        )
+        let referenced = places.as_deref().unwrap_or(self.declared.referenced);
+        seeds
+            .iter()
+            .zip(&declared)
+            .map(|(seed, declared)| seed.written_into(declared, referenced))
+            .collect()
     }
 
     /// Returns the declared column types of a predicate with the given number of columns,
@@ -165,7 +183,7 @@ impl AnalysisInputs<'_> {
     ///
     /// Panics if the predicate is not registered.
     pub(crate) fn input_column_types(&self, name: &str) -> Vec<Type> {
-        self.initial_columns(name, self.predicates[name])
+        self.initial_columns(name, self.predicates[name], None)
     }
 
     /// Returns the errors of declarations whose number of columns differs from their
@@ -257,9 +275,31 @@ pub(crate) fn analyze(
             (table, TableName { predicate })
         })
         .collect();
-    let recursion = Recursion::of(rules);
+    // Every tuple and map of a written type gets a place of its own.
     let mut table = declared.referenced.clone();
-    *table.columns_mut() = inputs.initial_types();
+    table.flatten_definitions();
+    let initial = inputs.initial_types(&mut table);
+    let declared_columns: HashMap<TableId, Vec<Type>> = inputs
+        .declared_by_table()
+        .into_iter()
+        .map(|(id, columns)| {
+            let columns = columns
+                .iter()
+                .map(|column| table.placed_written(column))
+                .collect();
+            (id, columns)
+        })
+        .collect();
+    *table.columns_mut() = initial;
+    for rule in rules {
+        for tested in tested_types(rule) {
+            table.placed_written(tested);
+        }
+    }
+    let places: Vec<RulePlaces> = rules
+        .iter()
+        .map(|rule| RulePlaces::of(rule, &mut table))
+        .collect();
     let mut problems: Vec<TypeFinding> = inputs
         .declared_arity_problems()
         .into_iter()
@@ -268,7 +308,7 @@ pub(crate) fn analyze(
             diagnostic,
         })
         .collect();
-    grow_to_fixpoint(rules, &mut table, &recursion, &inputs.declared_by_table());
+    grow_to_fixpoint(rules, &mut table, &declared_columns, &places);
 
     // The proofs about each rule.
     let referenced = &table;
@@ -282,18 +322,24 @@ pub(crate) fn analyze(
             continue;
         }
 
-        let analyzed = AnalyzedRule {
-            rule,
-            index,
-            recursion: &recursion,
+        let RuleColumns {
+            joined, columns, ..
+        } = rule_columns(rule, &places[index], referenced);
+
+        // A written type can have no value, and the analysis does not read that.
+        // The proofs do: a column without values has the empty type for them.
+        let read = |columns: Vec<Type>| -> Vec<Type> {
+            columns
+                .iter()
+                .map(|column| column.without_valueless(referenced))
+                .collect()
         };
-        let columns = rule_columns(analyzed, referenced);
+        let (joined, columns) = (read(joined), read(columns));
         if rule.never_fires {
             rules_columns.push(columns);
             continue;
         }
 
-        let joined = joined_columns(analyzed, referenced);
         let context = ProofContext {
             source: *source,
             types,
@@ -323,7 +369,10 @@ pub(crate) fn analyze(
                         *source,
                         &written,
                         inputs,
-                        referenced,
+                        AnalyzedTypes {
+                            referenced,
+                            placed: &declared_columns,
+                        },
                         &table_names,
                         &mut found,
                     );
@@ -338,6 +387,7 @@ pub(crate) fn analyze(
         rules_columns.push(columns);
     }
 
+    table.forget_read_elements();
     Analysis {
         types: table,
         rule_columns: rules_columns,
@@ -345,41 +395,72 @@ pub(crate) fn analyze(
     }
 }
 
-/// Grows the column types in `types` to the fixpoint:
-/// each head takes the union of what its rules can write, until nothing grows.
+/// Grows the types in `types` to the fixpoint:
+/// each head takes the union of what its rules can write, and each place of a rule the
+/// union of what the analyses of the rule find for it, until nothing grows.
 ///
 /// A value written into a column that `declared` has a type for gets the type names that
 /// the declaration gives.
-/// The refinement depth is capped, so the lattice is finite and this terminates.
+///
+/// A type that is kept is a set of domains and of references to places, and so is each
+/// component of the shapes that a place has. The places are those of the facts, of the
+/// written types and of the instructions of the rules that make structures. So there are
+/// finitely many types that can be kept, every kept type only grows, and this ends.
 fn grow_to_fixpoint(
     rules: &[CompiledRule],
     types: &mut ReferencedTypes,
-    recursion: &Recursion,
-    declared: &HashMap<TableId, &[Type]>,
+    declared: &HashMap<TableId, Vec<Type>>,
+    places: &[RulePlaces],
 ) {
+    // An analysis of a rule reads the columns of its body atoms and the places.
+    // With all of them as they were when the rule was last analyzed, it finds the same.
+    let mut table_changes: HashMap<TableId, u64> = HashMap::new();
+    let mut read: Vec<Option<ReadByRule>> = rules.iter().map(|_| None).collect();
     loop {
         let mut changed = false;
+        types.remember_read_elements();
         for (index, rule) in rules.iter().enumerate() {
             if rule.never_fires || rule.fetches() {
                 continue;
             }
 
-            let analyzed = AnalyzedRule {
-                rule,
-                index,
-                recursion,
+            let reading = ReadByRule {
+                place_changes: types.place_changes(),
+                table_changes: rule
+                    .body
+                    .iter()
+                    .map(|atom| table_changes.get(&atom.table).copied().unwrap_or(0))
+                    .collect(),
             };
-            let columns = rule_columns(analyzed, types);
+            if read[index].as_ref() == Some(&reading) {
+                continue;
+            }
+            read[index] = Some(reading);
+
+            // An analysis reads the places of the rule as the analysis before it left them,
+            // so the rule is analyzed until its places stay as they are.
+            let columns = loop {
+                let analysis = rule_columns(rule, &places[index], types);
+                if !analysis.keep_made(types) {
+                    break analysis.columns;
+                }
+
+                changed = true;
+            };
+
             let mut writes = Vec::new();
             each_write(rule, &columns, types, |table, position, written, _| {
-                let written = written.without_name_clashes();
+                writes.push((table, position, written.without_name_clashes()));
+            });
+
+            for (table, position, written) in writes {
+                // A column has no shapes of its own: a structure that is written with its
+                // shapes, as a constant is, gets the place of its type.
+                let written = types.placed(&written);
                 let written = match declared.get(&table) {
-                    Some(declared) => written.written_into(&declared[position]),
+                    Some(declared) => written.written_into(&declared[position], types),
                     None => written,
                 };
-                writes.push((table, position, written));
-            });
-            for (table, position, written) in writes {
                 let target = &mut types
                     .columns_mut()
                     .get_mut(&table)
@@ -387,6 +468,7 @@ fn grow_to_fixpoint(
                 let grown = target.union(&written);
                 if grown != *target {
                     *target = grown;
+                    *table_changes.entry(table).or_default() += 1;
                     changed = true;
                 }
             }
@@ -396,4 +478,13 @@ fn grow_to_fixpoint(
             break;
         }
     }
+}
+
+/// What an analysis of a rule read, as far as it can change.
+#[derive(Debug, PartialEq, Eq)]
+struct ReadByRule {
+    /// The number of changes to the types of places.
+    place_changes: u64,
+    /// The number of changes to the column types of the table of each body atom.
+    table_changes: Vec<u64>,
 }

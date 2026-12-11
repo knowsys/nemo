@@ -220,7 +220,7 @@ fn conditions_narrow_what_a_rule_writes() {
             .column_types(predicate)
             .expect("registered")
             .iter()
-            .map(|datatype| TypeSyntax::of(datatype).to_string())
+            .map(|datatype| engine.type_syntax(datatype).to_string())
             .collect()
     };
 
@@ -589,7 +589,7 @@ fn a_write_not_shown_to_fit_is_an_error() {
         ))
         .expect_err("`p` may hold a string");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
-    assert_eq!(problem.field("written"), Some("string | int"));
+    assert_eq!(problem.field("written"), Some("string"));
     assert_eq!(problem.field("declared"), Some("int"));
     assert!(
         problem
@@ -613,6 +613,18 @@ fn a_write_not_shown_to_fit_is_an_error() {
     ");
     assert_eq!(count(&mut engine, "q"), 1);
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+
+    // Of the pairs that `v` may hold, those of an integer and a string are in neither
+    // declared type, and the error names only them.
+    let problem = Engine::new()
+        .set_program(parse(
+            "@declare q((int, int) | (string, string)) .
+             v((1, 2)) . v((\"a\", \"b\")) . v((1, \"b\")) .
+             q(?x) :- v(?x) .",
+        ))
+        .expect_err("`v` may hold a pair of an integer and a string");
+    assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
+    assert_eq!(problem.field("written"), Some("(int, string)"));
 }
 
 /// The error for a computed head value that may not fit its declaration notes where the
@@ -920,7 +932,7 @@ fn inferred_types_are_readable() {
         panic!("one column");
     };
 
-    assert_eq!(TypeSyntax::of(located).to_string(), "point(int, int)");
+    assert_eq!(engine.type_syntax(located).to_string(), "point(int, int)");
 }
 
 /// A typed parameter with a value outside its type is an error.

@@ -294,13 +294,17 @@ impl Engine {
                 continue;
             };
 
-            let seeds = self
-                .translation
+            // The inferred types refer to places of the analysis that inferred them.
+            let translation = &mut self.translation;
+            let seeds = translation
                 .seeds
                 .entry(registered.table)
                 .or_insert_with(|| vec![Type::EMPTY; inferred.len()]);
             for (seed, inferred) in seeds.iter_mut().zip(inferred) {
-                *seed = seed.union(inferred);
+                let carried = translation
+                    .referenced_types
+                    .carried(inferred, &loaded.compiled.types);
+                *seed = seed.union(&carried);
             }
         }
     }
@@ -331,7 +335,8 @@ impl Engine {
         for row in &rows {
             for (seed, &value) in seeds.iter_mut().zip(row) {
                 let value = decode_stored(&self.stores.dictionary, value);
-                *seed = seed.union(&Type::of_value(value));
+                let whole = Type::of_whole_value(value);
+                *seed = seed.union(&self.translation.referenced_types.placed(&whole));
             }
             buffer.push_row(row);
         }

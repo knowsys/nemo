@@ -470,7 +470,7 @@ impl Validator<'_> {
                 return Err(TypeError::ExistingValuesExcluded {
                     name: name.to_owned(),
                     column: column + 1,
-                    stored: TypeSyntax::of(seed).to_string(),
+                    stored: TypeSyntax::within(seed, &self.state.referenced_types).to_string(),
                 }
                 .at(span));
             }

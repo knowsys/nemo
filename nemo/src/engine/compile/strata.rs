@@ -257,43 +257,6 @@ fn component_of(components: &[Vec<usize>], count: usize) -> Vec<usize> {
     component_of
 }
 
-/// Which predicates each rule reads within its own recursion.
-#[derive(Debug)]
-pub(crate) struct Recursion {
-    /// The rules that derive each predicate.
-    derived_by: HashMap<TableId, Vec<usize>>,
-    /// The strongly connected component of each rule in the dependency graph,
-    /// without restrain edges.
-    component_of: Vec<usize>,
-}
-
-impl Recursion {
-    /// Finds the recursions of the compiled rules.
-    ///
-    /// They are those of the dependency graph without restrain edges,
-    /// since a rule derives no fact from the facts of a rule that restrains it.
-    pub(crate) fn of(rules: &[CompiledRule]) -> Self {
-        let derived_by = derived_by(rules);
-        let components = tarjan(&edges(rules, &derived_by));
-        let component_of = component_of(&components, rules.len());
-
-        Self {
-            derived_by,
-            component_of,
-        }
-    }
-
-    /// Returns whether what the rule derives can reach the predicate again:
-    /// whether a rule that derives the predicate depends on the rule at index `rule`.
-    pub(crate) fn reads_own(&self, rule: usize, predicate: TableId) -> bool {
-        self.derived_by
-            .get(&predicate)
-            .into_iter()
-            .flatten()
-            .any(|&producer| self.component_of[producer] == self.component_of[rule])
-    }
-}
-
 /// Returns the strongly connected components of the graph that `edges` gives over the rules,
 /// in topological order, so that each component comes after the components with an edge to
 /// it.

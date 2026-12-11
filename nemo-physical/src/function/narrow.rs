@@ -14,8 +14,8 @@ use crate::{
         infer::{self, Inferred},
     },
     value::{
-        DataValue, DomainSet, LabelBound, MapShape, ReferencedTypes, TupleShape, Type, ValueDomain,
-        ValueRef,
+        DataValue, DomainSet, LabelBound, MapShape, Reference, ReferencedTypes, TupleShape, Type,
+        ValueDomain, ValueRef,
     },
 };
 
@@ -93,18 +93,31 @@ struct Tree<'a> {
     types: &'a [TestedType],
 }
 
+/// The parts of a stack program that narrowing reads.
+#[derive(Clone, Copy)]
+pub(super) struct Program<'a> {
+    /// The instructions.
+    pub(super) operations: &'a [OpCode],
+    /// The constants.
+    pub(super) constants: &'a [DataValue],
+    /// The types that the instructions refer to.
+    pub(super) types: &'a [TestedType],
+}
+
 /// Returns the input types narrowed to the values for which the program can yield `outcome`.
 ///
-/// `operations`, `constants` and `types` make up the program.
 /// The other parameters are those of [StackProgram::narrow](super::StackProgram::narrow).
 pub(super) fn narrow(
-    operations: &[OpCode],
-    constants: &[DataValue],
-    types: &[TestedType],
+    program: Program<'_>,
     inputs: &[Type],
     referenced: &ReferencedTypes,
     outcome: &Outcome,
 ) -> Vec<Type> {
+    let Program {
+        operations,
+        constants,
+        types,
+    } = program;
     let mut operands = Vec::with_capacity(operations.len());
     let mut known: Vec<Inferred> = Vec::with_capacity(operations.len());
     let mut stack: Vec<usize> = Vec::new();
@@ -216,8 +229,9 @@ impl Tree<'_> {
             OpCode::InType(index) => match required.truth() {
                 Some(true) => {
                     let held = self.known[operands[0]].bound();
-                    let tested = self.types[usize::from(index)]
-                        .datatype()
+                    let tested = self
+                        .referenced
+                        .as_placed_written(self.types[usize::from(index)].datatype())
                         .without_type_names_of(&held);
                     self.narrow(operands[0], &Required::within(tested), inputs)
                 }
@@ -240,7 +254,7 @@ impl Tree<'_> {
             OpCode::Equal if required.truth() == Some(true) => {
                 let (left, right) = (operands[0], operands[1]);
                 let equal_to = |other: usize| {
-                    let domains = equatable(self.known[other].domains());
+                    let domains = equatable(self.domains(&self.known[other].bound()));
 
                     Required::within(Type::of_domains(domains))
                 };
@@ -288,32 +302,43 @@ impl Tree<'_> {
                 _ => None,
             }
         };
+        // The shapes that the requirement has, and those of what its references stand for.
         let required = required.bound();
+        let required = self.referenced.standing(&required)?;
+        let tuple_shapes = || -> Option<Vec<&TupleShape>> {
+            let shaped = required
+                .iter()
+                .filter(|standing| standing.domains().contains(ValueDomain::Tuple));
+            let shapes: Option<Vec<&[TupleShape]>> =
+                shaped.map(|standing| standing.tuple_shapes()).collect();
+            Some(shapes?.into_iter().flatten().collect())
+        };
+        let map_shapes = || -> Option<Vec<&MapShape>> {
+            let shaped = required
+                .iter()
+                .filter(|standing| standing.domains().contains(ValueDomain::Map));
+            let shapes: Option<Vec<&[MapShape]>> =
+                shaped.map(|standing| standing.map_shapes()).collect();
+            Some(shapes?.into_iter().flatten().collect())
+        };
         match operation {
             OpCode::Tuple(_) | OpCode::LabeledTuple(_) => {
                 let (label, elements) = match operation {
                     OpCode::Tuple(_) => (None, &operands[..]),
                     _ => (label(operands[0])?, &operands[1..]),
                 };
-                let shapes = required.tuple_shapes()?;
-                let mut fields = vec![Type::EMPTY; elements.len()];
-                for shape in shapes {
-                    if !shape.label.admits(label.as_deref())
-                        || shape.elements.len() != elements.len()
-                    {
-                        continue;
-                    }
-                    for (field, element) in fields.iter_mut().zip(&shape.elements) {
-                        *field = field.union(element);
-                    }
-                }
-                Some(
-                    elements
-                        .iter()
-                        .copied()
-                        .zip(self.resolved(fields))
-                        .collect(),
-                )
+                let shapes = tuple_shapes()?;
+                let fitting: Vec<&TupleShape> = shapes
+                    .into_iter()
+                    .filter(|shape| {
+                        shape.label.admits(label.as_deref())
+                            && shape.elements.len() == elements.len()
+                    })
+                    .collect();
+                let fields = (0..elements.len()).map(|field| {
+                    Type::union_of(fitting.iter().map(|shape| &shape.elements[field]))
+                });
+                Some(elements.iter().copied().zip(fields).collect())
             }
             OpCode::Map(_) | OpCode::LabeledMap(_) => {
                 let (label, pairs) = match operation {
@@ -324,7 +349,7 @@ impl Tree<'_> {
                     .chunks(2)
                     .map(|pair| self.known[pair[0]].exact())
                     .collect::<Option<_>>()?;
-                let shapes = required.map_shapes()?;
+                let shapes = map_shapes()?;
                 let mut fields = vec![Type::EMPTY; keys.len()];
                 for shape in shapes {
                     if !shape.label.admits(label.as_deref()) || shape.pairs().len() != keys.len() {
@@ -339,27 +364,16 @@ impl Tree<'_> {
                         *field = field.union(value);
                     }
                 }
-                Some(
-                    pairs
-                        .chunks(2)
-                        .map(|pair| pair[1])
-                        .zip(self.resolved(fields))
-                        .collect(),
-                )
+                Some(pairs.chunks(2).map(|pair| pair[1]).zip(fields).collect())
             }
             _ => None,
         }
     }
 
-    /// Returns the types of the fields of required shapes
-    /// with their references replaced by what they stand for.
-    ///
-    /// An operand is narrowed by the domains and shapes of its field,
-    /// which a reference does not show.
-    fn resolved(&self, fields: Vec<Type>) -> impl Iterator<Item = Type> {
-        fields
-            .into_iter()
-            .map(|field| self.referenced.resolved(&field).into_owned())
+    /// Returns the domains that the values of a type can lie in,
+    /// with those of what its references stand for.
+    fn domains(&self, datatype: &Type) -> DomainSet {
+        self.referenced.domains_of(datatype)
     }
 
     /// Returns the inputs narrowed by the signature of a node's instruction.
@@ -375,11 +389,11 @@ impl Tree<'_> {
         let operands = &self.operands[node];
         let domains: Vec<DomainSet> = operands
             .iter()
-            .map(|&operand| self.known[operand].domains())
+            .map(|&operand| self.domains(&self.known[operand].bound()))
             .collect();
         let within = operation
             .signature()
-            .narrow(&domains, required.bound().domains());
+            .narrow(&domains, self.domains(&required.bound()));
         operands
             .iter()
             .zip(within)
@@ -438,21 +452,13 @@ impl Tree<'_> {
             ValueRef::String("") => None,
             _ => return Type::EMPTY,
         };
-        let exactly = LabelBound::Exactly(label.clone());
         let carries = |bound: &LabelBound| bound.admits(label.as_deref());
         self.select(
             structure,
-            |shape| {
-                carries(&shape.label).then(|| TupleShape {
-                    label: exactly.clone(),
-                    elements: shape.elements.clone(),
-                })
-            },
-            |shape| {
-                carries(&shape.label).then(|| {
-                    MapShape::new(exactly.clone(), shape.pairs().to_vec())
-                        .expect("the shape holds each key once")
-                })
+            Selection {
+                tuple: &|shape| carries(&shape.label),
+                map: &|shape| carries(&shape.label),
+                label: Some(&LabelBound::Exactly(label.clone())),
             },
         )
     }
@@ -464,8 +470,11 @@ impl Tree<'_> {
     fn of_length(&self, structure: &Type, length: usize) -> Type {
         let selected = self.select(
             structure,
-            |shape| (shape.elements.len() == length).then(|| shape.clone()),
-            |shape| (shape.pairs().len() == length).then(|| shape.clone()),
+            Selection {
+                tuple: &|shape| shape.elements.len() == length,
+                map: &|shape| shape.pairs().len() == length,
+                label: None,
+            },
         );
         if structure.domains().contains(ValueDomain::Tuple) && structure.tuple_shapes().is_none() {
             let others = Type::of_domains(DomainSet::ANY.without(ValueDomain::Tuple));
@@ -484,30 +493,33 @@ impl Tree<'_> {
     fn keyed(&self, structure: &Type, key: ValueRef<'_>, held: bool) -> Type {
         self.select(
             structure,
-            |shape| Some(shape.clone()),
-            |shape| (shape.value_at(key).is_some() == held).then(|| shape.clone()),
+            Selection {
+                tuple: &|_| true,
+                map: &|shape| shape.value_at(key).is_some() == held,
+                label: None,
+            },
         )
     }
 
-    /// Returns the structures of a type whose shapes the selection keeps, possibly changed.
+    /// Returns the structures of a type whose shapes a selection keeps.
     ///
-    /// `tuple` and `map` return the kept form of a shape, or `None` to drop it.
     /// A structured domain without shapes is kept whole,
     /// since the selection cannot be applied to it.
-    fn select(
-        &self,
-        structure: &Type,
-        tuple: impl Fn(&TupleShape) -> Option<TupleShape>,
-        map: impl Fn(&MapShape) -> Option<MapShape>,
-    ) -> Type {
+    /// A reference is kept as it is if the selection keeps a structure of what it stands
+    /// for, and also if it is not known.
+    fn select(&self, structure: &Type, selection: Selection<'_>) -> Type {
         let domains = structure.domains();
         let mut selected = Type::EMPTY;
         if domains.contains(ValueDomain::Tuple) {
             match structure.tuple_shapes() {
                 None => selected = selected.union(&Type::of(ValueDomain::Tuple)),
                 Some(shapes) => {
-                    for shape in shapes {
-                        selected = selected.union(&tuple(shape).map_or(Type::EMPTY, Type::tuple));
+                    for shape in shapes.iter().filter(|shape| (selection.tuple)(shape)) {
+                        let label = selection.label.unwrap_or(&shape.label);
+                        selected = selected.union(&Type::tuple(TupleShape {
+                            label: label.clone(),
+                            elements: shape.elements.clone(),
+                        }));
                     }
                 }
             }
@@ -516,14 +528,55 @@ impl Tree<'_> {
             match structure.map_shapes() {
                 None => selected = selected.union(&Type::of(ValueDomain::Map)),
                 Some(shapes) => {
-                    for shape in shapes {
-                        selected = selected.union(&map(shape).map_or(Type::EMPTY, Type::map));
+                    for shape in shapes.iter().filter(|shape| (selection.map)(shape)) {
+                        let label = selection.label.unwrap_or(&shape.label);
+                        let kept = MapShape::new(label.clone(), shape.pairs().to_vec())
+                            .expect("the shape holds each key once");
+                        selected = selected.union(&Type::map(kept));
                     }
                 }
             }
         }
-        selected
+
+        let kept: Vec<Reference> = structure
+            .references()
+            .iter()
+            .filter(|reference| self.keeps_some_of(reference, selection))
+            .cloned()
+            .collect();
+
+        selected.union(&Type::of_references(kept))
     }
+
+    /// Returns whether a selection keeps a structure of what a reference stands for,
+    /// as [select](Self::select) describes it.
+    fn keeps_some_of(&self, reference: &Reference, selection: Selection<'_>) -> bool {
+        let Some(standing) = self.referenced.referenced(reference) else {
+            return true;
+        };
+        let domains = standing.domains();
+        let tuples = domains.contains(ValueDomain::Tuple)
+            && standing
+                .tuple_shapes()
+                .is_none_or(|shapes| shapes.iter().any(selection.tuple));
+        let maps = domains.contains(ValueDomain::Map)
+            && standing
+                .map_shapes()
+                .is_none_or(|shapes| shapes.iter().any(selection.map));
+
+        tuples || maps
+    }
+}
+
+/// Which structures a condition on a structure keeps.
+#[derive(Clone, Copy)]
+struct Selection<'a> {
+    /// Whether a tuple shape is kept.
+    tuple: &'a dyn Fn(&TupleShape) -> bool,
+    /// Whether a map shape is kept.
+    map: &'a dyn Fn(&MapShape) -> bool,
+    /// The label that the kept structures are known to have, if the condition fixes it.
+    label: Option<&'a LabelBound>,
 }
 
 /// Returns the domains of the values that can be equal by value to a value of the given

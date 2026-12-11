@@ -22,7 +22,7 @@ use crate::{
             temporal::{self, Component},
         },
     },
-    value::{DataValue, EvaluationError, ReferencedTypes, Type, ValueRef},
+    value::{DataValue, DomainSet, EvaluationError, ReferencedTypes, Type, ValueRef},
 };
 
 /// A compiled expression, a flat sequence of [instructions](OpCode) that work on a stack of values.
@@ -164,6 +164,34 @@ impl StackProgram {
     /// Returns the number of inputs that the program reads from a row.
     pub fn inputs(&self) -> usize {
         self.inputs
+    }
+
+    /// Returns the position of each instruction that makes a tuple or a map:
+    /// of one that builds a structure, and of one that pushes a constant that is a
+    /// structure, with that constant.
+    pub fn structure_makers(&self) -> impl Iterator<Item = (usize, Option<&DataValue>)> {
+        self.operations
+            .iter()
+            .enumerate()
+            .filter_map(|(position, operation)| match operation {
+                OpCode::Tuple(_)
+                | OpCode::LabeledTuple(_)
+                | OpCode::Map(_)
+                | OpCode::LabeledMap(_) => Some((position, None)),
+                OpCode::Constant(index) => {
+                    let constant = &self.constants[usize::from(*index)];
+                    DomainSet::STRUCTURED
+                        .contains(constant.domain())
+                        .then_some((position, Some(constant)))
+                }
+                _ => None,
+            })
+    }
+
+    /// Returns the types that the program's instructions test values against or take values
+    /// as, in the order of their indexes.
+    pub fn tested_types(&self) -> impl Iterator<Item = &Type> {
+        self.types.iter().map(TestedType::datatype)
     }
 
     /// Returns whether the program's result is not determined by its inputs.
@@ -384,32 +412,40 @@ impl StackProgram {
     /// so an empty bound proves that the program fails on every row,
     /// and an exact `false` proves that no row satisfies it as a condition.
     pub fn infer(&self, inputs: &[Type], referenced: &ReferencedTypes) -> Inferred {
-        let inputs: Vec<Inferred> = inputs.iter().cloned().map(Inferred::Bound).collect();
-        self.infer_from(&inputs, referenced)
+        self.infer_placed(inputs, referenced, &mut |_, _| None)
     }
 
-    /// Evaluates the program on what is known of its inputs,
-    /// and returns what is known of the result of a successful evaluation.
+    /// Evaluates the program as [infer](Self::infer) does,
+    /// with the places where its instructions make structures.
     ///
-    /// This is [infer](Self::infer) for inputs of which more than a type can be known:
-    /// an exact value, or a [reference](Inferred::Referenced),
-    /// which a structure built from the input refers to.
-    pub fn infer_from(&self, inputs: &[Inferred], referenced: &ReferencedTypes) -> Inferred {
+    /// `place_of` is asked for every instruction but an input whose result has shapes of
+    /// tuples or maps: a constant, or an instruction that builds a structure.
+    /// It gets the position of the instruction in the program and what is known of its
+    /// result, and returns the type of a reference to the place where the instruction makes
+    /// its structures, which is then what is known of the result.
+    /// With `None`, the shapes stay what is known of the result.
+    pub fn infer_placed(
+        &self,
+        inputs: &[Type],
+        referenced: &ReferencedTypes,
+        place_of: &mut dyn FnMut(usize, &Inferred) -> Option<Type>,
+    ) -> Inferred {
         let mut stack: Vec<Inferred> = Vec::with_capacity(self.stack_bound);
 
-        for &operation in &self.operations {
+        for (position, &operation) in self.operations.iter().enumerate() {
             let result = match operation {
                 OpCode::Constant(index) => {
                     Inferred::Exact(self.constants[usize::from(index)].clone())
+                        .placed(position, place_of)
                 }
-                OpCode::Input(index) => inputs
-                    .get(usize::from(index))
-                    .cloned()
-                    .unwrap_or(Inferred::Bound(Type::ANY)),
+                OpCode::Input(index) => {
+                    Inferred::Bound(inputs.get(usize::from(index)).cloned().unwrap_or(Type::ANY))
+                }
                 other => {
                     // The program is validated, so the stack has the operands.
                     let arguments = stack.split_off(stack.len() - other.pops());
                     infer::transfer(other, &arguments, referenced, &self.types)
+                        .placed(position, place_of)
                 }
             };
             stack.push(result);
@@ -523,14 +559,12 @@ impl StackProgram {
         referenced: &ReferencedTypes,
         outcome: &Outcome,
     ) -> Vec<Type> {
-        narrow::narrow(
-            &self.operations,
-            &self.constants,
-            &self.types,
-            inputs,
-            referenced,
-            outcome,
-        )
+        let program = narrow::Program {
+            operations: &self.operations,
+            constants: &self.constants,
+            types: &self.types,
+        };
+        narrow::narrow(program, inputs, referenced, outcome)
     }
 
     /// Compiles the [integer form](IntegerProgram) of this program.
