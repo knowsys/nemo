@@ -18,9 +18,7 @@ use crate::engine::compile::{
     translation::{
         InputReader, Validator,
         imports::{ImportReading, PendingImport, required_resource},
-        options::{
-            DirectiveOptions, PlainDirectiveOptions, plain_directive, rdf_variant, term_columns,
-        },
+        options::{DirectiveOptions, PlainDirectiveOptions, plain_directive, term_columns},
     },
 };
 
@@ -82,7 +80,7 @@ impl Validator<'_> {
     ) -> Result<RdfShape, Diagnostic> {
         let directive = plain_directive(import.format, options, true)?;
         let resource = required_resource(directive.resource.clone(), import)?;
-        let variant = rdf_variant(import.format, Some(&resource), import.span)?;
+        let variant = self.rdf_variant(import.format, Some(&resource), import.span)?;
 
         // The directive's `format` keeps or skips source columns,
         // the import only checks some of the kept ones, and the reader delivers only the rest.

@@ -167,21 +167,6 @@ export interface NemoError extends Error {
   diagnostics?: Diagnostic[];
 }
 
-/**
- * The name of a format in which `exportPredicate` writes a predicate, as an `@export`
- * names it.
- */
-export type ExportFormat =
-  | "csv"
-  | "tsv"
-  | "json"
-  | "jsonl"
-  | "ntriples"
-  | "nquads"
-  | "turtle"
-  | "trig"
-  | "rdfxml";
-
 /** The role of a predicate: where its facts come from. */
 export type PredicateRole = "intensional" | "extensional" | "both";
 

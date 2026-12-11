@@ -708,38 +708,11 @@ fn exports_serialize_to_bytes() {
     assert_eq!(sorted(&text), ["1,alice", "2,bob"]);
     // Any predicate serializes on request, declared export or not.
     let bytes = engine
-        .export_predicate("p", None)
+        .export_predicate("p")
         .expect("a held predicate serializes");
     let text = String::from_utf8(bytes.to_vec()).expect("CSV is text");
     assert_eq!(sorted(&text), ["1,alice", "2,bob"]);
-    assert!(engine.export_predicate("nowhere", None).is_err());
-}
-
-/// A predicate serializes in the format that is named, an RDF serialization with the
-/// program's prefixes, and a name that is no format or a format that does not fit the
-/// predicate's arguments throws.
-#[wasm_bindgen_test]
-fn a_predicate_serializes_in_a_named_format() {
-    let mut engine = NemoEngine::new();
-    let program = NemoProgram::parse(
-        String::from(
-            "@prefix ex: <http://example.org/> .\n\
-             knows(ex:ann, ex:knows, ex:bob) . p(1, alice) .",
-        ),
-        None,
-    );
-    engine.set_program(&program).expect("the program is set");
-    engine.reason().expect("reasoning reaches the fixpoint");
-    let mut text = |predicate: &str, format: &str| {
-        engine
-            .export_predicate(predicate, Some(String::from(format)))
-            .map(|bytes| String::from_utf8(bytes.to_vec()).expect("text"))
-    };
-    assert_eq!(text("p", "tsv").expect("TSV").trim_end(), "1\talice");
-    let turtle = text("knows", "turtle").expect("three arguments are a triple");
-    assert!(turtle.contains("ex:ann ex:knows ex:bob"), "{turtle}");
-    assert!(text("p", "turtle").is_err(), "two arguments are no triple");
-    assert!(text("p", "spreadsheet").is_err(), "no format has this name");
+    assert!(engine.export_predicate("nowhere").is_err());
 }
 
 #[wasm_bindgen_test]
