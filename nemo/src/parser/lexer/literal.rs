@@ -1,4 +1,9 @@
 //! Lexing string literals and format strings, whose bodies are read the same way.
+//!
+//! A literal that opens with one quote ends on its line,
+//! and one that opens with three quotes may span lines.
+//! Everything inside a literal that ends on its line is on that line too,
+//! also a literal with three quotes inside an expression of a format string.
 
 use nemo_physical::value::{Escape, NameKind};
 
@@ -25,6 +30,7 @@ impl Lexer<'_> {
     /// Returns whether the literal is multiline, which means that it opens with three quotes
     /// and closes with three quotes.
     ///
+    /// A literal that is not multiline ends on its line.
     /// The current position must be after the literal's first quote.
     /// If two more quotes follow, they are consumed.
     fn opens_multiline(&mut self) -> bool {
@@ -34,6 +40,57 @@ impl Lexer<'_> {
         }
 
         multiline
+    }
+
+    /// Runs `read` on the body of a literal whose opening quotes are consumed.
+    ///
+    /// For a literal that is not multiline, the input ends where the line does.
+    fn within_literal<T>(&mut self, multiline: bool, read: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.limit;
+        if !multiline {
+            self.limit = self.line_end();
+        }
+
+        let result = read(self);
+        self.limit = outer;
+        result
+    }
+
+    /// Returns the position at which the current line ends, before its `\n` or `\r\n`,
+    /// or the position at which the input ends if no line break comes before it.
+    fn line_end(&self) -> usize {
+        let rest = self
+            .bytes
+            .get(self.position..self.limit)
+            .unwrap_or_default();
+        let Some(length) = rest.iter().position(|&byte| byte == b'\n') else {
+            return self.limit;
+        };
+
+        let end = self.position + length;
+        if rest[..length].last() == Some(&b'\r') {
+            end - 1
+        } else {
+            end
+        }
+    }
+
+    /// Records that the literal that starts at `start` is not closed,
+    /// and emits an error token from `start` to the current position.
+    ///
+    /// A literal that ends before the input does ends with its line,
+    /// and its problem has a hint on how to write a literal that spans lines.
+    fn unterminated(&mut self, start: usize, kind: ParseError) {
+        let span = self.span(start);
+        let problem = kind.at(Some(span));
+        let problem = if self.position < self.bytes.len() {
+            problem.with_hint(
+                "close it on its line, or write `\"\"\"` at both ends to let it span lines",
+            )
+        } else {
+            problem
+        };
+        self.reject(span, problem);
     }
 
     /// Returns whether the quote at the current position closes a multiline literal,
@@ -99,19 +156,20 @@ impl Lexer<'_> {
     pub(super) fn string(&mut self, start: usize) {
         self.position += 1;
         let multiline = self.opens_multiline();
-        let mut value = String::new();
-        loop {
-            match self.literal_step(multiline, &mut value) {
-                LiteralStep::Content => {}
-                LiteralStep::Closed => {
-                    self.push(TokenKind::String(value), start);
-                    return;
-                }
-                LiteralStep::Unterminated => {
-                    self.error(start, ParseError::UnterminatedString);
-                    return;
+        let value = self.within_literal(multiline, |lexer| {
+            let mut value = String::new();
+            loop {
+                match lexer.literal_step(multiline, &mut value) {
+                    LiteralStep::Content => {}
+                    LiteralStep::Closed => return Some(value),
+                    LiteralStep::Unterminated => return None,
                 }
             }
+        });
+
+        match value {
+            Some(value) => self.push(TokenKind::String(value), start),
+            None => self.unterminated(start, ParseError::UnterminatedString),
         }
     }
 
@@ -126,6 +184,14 @@ impl Lexer<'_> {
     pub(super) fn format_string(&mut self, start: usize) {
         self.position += 1;
         let multiline = self.opens_multiline();
+        self.within_literal(multiline, |lexer| {
+            lexer.format_string_body(start, multiline)
+        });
+    }
+
+    /// Consumes the body of the format string that starts at `start`, through its closing
+    /// quotes, and emits its token.
+    fn format_string_body(&mut self, start: usize, multiline: bool) {
         let mut parts = Vec::new();
         let mut text = String::new();
 
@@ -173,7 +239,7 @@ impl Lexer<'_> {
                         return;
                     }
                     LiteralStep::Unterminated => {
-                        self.error(start, ParseError::UnterminatedFormatString);
+                        self.unterminated(start, ParseError::UnterminatedFormatString);
                         return;
                     }
                 },
@@ -219,7 +285,7 @@ impl Lexer<'_> {
         loop {
             match self.peek() {
                 None => {
-                    self.error(start, ParseError::UnterminatedFormatString);
+                    self.unterminated(start, ParseError::UnterminatedFormatString);
                     return None;
                 }
 
@@ -267,6 +333,14 @@ impl Lexer<'_> {
     fn skip_literal(&mut self, start: usize, format: bool) -> bool {
         self.position += 1;
         let multiline = self.opens_multiline();
+        self.within_literal(multiline, |lexer| {
+            lexer.skip_literal_body(start, format, multiline)
+        })
+    }
+
+    /// Consumes the body of the literal of [skip_literal](Self::skip_literal),
+    /// through its closing quotes.
+    fn skip_literal_body(&mut self, start: usize, format: bool, multiline: bool) -> bool {
         let mut text = String::new();
         loop {
             if format && self.peek() == Some(b'{') {
@@ -283,7 +357,7 @@ impl Lexer<'_> {
                 LiteralStep::Content => {}
                 LiteralStep::Closed => return true,
                 LiteralStep::Unterminated => {
-                    self.error(start, ParseError::UnterminatedFormatString);
+                    self.unterminated(start, ParseError::UnterminatedFormatString);
                     return false;
                 }
             }

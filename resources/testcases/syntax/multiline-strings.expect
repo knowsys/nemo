@@ -1,3 +1,2 @@
 lines("a \"quoted\" word", 15) .
-lines("first line
-second line", 22) .
+lines("first line\nsecond line", 22) .

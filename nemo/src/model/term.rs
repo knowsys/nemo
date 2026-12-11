@@ -252,11 +252,19 @@ impl Display for Term {
     }
 }
 
-/// Writes a string in quotes, with its backslashes and quotes escaped.
+/// Writes a string in quotes, with its backslashes, quotes and carriage returns escaped.
+///
+/// A string with a line break is written between `"""`, with its lines as they are,
+/// since a string with one quote at each end ends on its line.
 fn fmt_string(f: &mut Formatter<'_>, string: &str) -> fmt::Result {
-    write!(
-        f,
-        "\"{}\"",
-        string.replace('\\', "\\\\").replace('"', "\\\"")
-    )
+    let quotes = if string.contains('\n') {
+        "\"\"\""
+    } else {
+        "\""
+    };
+    let escaped = string
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "\\r");
+    write!(f, "{quotes}{escaped}{quotes}")
 }

@@ -33,11 +33,15 @@ diagnostic_kinds! {
                         the end of the text, so it would hide all the text after it.";
         UnterminatedString
             => UNTERMINATED_STRING = 1101, error, "unterminated string",
-               explain "A string is not closed before the end of the text.";
+               explain "A string that opens with one `\"` is not closed on its line, or a \
+                        string that opens with `\"\"\"` is not closed before the end of the \
+                        text. Only a string between `\"\"\"` can span lines.";
         UnterminatedFormatString
             => UNTERMINATED_FORMAT_STRING = 1102, error, "unterminated format string",
-               explain "A format string (`f\"…\"`) is not closed before the end of the \
-                        text.";
+               explain "A format string that opens with `f\"` is not closed on its line, \
+                        or one that opens with `f\"\"\"` is not closed before the end of the \
+                        text. Only a format string between `f\"\"\"` and `\"\"\"` can span \
+                        lines.";
         StrayBrace
             => STRAY_BRACE = 1103, error, "unmatched `}}` in format string",
                explain "A closing brace in a format string does not close an embedded \

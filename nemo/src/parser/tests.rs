@@ -204,30 +204,21 @@ fn triple_quoted_strings_span_lines() {
     assert_eq!(empty.kind, TermKind::String(String::new()));
 }
 
-/// A `\r\n` in every form of string literal and format string is read as `\n`.
+/// A line break in a literal between three quotes is `\n` in its text,
+/// whatever line endings the file uses.
 #[test]
 fn line_breaks_in_literals_normalize_in_every_form() {
-    // A line break in a literal is part of the text, whatever line endings the file uses.
-    for source in ["\"a\r\nb\"", "\"\"\"a\r\nb\"\"\""] {
-        let term = Term::parse(source).expect("parses");
-        assert_eq!(
-            term.kind,
-            TermKind::String(String::from("a\nb")),
-            "{source:?}"
-        );
-    }
+    let term = Term::parse("\"\"\"a\r\nb\"\"\"").expect("parses");
+    assert_eq!(term.kind, TermKind::String(String::from("a\nb")));
 
-    for source in ["f\"a\r\nb\"", "f\"\"\"a\r\nb\"\"\""] {
-        let TermKind::Operation(concat) = Term::parse(source).expect("parses").kind else {
-            panic!("{source:?}: a format string is a concatenation");
-        };
-
-        assert_eq!(
-            concat.arguments[0].kind,
-            TermKind::String(String::from("a\nb")),
-            "{source:?}"
-        );
-    }
+    let term = Term::parse("f\"\"\"a\r\nb\"\"\"").expect("parses");
+    let TermKind::Operation(concat) = term.kind else {
+        panic!("a format string is a concatenation");
+    };
+    assert_eq!(
+        concat.arguments[0].kind,
+        TermKind::String(String::from("a\nb"))
+    );
 }
 
 /// An import requires `from` and an export requires `to` before the format.
@@ -1706,6 +1697,91 @@ fn whitespace_in_an_iri_is_one_error() {
             "{source}: {written}"
         );
         assert_eq!(program.to_string(), "good(1) .", "{source}");
+    }
+}
+
+/// A string or format string that opens with one quote ends on its line:
+/// without its closing quote, it is one error up to the end of the line,
+/// and a quote on a later line does not close it.
+#[test]
+fn a_literal_with_one_quote_ends_on_its_line() {
+    for (line, code) in [
+        ("p(\"abc) .", codes::UNTERMINATED_STRING),
+        ("p(f\"abc) .", codes::UNTERMINATED_FORMAT_STRING),
+        // An expression of the format string and the literals in it end on the line too.
+        ("p(f\"abc {?x) .", codes::UNTERMINATED_FORMAT_STRING),
+        ("p(f\"abc {\"x) .", codes::UNTERMINATED_FORMAT_STRING),
+        ("p(f\"abc {f\"x {?y) .", codes::UNTERMINATED_FORMAT_STRING),
+        ("p(f\"abc {\"\"\"x) .", codes::UNTERMINATED_FORMAT_STRING),
+        // A literal with one quote in an expression of a literal with three ends on its line.
+        ("p(f\"\"\"abc {\"x", codes::UNTERMINATED_FORMAT_STRING),
+    ] {
+        for line_break in ["\n", "\r\n"] {
+            let source = format!("good(1) .{line_break}{line}{line_break}good(2) . % \"\"\"}}");
+            let (program, diagnostics) = Program::parse(&source);
+            let [problem] = diagnostics.as_slice() else {
+                panic!("{source}: {diagnostics:?}");
+            };
+            assert_eq!(problem.code(), code, "{source}");
+            assert_eq!(problem.hints().len(), 1, "{source}: {problem:?}");
+
+            let span = problem.labels()[0].span;
+            let literal = line.find(['"', 'f']).expect("the line has a literal");
+            assert_eq!(
+                &source[span.start as usize..span.end as usize],
+                &line[literal..],
+                "{source}"
+            );
+            assert_eq!(program.to_string(), "good(1) .\ngood(2) .", "{source}");
+        }
+    }
+
+    // A literal that the end of the text ends is not one that should span lines.
+    for source in ["p(\"abc", "p(f\"abc {?x", "p(\"\"\"abc\ndef"] {
+        let (_, diagnostics) = Program::parse(source);
+        let [problem] = diagnostics.as_slice() else {
+            panic!("{source}: {diagnostics:?}");
+        };
+        assert!(problem.hints().is_empty(), "{source}: {problem:?}");
+    }
+
+    // Between three quotes, a literal spans lines, and so does a literal with one quote in
+    // an expression of it, which ends on its own line.
+    for source in [
+        "p(\"\"\"a\nb\"\"\") .",
+        "p(f\"\"\"a\n{?x}\nb\"\"\") :- q(?x) .",
+        "p(f\"\"\"a\n{CONCAT(\"b\", ?x)}\nc\"\"\") :- q(?x) .",
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        assert_eq!(program.statements.len(), 1, "{source}");
+    }
+}
+
+/// A string is written so that it reads back as itself: between `\"\"\"` if it has a line
+/// break, and with its quotes, backslashes and carriage returns escaped.
+#[test]
+fn a_string_with_a_line_break_is_written_between_three_quotes() {
+    for value in [
+        "plain",
+        "a\nb",
+        "a\r\nb",
+        "a\rb",
+        "\"a\"\n\"\"\"b\"\"\"",
+        "a\\\nb\\",
+        "ends with a quote\n\"",
+    ] {
+        let term = Term::string(value);
+        let written = format!("p({term}) .");
+        assert_eq!(
+            written.contains("\"\"\""),
+            value.contains('\n'),
+            "{written}"
+        );
+        assert!(!written.contains('\r'), "{written:?}");
+
+        let fact = Fact::parse(&written).unwrap_or_else(|problem| panic!("{written}: {problem:?}"));
+        assert_eq!(fact.terms, [term], "{written}");
     }
 }
 

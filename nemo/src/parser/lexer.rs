@@ -58,6 +58,9 @@ struct Lexer<'a> {
     offset: usize,
     /// The position of the next byte to read in `source`.
     position: usize,
+    /// The position at which the input ends for what is being read: the end of `source`,
+    /// or the end of the line inside a string that cannot span lines.
+    limit: usize,
     /// The tokens emitted so far.
     tokens: Vec<Token>,
     /// The diagnostics reported so far.
@@ -79,6 +82,7 @@ impl<'a> Lexer<'a> {
             file,
             offset,
             position: 0,
+            limit: source.len(),
             tokens: Vec::new(),
             diagnostics: Vec::new(),
             line_comments: true,
@@ -343,9 +347,11 @@ impl<'a> Lexer<'a> {
         self.peek_at(0)
     }
 
-    /// Returns the byte `n` places after the current position.
+    /// Returns the byte `n` places after the current position,
+    /// if the input does not [end](Self::limit) before it.
     fn peek_at(&self, n: usize) -> Option<u8> {
-        self.bytes.get(self.position + n).copied()
+        let index = self.position + n;
+        (index < self.limit).then(|| self.bytes[index])
     }
 
     /// Consumes the given byte if it is next, and returns whether it was.
