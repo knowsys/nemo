@@ -88,8 +88,8 @@ pub enum EngineEvent {
     },
     /// Facts added after an earlier fixpoint invalidated derived facts.
     ///
-    /// Tables that depend on the added predicates through negation or aggregation
-    /// dropped their derived rows before reasoning continued.
+    /// Tables that depend on the added predicates through negation, aggregation or the test
+    /// of an existential head dropped their derived rows before reasoning continued.
     Invalidated {
         /// The number of tables that dropped their derived rows.
         tables: u64,

@@ -262,13 +262,14 @@ impl NameScope {
         named: impl Fn(&'s Directive) -> Vec<&'s Identifier>,
     ) -> Vec<String> {
         let mut predicates: Vec<String> = Vec::new();
+        let mut listed: HashSet<String> = HashSet::new();
         for statement in statements {
             let Statement::Directive(directive) = statement else {
                 continue;
             };
             for predicate in named(directive) {
                 if let Some(name) = self.lookup(predicate)
-                    && !predicates.contains(&name)
+                    && listed.insert(name.clone())
                 {
                     predicates.push(name);
                 }

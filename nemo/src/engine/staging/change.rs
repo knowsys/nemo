@@ -439,8 +439,8 @@ impl Engine {
     /// in place of that rule.
     /// `staged` is the pipeline of the new program.
     /// A new rule starts over, and its head tables are marked as gaining rows,
-    /// so that the derived rows that depend on them through negation or aggregation are
-    /// derived again.
+    /// so that the derived rows that depend on them through negation, aggregation or the test
+    /// of an existential head are derived again.
     /// The head tables of a rule that the new program lacks are invalidated,
     /// unless they are among `replaced`, the tables that are dropped already,
     /// and so are the new tables of the `changed` predicates (see [Rebuilt]).

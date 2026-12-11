@@ -221,32 +221,36 @@ impl ProgramUses {
     /// it tests whether they already hold,
     /// so what the rule derives depends on the facts of their predicates.
     fn needed(&self, giving: &[Giving]) -> HashSet<StatementId> {
+        let mut giver_positions: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (position, statement) in giving.iter().enumerate() {
+            for name in &statement.gives {
+                giver_positions
+                    .entry(name.as_str())
+                    .or_default()
+                    .push(position);
+            }
+        }
+
         let mut predicates: HashSet<&str> = self.protected.iter().map(String::as_str).collect();
+        let mut pending: Vec<&str> = predicates.iter().copied().collect();
         let mut statements: HashSet<StatementId> = HashSet::new();
 
-        // Each pass adds the statements that give a predicate needed so far,
-        // and stops once a pass adds none.
-        loop {
-            let before = statements.len();
-            for giving in giving {
-                if statements.contains(&giving.id)
-                    || !giving
-                        .gives
-                        .iter()
-                        .any(|name| predicates.contains(name.as_str()))
-                {
+        while let Some(predicate) = pending.pop() {
+            for &position in giver_positions.get(predicate).into_iter().flatten() {
+                let statement = &giving[position];
+                if !statements.insert(statement.id) {
                     continue;
                 }
 
-                statements.insert(giving.id);
-                predicates.extend(giving.gives.iter().map(String::as_str));
-                predicates.extend(giving.reads.iter().map(String::as_str));
-            }
-
-            if statements.len() == before {
-                return statements;
+                for name in statement.gives.iter().chain(&statement.reads) {
+                    if predicates.insert(name.as_str()) {
+                        pending.push(name.as_str());
+                    }
+                }
             }
         }
+
+        statements
     }
 
     /// Returns whether every fact of a predicate is needed: whether it is protected.

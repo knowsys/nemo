@@ -30,7 +30,7 @@ mod columns;
 mod declarations;
 mod proofs;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nemo_physical::{
     diagnostics::Diagnostic,
@@ -402,6 +402,11 @@ pub(crate) fn analyze(
 /// A value written into a column that `declared` has a type for gets the type names that
 /// the declaration gives.
 ///
+/// The rules are analyzed in passes, each in rule order.
+/// An analysis of a rule reads the columns of its body atoms and the places,
+/// and with all of them as they were when the rule was last analyzed, it finds the same.
+/// So a pass analyzes the rules for which one of these columns or a place has changed since.
+///
 /// A type that is kept is a set of domains and of references to places, and so is each
 /// component of the shapes that a place has. The places are those of the facts, of the
 /// written types and of the instructions of the rules that make structures. So there are
@@ -412,30 +417,28 @@ fn grow_to_fixpoint(
     declared: &HashMap<TableId, Vec<Type>>,
     places: &[RulePlaces],
 ) {
-    // An analysis of a rule reads the columns of its body atoms and the places.
-    // With all of them as they were when the rule was last analyzed, it finds the same.
-    let mut table_changes: HashMap<TableId, u64> = HashMap::new();
-    let mut read: Vec<Option<ReadByRule>> = rules.iter().map(|_| None).collect();
+    let analyzable = |index: &usize| !rules[*index].never_fires && !rules[*index].fetches();
+    let mut readers: HashMap<TableId, Vec<usize>> = HashMap::new();
+    for index in (0..rules.len()).filter(analyzable) {
+        for atom in &rules[index].body {
+            readers.entry(atom.table).or_default().push(index);
+        }
+    }
+
+    let mut due: BTreeSet<usize> = (0..rules.len()).filter(analyzable).collect();
+    let mut analyzed_since_place_change: Vec<usize> = Vec::new();
     loop {
         let mut changed = false;
         types.remember_read_elements();
-        for (index, rule) in rules.iter().enumerate() {
-            if rule.never_fires || rule.fetches() {
-                continue;
-            }
 
-            let reading = ReadByRule {
-                place_changes: types.place_changes(),
-                table_changes: rule
-                    .body
-                    .iter()
-                    .map(|atom| table_changes.get(&atom.table).copied().unwrap_or(0))
-                    .collect(),
-            };
-            if read[index].as_ref() == Some(&reading) {
-                continue;
-            }
-            read[index] = Some(reading);
+        // A rule that becomes due before `next` waits for the next pass.
+        let mut next = 0;
+        while let Some(&index) = due.range(next..).next() {
+            due.remove(&index);
+            analyzed_since_place_change.push(index);
+            next = index + 1;
+            let rule = &rules[index];
+            let place_changes = types.place_changes();
 
             // An analysis reads the places of the rule as the analysis before it left them,
             // so the rule is analyzed until its places stay as they are.
@@ -468,9 +471,15 @@ fn grow_to_fixpoint(
                 let grown = target.union(&written);
                 if grown != *target {
                     *target = grown;
-                    *table_changes.entry(table).or_default() += 1;
+                    due.extend(readers.get(&table).into_iter().flatten().copied());
                     changed = true;
                 }
+            }
+
+            // Any rule may read the changed place,
+            // and the rules that are not due are in `analyzed_since_place_change`.
+            if types.place_changes() != place_changes {
+                due.extend(analyzed_since_place_change.drain(..));
             }
         }
 
@@ -478,13 +487,4 @@ fn grow_to_fixpoint(
             break;
         }
     }
-}
-
-/// What an analysis of a rule read, as far as it can change.
-#[derive(Debug, PartialEq, Eq)]
-struct ReadByRule {
-    /// The number of changes to the types of places.
-    place_changes: u64,
-    /// The number of changes to the column types of the table of each body atom.
-    table_changes: Vec<u64>,
 }

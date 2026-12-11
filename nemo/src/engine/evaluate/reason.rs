@@ -400,8 +400,8 @@ impl Engine {
                 .compiled,
         );
 
-        // New input facts first invalidate the derived facts that depend
-        // on them through negation or aggregation (see `drop_invalidated`).
+        // New input facts first invalidate the derived facts that depend on them through
+        // negation, aggregation or the test of an existential head (see `drop_invalidated`).
         if resumed.is_none() {
             self.drop_invalidated(&program);
         }
@@ -462,6 +462,7 @@ impl Engine {
         // in between must stop it.
         tracing::info!(strata = strata.len(), step = self.run.step, "reasoning");
         let finished = Self::finished_tables(program, strata);
+        let exact_rules = Self::exact_window_rules(program);
         let first = resumed.as_ref().map_or(0, |suspended| suspended.stratum);
         let mut resumed = resumed;
         for (stratum_index, stratum) in strata.iter().enumerate().skip(first) {
@@ -482,7 +483,7 @@ impl Engine {
 
                     // The stratum's tables may hold blocks that earlier strata left apart,
                     // which the walls of its first iteration let merge before it reads them.
-                    self.consolidate(program, &active, self.run.step);
+                    self.consolidate(program, &exact_rules, &active, self.run.step);
                     self.settings
                         .telemetry
                         .record(&EngineEvent::StratumStarted {
@@ -529,10 +530,10 @@ impl Engine {
                     break;
                 }
 
-                self.consolidate(program, &active, iteration_start);
+                self.consolidate(program, &exact_rules, &active, iteration_start);
             }
 
-            self.consolidate_finished(program, &finished[stratum_index]);
+            self.consolidate_finished(&exact_rules, &finished[stratum_index]);
         }
 
         Ok(RunOutcome::Fixpoint)
@@ -567,6 +568,18 @@ impl Engine {
         }
 
         finished
+    }
+
+    /// Returns the indices of the rules that must read
+    /// [exact windows](CompiledRule::exact_windows), in rule order.
+    fn exact_window_rules(program: &CompiledProgram) -> Vec<usize> {
+        program
+            .rules
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| rule.exact_windows())
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Returns the active rules of a stratum, which are the rules that can fire in it,
@@ -814,7 +827,7 @@ impl Engine {
     ///
     /// A [wall](nemo_physical::management::MergePolicy) is a revision that no merge crosses.
     /// Delta windows start at block boundaries,
-    /// so besides the walls of [exact_walls](Self::exact_walls),
+    /// so besides the [walls](Self::exact_walls) of `exact_rules`,
     /// two revisions must stay walls: the start of the iteration that just ran,
     /// and the earliest last application of the active rules with an existential head,
     /// which are not applied in an iteration in which the other rules derive rows.
@@ -827,9 +840,15 @@ impl Engine {
     /// since it keeps few blocks between walls,
     /// and a join reads every block of its inputs, each through a cursor of its own.
     /// The price is merges that rewrite more rows than doubling merges do.
-    fn consolidate(&mut self, program: &CompiledProgram, active: &[usize], iteration_start: u64) {
+    fn consolidate(
+        &mut self,
+        program: &CompiledProgram,
+        exact_rules: &[usize],
+        active: &[usize],
+        iteration_start: u64,
+    ) {
         let begun = Stopwatch::start();
-        let mut walls = self.exact_walls(program);
+        let mut walls = self.exact_walls(exact_rules);
         walls.push(Revision(iteration_start));
         walls.extend(
             active
@@ -854,16 +873,16 @@ impl Engine {
     }
 
     /// Consolidates after a stratum:
-    /// merges each table that the stratum leaves final into one block between each pair of
-    /// adjacent walls.
+    /// merges each of the `tables`, which the stratum leaves final, into one block between
+    /// each pair of adjacent [walls](Self::exact_walls) of `exact_rules`.
     ///
     /// During the stratum, the two-level policy keeps a growing table several blocks wide,
     /// so that its merges stay cheap.
     /// A table that no later stratum writes is not merged again,
     /// and every later read of it pays for each of its blocks.
-    fn consolidate_finished(&mut self, program: &CompiledProgram, tables: &[TableId]) {
+    fn consolidate_finished(&mut self, exact_rules: &[usize], tables: &[TableId]) {
         let begun = Stopwatch::start();
-        let walls = self.exact_walls(program);
+        let walls = self.exact_walls(exact_rules);
         for &table in tables {
             self.consolidate_table(table, &walls, MergePolicy::Whole);
         }
@@ -871,21 +890,18 @@ impl Engine {
         self.run.timings.consolidate += begun.nanos();
     }
 
-    /// Returns the steps of the last applications of the rules that read exact windows,
-    /// which consolidation keeps as walls.
+    /// Returns the steps of the last applications of `exact_rules`,
+    /// the rules that read exact windows, which consolidation keeps as walls.
     ///
     /// Fetch rules, and rules that call a nondeterministic function (such as `RAND()`),
     /// must not read a row twice.
     /// So the block boundary at their last application must survive every merge in every
     /// stratum, since a later stratum's rule reads this stratum's tables from its own last
     /// application on.
-    fn exact_walls(&self, program: &CompiledProgram) -> Vec<Revision> {
-        program
-            .rules
+    fn exact_walls(&self, exact_rules: &[usize]) -> Vec<Revision> {
+        exact_rules
             .iter()
-            .zip(&self.run.last_applied)
-            .filter(|(rule, _)| rule.exact_windows())
-            .map(|(_, &last_applied)| Revision(last_applied))
+            .map(|&index| Revision(self.run.last_applied[index]))
             .collect()
     }
 

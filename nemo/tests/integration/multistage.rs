@@ -1,9 +1,9 @@
 //! Reasoning that continues: rows given after the fixpoint, statements added to the program,
 //! and a program that replaces another.
 //!
-//! Positive programs take new rows as free deltas.
-//! Conclusions that depended on a grown predicate through negation or aggregation drop and are
-//! computed again.
+//! Rules without negation, aggregation or existential heads take new rows as free deltas.
+//! Conclusions that depended on a grown predicate through negation, aggregation or the test of
+//! an existential head drop and are computed again.
 //! A replacement keeps what the change does not affect, so unchanged imports stay unread.
 
 use nemo::{
@@ -16,7 +16,7 @@ use nemo_physical::{
     value::DataValue,
 };
 
-use crate::common::{TempDirectory, extend, extend_with, one_error, parse, rows, run};
+use crate::common::{TempDirectory, count, extend, extend_with, one_error, parse, rows, run};
 
 /// One integer row.
 fn row(values: &[i64]) -> Vec<DataValue> {
@@ -164,6 +164,100 @@ fn recovery_follows_growth_through_derived_predicates() {
     assert_eq!(rows(&mut engine, "total"), vec!["15"]);
 }
 
+/// A program whose existential rule gives `a` a null in `q`, and which counts the rows of `q`.
+const COUNTED_NULL: &str = "p(a) . q(?x, !y) :- p(?x) . c(?x, #count(?y)) :- q(?x, ?y) .";
+
+/// Reasons again, and asserts that `q` holds `row` alone and that `c` counts it once.
+fn assert_null_replaced_by(engine: &mut Engine, row: &str) {
+    engine.reason().expect("reasoning continues");
+    assert_eq!(rows(engine, "q"), vec![row]);
+    assert_eq!(rows(engine, "c"), vec!["a,1"]);
+}
+
+/// A fact that a replacement adds to the head table of an existential rule satisfies the
+/// frontier tuple that the rule gave a null, so the null goes, as a fresh run makes none.
+#[test]
+fn a_replacement_that_satisfies_an_existential_head_drops_its_null() {
+    let mut engine = run(COUNTED_NULL);
+    engine
+        .set_program(parse(&format!("{COUNTED_NULL} q(a, b) .")))
+        .expect("the replacement loads");
+    assert_null_replaced_by(&mut engine, "a,b");
+}
+
+/// A fact that an extension adds to the head table of an existential rule satisfies the
+/// frontier tuple that the rule gave a null, so the null goes, as a fresh run makes none.
+#[test]
+fn an_extension_that_satisfies_an_existential_head_drops_its_null() {
+    let mut engine = run(COUNTED_NULL);
+    extend(&mut engine, "q(a, b) .").expect("the extension loads");
+    assert_null_replaced_by(&mut engine, "a,b");
+}
+
+/// Rows that another rule derives into the head table of an existential rule from new input
+/// rows satisfy the frontier tuple that the rule gave a null, so the null goes.
+#[test]
+fn rows_of_another_rule_that_satisfy_an_existential_head_drop_its_null() {
+    let mut engine = run(&format!(
+        "@input s . {COUNTED_NULL} q(?x, ?y) :- s(?x, ?y) ."
+    ));
+    engine
+        .add_rows("s", vec![vec![DataValue::iri("a"), DataValue::iri("b")]])
+        .expect("rows import");
+    assert_null_replaced_by(&mut engine, "a,b");
+}
+
+/// A new rule whose rows satisfy the frontier tuple that an existential rule gave a null
+/// drops the null, as a fresh run makes none.
+#[test]
+fn a_new_rule_that_satisfies_an_existential_head_drops_its_null() {
+    let mut engine = run(COUNTED_NULL);
+    engine
+        .set_program(parse(&format!("{COUNTED_NULL} q(?x, ?x) :- p(?x) .")))
+        .expect("the replacement loads");
+    assert_null_replaced_by(&mut engine, "a,a");
+}
+
+/// An existential rule whose body gains rows gives nulls to the new matches alone,
+/// and the nulls of the earlier matches stay.
+#[test]
+fn an_existential_rule_takes_new_matches_as_deltas() {
+    let mut engine = run("@input p . p(a) . q(?x, !y) :- p(?x) .");
+    let kept = rows(&mut engine, "q");
+    let derived_before = engine.derived_fact_count();
+
+    engine
+        .add_rows("p", vec![vec![DataValue::iri("b")]])
+        .expect("rows import");
+    engine.reason().expect("reasoning continues");
+
+    let grown = rows(&mut engine, "q");
+    assert_eq!(grown.len(), 2);
+    assert!(
+        kept.iter().all(|row| grown.contains(row)),
+        "{kept:?} in {grown:?}"
+    );
+    assert_eq!(engine.derived_fact_count(), derived_before + 1);
+}
+
+/// Two existential rules with one head table, one of which gains a match after a run,
+/// hold the rows of a fresh run of the same program and rows.
+#[test]
+fn existential_rules_with_one_head_table_derive_what_a_fresh_run_derives() {
+    let source = "@input p . s(a) . q(?x, !y) :- p(?x) . q(?x, !y), t(!y) :- s(?x) .";
+    let added = || vec![vec![DataValue::iri("a")]];
+    let mut kept = run(source);
+    kept.add_rows("p", added()).expect("rows import");
+    kept.reason().expect("reasoning continues");
+
+    let mut fresh = Engine::new();
+    fresh.set_program(parse(source)).expect("the program loads");
+    fresh.add_rows("p", added()).expect("rows import");
+    fresh.reason().expect("reasoning reaches the fixpoint");
+
+    assert_eq!(count(&mut kept, "q"), count(&mut fresh, "q"));
+}
+
 #[test]
 fn imported_rows_pass_the_fact_gate() {
     let mut engine = run("@input p . @declare p(v: int) . p(1) . q(?x) :- p(?x) .");
@@ -280,6 +374,21 @@ fn extension_keeps_the_derivations_of_the_loaded_rules() {
 
     assert_eq!(derivation_step(&mut engine, "reach(1, 3) ."), step);
     assert_eq!(engine.derived_fact_count(), derived_before + 2);
+}
+
+/// An existential rule that an extension adds has made no null,
+/// so the facts that another rule derived into its head table keep the steps at which they
+/// were derived.
+#[test]
+fn extension_with_an_existential_rule_keeps_the_facts_of_its_head_table() {
+    let mut engine = run("e(1) . f(2) . q(?x, ?x) :- e(?x) .");
+    let step = derivation_step(&mut engine, "q(1, 1) .");
+
+    extend(&mut engine, "q(?x, !y) :- f(?x) .").expect("the extension loads");
+    engine.reason().expect("reasoning continues");
+
+    assert_eq!(derivation_step(&mut engine, "q(1, 1) ."), step);
+    assert_eq!(count(&mut engine, "q"), 2);
 }
 
 /// A fact that an extension adds is stored once,

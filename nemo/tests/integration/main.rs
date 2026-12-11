@@ -20,6 +20,7 @@ mod imported_rows;
 mod imports;
 mod io;
 mod keep;
+mod large_programs;
 mod methods;
 mod modules;
 mod multistage;
