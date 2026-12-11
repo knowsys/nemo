@@ -1,39 +1,29 @@
-//! A fast in-memory rule engine
+//! The Nemo rule language and engine.
+//!
+//! This crate implements the Nemo rule language (its parser and program model)
+//! and the engine that reasons over programs and traces their results.
+//! It builds on [`nemo_physical`], which stores and joins the facts, and on [`nemo_io`],
+//! which reads and writes files and remote resources,
+//! and it is the crate to depend on to use Nemo as a library.
+//!
+//! The engine sends its requests for remote data through a [client](engine::remote::Client).
+//! A new engine uses the HTTP client of the `http` feature, if the crate is built with it,
+//! and [set_remote_client](engine::Engine::set_remote_client) replaces the client.
+//! [start_reason](engine::Engine::start_reason) sends nothing.
+//! It returns the pending requests, and [resume](engine::Engine::resume) accepts the responses
+//! (see [engine::remote]).
 
-#![type_length_limit = "5000000000"]
-#![deny(
-    missing_debug_implementations,
-    missing_copy_implementations,
-    trivial_casts,
-    trivial_numeric_casts
-)]
-#![warn(
-    missing_docs,
-    unused_import_braces,
-    unused_qualifications,
-    unused_extern_crates,
-    variant_size_differences
-)]
-#![feature(iter_intersperse)]
-#![feature(iterator_try_reduce)]
-#![feature(str_from_raw_parts)]
-#![feature(associated_type_defaults)]
+pub(crate) mod analysis;
+pub mod codes;
 
-/// The crate for underlying physical operations.
-pub extern crate nemo_physical;
-
-pub mod api;
-pub mod error;
-pub mod execution;
-pub mod io;
+pub mod diagnostics;
+pub mod engine;
+pub mod model;
 pub mod parser;
-pub mod rule_file;
-pub mod rule_model;
-pub mod syntax;
-pub mod util;
+pub mod pipeline;
+pub mod telemetry;
+pub mod trace;
+pub mod values;
 
-pub(crate) mod table_manager;
-
-// we use datavalues and meta from nemo_physical in our API, so re-export it here.
-pub use nemo_physical::datavalues;
-pub use nemo_physical::meta;
+#[cfg(test)]
+mod testing;

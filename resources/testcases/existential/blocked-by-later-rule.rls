@@ -1,0 +1,7 @@
+% An existential rule does not fire where a datalog rule that is written
+% after it satisfies its head.
+
+a(1) .
+
+r(?x, !z) :- a(?x) .
+r(?x, 5) :- a(?x) .

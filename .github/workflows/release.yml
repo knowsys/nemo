@@ -42,9 +42,9 @@ jobs:
         uses: houseabsolute/actions-rust-cross@v1
         with:
           command: "build"
-          toolchain: "nightly"
+          toolchain: "stable"
           target: ${{ matrix.platform.target }}
-          args: "--locked --release --bin=nmo --bin=nemo-language-server"
+          args: "--locked --release --package nemo-cli --package nemo-language-server --bin=nmo --bin=nemo-language-server"
           strip: true
       - name: Build archive
         shell: bash

@@ -1,0 +1,67 @@
+//! The compiled program, and the compiled forms of its rules.
+//!
+//! The *rule columns* of a compiled rule are its variables, numbered from 0,
+//! followed by its computed columns.
+//! The parts of a compiled rule refer to the values of a body match by rule column.
+
+mod aggregate;
+mod body;
+mod fetch;
+mod head;
+mod negation;
+mod rule;
+
+pub(crate) use self::{
+    aggregate::{AggregateColumn, CompiledAggregate, CompiledAggregateFunction},
+    body::{BodyAtom, ComputedColumn, RuleBinding, RuleFilter, same_columns, same_constant},
+    fetch::{CompiledFetch, FetchColumn},
+    head::{ExistentialAtom, ExistentialHead, ExistentialTerm, HeadAtom},
+    negation::{NegatedAtom, NegatedColumn},
+    rule::CompiledRule,
+};
+
+use nemo_physical::value::{ReferencedTypes, Type};
+
+use crate::{engine::ExportSpec, model::Span, pipeline::StatementId};
+
+pub(crate) use crate::analysis::{FilterOrigin, VariableId};
+
+/// What a compiled rule is in the program: its statement, and what messages show of it.
+#[derive(Debug, Clone)]
+pub(crate) struct RuleSource {
+    /// The rule's text, rendered from the rule.
+    pub(crate) text: String,
+    /// The pipeline statement that the rule was compiled from.
+    pub(crate) statement: StatementId,
+    /// The name of each rule column as written in the rule,
+    /// or `None` for a column without a written name.
+    pub(crate) names: Vec<Option<String>>,
+    /// The rule's source position.
+    pub(crate) span: Option<Span>,
+}
+
+/// The compiled program, which the engine evaluates.
+///
+/// The fields with one entry per rule (`sources` and `rule_columns`)
+/// match [rules](Self::rules) by index.
+#[derive(Debug)]
+pub(crate) struct CompiledProgram {
+    /// The rules, in program order.
+    pub(crate) rules: Vec<CompiledRule>,
+    /// The source of each rule.
+    pub(crate) sources: Vec<RuleSource>,
+    /// The strata in evaluation order, each a list of rule indices.
+    ///
+    /// Every predicate that a stratum's rules negate is complete before the stratum is
+    /// evaluated.
+    pub(crate) strata: Vec<Vec<usize>>,
+    /// The resolved export directives, in program order.
+    pub(crate) exports: Vec<ExportSpec>,
+    /// The types that each column of each table can hold,
+    /// as the [type analysis](crate::engine::compile::types) inferred them,
+    /// with what these types refer to.
+    pub(crate) types: ReferencedTypes,
+    /// Per rule, the types that each rule column can hold once the rule's conditions have
+    /// narrowed them, as the type analysis inferred them.
+    pub(crate) rule_columns: Vec<Vec<Type>>,
+}

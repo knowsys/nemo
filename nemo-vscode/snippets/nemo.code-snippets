@@ -1,0 +1,113 @@
+{
+  "Rule": {
+    "prefix": "rule",
+    "body": ["${1:head}(${2:?x}) :- ${3:body}(${2:?x}) ."],
+    "description": "A rule deriving a head from a body"
+  },
+  "Recursive rule": {
+    "prefix": "rec",
+    "body": [
+      "${1:reach}(?x, ?y) :- ${2:edge}(?x, ?y) .",
+      "${1:reach}(?x, ?z) :- ${1:reach}(?x, ?y), ${2:edge}(?y, ?z) ."
+    ],
+    "description": "A transitive closure over one relation"
+  },
+  "Rule with a negated body atom": {
+    "prefix": "rulenot",
+    "body": ["${1:head}(?x) :- ${2:body}(?x), ~${3:excluded}(?x) ."],
+    "description": "A rule excluding what another predicate holds"
+  },
+  "Rule with a filter": {
+    "prefix": "rulefilter",
+    "body": ["${1:head}(?x) :- ${2:body}(?x, ?v), ?v ${3:>=} ${4:0} ."],
+    "description": "A rule keeping only the matches that a condition holds for"
+  },
+  "Aggregate rule": {
+    "prefix": "agg",
+    "body": ["${1:total}(#${2|sum,count,min,max,avg|}(?${3:v})) :- ${4:body}(?${3:v}) ."],
+    "description": "A rule aggregating over what a body derives"
+  },
+  "Fact": {
+    "prefix": "fact",
+    "body": ["${1:predicate}(${2:1}, ${3:2}) ."],
+    "description": "A fact"
+  },
+  "Import CSV": {
+    "prefix": "import",
+    "body": [
+      "@import ${1:predicate} from csv { resource: \"${2:data.csv}\" } ."
+    ],
+    "description": "Read a predicate's facts from a file"
+  },
+  "Import with column formats": {
+    "prefix": "importformat",
+    "body": [
+      "@import ${1:predicate} from csv { resource: \"${2:data.csv}\", format: (${3|any,nemo,text,string,int,double,decimal,iri,skip|}, ${4|any,nemo,text,string,int,double,decimal,iri,skip|}) } ."
+    ],
+    "description": "Read a file, giving the format of each column"
+  },
+  "Export CSV": {
+    "prefix": "export",
+    "body": ["@export ${1:predicate} to csv {} ."],
+    "description": "Write a predicate's facts to a file"
+  },
+  "Prefix declaration": {
+    "prefix": "prefix",
+    "body": ["@prefix ${1:ex}: <${2:http://example.org/}> ."],
+    "description": "Abbreviate an IRI namespace"
+  },
+  "Base declaration": {
+    "prefix": "base",
+    "body": ["@base <${1:http://example.org/}> ."],
+    "description": "The IRI that relative names are resolved against"
+  },
+  "Parameter": {
+    "prefix": "parameter",
+    "body": ["@parameter \\$${1:limit} = ${2:10} ."],
+    "description": "A named value that the program reads as a constant"
+  },
+  "Declare argument types": {
+    "prefix": "declare",
+    "body": [
+      "@declare ${1:predicate}(${2|any,string,int,double,float,decimal,datetime,bool|}, ${3|any,string,int,double,float,decimal,datetime,bool|}) ."
+    ],
+    "description": "State the types of a predicate's arguments"
+  },
+  "Output": {
+    "prefix": "output",
+    "body": ["@output ${1:predicate} ."],
+    "description": "Declare a predicate as an output of the program"
+  },
+  "Module": {
+    "prefix": "module",
+    "body": [
+      "@input ${1:source} .",
+      "@output ${2:result} .",
+      "",
+      "${2:result}(?x) :- ${1:source}(?x) ."
+    ],
+    "description": "A file used as a module, with an input and a predicate it offers"
+  },
+  "Module block": {
+    "prefix": "module-block",
+    "body": [
+      "@module ${1:name} {",
+      "    @input ${2:source} .",
+      "    @output ${3:result} .",
+      "",
+      "    ${3:result}(?x) :- ${2:source}(?x) .",
+      "}"
+    ],
+    "description": "A module inside this file, with an input and a predicate it offers"
+  },
+  "Use a module": {
+    "prefix": "use",
+    "body": ["@use ${1:module} { ${2:input}: ${3:predicate} } ."],
+    "description": "Use a module, binding its input to a predicate of this program"
+  },
+  "Format string": {
+    "prefix": "fstring",
+    "body": ["f\"${1:text}{${2:?x}}\""],
+    "description": "A string built from the values around it"
+  }
+}

@@ -1,0 +1,14 @@
+% A language string is a term with quotes. CSV quoting takes the quotes
+% of a field away, so the field doubles them and is quoted as a whole.
+% Without quoting, quotes are data, and the term is written as it is.
+
+@import quoted from csv{resource: "sources/langstrings-quoted.csv"} .
+@import plain from csv{resource: "sources/langstrings.csv", quoting: false} .
+@import stripped from csv{resource: "sources/langstrings.csv"} .
+
+withQuoting(?X, ?Y) :- quoted(?X, ?Y) .
+withoutQuoting(?X, ?Y) :- plain(?X, ?Y) .
+
+% Read with quoting, `"Foo"@en` is the cell `Foo@en`, which is no term
+% but a bare name: the IRI with that text.
+withoutItsQuotes(?X, ?Y) :- stripped(?X, ?Y) .

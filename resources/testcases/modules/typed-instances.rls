@@ -1,0 +1,13 @@
+% A module that defines a type name, used twice: the instances share the
+% type name, so one predicate takes the points of both.
+
+@use sources::points { e: small } as low .
+@use sources::points { e: large } as high .
+
+small(1) .
+large(100) .
+
+points(?p) :- low::diagonal(?p) .
+points(?p) :- high::diagonal(?p) .
+
+@output points .

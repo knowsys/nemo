@@ -1,0 +1,131 @@
+//! Facts: translating a fact into an encoded row of its table,
+//! with the checks of its values, the encoding and the seeding that imported rows share.
+
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    management::TableId,
+    storage::StorageValue,
+    trie::RowBuffer,
+    value::{Type, ValueDomain, ValueRef},
+};
+
+use crate::{
+    diagnostics::{AboutPredicate, TranslationError, TypeError},
+    engine::{compile::translation::Validator, compile::types},
+    model::{Fact, Span},
+    values::TypeSyntax,
+};
+
+impl<'a> Validator<'a> {
+    /// Translates a fact into an encoded row of its table,
+    /// checking every value against the declaration of its column.
+    ///
+    /// The predicate of a fact is stored with every column.
+    pub(crate) fn fact(&mut self, fact: &Fact) -> Result<(), Diagnostic> {
+        let positional = self.positional_fact(fact)?;
+        let fact = positional.as_ref().unwrap_or(fact);
+        let name = self.resolve(&fact.predicate, fact.span)?;
+        let arity = fact.terms.len();
+        let table = self.table(&fact.predicate, arity, fact.span)?;
+
+        let mut row = Vec::with_capacity(arity);
+        let mut column_types = Vec::with_capacity(arity);
+        for (position, term) in fact.terms.iter().enumerate() {
+            let value = self.evaluate(term)?;
+            self.check_value(&name, position, value.as_ref(), term.span)?;
+            column_types.push(Type::of_whole_value(value.as_ref()));
+            row.push(self.encode_value(value.as_ref(), term.span)?);
+        }
+
+        self.seed(table, &column_types);
+        self.facts
+            .entry(table)
+            .or_insert_with(|| RowBuffer::new(arity))
+            .push_row(&row);
+        Ok(())
+    }
+
+    /// Returns whether [check_value](Self::check_value) accepts every value of a column's type,
+    /// so that a block of rows need not check the column value by value.
+    ///
+    /// A declaration admits every value of a type within it.
+    pub(super) fn accepts_column(&self, name: &str, position: usize, column_type: &Type) -> bool {
+        self.column_declaration(name, position)
+            .is_none_or(|declared| column_type.is_subset(declared, &self.state.referenced_types))
+    }
+
+    /// Returns the type that a predicate's declaration gives its kept column at `position`,
+    /// if it has one.
+    fn column_declaration(&self, name: &str, position: usize) -> Option<&Type> {
+        self.state
+            .declarations
+            .get(name)
+            .and_then(|declaration| declaration.types.get(position))
+    }
+
+    /// Checks a value of a fact or of an imported row against the declared type of its kept
+    /// column, through every level of its structure.
+    ///
+    /// A value of a type that the declaration excludes is an error before anything runs.
+    /// A tuple of the wrong shape is excluded like a string in an integer column.
+    pub(super) fn check_value(
+        &self,
+        name: &str,
+        position: usize,
+        value: ValueRef<'_>,
+        span: Option<Span>,
+    ) -> Result<(), Diagnostic> {
+        let Some(declared) = self.column_declaration(name, position) else {
+            return Ok(());
+        };
+        if declared.admits(value, &self.state.referenced_types) {
+            return Ok(());
+        }
+
+        let typed = Type::of_whole_value(value);
+        let mut problem = TypeError::FactOutsideDeclaration {
+            name: name.to_owned(),
+            column: position + 1,
+            declared: TypeSyntax::of(declared).to_string(),
+            value: TypeSyntax::of(&typed).to_string(),
+        }
+        .at(span)
+        .with_predicate(name.to_owned());
+        if !declared.domains().contains(ValueDomain::Tuple)
+            && let Some(hint) = types::builtin_hint(&typed)
+        {
+            problem = problem.with_hint(hint);
+        }
+
+        Err(problem)
+    }
+
+    /// Encodes a value for its table.
+    ///
+    /// A value that the dictionary cannot represent is an error.
+    pub(super) fn encode_value(
+        &mut self,
+        value: ValueRef<'_>,
+        span: Option<Span>,
+    ) -> Result<StorageValue, Diagnostic> {
+        self.stores
+            .dictionary
+            .encode(value)
+            .ok_or_else(|| TranslationError::Unrepresentable.at(span))
+    }
+
+    /// Adds the types of the values stored in a table to the types that the type analysis
+    /// starts its columns from.
+    ///
+    /// Every tuple and map of a type gets a place of its own, at every level.
+    pub(super) fn seed(&mut self, table: TableId, column_types: &[Type]) {
+        let seeds = self
+            .state
+            .seeds
+            .entry(table)
+            .or_insert_with(|| vec![Type::EMPTY; column_types.len()]);
+        for (seed, column_type) in seeds.iter_mut().zip(column_types) {
+            *seed = seed.union(&self.state.referenced_types.placed(column_type));
+        }
+    }
+}

@@ -1,39 +1,55 @@
 # nemo-cli
 
-This crate contains the cli frontend, i. e. the `nmo` binary. It is the application that will be run by `cargo run`, or if you have nix installed, you might also use `nix run`.
+The `nmo` command-line tool, which runs Nemo rule programs. It reads the imports, reasons, writes
+the exports, and reports errors and warnings.
+
+```
+nmo program.rls                        # run, and write the exports into results/
+nmo program.rls -e none -P             # print the results, write no files
+nmo program.rls -e all -D out/         # write every predicate into out/
+nmo program.rls --report timing        # report times and predicate sizes
+nmo program.rls --trace "reach(a, c)"  # explain why a fact holds
+```
 
 ## Usage
 
 ```
-Nemo CLI
-
-Usage: nmo [OPTIONS] <RULES>...
-
-Arguments:
-  <RULES>...  One or more rule program files
-
-Options:
-  -e, --export <EXPORT_SETTING>        Override export directives in the program [default: keep] [possible values: keep, none, idb, edb, all]
-  -D, --export-dir <EXPORT_DIRECTORY>  Base directory for exporting files [default: results]
-  -o, --overwrite-results              Replace any existing files during export
-  -g, --gzip                           Use gzip to compress exports by default; does not affect export directives that already specify a compression
-  -I, --import-dir <IMPORT_DIRECTORY>  Base directory for importing files (default is working directory)
-      --trace <TRACED_FACTS>           Facts for which a derivation trace should be computed; multiple facts can be separated by a semicolon
-      --trace-output <OUTPUT_FILE>     File to export the trace to
-      --report <REPORTING>             Control amount of reporting printed by the program [default: auto] [possible values: none, auto, short, time, mem, all]
-  -v, --verbose...                     Increase log verbosity (multiple uses increase verbosity further)
-  -q, --quiet                          Reduce log verbosity to show only errors (equivalent to --log error)
-      --log <LOG_LEVEL>                Set log verbosity (default is "warn") [possible values: error, warn, info, debug, trace]
-  -h, --help                           Print help (see more with '--help')
-  -V, --version                        Print version
+nmo [OPTIONS] <PROGRAM>...
 ```
 
-## Log-Levels
+Several program files are combined into one program, in the order given. A relative import is
+resolved against the directory of the file that contains it, or against `-I <DIR>` if given. An
+import with `resource: ""` reads standard input, and an export with `resource: ""` writes to
+standard output.
 
-The log-level is set by the following parameters (in order of decreasing precedence):
+Reports, logs and diagnostics go to standard error. Standard output is used only for data: printed
+results, traces, and the `--report json` document.
 
-* `info`, `debug`, `trace`; depending on the count of `-v`
-* `error` when `-q` is used
-* value of `--log`
-* value of the `NMO_LOG` environment variable
-* `warn` otherwise
+`nmo --help` describes every option. The most common ones are:
+
+| option | |
+|---|---|
+| `-e, --export <MODE>` | which predicates to write: `keep` (the program's `@export`s, the default), `idb` (predicates that rules or facts define), `edb` (predicates that get their facts from imports or `@input`), `all`, `none` |
+| `-P, --print[=<MODE>]` | print the results as facts: the `@output` predicates, else the exports, else what rules or facts define; `-P=idb`, `-P=edb` and `-P=all` select as for `--export`. Files are written as `--export` says, also when printing (`-e none -P` only prints) |
+| `-D, --export-dir <DIR>` | the directory for exports (default `results`) |
+| `-o, --overwrite` | replace existing export and trace files |
+| `-g, --gzip` | compress every export with gzip |
+| `-I, --import-dir <DIR>` | the directory that relative imports are resolved against |
+| `-p, --param <NAME=VALUE>` | set a `@parameter` |
+| `--module-root <NAME=DIR>` | make `@use NAME::m` read `DIR/m.rls` |
+| `--report <LEVEL>` | `none`, `summary` (the default), `auto`, `timing`, `full` or `json` |
+| `-q`, `-v`, `--log <FILTER>` | log less or more; the `NMO_LOG` environment variable sets the default filter |
+| `--no-warnings` | hide warnings, and exit with 0 instead of 3 |
+| `--trace <FACTS>` | explain why facts hold, separated by `;` |
+| `--trace-all` | trace every fact of every output |
+| `--trace-output <FILE>` | write the trace as JSON instead of printing it |
+
+## Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | success |
+| 1 | the run failed |
+| 2 | invalid command-line arguments |
+| 3 | success with warnings |
+| 101 | internal error (a bug in Nemo) |

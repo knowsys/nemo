@@ -16,26 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rust: nightly, os: ubuntu-latest }
+          - { rust: stable, os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v6
       - uses: hecrj/setup-rust-action@v2
         with:
           rust-version: ${{ matrix.rust }}
-      - run: cargo test --verbose
-
-  build:
-    name: Build Rust ${{ matrix.rust }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        rust: [nightly]
-        os: [ubuntu-latest]
-    steps:
-      - uses: actions/checkout@v6
-      - uses: hecrj/setup-rust-action@v2
-        with:
-          rust-version: ${{ matrix.rust }}
-      - run: cargo build --verbose
-      - run: cargo build --no-default-features --features js
+      - run: cargo test --workspace --locked --verbose

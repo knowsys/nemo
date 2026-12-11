@@ -1,0 +1,16 @@
+% A CSV cell that is not one term is a bare name, the IRI with its text,
+% if an IRI can hold the text: a full IRI without angle brackets, and a
+% prefixed name, which keeps its text, since a file declares no prefixes,
+% even where the program declares the prefix. Any other cell makes its
+% row malformed: a text with spaces without quotes, and an empty cell.
+% Each of them is read under the format that says what it is.
+
+@prefix ex: <http://example.org/> .
+
+@import terms from csv { resource: "sources/not-terms.csv" } .
+@import texts from csv { resource: "sources/not-terms.csv", format: (int, string) } .
+@import iris from csv { resource: "sources/not-terms.csv", format: (int, iri) } .
+
+asTerm(?n, ?v) :- terms(?n, ?v) .
+asString(?n, ?v) :- texts(?n, ?v) .
+asIri(?n, ?v) :- iris(?n, ?v) .

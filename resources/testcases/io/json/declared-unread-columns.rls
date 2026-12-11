@@ -1,0 +1,17 @@
+% A declared predicate imported without `format` reads as many columns as it
+% declares, also where the rules read only some of them: the rows of that
+% width load, and a row of another width is malformed. A positive and a
+% negated atom that leave the second column unread see every row.
+
+@declare pair(any, any) .
+@import pair from json { resource: "sources/declared-pairs.json" } .
+
+first(?x) :- pair(?x, _) .
+candidate(1) .
+candidate(3) .
+unpaired(?x) :- candidate(?x), ~pair(?x, _) .
+
+@declare narrow(any, any) .
+@import narrow from json { resource: "sources/declared-singles.json" } .
+
+fromNarrow(?x) :- narrow(?x, _) .

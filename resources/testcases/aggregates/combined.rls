@@ -1,0 +1,20 @@
+% A head expression may combine several aggregates of the same group.
+
+sale(north, 10, a) .
+sale(north, 10, b) .
+sale(north, 40, c) .
+sale(south, 5, d) .
+factor(2) .
+
+% Each aggregate ranges over its own contributions:
+% the distinct values, or the sales with `per ?s` and `#count()`.
+mean(?region, #sum(?v) / #count(?v)) :- sale(?region, ?v, _) .
+mean_per_sale(?region, #sum(?v per ?s) / #count()) :- sale(?region, ?v, ?s) .
+
+% Expressions with several aggregates beside a plain aggregate.
+spread(?region, #max(?v) - #min(?v), #count(?v) + #count(?v), #count()) :- sale(?region, ?v, _) .
+
+% A variable beside the aggregates joins the group.
+scaled(?region, (#sum(?v) + #max(?v)) * ?f) :- sale(?region, ?v, _), factor(?f) .
+
+range(?region, (#min(?v), #max(?v))) :- sale(?region, ?v, _) .

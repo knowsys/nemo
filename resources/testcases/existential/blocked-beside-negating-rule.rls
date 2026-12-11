@@ -1,0 +1,13 @@
+% An existential rule does not fire where a datalog rule that reads what it
+% derives satisfies its head, even if another rule with the same head
+% predicate negates what the existential rule derives.
+% The rule fires for the elements of `start` only, so that a null does not
+% fire it again.
+
+p(a) .
+start(a) .
+b(a) .
+
+q(?x, ?x) :- p(?x) .
+q(?x, !y), p(!y) :- p(?x), start(?x) .
+q(?x, c) :- b(?x), ~p(?x) .
