@@ -277,7 +277,7 @@ impl<'a> Commit<'a> {
     /// without the head predicate.
     /// So the predicate gets the same name in every program that the transformation rewrites,
     /// whatever else the transformation introduces,
-    /// and an extension of the program keeps what the predicate derived.
+    /// and a program that is set again with more statements keeps what the predicate derived.
     /// If the name is in use, as when two predicates stand for the same,
     /// it gets `_2`, `_3` and so on, the first number that makes it unused.
     /// A name that this method returns counts as used from then on.

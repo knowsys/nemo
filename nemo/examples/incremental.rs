@@ -15,12 +15,12 @@ const PROGRAM: &str = "
 ";
 
 /// One more task, and a rule over what the program's rules derive.
-const EXTENSION: &str = "
+const ADDITION: &str = "
     task(release) . needs(release, deploy) .
     awaited(?task) :- ready(?task), needs(?next, ?task) .
 ";
 
-/// The program again, with a fact added and without the extension.
+/// The program again, with a fact added and without the addition.
 const REPLACEMENT: &str = "
     @input done .
     task(build) . task(test) . task(deploy) .
@@ -61,16 +61,20 @@ fn main() {
     engine.reason().expect("reasoning continues");
     println!("ready once build is done: {}", names(&mut engine, "ready"));
 
-    // An extension adds statements. Everything stored is kept,
-    // and the next run continues from it.
-    engine
-        .extend_program_text("more.rls", EXTENSION)
-        .expect("the extension compiles");
+    // To add statements, a copy of the engine's program is set with them.
+    // Everything stored is kept, and the next run continues from it.
+    let mut program = engine.program().cloned().expect("the engine has a program");
+    let (more, problems) = engine
+        .parse_program_text("more.rls", ADDITION)
+        .expect("the text is small");
+    assert!(problems.is_empty(), "the text parses");
+    program.statements.extend(more.statements);
+    engine.set_program(program).expect("the program is set");
     engine.reason().expect("reasoning continues");
     println!("awaited: {}", names(&mut engine, "awaited"));
 
-    // Setting a new program replaces the engine's, which is how statements are retracted.
-    // It keeps what the change does not affect: `task` and `needs` lose facts, so they are
+    // A program without some of the statements retracts them.
+    // The engine keeps what the change does not affect: `task` and `needs` lose facts, so they are
     // stored anew, while `done` keeps the rows given to it.
     // The next run drops the derived facts that no longer hold, and derives what is missing.
     engine

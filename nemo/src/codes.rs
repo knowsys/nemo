@@ -19,8 +19,8 @@
 //! - `N5…`: imports and exports (`N50` the directive and its options, `N51` columns and
 //!   formats, `N52` the `where` clause, `N53` SPARQL, `N54` remote resources,
 //!   `N55` reading and writing data);
-//! - `N6…`: the engine (`N60` setting a program, `N61` extending and replacing,
-//!   `N62` facts given and read, `N63` running and remote requests);
+//! - `N6…`: the engine (`N60` setting a program, `N62` facts given and read,
+//!   `N63` running and remote requests);
 //! - `N7…`: tracing (`N70` tracing a fact, `N71` trace queries).
 //!
 //! The codes of `nemo-io` are among those of imports and exports.

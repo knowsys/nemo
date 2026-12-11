@@ -8,7 +8,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, count, load_resources, parse, rows};
+use crate::common::{Responder, count, extend, load_resources, parse, rows};
 
 /// A program whose rule keeps the numbers below `$limit`, which is declared without a value.
 const BELOW_LIMIT: &str = "@parameter $limit: int .
@@ -183,16 +183,15 @@ fn an_extension_that_declares_the_parameter_takes_the_waiting_value() {
     assert_eq!(unused_values(&engine), ["limit"]);
 
     // The warning names the declared parameters, which this extension changes.
-    engine
-        .extend_program(parse("@parameter $step: int = 1 ."))
+    extend(&mut engine, "@parameter $step: int = 1 .")
         .expect("the extension is added without the value");
     assert_eq!(unused_values(&engine), ["limit"]);
 
-    engine
-        .extend_program(parse(
-            "@parameter $limit: int .\nsmall(?x) :- n(?x), ?x < $limit .",
-        ))
-        .expect("the waiting value fills the declaration");
+    extend(
+        &mut engine,
+        "@parameter $limit: int .\nsmall(?x) :- n(?x), ?x < $limit .",
+    )
+    .expect("the waiting value fills the declaration");
     assert!(unused_values(&engine).is_empty(), "{:?}", engine.reports());
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "small"), ["1"]);
@@ -263,12 +262,12 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
         .expect_err("the program does not declare `$floor` yet");
     assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
 
-    engine
-        .extend_program(parse(
-            "@parameter $floor: int = 0 .
+    extend(
+        &mut engine,
+        "@parameter $floor: int = 0 .
              middle(?x) :- n(?x), ?x > $floor, ?x < $limit .",
-        ))
-        .expect("the extension declares `$floor`, and the program `$limit`");
+    )
+    .expect("the extension declares `$floor`, and the program `$limit`");
     engine
         .set_parameter("floor", 1)
         .expect("the extension declares `$floor`");
@@ -422,9 +421,8 @@ fn a_trace_names_the_rule_with_its_parameter() {
     assert!(texts[0].contains("$limit"), "{texts:?}");
 }
 
-/// An extension that appends to the program keeps the values that the load gave the program's
-/// parameters, so a value such as `STRUUID()` is not evaluated again,
-/// and what was derived from it stays.
+/// A program that is set again with its parameters declared as they were keeps their values,
+/// so a value such as `STRUUID()` is not evaluated again, and what was derived from it stays.
 #[test]
 fn an_extension_keeps_the_values_of_the_loaded_parameters() {
     let mut engine = Engine::new();
@@ -438,9 +436,7 @@ fn an_extension_keeps_the_values_of_the_loaded_parameters() {
         .rows("started")
         .expect("the program stores `started`");
 
-    engine
-        .extend_program(parse("seen(?t) :- started(?t) ."))
-        .expect("the extension loads");
+    extend(&mut engine, "seen(?t) :- started(?t) .").expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.rows("started").expect("still stored"), before);
     assert_eq!(engine.rows("seen").expect("derived"), before);
@@ -529,8 +525,7 @@ fn an_extension_parameter_reads_the_loaded_value() {
         ))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    engine
-        .extend_program(parse("@parameter $copy = $started . copied($copy) ."))
+    extend(&mut engine, "@parameter $copy = $started . copied($copy) .")
         .expect("the extension loads");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "copied"), rows(&mut engine, "started"));

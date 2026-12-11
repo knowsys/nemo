@@ -717,10 +717,9 @@ fn exports_serialize_to_bytes() {
 
 #[wasm_bindgen_test]
 fn the_engine_continues_across_stages() {
-    // Post-fixpoint rows are deltas; an extension recompiles over the
-    // stored data; `set_program` brings another program, which refuses the given rows
-    // until they are discarded; and discarding the derived facts makes the next run derive
-    // them again.
+    // Rows given after the fixpoint are deltas; the program set again with one more rule
+    // keeps the stored data; another program refuses the given rows until they are
+    // discarded; and discarding the derived facts makes the next run derive them again.
     let program = NemoProgram::parse(format!("@input parent .\n{ANCESTORS}"), None);
     let mut engine = NemoEngine::new();
     engine.set_program(&program).expect("the program is set");
@@ -735,10 +734,14 @@ fn the_engine_continues_across_stages() {
     engine.reason().expect("reasoning continues");
     assert_eq!(engine.row_count("ancestor").expect("registered"), 6);
 
-    let extension = NemoProgram::parse(String::from("forebear(?x) :- ancestor(?x, ?y) ."), None);
+    let more = NemoProgram::parse(String::from("forebear(?x) :- ancestor(?x, ?y) ."), None);
+    let extended = engine
+        .program()
+        .expect("the engine has a program")
+        .concat(&more);
     engine
-        .extend_program(&extension)
-        .expect("the extension compiles");
+        .set_program(&extended)
+        .expect("the program with the new rule is set");
     engine.reason().expect("the new rule reasons");
     assert_eq!(engine.row_count("forebear").expect("registered"), 3);
 
@@ -985,6 +988,38 @@ fn a_program_text_is_set_under_its_name() {
     assert_eq!(source.as_string().as_deref(), Some("main.rls"));
     // The engine keeps the program that it had.
     assert_eq!(engine.row_count("ancestor").expect("registered"), 3);
+}
+
+/// A program joined from two texts keeps each statement with the text that it was parsed
+/// from, so a diagnostic names the text and the line of its statement.
+#[wasm_bindgen_test]
+fn a_joined_program_points_into_the_text_of_each_statement() {
+    let parse =
+        |text: &str, name: &str| NemoProgram::parse(String::from(text), Some(String::from(name)));
+    let first = parse("p(1) .\np(2) .", "first.rls");
+    let second = parse("\nq(?y) :- p(?x) .", "second.rls");
+    let joined = first.concat(&second);
+    assert_eq!(joined.statement_count(), 3);
+
+    let mut engine = NemoEngine::new();
+    let diagnostics: Array = engine
+        .check_program(&joined)
+        .expect("the check runs")
+        .into();
+    let labels: Array = Reflect::get(&diagnostics.get(0), &JsValue::from_str("labels"))
+        .expect("labels")
+        .into();
+    let range = Reflect::get(&labels.get(0), &JsValue::from_str("range")).expect("a range");
+    let field = |name: &str| Reflect::get(&range, &JsValue::from_str(name)).expect("the field");
+    assert_eq!(field("source").as_string().as_deref(), Some("second.rls"));
+    assert_eq!(field("line").as_f64(), Some(2.0));
+
+    // The engine has the program that was set last, and none before the first.
+    engine.set_program(&joined).expect_err("the rule is unsafe");
+    assert!(engine.program().is_none());
+    engine.set_program(&first).expect("the facts are set");
+    let held = engine.program().expect("the engine has a program");
+    assert_eq!(held.statement_count(), 2);
 }
 
 /// A label gives its range in UTF-16 code units:

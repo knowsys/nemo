@@ -11,7 +11,7 @@ use nemo::{
 };
 use nemo_physical::diagnostics::{Diagnostic, Location, Severity};
 
-use crate::common::rows;
+use crate::common::{extend_text, rows};
 
 /// Returns an engine with the given module texts registered under their names.
 fn engine_with(modules: &[(&str, &str)]) -> Engine {
@@ -250,9 +250,8 @@ fn a_module_passes_its_input_on() {
 #[test]
 fn an_extension_cannot_give_a_bound_predicate_values_outside_its_input() {
     let mut engine = loaded(&[INTEGERS], "l(1) .\n@use lib::integers { e: l } as a .\n");
-    let refused = engine
-        .extend_program_text("more.rls", "l(\"a\") .\n")
-        .expect_err("`l` would hold a string");
+    let refused =
+        extend_text(&mut engine, "more.rls", "l(\"a\") .\n").expect_err("`l` would hold a string");
     let [problem] = refused.as_slice() else {
         panic!("the extension returns its first problem: {refused:?}");
     };

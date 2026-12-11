@@ -19,7 +19,7 @@ use nemo_physical::{
     value::{DataValue, ValueRef},
 };
 
-use crate::common::{TempDirectory, arities, count, parse, roles, run};
+use crate::common::{TempDirectory, arities, count, extend, parse, roles, run};
 
 /// A predicate's role follows from where its rows come from: rules and facts, imports and
 /// `@input`, or both.
@@ -644,8 +644,7 @@ fn every_now_returns_the_instant_at_which_the_engine_was_created() {
         .keep_predicates(PredicateSelection::Named(vec![String::from("spare")]))
         .expect("the fact is stored");
     pause();
-    earlier
-        .extend_program(parse("extended(NOW()) . @output extended ."))
+    extend(&mut earlier, "extended(NOW()) . @output extended .")
         .expect("the extension is accepted");
     pause();
     earlier
@@ -899,11 +898,11 @@ fn a_change_that_leaves_work_ends_the_fixpoint() {
         .register_resource("t.csv", b"7\n".to_vec())
         .expect("no import reads the resource");
     assert!(engine.is_at_fixpoint(), "a resource that no import reads");
-    engine
-        .extend_program(parse(
-            r#"@import t from csv { resource: "t.csv", format: (int) } . @output t ."#,
-        ))
-        .expect("the program is extended");
+    extend(
+        &mut engine,
+        r#"@import t from csv { resource: "t.csv", format: (int) } . @output t ."#,
+    )
+    .expect("the program is extended");
     assert!(!engine.is_at_fixpoint(), "an import that is not read yet");
     engine.reason().expect("reasoning continues");
     assert!(engine.is_at_fixpoint());

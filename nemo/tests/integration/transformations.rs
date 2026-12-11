@@ -21,7 +21,7 @@ use nemo::{
     trace::query::{TableEntriesForTreeNodesQuery, TreeForTableQuery},
 };
 
-use crate::common::{arities, parse, roles, rows};
+use crate::common::{arities, extend, parse, roles, rows};
 
 /// Appends a transformation to the engine's transformations.
 fn push_transformation(engine: &mut Engine, transformation: impl Transformation + 'static) {
@@ -70,9 +70,7 @@ fn an_added_transformation_runs_at_load_and_over_extensions() {
         ))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    engine
-        .extend_program(parse("noise(3) . keep(4) ."))
-        .expect("the extension loads");
+    extend(&mut engine, "noise(3) . keep(4) .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     assert_eq!(rows(&mut engine, "out"), ["1", "2", "3", "4"]);
@@ -408,9 +406,7 @@ fn a_transformation_recovers_a_proof_with_the_record_of_its_application() {
     );
     assert_eq!(taken, [[PART]]);
 
-    engine
-        .extend_program(parse("q(?x) :- p(?x), e(?x, ?y), f(?z) ."))
-        .expect("the extension loads");
+    extend(&mut engine, "q(?x) :- p(?x), e(?x, ?y), f(?z) .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     let fact = Fact::parse("q(1) .").expect("the fact parses");
@@ -755,9 +751,7 @@ fn an_extension_that_changes_a_rewrite_derives_its_facts_again() {
     assert_eq!(engine.derived_fact_count(), 1);
 
     // With an output, the transformation leaves the rule as written.
-    engine
-        .extend_program(parse("@output p ."))
-        .expect("the extension loads");
+    extend(&mut engine, "@output p .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     assert_eq!(rows(&mut engine, "p"), ["1"]);
@@ -795,9 +789,7 @@ fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     assert_eq!(rows(&mut engine, "event"), ["1,2", "3,4", "5,6"]);
     assert_eq!(rows(&mut engine, "kind"), ["2", "4", "6"]);
 
-    engine
-        .extend_program(parse("@output kind ."))
-        .expect("the extension loads");
+    extend(&mut engine, "@output kind .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
     assert_eq!(rows(&mut engine, "event"), ["1,2", "3,4"]);

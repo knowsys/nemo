@@ -39,12 +39,6 @@ impl InstanceNames {
         }
     }
 
-    /// Adds the names of the instances of another program.
-    pub(in crate::engine) fn append(&mut self, mut other: Self) {
-        self.namespaces.append(&mut other.namespaces);
-        self.offered.extend(other.offered);
-    }
-
     /// Splits the resolved name of a predicate into the path of its instance and its name in
     /// the module, if it is a predicate of an instance and that name is written bare.
     ///

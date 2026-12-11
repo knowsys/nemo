@@ -45,9 +45,10 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   together: provide the module, then set the program. The engine reads no files, so it finds
   only what it was given.
 - Running: `setProgram`, `setProgramText` (the same for a text that is not parsed yet),
-  `extendProgram`, `checkProgram` and `reason`, which reads the imports and
+  `checkProgram` and `reason`, which reads the imports and
   applies the rules, and the forms of `reason` described below. `checkProgram` reports the
-  diagnostics of a program without reading any data.
+  diagnostics of a program without reading any data. `program` returns the program that was
+  set, and `engine.setProgram(engine.program().concat(more))` adds statements to it.
   `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
 - Results: `rows`, `cursor` with `readRows`, `rowCount`, `predicates`, `exportFiles` (the program's
   exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).

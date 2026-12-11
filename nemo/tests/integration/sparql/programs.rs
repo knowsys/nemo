@@ -7,7 +7,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, arities, parse_into, roles};
+use crate::common::{Responder, arities, extend_with, parse_into, roles};
 
 use super::{
     ANCESTORS, ANCESTORS_GENERIC, generic_ancestors, parents, parents_generic, values_blocks,
@@ -169,7 +169,7 @@ fn extensions_rewrite_in_the_scope_of_the_loaded_program() {
         "other(?o) :- t(<urn:b>, <urn:p>, ?o) . @output other .",
     );
     fetcher
-        .serve(&mut engine, |engine| engine.extend_program(extension))
+        .serve(&mut engine, |engine| extend_with(engine, extension))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)
@@ -515,7 +515,7 @@ subject(?s) :- t(?s, _, _) .
 
     let extension = parse_into(&mut engine, "other(1) .");
     fetcher
-        .serve(&mut engine, |engine| engine.extend_program(extension))
+        .serve(&mut engine, |engine| extend_with(engine, extension))
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     fetcher
         .serve(&mut engine, Engine::reason)

@@ -1,21 +1,17 @@
-//! Setting, extending and replacing the engine's program,
+//! Setting and replacing the engine's program,
 //! and adding rows through [add_rows](crate::engine::Engine::add_rows).
 //!
 //! A *program method* ([set_program](crate::engine::Engine::set_program),
-//! [extend_program](crate::engine::Engine::extend_program),
 //! and, in an engine with a program, a change of a setting that the program depends on)
 //! first links its program and *stages* it: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the transformations over it.
 //! A change of a setting links nothing: it stages the engine's program again as it was linked.
-//! An extension links the programs that the engine was given again:
-//! it appends to the engine's program if linking reads the module files that the program was
-//! linked with, and stages them again with its statements if a module file changed.
 //! The method then [translates](translate) the staged program, which validates what the
 //! transformations made of it, and stores the rows of its facts.
 //! The imports are left for the next run to [read](super::evaluate::read).
 //! The program methods share these steps, and differ in what they keep:
 //! a first program starts from nothing,
-//! and a replacement, an extension and a change of a setting [change] the engine's program,
+//! and a replacement and a change of a setting [change] the engine's program,
 //! keeping what the statements that it shares with the new program stored.
 //!
 //! A program method that fails leaves the engine as it was, and its pipeline is dropped.
@@ -129,15 +125,11 @@ impl Default for EngineTransformations {
 pub(in crate::engine) enum LoadKind {
     /// [set_program](Engine::set_program) in an engine without a program.
     Load,
-    /// [extend_program](Engine::extend_program), which appends to the engine's program.
-    Extend,
     /// [set_program](Engine::set_program) in an engine with a program.
     Replace,
-    /// A change that stages the engine's whole program again:
-    /// that of a setting that the program depends on, which stages it as it was linked
-    /// (see [restage](Engine::restage)),
-    /// and [extend_program](Engine::extend_program) after a module of the engine's program
-    /// changed, which links the given programs again and stages them with the extension.
+    /// A change of a setting that the program depends on,
+    /// which stages the engine's program again as it was linked
+    /// (see [restage](Engine::restage)).
     Restage,
     /// A change of the data that read imports read,
     /// which reads them again (see [reread](Engine::reread)).
@@ -149,7 +141,6 @@ impl LoadKind {
     fn activity(self) -> &'static str {
         match self {
             LoadKind::Load => "setting the program",
-            LoadKind::Extend => "extending the program",
             LoadKind::Replace => "replacing the program",
             LoadKind::Restage => "staging the program again",
             LoadKind::Reread => "reading imports again",
@@ -161,14 +152,9 @@ impl LoadKind {
 pub(in crate::engine) struct StagedLoad {
     /// The program method.
     pub(in crate::engine) kind: LoadKind,
-    /// The programs that the engine was given, as they were given:
-    /// that of the last [set_program](Engine::set_program),
-    /// then those of the [extend_program](Engine::extend_program) calls since.
-    pub(in crate::engine) given: Vec<Program>,
-    /// The text of each module file that the given programs were linked with,
-    /// by the name that the file is registered under.
-    pub(in crate::engine) modules: HashMap<String, String>,
-    /// Whether the method linked the given programs, and did not take the engine's program as
+    /// The program that the engine was given, as it was given.
+    pub(in crate::engine) given: Program,
+    /// Whether the method linked the given program, and did not take the engine's program as
     /// it was linked.
     pub(in crate::engine) linked: bool,
     /// The parameters that the written program itself declares,
@@ -188,15 +174,6 @@ pub(in crate::engine) struct StagedLoad {
     /// The predicates, by resolved name, whose imports are read again,
     /// which the method rebuilds whether their statements change or not.
     pub(in crate::engine) reread: Vec<String>,
-}
-
-/// The engine's program with an extension, linked.
-struct LinkedExtension {
-    /// How the method goes on: it [appends](LoadKind::Extend) to the engine's program,
-    /// or [stages](LoadKind::Restage) the given programs again.
-    kind: LoadKind,
-    /// The linked program: the engine's, followed by the extension.
-    linked: Linked,
 }
 
 impl Engine {
@@ -224,13 +201,11 @@ impl Engine {
     /// and link nothing: they write the engine's program again as it was linked,
     /// with the values that are set for its parameters now.
     /// A change of the data rebuilds the predicates in `reread`.
-    /// An extension stages the given programs again if a module of the engine's program changed
-    /// (see [link_extension](Self::link_extension)).
-    /// A failed extension or change of a setting takes back what it reported
+    /// A method that fails in an engine with a program takes back what it reported
     /// (see [fail](Self::fail)).
     pub(in crate::engine) fn start_loading(
         &mut self,
-        mut kind: LoadKind,
+        kind: LoadKind,
         program: Program,
         reread: Vec<String>,
     ) -> Result<(), Diagnostic> {
@@ -243,21 +218,9 @@ impl Engine {
             LoadKind::Restage | LoadKind::Reread => {
                 (self.held().given.clone(), Ok(self.held_linked()))
             }
-            LoadKind::Extend => {
-                let mut given = self.held().given.clone();
-                let linked = self
-                    .link_extension(&given, program.clone(), &mut files)
-                    .map(|extended| {
-                        kind = extended.kind;
-                        extended.linked
-                    });
-                given.push(program);
-                (given, linked)
+            LoadKind::Load | LoadKind::Replace => {
+                (program.clone(), self.link_checked(program, &mut files))
             }
-            LoadKind::Load | LoadKind::Replace => (
-                vec![program.clone()],
-                self.link_checked(program, &mut files),
-            ),
         };
         // The reports of linking stay while the program is linked as it is,
         // so a change of a setting, which reports the problems of the program anew, keeps them.
@@ -271,13 +234,7 @@ impl Engine {
             instances = linked.instances;
             (self.write(program), linked.bindings)
         });
-        let modules = if links {
-            files.texts(&self.sources)
-        } else {
-            self.held().modules.clone()
-        };
         let mut load = self.stage_for(kind, given, written, reports)?;
-        load.modules = modules;
         load.linked = links;
         load.stated = stated;
         load.instances = instances;
@@ -288,35 +245,6 @@ impl Engine {
         self.sweep_sources(&load.pipeline, &load.given, &ModuleFiles::default());
 
         self.finish_loading(load, reports)
-    }
-
-    /// Links each of the given programs, as [link_checked](Self::link_checked) does,
-    /// and returns their statements as one program, with the inputs that they bind
-    /// and the names of their module instances.
-    fn link_given(
-        &mut self,
-        given: &[Program],
-        files: &mut ModuleFiles,
-    ) -> Result<Linked, Diagnostic> {
-        let mut statements = Vec::new();
-        let mut modules = Vec::new();
-        let mut bindings = Vec::new();
-        let mut instances = InstanceNames::default();
-        for program in given {
-            let linked = self.link_checked(program.clone(), files)?;
-            statements.extend(linked.program.statements);
-            modules.extend(linked.modules);
-            bindings.extend(linked.bindings);
-            instances.append(linked.instances);
-        }
-
-        Ok(Linked {
-            program: Program::new(statements),
-            modules,
-            bindings,
-            instances,
-            prefixes_around: Vec::new(),
-        })
     }
 
     /// Returns the engine's program as it was linked,
@@ -345,44 +273,6 @@ impl Engine {
             instances: held.instances.clone(),
             prefixes_around: Vec::new(),
         }
-    }
-
-    /// Links an extension of the engine's program, after the programs that the engine was
-    /// `given`, which are linked again.
-    /// So every `@use` of the extended program reads its module as it is.
-    ///
-    /// If linking the given programs reads the module files that the engine's program was
-    /// linked with, the extension is appended to the written program of the engine.
-    /// Otherwise a module file changed since,
-    /// and what the given programs link to is staged again, with the extension.
-    ///
-    /// Fails for the first problem of a linking,
-    /// and for an extension that the engine's program [refuses](Self::check_extension).
-    fn link_extension(
-        &mut self,
-        given: &[Program],
-        extension: Program,
-        files: &mut ModuleFiles,
-    ) -> Result<LinkedExtension, Diagnostic> {
-        let reports = self.reports.mark();
-        let relinked = self.link_given(given, files)?;
-        let (kind, mut linked) = if files.texts(&self.sources) == self.held().modules {
-            // The linking reported what the engine reported when it linked its program.
-            self.reports.take_since(reports);
-            (LoadKind::Extend, self.held_linked())
-        } else {
-            (LoadKind::Restage, relinked)
-        };
-
-        let mut extension = self.link_checked(extension, files)?;
-        self.check_extension(&extension.program)?;
-        let statements = &mut linked.program.statements;
-        statements.append(&mut extension.program.statements);
-        // An extension may give the predicates that the program binds more values.
-        linked.bindings.append(&mut extension.bindings);
-        linked.instances.append(extension.instances);
-
-        Ok(LinkedExtension { kind, linked })
     }
 
     /// Links a given program, and checks each module that it instantiates on its own
@@ -514,13 +404,12 @@ impl Engine {
     fn stage_for(
         &mut self,
         kind: LoadKind,
-        given: Vec<Program>,
+        given: Program,
         written: Result<(Pipeline, Vec<InputBinding>), Diagnostic>,
         reports: ReportMark,
     ) -> Result<StagedLoad, Diagnostic> {
         let staged = written.and_then(|(mut pipeline, bindings)| {
-            let (parameters, referenced_types) =
-                self.validate_written(&pipeline, kind, &bindings)?;
+            let (parameters, referenced_types) = self.validate_written(&pipeline, &bindings)?;
             let transformations =
                 self.transformations_with(&parameters, referenced_types, &pipeline);
             pipeline.apply(&transformations);
@@ -531,7 +420,6 @@ impl Engine {
             Ok((pipeline, bindings, parameters)) => Ok(StagedLoad {
                 kind,
                 given,
-                modules: HashMap::new(),
                 linked: true,
                 stated: Vec::new(),
                 pipeline,
@@ -572,19 +460,18 @@ impl Engine {
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
     /// as is the error.
-    /// An extension that appends and a change of the data that imports read drop those that the
-    /// engine reported already:
-    /// they validate the statements of the engine's program again, whose warnings were
+    /// A change of the data that imports read drops those that the engine reported already:
+    /// it validates the statements of the engine's program again, whose warnings were
     /// reported when it was set.
     fn finish_loading(&mut self, load: StagedLoad, reports: ReportMark) -> Result<(), Diagnostic> {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&load, &program),
-            LoadKind::Extend | LoadKind::Replace | LoadKind::Restage | LoadKind::Reread => {
+            LoadKind::Replace | LoadKind::Restage | LoadKind::Reread => {
                 self.change_staged(&load, &program)
             }
         };
-        let known = if matches!(load.kind, LoadKind::Extend | LoadKind::Reread) {
+        let known = if load.kind == LoadKind::Reread {
             ReportMark::FIRST
         } else {
             reports
@@ -604,7 +491,6 @@ impl Engine {
                 self.run.last_applied.resize(compiled.rules.len(), 0);
                 self.loaded = Some(LoadedProgram {
                     given: load.given,
-                    modules: load.modules,
                     stated: load.stated,
                     pipeline: load.pipeline,
                     written: program.written,
@@ -617,8 +503,7 @@ impl Engine {
                 // problems of the whole program, so the earlier reports about the program go,
                 // and those of its linking too if the method linked it again.
                 // A change of the data that imports read keeps them, since it changes nothing
-                // that the program is checked for, and so does an extension that appends to
-                // the program.
+                // that the program is checked for.
                 // The reports about reading imports stay while the rows read do.
                 if matches!(load.kind, LoadKind::Replace | LoadKind::Restage) {
                     self.reports.forget_before(reports, load.linked);
@@ -644,14 +529,12 @@ impl Engine {
 
     /// Ends a program method that failed, and returns its error.
     ///
-    /// A failed extension or change of a setting takes back the warnings that it reported
+    /// A method that fails in an engine with a program takes back the warnings that it reported
     /// since `reports`, which are about a program that the engine does not hold.
-    /// A failed `set_program` keeps them, so that a front end can show them beside the error.
+    /// A failed `set_program` in an engine without a program keeps them,
+    /// so that a front end can show them beside the error.
     fn fail(&mut self, kind: LoadKind, reports: ReportMark, problem: Diagnostic) -> Diagnostic {
-        if matches!(
-            kind,
-            LoadKind::Extend | LoadKind::Restage | LoadKind::Reread
-        ) {
+        if kind != LoadKind::Load {
             self.reports.take_since(reports);
         }
 
@@ -914,9 +797,8 @@ impl Engine {
     ///
     /// `call` is a method that takes a program, such as [set_program](Self::set_program),
     /// or any other function that takes one.
-    /// [set_program_text](Self::set_program_text) and
-    /// [extend_program_text](Self::extend_program_text) are this method with
-    /// [set_program](Self::set_program) and [extend_program](Self::extend_program).
+    /// [set_program_text](Self::set_program_text) is this method with
+    /// [set_program](Self::set_program).
     /// A text with a parse error is not passed on. Warnings alone do not stop it.
     /// The engine drops the source once nothing points into it (see [sources](Self::sources)).
     ///
@@ -931,10 +813,9 @@ impl Engine {
         text: impl Into<String>,
         call: impl FnOnce(&mut Engine, Program) -> Result<(), Diagnostic>,
     ) -> Result<(), Vec<Diagnostic>> {
-        let file = self
-            .register_transient_source(name, text)
+        let (program, diagnostics) = self
+            .parse_program_text(name, text)
             .map_err(|refused| vec![refused])?;
-        let (program, diagnostics) = self.parse_source(file);
         if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.severity() == Severity::Error)

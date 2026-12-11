@@ -10,7 +10,7 @@ use nemo::{
 use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::common::{
-    TempDirectory, arities, check, count, load_resources, parse, reported_count, rows,
+    TempDirectory, arities, check, count, extend, load_resources, parse, reported_count, rows,
 };
 
 /// An extension that reads rows the import left out reads the import again:
@@ -39,9 +39,7 @@ q(?a) :- p(?a, 5) .
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "q"), 1);
-    engine
-        .extend_program(parse(extension))
-        .expect("the import is read again");
+    extend(&mut engine, extension).expect("the import is read again");
     engine.reason().expect("reasoning continues");
     assert_eq!(count(&mut engine, "q"), 1);
     assert_eq!(count(&mut engine, "r"), 1);
@@ -57,9 +55,7 @@ q(?a) :- p(?a, 5) .
         .set_program(parse(source))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
-    engine
-        .extend_program(parse(extension))
-        .expect("every row was stored");
+    extend(&mut engine, extension).expect("every row was stored");
     engine.reason().expect("reasoning continues");
     assert_eq!(count(&mut engine, "r"), 1);
 }
@@ -74,8 +70,7 @@ fn an_extension_that_rebuilds_an_import_may_read_its_pruned_column() {
          @output q .",
         &[("p.csv", "1,5,10\n2,7,20\n")],
     );
-    engine
-        .extend_program(parse("r(?c) :- p(?a, 7, ?c) . @output r ."))
+    extend(&mut engine, "r(?c) :- p(?a, 7, ?c) . @output r .")
         .expect("the extension reads the import again");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), ["20"]);
@@ -97,8 +92,7 @@ fn an_extension_reading_a_left_out_column_reads_the_import_again() {
 ",
         )],
     );
-    engine
-        .extend_program(parse("r(?a, ?b) :- p(?a, ?b) . @output r ."))
+    extend(&mut engine, "r(?a, ?b) :- p(?a, ?b) . @output r .")
         .expect("the extension reads the import again");
     engine.reason().expect("reasoning continues");
     assert_eq!(rows(&mut engine, "r"), ["1,5", "1,6", "2,7"]);

@@ -21,7 +21,7 @@ use nemo::{
     },
 };
 
-use crate::common::{TempDirectory, parse, run};
+use crate::common::{TempDirectory, extend, parse, run};
 
 /// A chain program: three edges, reach as their closure.
 fn chain() -> Engine {
@@ -470,9 +470,7 @@ fn a_query_leaves_the_engine_as_it_was() {
         .collect();
     assert_eq!(predicates, ["edge", "reach"]);
 
-    engine
-        .extend_program(parse("edge(c, e) ."))
-        .expect("the extension loads");
+    extend(&mut engine, "edge(c, e) .").expect("the extension loads");
     engine.reason().expect("reasoning continues");
     // reach(c, e), reach(b, e) and reach(a, e).
     assert_eq!(engine.rows("reach").expect("reach").len(), derived + 3);
@@ -520,11 +518,11 @@ fn by_rule(predicate: &str, rule: usize) -> TableEntriesForTreeNodesQuery {
 #[test]
 fn a_node_query_is_refused_while_a_run_is_suspended() {
     let mut engine = run("a(1) . b(?x) :- a(?x) .");
-    engine
-        .extend_program(parse(
-            r#"@import r from csv { resource: "https://example.org/r.csv" } . c(?x) :- r(?x) ."#,
-        ))
-        .expect("the extension is accepted");
+    extend(
+        &mut engine,
+        r#"@import r from csv { resource: "https://example.org/r.csv" } . c(?x) :- r(?x) ."#,
+    )
+    .expect("the extension is accepted");
     let progress = engine.start_reason().expect("the run starts");
     let Progress::Suspended(pending) = progress else {
         panic!("the run needs the extension's data");

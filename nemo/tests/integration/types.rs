@@ -6,7 +6,7 @@ use nemo_physical::{
     value::{DataValue, Type, ValueDomain},
 };
 
-use crate::common::{count, parse, run};
+use crate::common::{count, extend, parse, run};
 
 /// Returns an engine's reports without the warnings about dropped derivations,
 /// which reasoning adds for a rule whose expressions fail to evaluate on some values.
@@ -757,8 +757,7 @@ fn rows_added_after_a_load_keep_the_declarations() {
 #[test]
 fn an_extension_that_breaks_a_declaration_is_refused() {
     let mut engine = run("@declare q(int) . p(1) . q(?x) :- p(?x) .");
-    let problem = engine
-        .extend_program(parse("r(\"x\") . p(?x) :- r(?x) ."))
+    let problem = extend(&mut engine, "r(\"x\") . p(?x) :- r(?x) .")
         .expect_err("the extension adds a string to `p`");
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
     assert!(

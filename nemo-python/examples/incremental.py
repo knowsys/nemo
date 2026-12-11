@@ -36,16 +36,16 @@ print("ready once build is done:", names(engine, "ready"))
 # A trace explains a fact by the rules and facts that derive it.
 print(engine.trace_ascii("ready(test)"))
 
-# An extension adds statements, and the next run continues from what is stored.
-engine.extend_program(
-    nmo.Program.parse(
-        """
-        task(release) . needs(release, deploy) .
-        awaited(?task) :- ready(?task), needs(?next, ?task) .
-        """,
-        name="more.rls",
-    )
+# To add statements, the engine's program is set again with them.
+# Everything stored is kept, and the next run continues from it.
+more = nmo.Program.parse(
+    """
+    task(release) . needs(release, deploy) .
+    awaited(?task) :- ready(?task), needs(?next, ?task) .
+    """,
+    name="more.rls",
 )
+engine.set_program(engine.program() + more)
 engine.reason()
 print("awaited:", names(engine, "awaited"))
 

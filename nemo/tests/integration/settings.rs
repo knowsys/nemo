@@ -5,7 +5,7 @@
 use nemo::{codes, engine::Engine};
 use nemo_physical::diagnostics::{Code, Diagnostic};
 
-use crate::common::{Reads, TempDirectory, parse, rows};
+use crate::common::{Reads, TempDirectory, extend, parse, rows};
 
 /// The program of the tests of resources: two imports, each the only source of a predicate.
 const TWO_IMPORTS: &str = r#"@import p from csv { resource: "p.csv", format: (int) } .
@@ -184,9 +184,7 @@ fn a_setting_leaves_the_program_with_the_modules_that_it_read() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    let refused = engine
-        .extend_program(parse("r(1) ."))
-        .expect_err("the module offers no `p`");
+    let refused = extend(&mut engine, "r(1) .").expect_err("the module offers no `p`");
     assert_eq!(refused.code(), codes::NOT_OFFERED);
 }
 
@@ -894,9 +892,7 @@ fn forbidding_file_access_governs_the_reads_that_follow() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    let refused = engine
-        .extend_program(parse("r(1) ."))
-        .expect_err("the module is only a file");
+    let refused = extend(&mut engine, "r(1) .").expect_err("the module is only a file");
     assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
 
     // With the module registered, linking needs no file.
@@ -907,9 +903,7 @@ fn forbidding_file_access_governs_the_reads_that_follow() {
             b"@output p . p(2) .".to_vec(),
         )
         .expect("no reasoning is suspended");
-    engine
-        .extend_program(parse("r(1) ."))
-        .expect("the module is registered");
+    extend(&mut engine, "r(1) .").expect("the module is registered");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["2"]);
 }

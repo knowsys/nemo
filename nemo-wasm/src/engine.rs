@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use nemo::{
-    diagnostics::render::SourceTexts,
+    diagnostics::{Severity, render::SourceTexts},
     engine::{
         PredicateCursor, PredicateSelection,
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
@@ -30,6 +30,8 @@ pub(crate) struct Inner {
     pub(crate) engine: nemo::engine::Engine,
     /// The texts of the engine's sources, for rendering diagnostics.
     sources: SourceTexts,
+    /// The engine's program, as `setProgram` was given it.
+    program: Option<NemoProgram>,
     /// Whether an async method is waiting for responses from the network.
     pub(crate) driving: bool,
 }
@@ -40,22 +42,29 @@ impl Inner {
         diagnostics::throw(vec![diagnostic], &self.sources)
     }
 
-    /// Passes a program to `call`, a method of the engine that takes a program,
+    /// Sets the engine's program,
     /// and returns the error to throw for the diagnostics of a failure.
-    fn with_program_text(
-        &mut self,
-        name: &str,
-        text: String,
-        call: impl FnOnce(
-            &mut nemo::engine::Engine,
-            nemo::model::Program,
-        ) -> Result<(), nemo::diagnostics::Diagnostic>,
-    ) -> Result<(), JsValue> {
-        let outcome = self.engine.with_program_text(name, text, call);
+    ///
+    /// A program with a text that has a parse error is not set.
+    fn set_program(&mut self, program: NemoProgram) -> Result<(), JsValue> {
+        let outcome = match program.attach(&mut self.engine) {
+            Ok((_, parsing)) if has_error(&parsing) => Err(parsing),
+            Ok((model, _)) => self
+                .engine
+                .set_program(model)
+                .map_err(|problem| vec![problem]),
+            Err(refused) => Err(vec![refused]),
+        };
         // Linking reads the program's modules, so their sources are copied before the
         // outcome is rendered against them.
         self.sources.mirror(self.engine.sources());
-        outcome.map_err(|diagnostics| diagnostics::throw(diagnostics, &self.sources))
+        match outcome {
+            Ok(()) => {
+                self.program = Some(program);
+                Ok(())
+            }
+            Err(diagnostics) => Err(diagnostics::throw(diagnostics, &self.sources)),
+        }
     }
 
     /// Runs `call`, which changes a setting of the engine,
@@ -91,9 +100,8 @@ impl Inner {
 /// which computes only what the change requires.
 /// A method that throws leaves the engine as it was.
 ///
-/// A program reads the modules that its `@use` directives name when it is *linked*.
-/// Only two methods link a program: `setProgram` links the program that it sets,
-/// and `extendProgram` links the engine's program again with the statements that it adds.
+/// A program reads the modules that its `@use` directives name when it is *linked*,
+/// and only `setProgram` links a program.
 /// Until then the engine's program keeps the modules that it has read.
 /// A text that `registerResource` or `registerModule` provides and a resource that
 /// `unregisterResource` removes take effect when a program is linked next.
@@ -167,6 +175,13 @@ impl NemoEngine {
             fetch::drive(inner, call).await.map(|()| JsValue::UNDEFINED)
         }))
     }
+}
+
+/// Returns whether one of the diagnostics is an error.
+fn has_error(diagnostics: &[nemo::diagnostics::Diagnostic]) -> bool {
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity() == Severity::Error)
 }
 
 /// Returns the predicates that the argument of `keepPredicates` selects:
@@ -674,14 +689,14 @@ impl NemoEngine {
     /// If the program replaces another, the engine keeps what both programs share:
     /// an import that both have is not read again,
     /// and the next `reason()` computes only what the change requires.
-    /// Replacing the program is also the way to remove statements from it.
-    /// Throws if the program or a module that it uses has a problem,
+    /// So statements are added to the engine's program by setting
+    /// `engine.program().concat(more)`, and removed from it by setting a program without them.
+    /// Throws if a text of the program does not parse,
+    /// if the program or a module that it uses has a problem,
     /// or if a row added through `addRows` does not fit the program.
     #[wasm_bindgen(js_name = "setProgram")]
     pub fn set_program(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
-        let text = program.text.clone();
-        self.state_mut()?
-            .with_program_text(&program.name, text, nemo::engine::Engine::set_program)
+        self.state_mut()?.set_program(program.clone())
     }
 
     /// Sets the engine's program from its text, as `setProgram` does for a parsed program.
@@ -692,29 +707,14 @@ impl NemoEngine {
     /// Throws for a text that does not parse, and otherwise as `setProgram` does.
     #[wasm_bindgen(js_name = "setProgramText")]
     pub fn set_program_text(&mut self, text: String, name: Option<String>) -> Result<(), JsValue> {
-        let name = name.unwrap_or_else(|| String::from(crate::program::UNNAMED));
         self.state_mut()?
-            .with_program_text(&name, text, nemo::engine::Engine::set_program)
+            .set_program(NemoProgram::parse(text, name))
     }
 
-    /// Adds the statements of `program` to the engine's program.
-    ///
-    /// The engine's program is linked again with the statements (see `NemoEngine`),
-    /// so every module is read as it is.
-    /// The next `reason()` computes only what the new statements require,
-    /// and what a changed module requires.
-    /// An extension cannot change what the program's statements mean,
-    /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again throws.
-    /// These need `setProgram`.
-    /// It also throws as `setProgram` does for the extended program.
-    #[wasm_bindgen(js_name = "extendProgram")]
-    pub fn extend_program(&mut self, program: &NemoProgram) -> Result<(), JsValue> {
-        let text = program.text.clone();
-        self.state_mut()?.with_program_text(
-            &program.name,
-            text,
-            nemo::engine::Engine::extend_program,
-        )
+    /// Returns the engine's program as `setProgram` was given it,
+    /// or `undefined` for an engine without a program.
+    pub fn program(&self) -> Option<NemoProgram> {
+        self.state().program.clone()
     }
 
     /// Discards every derived fact, so that the next `reason()` derives them all again.
@@ -744,14 +744,25 @@ impl NemoEngine {
         let Inner {
             engine, sources, ..
         } = &mut *inner;
-        let collected = engine
-            .check_program_text(program.name.as_str(), program.text.clone())
-            .into_diagnostics();
+        let attached = program.attach(engine);
+        // The diagnostics of parsing are rendered before the check,
+        // after which the engine no longer has a text of which no statement parsed.
         sources.mirror(engine.sources());
-        let resolved: Vec<diagnostics::Diagnostic> = collected
-            .iter()
-            .map(|diagnostic| diagnostics::resolve(diagnostic, sources))
-            .collect();
+        let resolve = |diagnostics: &[nemo::diagnostics::Diagnostic], sources: &SourceTexts| {
+            diagnostics
+                .iter()
+                .map(|diagnostic| diagnostics::resolve(diagnostic, sources))
+                .collect::<Vec<_>>()
+        };
+        let mut resolved = match &attached {
+            Ok((_, parsing)) => resolve(parsing, sources),
+            Err(refused) => resolve(std::slice::from_ref(refused), sources),
+        };
+        if let Ok((model, _)) = attached {
+            let checked = engine.check_program(model).into_diagnostics();
+            sources.mirror(engine.sources());
+            resolved.extend(resolve(&checked, sources));
+        }
         Ok(diagnostics::to_js(&resolved))
     }
 

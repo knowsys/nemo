@@ -44,13 +44,10 @@ impl Engine {
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> CheckReport {
-        let file = match self.register_transient_source(name, text) {
-            Ok(file) => file,
-            Err(refused) => return CheckReport::new(vec![refused], None),
-        };
-        let (program, diagnostics) = self.parse_source(file);
-
-        self.check_program(program).after(diagnostics)
+        match self.parse_program_text(name, text) {
+            Ok((program, diagnostics)) => self.check_program(program).after(diagnostics),
+            Err(refused) => CheckReport::new(vec![refused], None),
+        }
     }
 
     /// Runs a check: links the program, and validates the written program in stores apart
@@ -244,7 +241,7 @@ impl Engine {
         // The sources that only earlier calls needed go, now that this call's program is written.
         // Those of the given program stay for the checks of its blocks,
         // and those of the module files for the linkings that follow.
-        self.sweep_sources(&pipeline, std::slice::from_ref(given), files);
+        self.sweep_sources(&pipeline, given, files);
 
         let (compiled, tables) = self.check_written(
             &pipeline,

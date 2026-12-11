@@ -25,7 +25,7 @@ use crate::telemetry::{EngineEvent, EventSink};
 /// The recorder stamps each event with the time since its creation,
 /// and can write a JSON snapshot at any moment, also during a run.
 ///
-/// For an engine that reasons several times, as after `extend_program`, the summary describes the
+/// For an engine that reasons several times, as after `add_rows`, the summary describes the
 /// latest run's progress and strata, and adds up everything else over the runs.
 /// Rules are counted by their position, so after a `set_program` that changes the rules,
 /// a new recorder keeps the statistics of each rule apart.

@@ -15,7 +15,7 @@ use pyo3::{
 };
 
 use nemo::{
-    diagnostics::render::SourceTexts,
+    diagnostics::{Severity, render::SourceTexts},
     engine::{PredicateCursor, PredicateSelection},
     trace::TraceResponse,
     values::DataValue,
@@ -30,6 +30,34 @@ use crate::{
 /// How often a running call checks for Ctrl-C.
 const SIGNAL_POLL: Duration = Duration::from_millis(50);
 
+/// Registers the texts of a program with an engine and parses them there,
+/// so that diagnostics point into the texts.
+///
+/// `texts` holds the name and the text of each, and `places` says where each statement of the
+/// program is found: the position of its text, and its position among the text's statements.
+/// Returns the program with the diagnostics of parsing,
+/// or the error of a text that the engine refuses.
+fn attach(
+    engine: &mut nemo::engine::Engine,
+    texts: Vec<(String, String)>,
+    places: &[(usize, usize)],
+) -> Result<(nemo::model::Program, Vec<nemo::diagnostics::Diagnostic>), nemo::diagnostics::Diagnostic>
+{
+    let mut parsed = Vec::with_capacity(texts.len());
+    let mut diagnostics = Vec::new();
+    for (name, text) in texts {
+        let (program, problems) = engine.parse_program_text(name, text)?;
+        parsed.push(program.statements);
+        diagnostics.extend(problems);
+    }
+    let statements = places
+        .iter()
+        .map(|&(text, statement)| parsed[text][statement].clone())
+        .collect();
+
+    Ok((nemo::model::Program::new(statements), diagnostics))
+}
+
 /// The state behind the engine's lock: the engine,
 /// and the sources against which its diagnostics are rendered.
 ///
@@ -40,6 +68,8 @@ pub(crate) struct Inner {
     pub engine: nemo::engine::Engine,
     /// The texts of the engine's sources, for rendering diagnostics.
     pub sources: SourceTexts,
+    /// The engine's program, as `set_program` was given it.
+    program: Option<Py<Program>>,
 }
 
 impl Inner {
@@ -70,14 +100,12 @@ impl Inner {
 /// While reasoning is suspended (see `cancel_suspended`), the methods that make a change
 /// raise `DiagnosticsError` with code N6304.
 ///
-/// A program reads the modules that its `@use` directives name when it is *linked*.
-/// Only two methods link a program: `set_program` links the program that it sets,
-/// and `extend_program` links the engine's program again with the statements that it adds.
-/// Until then the engine's program keeps the modules that it has read.
+/// A program reads the modules that its `@use` directives name when it is set.
+/// Until it is set again, the engine's program keeps the modules that it has read.
 /// A module file that changes on disk, a text that `register_resource` or `register_module`
 /// provides, a resource that `unregister_resource` removes,
 /// a root that `register_module_root` declares and `forbid_file_access`
-/// take effect when a program is linked next.
+/// take effect when a program is set next.
 /// So a module and the program that uses it change together:
 /// provide the module, then set the program.
 ///
@@ -106,35 +134,6 @@ impl Default for Engine {
 }
 
 impl Engine {
-    /// Passes `program` to `call`, a method of the engine that takes a program,
-    /// and raises the diagnostics of a failure.
-    ///
-    /// [Engine::with_program_text](nemo::engine::Engine::with_program_text) parses the program's
-    /// text again, under the engine's own source id.
-    /// The call runs with the GIL released.
-    fn with_program_text(
-        &self,
-        py: Python<'_>,
-        program: &Program,
-        call: impl FnOnce(
-            &mut nemo::engine::Engine,
-            nemo::model::Program,
-        ) -> Result<(), nemo::diagnostics::Diagnostic>
-        + Send,
-    ) -> PyResult<()> {
-        let mut inner = self.lock()?;
-        let inner = &mut *inner;
-        let name = program.name.as_str();
-        let text = program.text.clone();
-        let engine = &mut inner.engine;
-        let outcome =
-            py.detach(|| engine.with_program_text(name, text, |engine, model| call(engine, model)));
-        // Linking reads the program's modules, so their sources are copied before the
-        // outcome is rendered against them.
-        inner.sources.mirror(inner.engine.sources());
-        outcome.map_err(|diagnostics| raise(py, diagnostics, &inner.sources))
-    }
-
     /// Runs `call`, which changes a setting of the engine, with the GIL released,
     /// and raises its error.
     ///
@@ -425,26 +424,46 @@ impl Engine {
     /// If the program replaces another, the engine keeps what both programs share:
     /// an import that both have is not read again,
     /// and the next `reason()` computes only what the change requires.
-    /// Replacing the program is also the way to remove statements from it.
-    /// Raises `DiagnosticsError` if the program or a module that it uses has a problem,
+    /// So statements are added to the engine's program, or removed from it,
+    /// by setting a program made from the statements of `program()`.
+    /// Raises `DiagnosticsError` if a text of the program does not parse,
+    /// if the program or a module that it uses has a problem,
     /// or if a row added through `add_rows` does not fit the program.
-    fn set_program(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_program_text(py, program, |engine, model| engine.set_program(model))
+    /// The GIL is released while it runs.
+    fn set_program(&self, py: Python<'_>, program: Py<Program>) -> PyResult<()> {
+        let mut inner = self.lock()?;
+        let inner = &mut *inner;
+        let (texts, places) = (program.get().texts(), program.get().places());
+        let engine = &mut inner.engine;
+        let outcome = py.detach(|| {
+            let (model, parsing) =
+                attach(engine, texts, &places).map_err(|problem| vec![problem])?;
+            if parsing
+                .iter()
+                .any(|problem| problem.severity() == Severity::Error)
+            {
+                return Err(parsing);
+            }
+
+            engine.set_program(model).map_err(|problem| vec![problem])
+        });
+        // Linking reads the program's modules, so their sources are copied before the
+        // outcome is rendered against them.
+        inner.sources.mirror(inner.engine.sources());
+        match outcome {
+            Ok(()) => {
+                inner.program = Some(program);
+                Ok(())
+            }
+            Err(diagnostics) => Err(raise(py, diagnostics, &inner.sources)),
+        }
     }
 
-    /// Adds the statements of `program` to the engine's program.
-    ///
-    /// The engine's program is linked again with the statements (see `Engine`),
-    /// so every module is read as it is.
-    /// The next `reason()` computes only what the new statements require,
-    /// and what a changed module requires.
-    /// An extension cannot change what the program's statements mean,
-    /// so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-    /// raises `DiagnosticsError`.
-    /// These need `set_program`.
-    /// It also raises as `set_program` does for the extended program.
-    fn extend_program(&self, py: Python<'_>, program: &Program) -> PyResult<()> {
-        self.with_program_text(py, program, |engine, model| engine.extend_program(model))
+    /// Returns the engine's program as `set_program` was given it,
+    /// or `None` for an engine without a program.
+    fn program(&self, py: Python<'_>) -> PyResult<Option<Py<Program>>> {
+        let inner = self.lock()?;
+        Ok(inner.program.as_ref().map(|program| program.clone_ref(py)))
     }
 
     /// Discards every derived fact, so that the next `reason()` derives them all again.
@@ -469,16 +488,30 @@ impl Engine {
     /// Every `@module` block of the program is checked, also one that no `@use` names.
     fn check_program(&self, program: &Program) -> PyResult<Vec<Diagnostic>> {
         let mut inner = self.lock()?;
-        let inner = &mut *inner;
-        let diagnostics = inner
-            .engine
-            .check_program_text(program.name.as_str(), program.text.clone())
-            .into_diagnostics();
-        inner.sources.mirror(inner.engine.sources());
-        Ok(diagnostics
+        let Inner {
+            engine, sources, ..
+        } = &mut *inner;
+        let attached = attach(engine, program.texts(), &program.places());
+        // The diagnostics of parsing are rendered before the check,
+        // after which the engine no longer has a text of which no statement parsed.
+        sources.mirror(engine.sources());
+        let (model, parsing) = match attached {
+            Ok(parsed) => parsed,
+            Err(refused) => return Ok(vec![resolve(&refused, sources)]),
+        };
+        let mut diagnostics: Vec<Diagnostic> = parsing
             .iter()
-            .map(|diagnostic| resolve(diagnostic, &inner.sources))
-            .collect())
+            .map(|diagnostic| resolve(diagnostic, sources))
+            .collect();
+
+        let checked = engine.check_program(model).into_diagnostics();
+        sources.mirror(engine.sources());
+        diagnostics.extend(
+            checked
+                .iter()
+                .map(|diagnostic| resolve(diagnostic, sources)),
+        );
+        Ok(diagnostics)
     }
 
     /// Reads the program's imports and applies its rules until no new fact follows.

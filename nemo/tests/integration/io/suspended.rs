@@ -15,7 +15,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, TempDirectory, parse, set_and_reason};
+use crate::common::{Responder, TempDirectory, extend_with, parse, set_and_reason};
 
 use super::load_into;
 
@@ -333,10 +333,6 @@ fn a_suspended_run_refuses_changes_until_discarded() {
             engine.set_program(parse("g(?x) :- h(?x) .")),
         ),
         (
-            "extending the program",
-            engine.extend_program(parse("g(?x) :- h(?x) .")),
-        ),
-        (
             "giving facts",
             engine.add_rows("h", vec![vec![DataValue::integer(2)]]),
         ),
@@ -395,9 +391,7 @@ fn a_run_after_an_extension_or_a_replacement_reads_the_new_imports() {
         r#"@import b from csv { resource: "https://example.org/b.csv" } .
 c(?x) :- b(?x) ."#,
     );
-    engine
-        .extend_program(extension)
-        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    extend_with(&mut engine, extension).unwrap_or_else(|problem| panic!("{problem:?}"));
     let progress = engine
         .start_reason()
         .unwrap_or_else(|problem| panic!("{problem:?}"));

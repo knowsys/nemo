@@ -443,9 +443,8 @@ fn a_problem_of_linking_is_located() {
 /// label.
 #[test]
 fn a_program_method_locates_the_problem_it_returns() {
-    let methods: [(&str, bool, Method); 3] = [
+    let methods: [(&str, bool, Method); 2] = [
         ("set", false, Engine::set_program),
-        ("extend", true, Engine::extend_program),
         ("replace", true, Engine::set_program),
     ];
     let expected = methods.map(|(name, _, _)| (name, Some(at("test.rls", 2, 7))));
@@ -466,13 +465,9 @@ fn a_run_locates_a_problem_of_its_responses() {
         let failure = Failure::transport("the host is unreachable");
         engine.resume([(pending[0].id, Err(failure))]).map(drop)
     };
-    let methods: [(&str, bool, Method); 4] = [
+    let methods: [(&str, bool, Method); 3] = [
         ("set", false, |engine, program| {
             engine.set_program(program)?;
-            engine.reason()
-        }),
-        ("extend", true, |engine, program| {
-            engine.extend_program(program)?;
             engine.reason()
         }),
         ("replace", true, |engine, program| {

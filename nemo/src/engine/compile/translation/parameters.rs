@@ -72,8 +72,7 @@ impl Validator<'_> {
     /// A check has no value for a parameter that is declared without one,
     /// for a parameter with a problem, and for a parameter whose value reads one of these.
     /// These are recorded in [unvalued](Self::unvalued).
-    /// A parameter that the state already gives a value keeps it,
-    /// as a parameter of the loaded program does in the validation of an extension.
+    /// A parameter that the state already gives a value keeps it.
     pub(super) fn resolve_parameters(
         &mut self,
         parameters: Vec<&ParameterDirective>,

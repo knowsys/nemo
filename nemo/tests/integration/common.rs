@@ -44,6 +44,28 @@ pub(crate) fn parse_into(engine: &mut Engine, source: &str) -> Program {
     program
 }
 
+/// Sets the engine's program again with the statements of `source` after its own.
+pub(crate) fn extend(engine: &mut Engine, source: &str) -> Result<(), Diagnostic> {
+    extend_with(engine, parse(source))
+}
+
+/// Sets the engine's program again with the statements of `more` after its own.
+pub(crate) fn extend_with(engine: &mut Engine, more: Program) -> Result<(), Diagnostic> {
+    let mut program = engine.program().cloned().expect("the engine has a program");
+    program.statements.extend(more.statements);
+    engine.set_program(program)
+}
+
+/// Registers `text` under `name`, parses it, and sets the engine's program again with its
+/// statements after the program's own.
+pub(crate) fn extend_text(
+    engine: &mut Engine,
+    name: &str,
+    text: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    engine.with_program_text(name, text, extend_with)
+}
+
 /// Parses a program, sets it, and reasons to the fixpoint.
 pub(crate) fn run(source: &str) -> Engine {
     let mut engine = Engine::new();

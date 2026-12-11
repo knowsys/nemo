@@ -33,11 +33,11 @@ use crate::{
         evaluate::read::UnreadImports,
         imported_rows::RowBlock,
         link::InputBinding,
-        staging::{LoadKind, StagedLoad},
+        staging::StagedLoad,
         stores::Registered,
         written::WrittenProgram,
     },
-    model::{PrefixDirective, Statement},
+    model::{Directive, ParameterDirective, PrefixDirective, Statement},
     pipeline::Pipeline,
 };
 
@@ -100,6 +100,17 @@ pub(super) struct Checkpoint {
     pub(super) translation: TranslationState,
     /// The registered predicates.
     predicates: HashMap<String, Registered>,
+}
+
+/// Returns the `@parameter` directives of a pipeline's written revision,
+/// each with the value that is set for its parameter in place of the stated one.
+fn written_parameters(pipeline: &Pipeline) -> impl Iterator<Item = &ParameterDirective> {
+    pipeline
+        .statements(pipeline.written())
+        .filter_map(|(_, statement)| match statement {
+            Statement::Directive(Directive::Parameter(parameter)) => Some(parameter),
+            _ => None,
+        })
 }
 
 /// Returns the statements of a pipeline's latest revision, in program order:
@@ -287,21 +298,24 @@ impl Engine {
     /// of them.
     /// That translation then reports only these problems.
     ///
-    /// The validation of an extension that appends gives the parameters of the engine's program
-    /// the values that they have there.
     /// In an engine with a program, the validation names, in an error about a type,
     /// the types that the engine's program held in the column.
+    /// If the program declares every parameter of the engine's program as that program does,
+    /// these parameters keep the values that they have there,
+    /// so a value such as `STRUUID()` is not evaluated again.
     /// `bindings` are the inputs of modules that the program's own `@use`s bind,
     /// whose bound predicates the validation checks.
     pub(in crate::engine) fn validate_written(
         &mut self,
         pipeline: &Pipeline,
-        kind: LoadKind,
         bindings: &[InputBinding],
     ) -> Result<(HashMap<String, DataValue>, ReferencedTypes), Diagnostic> {
         let mut state = TranslationState::default();
-        if kind == LoadKind::Extend {
-            state.globals = self.translation.globals.clone();
+        if let Some(held) = &self.loaded {
+            let declared: Vec<&ParameterDirective> = written_parameters(pipeline).collect();
+            if written_parameters(&held.pipeline).all(|parameter| declared.contains(&parameter)) {
+                state.globals = self.translation.globals.clone();
+            }
         }
         let previous = self.previous_types(&mut state.referenced_types);
 

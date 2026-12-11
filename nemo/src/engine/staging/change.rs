@@ -1,10 +1,9 @@
-//! Changing the engine's program: extending it, replacing it, and staging it again after a
-//! change of a setting.
+//! Changing the engine's program: replacing it, and staging it again after a change of a
+//! setting.
 //!
 //! Each of these methods stages a whole program.
-//! An extension appends to the written program, a replacement brings a new one,
-//! and a change of a setting writes the given programs again,
-//! as an extension does after a module of the engine's program changed.
+//! A replacement brings a new one,
+//! and a change of a setting writes the engine's program again as it was linked.
 //! The transformations run over the whole of it,
 //! so that the statements of the engine's program are rewritten with the change in view.
 //! The program that the transformations make is compared with the engine's, statement by statement,
@@ -28,8 +27,7 @@
 //! Since the transformations are deterministic, a program that only gains statements usually keeps
 //! everything that it stored.
 //!
-//! A replacement and a method that writes the given programs again accept changes of directives
-//! that an extension that appends cannot make:
+//! The directives that only one of the programs has are handled as follows:
 //!
 //! - A `@prefix` or a `@type` that only one of the programs has leaves the statements of both
 //!   as they are, since none of them can use a prefix or a type name that one program does not
@@ -42,7 +40,6 @@
 //!   they fix different numbers of arguments for it;
 //!   or it is an `@input`, whose added rows are checked against the declaration as they are
 //!   stored again.
-//!   An extension that appends checks a new declaration against the stored rows.
 //! - A prefix that the two programs bind to different IRIs, a type name that they define
 //!   differently, and a `@base` that only one of them has can change the meaning of any name
 //!   or value.
@@ -57,18 +54,17 @@ use nemo_physical::{
 
 use crate::{
     analysis::{NameScope, PredicateArguments},
-    diagnostics::EngineError,
     engine::{
         Engine,
         compile::compiled::CompiledProgram,
         evaluate::extensional::ExtensionalOrigin,
         staging::{
-            LoadKind, StagedLoad,
+            StagedLoad,
             rebuild::{Pairing, input_predicate, unregister_from},
             translate::{StagedProgram, staged_statements},
         },
     },
-    model::{ArgumentDeclaration, Directive, Identifier, Program, Statement},
+    model::{ArgumentDeclaration, Directive, Identifier, Statement},
     pipeline::{Pipeline, StatementId},
 };
 
@@ -164,74 +160,6 @@ fn rule_statements<'a>(
 }
 
 impl Engine {
-    /// Extends the engine's program.
-    pub(in crate::engine) fn begin_extension(
-        &mut self,
-        program: Program,
-    ) -> Result<(), Diagnostic> {
-        if self.loaded.is_none() {
-            return Err(EngineError::NoProgram
-                .diagnostic()
-                .with_hint("set a program first; an extension adds to the engine's program"));
-        }
-
-        self.start_loading(LoadKind::Extend, program, Vec::new())
-    }
-
-    /// Checks that an extension changes no `@base`, prefix, or parameter of the engine's
-    /// program, which would change the meaning of its statements or the stored values.
-    ///
-    /// Returns an error for the first directive that would change one.
-    pub(super) fn check_extension(&self, extension: &Program) -> Result<(), Diagnostic> {
-        for statement in &extension.statements {
-            let Statement::Directive(directive) = statement else {
-                continue;
-            };
-
-            let refusal = match directive {
-                Directive::Base(base)
-                    if self.translation.scope.base() != Some(base.iri.as_str()) =>
-                {
-                    Some((EngineError::ExtensionDeclaresBase, directive.span()))
-                }
-                Directive::Prefix(prefix)
-                    if self
-                        .translation
-                        .scope
-                        .prefixes()
-                        .get(&prefix.prefix)
-                        .is_some_and(|iri| iri != &prefix.iri) =>
-                {
-                    Some((EngineError::ExtensionRebindsPrefix, directive.span()))
-                }
-                Directive::Parameter(parameter)
-                    if self
-                        .translation
-                        .globals
-                        .contains_key(&parameter.variable.name) =>
-                {
-                    Some((
-                        EngineError::ExtensionRedefinesParameter {
-                            name: parameter.variable.name.clone(),
-                        },
-                        directive.span(),
-                    ))
-                }
-                _ => None,
-            };
-            if let Some((kind, span)) = refusal {
-                let mut problem = kind.diagnostic();
-                if let Some(span) = span {
-                    problem = problem.with_label(span, "declared here");
-                }
-
-                return Err(problem);
-            }
-        }
-
-        Ok(())
-    }
-
     /// Translates the staged program of a method that changes the engine's program,
     /// and stores the rows of its facts, keeping what the engine's program stored as far as the
     /// new program has the same statements (see the module documentation).
@@ -364,11 +292,9 @@ impl Engine {
 
         let mut all = false;
         let mut changed: HashSet<String> = load.reread.iter().cloned().collect();
-        if load.kind != LoadKind::Extend {
-            match self.rebuilt_by_directives(pairing, loaded, new) {
-                Some(redeclared) => changed.extend(redeclared),
-                None => all = true,
-            }
+        match self.rebuilt_by_directives(pairing, loaded, new) {
+            Some(redeclared) => changed.extend(redeclared),
+            None => all = true,
         }
         for predicate in dropped().filter_map(input_predicate) {
             match self.translation.resolve(predicate) {

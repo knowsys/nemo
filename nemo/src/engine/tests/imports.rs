@@ -108,9 +108,7 @@ q(?a) :- p(?a, _, ?b) .
     assert_eq!(stored(&engine, "p"), stored(&before, "p"));
     assert_eq!(count(&mut engine, "q"), count(&mut before, "q"));
 
-    engine
-        .extend_program(parse("r(?b) :- p(_, _, ?b) . @output r ."))
-        .expect("the program extends");
+    extend(&mut engine, "r(?b) :- p(_, _, ?b) . @output r .").expect("the program extends");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(stored(&engine, "p"), (3, 3));
 }
@@ -146,9 +144,7 @@ q(?a) :- p(?a, _, ?b), ?b > 5 .
     let mut engine = load(PredicateSelection::Named(vec![String::from("p")]));
     assert_eq!(count(&mut engine, "p"), 4);
     assert_eq!(count(&mut engine, "q"), 2);
-    engine
-        .extend_program(parse("r(?a) :- p(?a, _, 20) . @output r ."))
-        .expect("the extension loads");
+    extend(&mut engine, "r(?a) :- p(?a, _, 20) . @output r .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "p"), 4, "the extension keeps p whole");
     assert_eq!(count(&mut engine, "r"), 1);

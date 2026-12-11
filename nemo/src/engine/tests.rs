@@ -23,6 +23,13 @@ mod rules;
 mod tracing;
 mod types;
 
+/// Sets the engine's program again with the statements of `source` after its own.
+fn extend(engine: &mut Engine, source: &str) -> Result<(), Diagnostic> {
+    let mut program = engine.program().cloned().expect("the engine has a program");
+    program.statements.extend(parse(source).statements);
+    engine.set_program(program)
+}
+
 /// Returns the rows of a predicate as displayed values, sorted.
 fn rows(engine: &mut Engine, predicate: &str) -> Vec<Vec<String>> {
     let mut rows: Vec<Vec<String>> = engine

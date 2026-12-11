@@ -336,18 +336,18 @@ impl Sources {
 
 impl Engine {
     /// Drops every transient source that nothing the engine holds points into,
-    /// and nothing in `staged` and `given`, the pipeline and the given programs of a program
-    /// that a method is about to set or check.
+    /// and nothing in `staged` and `given`, the pipeline and the given program of a method
+    /// that is about to set or check it.
     /// The sources of `files` stay, the module files that the method's later linkings read
     /// through.
     ///
     /// The engine holds the pipeline of its program, whose statement versions point into the
-    /// files of their spans, the programs it was given, which a later method links again,
+    /// files of their spans, the program it was given, which [program](Engine::program) returns,
     /// and the reports, which point into the files of their labels.
     pub(in crate::engine) fn sweep_sources(
         &mut self,
         staged: &Pipeline,
-        given: &[Program],
+        given: &Program,
         files: &ModuleFiles,
     ) {
         let loaded = self.loaded.as_ref();
@@ -357,9 +357,9 @@ impl Engine {
             .chain([staged])
             .flat_map(Pipeline::spans);
         let programs = loaded
-            .map_or(&[][..], |loaded| loaded.given.as_slice())
-            .iter()
-            .chain(given)
+            .map(|loaded| &loaded.given)
+            .into_iter()
+            .chain([given])
             .flat_map(|program| &program.statements)
             .filter_map(Statement::span);
         let labels = self

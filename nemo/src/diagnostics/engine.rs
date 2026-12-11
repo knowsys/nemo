@@ -35,24 +35,6 @@ diagnostic_kinds! {
                         `@parameter` takes a value this way: a parameter of a module gets its \
                         value from the `@use` of the module.",
                hint "declare the parameter with `@parameter`, or remove its value";
-        ExtensionDeclaresBase
-            => EXTENSION_DECLARES_BASE = 6101, error, "an extension cannot change `@base`",
-               explain "An extension declares a `@base` other than that of the engine's \
-                        program. The names of the engine's program were already resolved \
-                        against its base, or without one, so the extension cannot change it.",
-               hint "replace the program instead";
-        ExtensionRebindsPrefix
-            => EXTENSION_REBINDS_PREFIX = 6102, error, "an extension cannot redefine a prefix",
-               explain "An extension declares a prefix that the engine's program declares \
-                        differently. The names of the engine's program were already resolved \
-                        through its definition.",
-               hint "replace the program instead";
-        ExtensionRedefinesParameter { name: String }
-            => EXTENSION_REDEFINES_PARAMETER = 6103, error,
-               "an extension cannot redefine parameter `${name}`",
-               explain "An extension declares a parameter that the engine's program already \
-                        declares. The program's rules already use its value.",
-               hint "replace the program instead";
         UnknownPredicate { predicate: String }
             => UNKNOWN_PREDICATE = 6201, error, "the program has no predicate `{predicate}`",
                explain "An operation names a predicate that the program does not have.";

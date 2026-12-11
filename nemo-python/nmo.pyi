@@ -151,14 +151,39 @@ class Labeled:
         ...
 
 @final
+class Statement:
+    """One statement of a program: a fact, a rule, a directive or a `@module` block.
+
+    `str()` gives the statement in Nemo syntax.
+    """
+
+    def __str__(self) -> str:
+        """Returns the statement in Nemo syntax, printed from the parsed statement rather
+        than copied from the original text.
+        """
+        ...
+
+@final
 class Program:
-    """A parsed program, with its text and the diagnostics of parsing.
+    """A program: a sequence of statements, with the diagnostics of parsing them.
 
     Parsing never fails: a statement that does not parse becomes a diagnostic,
     and the other statements form the program.
+    A program is a sequence of its statements: it has a length, an index and an iterator,
+    `a + b` is the program of the statements of `a` followed by those of `b`,
+    and `Program(statements)` is the program of the given statements.
+    So a program is changed by making another from its statements,
+    which `Engine.set_program` then takes.
+    Each statement keeps the text that it was parsed from, which diagnostics point into.
     Inspecting a program needs no engine and reads no data.
     """
 
+    def __init__(self, statements: Iterable[Statement]) -> None:
+        """Makes the program of the given statements, in their order.
+
+        Its diagnostics are those of the texts that the statements were parsed from.
+        """
+        ...
     @staticmethod
     def parse(text: str, name: str = "<program>") -> Program:
         """Parses program text, which diagnostics refer to as `name`.
@@ -176,11 +201,11 @@ class Program:
         ...
     @property
     def diagnostics(self) -> list[Diagnostic]:
-        """Returns the diagnostics of parsing, both errors and warnings."""
+        """Returns the diagnostics of parsing the program's texts, both errors and warnings."""
         ...
     @property
     def ok(self) -> bool:
-        """Returns whether the whole text parsed without errors."""
+        """Returns whether the program's texts parsed without errors."""
         ...
     @property
     def predicates(self) -> list[tuple[str, int]]:
@@ -191,7 +216,24 @@ class Program:
         """
         ...
     def __len__(self) -> int:
-        """Returns the number of statements that parsed."""
+        """Returns the number of statements."""
+        ...
+    def __getitem__(self, index: int) -> Statement:
+        """Returns the statement at `index`, counted from the end if it is negative.
+
+        Raises `IndexError` if the program has no such statement.
+        """
+        ...
+    def __iter__(self) -> Iterator[Statement]:
+        """Returns an iterator over the statements, in order."""
+        ...
+    def __add__(self, other: Program) -> Program:
+        """Returns the program of this program's statements followed by those of `other`."""
+        ...
+    def __str__(self) -> str:
+        """Returns the program in Nemo syntax, printed from the parsed statements rather
+        than copied from the original texts.
+        """
         ...
 
 @final
@@ -265,14 +307,12 @@ class Engine:
     While reasoning is suspended (see `cancel_suspended`), the methods that make a change
     raise `DiagnosticsError` with code N6304.
 
-    A program reads the modules that its `@use` directives name when it is *linked*.
-    Only two methods link a program: `set_program` links the program that it sets,
-    and `extend_program` links the engine's program again with the statements that it adds.
-    Until then the engine's program keeps the modules that it has read.
+    A program reads the modules that its `@use` directives name when it is set.
+    Until it is set again, the engine's program keeps the modules that it has read.
     A module file that changes on disk, a text that `register_resource` or `register_module`
     provides, a resource that `unregister_resource` removes,
     a root that `register_module_root` declares and `forbid_file_access`
-    take effect when a program is linked next.
+    take effect when a program is set next.
     So a module and the program that uses it change together:
     provide the module, then set the program.
 
@@ -431,23 +471,17 @@ class Engine:
         If the program replaces another, the engine keeps what both programs share:
         an import that both have is not read again,
         and the next `reason()` computes only what the change requires.
-        Replacing the program is also the way to remove statements from it.
-        Raises `DiagnosticsError` if the program or a module that it uses has a problem,
+        So statements are added to the engine's program, or removed from it,
+        by setting a program made from the statements of `program()`.
+        Raises `DiagnosticsError` if a text of the program does not parse,
+        if the program or a module that it uses has a problem,
         or if a row added through `add_rows` does not fit the program.
+        The GIL is released while it runs.
         """
         ...
-    def extend_program(self, program: Program) -> None:
-        """Adds the statements of `program` to the engine's program.
-
-        The engine's program is linked again with the statements (see `Engine`),
-        so every module is read as it is.
-        The next `reason()` computes only what the new statements require,
-        and what a changed module requires.
-        An extension cannot change what the program's statements mean,
-        so a new `@base`, a prefix bound to another IRI, or a parameter declared again
-        raises `DiagnosticsError`.
-        These need `set_program`.
-        It also raises as `set_program` does for the extended program.
+    def program(self) -> Program | None:
+        """Returns the engine's program as `set_program` was given it,
+        or `None` for an engine without a program.
         """
         ...
     def discard_derived_facts(self) -> None:

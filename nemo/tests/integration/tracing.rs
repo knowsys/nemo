@@ -22,7 +22,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{TempDirectory, parse, parse_into, run};
+use crate::common::{TempDirectory, extend, parse, parse_into, run};
 
 /// Traces one fact given in fact syntax.
 fn trace(engine: &mut Engine, fact: &str) -> TraceResponse {
@@ -1243,8 +1243,7 @@ fn a_path_is_written_after_every_change_of_the_program() {
     };
 
     // An extension keeps the modules of the program, and uses one itself.
-    engine
-        .extend_program(parse("@use tc { edge: e } as b . @output b::reach ."))
+    extend(&mut engine, "@use tc { edge: e } as b . @output b::reach .")
         .expect("the program is extended");
     for alias in ["a", "b"] {
         let path = format!("{alias}::reach");

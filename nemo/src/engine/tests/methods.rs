@@ -73,7 +73,7 @@ fn a_long_lived_engine_does_not_grow_with_its_calls() {
             .set_program_text("main.rls", "r(1, 2) . q(?x) :- r(?x) .\n")
             .expect_err("`r` is used with two numbers of columns");
         engine
-            .extend_program_text("more.rls", "r(1) . r(")
+            .set_program_text("more.rls", "r(1) . r(")
             .expect_err("the text does not parse");
 
         match settled {

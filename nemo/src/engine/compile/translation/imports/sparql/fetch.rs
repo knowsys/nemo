@@ -62,7 +62,7 @@ impl<'a> Validator<'a> {
     /// The fetch records which stored column of each atom binds which projected variable.
     /// The rule fetches instead of joining,
     /// and is otherwise stratified and evaluated like any other rule,
-    /// also after [extend_program](crate::engine::Engine::extend_program) adds facts.
+    /// also after a program that replaces the engine's adds facts.
     pub(super) fn bound_sparql_import(
         &mut self,
         import: &PendingImport,

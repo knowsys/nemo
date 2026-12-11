@@ -482,15 +482,55 @@ def test_discarded_rows_can_be_given_again():
     assert engine.row_count("q") == 1
 
 
-def test_extend_adds_rules_and_facts():
+def test_a_program_set_with_more_statements_adds_rules_and_facts():
     engine = reasoned()
-    engine.extend_program(
-        nmo.Program.parse("parent(dave, erin) . forebear(?x) :- ancestor(?x, ?y) .")
+    more = nmo.Program.parse(
+        "parent(dave, erin) . forebear(?x) :- ancestor(?x, ?y) .", name="more.rls"
     )
+    engine.set_program(engine.program() + more)
     engine.reason()
     assert engine.row_count("forebear") == 3
+
+    # A problem of an added statement is located in the text that the statement is from.
+    wrong = nmo.Program.parse("\nparent(too, many, columns) .", name="wrong.rls")
+    with pytest.raises(nmo.DiagnosticsError) as refused:
+        engine.set_program(engine.program() + wrong)
+    assert "wrong.rls:2" in str(refused.value)
+    assert len(engine.program()) == len(reasoned().program()) + 2
+
+
+def test_a_program_is_a_sequence_of_statements():
+    program = nmo.Program.parse("p(1) . q(?x) :- p(?x) . @output q .")
+    assert [str(statement) for statement in program] == [
+        "p(1) .",
+        "q(?x) :- p(?x) .",
+        "@output q .",
+    ]
+    assert str(program[-1]) == "@output q ."
+    with pytest.raises(IndexError):
+        program[3]
+
+    # Statements of two texts form one program, and a statement can be left out.
+    both = program + nmo.Program.parse("p(2) .")
+    kept = nmo.Program(statement for statement in both if str(statement) != "p(1) .")
+    assert len(both) == 4 and len(kept) == 3
+    engine = nmo.Engine()
+    assert engine.program() is None
+    engine.set_program(kept)
+    engine.reason()
+    assert engine.rows("q") == [(2,)]
+
+
+def test_a_program_keeps_the_diagnostics_of_its_texts():
+    broken = nmo.Program.parse("p(1) . q(", name="broken.rls")
+    assert not broken.ok and len(broken) == 1
+    whole = nmo.Program.parse("r(1) .") + broken
+    assert not whole.ok
+    assert [diagnostic.code for diagnostic in whole.diagnostics] == [
+        diagnostic.code for diagnostic in broken.diagnostics
+    ]
     with pytest.raises(nmo.DiagnosticsError):
-        engine.extend_program(nmo.Program.parse("parent(too, many, columns) ."))
+        nmo.Engine().set_program(whole)
 
 
 def test_a_new_program_retracts_statements():

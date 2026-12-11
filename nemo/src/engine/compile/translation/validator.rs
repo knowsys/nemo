@@ -509,8 +509,7 @@ impl<'a> Validator<'a> {
     /// Reads the column declarations and the inputs before the statements are translated,
     /// which follows [namespace](Self::namespace).
     ///
-    /// A declaration that arrives after data,
-    /// through [extend_program](crate::engine::Engine::extend_program),
+    /// A declaration that arrives after data, in a program that replaces the engine's,
     /// is checked against what the tables already contain,
     /// since the facts that it would have rejected are already stored.
     fn declaration_directives(&mut self, statements: &[&Statement]) -> Result<(), Diagnostic> {

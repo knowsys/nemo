@@ -60,13 +60,11 @@ fn a_late_declaration_checks_a_pruned_import_at_its_written_columns() {
     let data = [("c.csv", "a,1,b\nc,2,d\n")];
     let mut engine = load_resources(PRUNED_IMPORT, &data);
     assert_eq!(stored(&engine, "c").1, 2, "the middle column is pruned");
-    engine
-        .extend_program(parse("@declare c(a: string, b: int, c: string) ."))
+    extend(&mut engine, "@declare c(a: string, b: int, c: string) .")
         .expect("the stored columns fit the declaration");
 
     let mut engine = load_resources(PRUNED_IMPORT, &data);
-    let refusal = engine
-        .extend_program(parse("@declare c(a: string, b: int, c: int) ."))
+    let refusal = extend(&mut engine, "@declare c(a: string, b: int, c: int) .")
         .expect_err("the third column reads strings");
     assert_eq!(
         refusal.code(),

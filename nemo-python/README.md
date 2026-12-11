@@ -44,7 +44,8 @@ run against the built module, for example `python examples/quickstart.py`.
   Providing a module leaves the engine's program as it is, so a module and the program that
   uses it change together: provide the module, then set the program.
   `forbid_file_access` makes the engine read only what it is given, and no file.
-- Running: `set_program`, `extend_program`, `check_program` and `reason`. `reason` reads the
+- Running: `set_program`, `program`, `check_program` and `reason`. A `Program` is a sequence of
+  statements, so `engine.set_program(engine.program() + more)` adds statements. `reason` reads the
   imports and applies the rules, and releases the GIL. Ctrl-C, or `cancel()` from another thread,
   stops it, and `reason()` continues where it stopped.
   `discard_derived_facts` drops the derived facts, so that `reason()` derives them again.

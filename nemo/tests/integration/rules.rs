@@ -8,7 +8,7 @@ use nemo::{
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
 
-use crate::common::{cells, check, count, parse, run};
+use crate::common::{cells, check, count, extend, parse, run};
 
 /// A builtin's name in predicate position is refused with a label that says it is a builtin,
 /// and the same name in another case is the name of a predicate.
@@ -153,8 +153,7 @@ fn the_same_base_again_is_no_conflict() {
         @base <https://example.org/> .
         p(1) .
     ");
-    engine
-        .extend_program(parse("@base <https://example.org/> . q(1) ."))
+    extend(&mut engine, "@base <https://example.org/> . q(1) .")
         .expect("the loaded base again extends");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "https://example.org/q"), 1);
@@ -222,9 +221,7 @@ fn a_rule_without_positive_atoms_fires_once_and_hides_what_it_reads() {
     assert_eq!(proof.premises().count(), 0, "{response:?}");
 
     // A rule added later fires at the next run.
-    engine
-        .extend_program(parse("r(?x) :- ?x = 7 ."))
-        .expect("the rule joins the program");
+    extend(&mut engine, "r(?x) :- ?x = 7 .").expect("the rule joins the program");
     engine.reason().expect("reasoning continues");
     assert_eq!(cells(&mut engine, "r"), vec![vec!["7".to_string()]]);
 }
@@ -401,9 +398,7 @@ fn a_later_run_warns_only_about_its_own_dropped_derivations() {
         p(1, 0) . p(2, 0) . p(4, 2) .
         q(?z) :- p(?x, ?y), ?z = ?x / ?y .
     ");
-    engine
-        .extend_program(parse("r(?z) :- p(?x, ?y), ?z = ?y / (?x - 1) ."))
-        .expect("the extension loads");
+    extend(&mut engine, "r(?z) :- p(?x, ?y), ?z = ?y / (?x - 1) .").expect("the extension loads");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(
         dropped_derivations(&engine),

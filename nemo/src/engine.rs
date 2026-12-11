@@ -23,8 +23,9 @@
 //!
 //! The program, its facts and the settings can change at any time, also after reasoning:
 //!
-//! - [set_program](Engine::set_program) replaces the program,
-//!   and [extend_program](Engine::extend_program) adds statements to it.
+//! - [set_program](Engine::set_program) replaces the program.
+//!   To add statements to the engine's program or to remove some,
+//!   set a changed copy of [program](Engine::program).
 //! - [add_rows](Engine::add_rows) adds facts.
 //! - A setting, such as the [value of a parameter](Engine::set_parameter), holds for the
 //!   engine's program and for every program that the engine is given later.
@@ -43,23 +44,20 @@
 //!
 //! # Modules
 //!
-//! A program reads the modules that its `@use` directives name when it is *linked*.
-//! Only two methods link the engine's program:
+//! A program reads the modules that its `@use` directives name when it is *linked*,
+//! and only [set_program](Engine::set_program) links a program: the one that it sets.
 //!
-//! - [set_program](Engine::set_program) links the program that it sets.
-//! - [extend_program](Engine::extend_program) links the engine's program again,
-//!   with the statements that it adds.
-//!
-//! Until then the engine's program keeps the modules that it has read.
+//! Until it is set again, the engine's program keeps the modules that it has read.
 //! A module file that changes on disk,
 //! a text registered through [register_resource](Engine::register_resource) or
 //! [register_module](Engine::register_module),
 //! a resource removed through [unregister_resource](Engine::unregister_resource),
 //! a root declared through [register_module_root](Engine::register_module_root)
 //! and [forbid_file_access](Engine::forbid_file_access)
-//! take effect when a program is linked next.
+//! take effect when a program is set next.
 //! So a module and the program that uses it can change together:
 //! register the module, then set the program.
+//! Setting the engine's [program](Engine::program) again reads its modules again.
 //!
 //! # Data from the network
 //!
@@ -78,14 +76,14 @@
 //!
 //! # The written program
 //!
-//! The engine may rewrite a program before it evaluates it.
+//! The engine may rewrite a program before it evaluates it,
+//! through its [transformations](Engine::program_transformations), to which you can add your own.
 //! Results, traces and diagnostics always refer to the *written program*:
 //! the program as the engine was given it, with the copy of a module that each `@use` makes.
 //! A predicate of such a copy is named by its *path*: the alias of the `@use`, `::`,
 //! and the predicate's name in the module, as in `closure::reach`.
 //! The path of a predicate of a module that another module uses has the aliases of both
 //! `@use`s, as in `closure::inner::step`.
-//! [set_program_transformations](Engine::set_program_transformations) adds rewrites of your own.
 
 // The engine's submodules, in the order a program passes through them:
 // - `link` instantiates the modules a program uses, before the program is staged.
@@ -227,8 +225,8 @@ pub struct Engine {
     documents: HashMap<String, LabelScope>,
     /// The translation state kept between translations.
     ///
-    /// An extension, and the rows added through [add_rows](Self::add_rows) after the
-    /// program was set, are translated against it.
+    /// A program that replaces the engine's, and the rows added through
+    /// [add_rows](Self::add_rows) after the program was set, are translated against it.
     translation: TranslationState,
     /// What the runs have done so far, and where the next run continues.
     run: RunState,
@@ -365,6 +363,25 @@ impl Engine {
             .map(|diagnostic| self.sources.locate(diagnostic))
             .collect();
         (program, diagnostics)
+    }
+
+    /// Registers a program text under a name and parses it,
+    /// as [parse_source](Self::parse_source) parses a registered source.
+    ///
+    /// The program that is set or checked next takes the text over if it has a statement of it.
+    /// The engine then keeps the text while its program or a [report](Self::reports) points
+    /// into it, and drops it otherwise (see [sources](Self::sources)).
+    ///
+    /// # Errors
+    ///
+    /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more.
+    pub fn parse_program_text(
+        &mut self,
+        name: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Result<(Program, Vec<Diagnostic>), Diagnostic> {
+        let file = self.register_transient_source(name, text)?;
+        Ok(self.parse_source(file))
     }
 
     /// Returns the text registered under a source id, or `None` for an id under which no source
@@ -756,7 +773,8 @@ impl Engine {
     /// If the program replaces another, the engine keeps what both programs share:
     /// an import that both have is not read again,
     /// and the next `reason` computes only what the change requires.
-    /// Replacing the program is also the way to remove statements from it.
+    /// So statements are added to the engine's program, or removed from it,
+    /// by setting a changed copy of [program](Self::program).
     ///
     /// # Errors
     ///
@@ -779,41 +797,35 @@ impl Engine {
         self.located(set)
     }
 
-    /// Adds statements to the engine's program.
+    /// Returns the engine's program as [set_program](Self::set_program) was given it,
+    /// or `None` for an engine without a program.
     ///
-    /// The engine's program is [linked](crate::engine#modules) again with the statements,
-    /// so every module is read as it is.
-    /// The next [reason](Self::reason) computes only what the new statements require,
-    /// and what a changed module requires.
-    /// The outputs are those of the extended program.
-    /// So an extension that declares the program's first `@output` leaves it as the only
-    /// [output](crate::engine#outputs).
+    /// # Example
     ///
-    /// # Errors
+    /// A changed copy of the program is set to add statements to it:
     ///
-    /// - Returns [NO_PROGRAM](crate::codes::NO_PROGRAM) if the engine has no program.
-    /// - Returns [EXTENSION_DECLARES_BASE](crate::codes::EXTENSION_DECLARES_BASE),
-    ///   [EXTENSION_REBINDS_PREFIX](crate::codes::EXTENSION_REBINDS_PREFIX) or
-    ///   [EXTENSION_REDEFINES_PARAMETER](crate::codes::EXTENSION_REDEFINES_PARAMETER) for an
-    ///   extension that declares a `@base` other than the program's,
-    ///   binds one of its prefixes to another IRI, or declares one of its parameters again.
-    ///   These would change the meaning of the program's statements,
-    ///   so they need [set_program](Self::set_program).
-    /// - Returns the first problem of the extension,
-    ///   or of a module that the extension or the engine's program uses.
-    /// - Returns [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) if the extension
-    ///   gives a predicate that the program binds to an input of a module values of other types
-    ///   than the input declares.
+    /// ```
+    /// use nemo::engine::Engine;
     ///
-    /// # Panics
+    /// let mut engine = Engine::new();
+    /// engine
+    ///     .set_program_text("ancestors.rls", "parent(alice, bob) . parent(bob, carla) .")
+    ///     .expect("the program is set");
+    /// engine.reason().expect("reasoning succeeds");
     ///
-    /// Panics if a transformation added through
-    /// [set_program_transformations](Self::set_program_transformations) writes a program that the
-    /// engine refuses.
-    pub fn extend_program(&mut self, program: Program) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("extending the program")?;
-        let extended = self.begin_extension(program);
-        self.located(extended)
+    /// let mut program = engine.program().cloned().expect("the engine has a program");
+    /// let (more, problems) = engine
+    ///     .parse_program_text("more.rls", "ancestor(?x, ?y) :- parent(?x, ?y) .")
+    ///     .expect("the text is small");
+    /// assert!(problems.is_empty());
+    /// program.statements.extend(more.statements);
+    /// engine.set_program(program).expect("the program is set");
+    /// engine.reason().expect("reasoning succeeds");
+    ///
+    /// assert_eq!(engine.row_count("ancestor").expect("`ancestor` is an output"), 2);
+    /// ```
+    pub fn program(&self) -> Option<&Program> {
+        self.loaded.as_ref().map(|loaded| &loaded.given)
     }
 
     /// Checks a program without setting it.
@@ -873,21 +885,6 @@ impl Engine {
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
         self.with_program_text(name, text, |engine, program| engine.set_program(program))
-    }
-
-    /// Registers a program text, parses it,
-    /// and [extends](Self::extend_program) the engine's program with it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the diagnostics of the step that failed,
-    /// as [with_program_text](Self::with_program_text) does.
-    pub fn extend_program_text(
-        &mut self,
-        name: impl Into<String>,
-        text: impl Into<String>,
-    ) -> Result<(), Vec<Diagnostic>> {
-        self.with_program_text(name, text, |engine, program| engine.extend_program(program))
     }
 
     /// Adds facts to a predicate that the program declares with `@input`.
@@ -1466,8 +1463,6 @@ impl Engine {
     /// (see [program_transformations](Self::program_transformations)), each as text.
     ///
     /// The written program has the transformation name `written`.
-    /// After an [extension](Self::extend_program), it is the program that was set
-    /// followed by the extension.
     /// Returns none before [set_program](Self::set_program).
     pub fn program_revisions(&self) -> Vec<RevisionText> {
         let Some(LoadedProgram { pipeline, .. }) = &self.loaded else {

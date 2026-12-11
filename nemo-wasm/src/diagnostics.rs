@@ -12,7 +12,7 @@ use nemo::diagnostics::{
 
 /// The range of a source text that a label points at, counted as the strings of JavaScript
 /// count: lines and columns from 1, columns in UTF-16 code units.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SourceRange {
     /// The name of the source text, such as `<program>` or the path of a module.
@@ -30,7 +30,7 @@ pub(crate) struct SourceRange {
 }
 
 /// A label of a [Diagnostic]: its message, and the range it points at if that is known.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Label {
     /// The label's message, which is empty for a label that only marks its range.
     pub message: String,
@@ -41,7 +41,7 @@ pub(crate) struct Label {
 
 /// A diagnostic as plain data, the form in which the bindings give diagnostics to
 /// JavaScript.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Diagnostic {
     /// The stable code, like `"N2101"`.
     pub code: String,

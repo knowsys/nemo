@@ -24,7 +24,6 @@ use crate::{
     engine::{
         link::{Linker, find::Blocks, location::Location},
         resources::{FileOrigin, lies_inside},
-        sources::Sources,
     },
     model::{Program, SourceId, UseDirective},
 };
@@ -70,20 +69,6 @@ impl ModuleFiles {
     /// Returns where the linkings looked for module files so far.
     pub(in crate::engine) fn lookups(&self) -> ModuleLookups {
         self.lookups.borrow().clone()
-    }
-
-    /// Returns the text of each file, by the name that the file is registered under.
-    ///
-    /// Two linkings of one program that read the same texts under the same names make the
-    /// same linked program.
-    pub(in crate::engine) fn texts(&self, sources: &Sources) -> HashMap<String, String> {
-        self.sources
-            .iter()
-            .map(|(name, &file)| {
-                let text = sources.text(file).unwrap_or_default();
-                (name.clone(), text.to_owned())
-            })
-            .collect()
     }
 
     /// Returns the source ids that the files are registered under.

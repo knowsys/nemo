@@ -4,7 +4,8 @@
 //! a statement's position in the written program, counted from 0,
 //! which the program's pipeline gives for a statement
 //! ([written_index](crate::pipeline::Pipeline::written_index)).
-//! The indices follow from the program text alone, and an extension appends to them.
+//! The indices follow from the program alone,
+//! so statements that are added after those of a program leave its indices as they are.
 //! The transformations rewrite the program into the compiled program,
 //! and results are mapped back onto the written statements.
 //! No user wrote a predicate that a transformation made,
