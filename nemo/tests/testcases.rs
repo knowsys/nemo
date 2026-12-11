@@ -201,7 +201,7 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
             .keep_predicates(PredicateSelection::Named(
                 expected.keys().cloned().collect(),
             ))
-            .map_err(describe)?;
+            .map_err(describe_all)?;
     }
 
     let declares_outputs = program.statements.iter().any(|statement| {
@@ -220,7 +220,7 @@ fn reason(path: &Path, expected: &Results) -> Result<(Engine, Vec<String>), Stri
         .flatten()
         .filter_map(|atom| program.resolve(&atom.predicate))
         .collect();
-    engine.set_program(program).map_err(describe)?;
+    engine.set_program(program).map_err(describe_all)?;
     engine.reason().map_err(describe)?;
     let checked = if declares_outputs {
         engine.outputs()
@@ -235,7 +235,7 @@ fn expectation(text: &str) -> Result<Results, String> {
     let (program, diagnostics) = Program::parse(text);
     errors(&diagnostics)?;
     let mut engine = Engine::new();
-    engine.set_program(program).map_err(describe)?;
+    engine.set_program(program).map_err(describe_all)?;
     engine.reason().map_err(describe)?;
 
     let mut results = Results::new();
@@ -290,6 +290,15 @@ fn errors(diagnostics: &[Diagnostic]) -> Result<(), String> {
 /// One line describing a diagnostic.
 fn describe(diagnostic: Diagnostic) -> String {
     format!("[{}] {}", diagnostic.code(), diagnostic.message())
+}
+
+/// Lines describing diagnostics, one for each.
+fn describe_all(diagnostics: Vec<Diagnostic>) -> String {
+    diagnostics
+        .into_iter()
+        .map(describe)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Writes results as an expectation: the predicates by name, each one's

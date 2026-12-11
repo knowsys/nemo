@@ -4,7 +4,7 @@
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::diagnostics::{Diagnostic, Label};
 
-use crate::common::{check, count, parse, run};
+use crate::common::{check, count, one_error, parse, run};
 
 /// Returns the column types of a predicate as the engine writes them.
 fn types_of(engine: &Engine, predicate: &str) -> Vec<String> {
@@ -16,13 +16,15 @@ fn types_of(engine: &Engine, predicate: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns the error with which a program is refused.
+/// Returns the error with which a program is refused, and panics unless it is the only one.
 fn refused(source: &str) -> Diagnostic {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    Engine::new()
-        .set_program(program)
-        .expect_err("the program is refused")
+    one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("the program is refused"),
+    )
 }
 
 /// Two predicates declared with different type names over the same base type.
@@ -129,16 +131,34 @@ fn a_comparison_of_two_type_names_is_reported_once() {
     );
 }
 
-/// A value under one type name is refused in a column declared with another.
+/// A value under one type name is refused in a column declared with another, in each column
+/// that the rule writes it to.
 #[test]
 fn a_write_under_another_type_name_is_refused() {
-    let problem = refused(&format!(
-        "{PEOPLE}
+    let errors = Engine::new()
+        .set_program(parse(&format!(
+            "{PEOPLE}
         livesIn(?where, ?who) :- mayor(?where, ?who) ."
-    ));
-    assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
-    assert_eq!(problem.field("written"), Some("city"));
-    assert_eq!(problem.field("declared"), Some("person"));
+        )))
+        .expect_err("the rule swaps a city and a person");
+    let written: Vec<_> = errors
+        .iter()
+        .map(|problem| {
+            (
+                problem.code(),
+                problem.field("written"),
+                problem.field("declared"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [
+            (codes::RULE_WRITES_OUTSIDE, Some("city"), Some("person")),
+            (codes::RULE_WRITES_OUTSIDE, Some("person"), Some("city")),
+        ],
+        "{errors:?}"
+    );
 }
 
 /// The type names that are alternatives of a definition fit its type name, and not the
@@ -307,14 +327,18 @@ fn a_named_list_does_not_enter_another_type_name() {
 }
 
 /// A definition that names itself as an alternative, directly or through another
-/// definition, is an error, as is the name of a base type and a second definition.
+/// definition, is an error, as is every other definition on such a cycle, the name of a base
+/// type and a second definition.
 #[test]
 fn a_definition_must_be_well_formed() {
     let problem = refused("@type a = a | int .");
     assert_eq!(problem.code(), codes::TYPE_CONTAINS_ITSELF, "{problem:?}");
 
-    let problem = refused("@type a = b | int . @type b = a .");
-    assert_eq!(problem.code(), codes::TYPE_CONTAINS_ITSELF, "{problem:?}");
+    let errors = Engine::new()
+        .set_program(parse("@type a = b | int . @type b = a ."))
+        .expect_err("`a` and `b` contain each other");
+    let found: Vec<_> = errors.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [codes::TYPE_CONTAINS_ITSELF; 2], "{errors:?}");
 
     for base in ["int", "langstring"] {
         let problem = refused(&format!("@type {base} = string ."));

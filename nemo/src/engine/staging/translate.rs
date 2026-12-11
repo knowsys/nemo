@@ -196,7 +196,9 @@ impl Engine {
     /// the rows of a fact, or the rows of an import that a run read.
     /// `added` are rows given through [add_rows](Engine::add_rows) that the translation
     /// checks against the program and encodes.
-    /// If the translation fails, the engine is returned to `checkpoint`.
+    /// If the translation fails, with the problems that
+    /// [validate_staged](Self::validate_staged) describes, the engine is returned to
+    /// `checkpoint`.
     pub(super) fn translate(
         &mut self,
         load: &StagedLoad,
@@ -204,7 +206,7 @@ impl Engine {
         preloaded: Vec<bool>,
         added: &[RowBlock],
         checkpoint: Checkpoint,
-    ) -> Result<TranslatedProgram, Diagnostic> {
+    ) -> Result<TranslatedProgram, Vec<Diagnostic>> {
         let outcome = self.validate_staged(load, program, preloaded, added);
         if outcome.is_err() {
             self.roll_back(checkpoint);
@@ -219,13 +221,22 @@ impl Engine {
     /// The imports that need reading are left for the next run.
     /// Whatever happens, the engine has the translation state that names the tables
     /// registered here, which a roll-back drops.
+    ///
+    /// The problems of the program with its data, such as a block of `added` rows that it
+    /// refuses, are reported and the validation goes on
+    /// (see [report_data_problem](Validator::report_data_problem)).
+    /// The method fails with all of them, which it takes out of the reports,
+    /// and with nothing else, since a problem that ends the validation after them can follow
+    /// from what they refused.
+    /// Otherwise it fails with the one problem that ended the validation,
+    /// which is all that the validation of a query program returns.
     fn validate_staged(
         &mut self,
         load: &StagedLoad,
         program: &StagedProgram,
         preloaded: Vec<bool>,
         added: &[RowBlock],
-    ) -> Result<TranslatedProgram, Diagnostic> {
+    ) -> Result<TranslatedProgram, Vec<Diagnostic>> {
         let purpose = if program.query {
             ValidationPurpose::Query {
                 transformations: &program.transformations,
@@ -248,6 +259,7 @@ impl Engine {
         let registered = &self.stores.predicates;
         state.open.retain(|name| registered.contains_key(name));
 
+        let reports = self.reports.mark();
         let (stores, mut setup, reading) = self.translation_parts(purpose);
         setup.written = Some(&program.written);
         setup.whole = &program.whole;
@@ -258,7 +270,12 @@ impl Engine {
             Err(problem) => {
                 let (state, _) = validator.finish();
                 self.translation = state;
-                return Err(problem);
+                let refused = self.reports.take_errors_since(reports);
+                return Err(if refused.is_empty() {
+                    vec![problem]
+                } else {
+                    refused
+                });
             }
         };
 
@@ -266,6 +283,10 @@ impl Engine {
         let imported = reader.encode_waiting_rows();
         let (state, facts) = reader.finish();
         self.translation = state;
+        let refused = self.reports.take_errors_since(reports);
+        if !refused.is_empty() {
+            return Err(refused);
+        }
 
         let ValidatedProgram {
             compiled,
@@ -282,7 +303,7 @@ impl Engine {
         Ok(TranslatedProgram {
             compiled,
             facts,
-            imported: imported?,
+            imported: imported.map_err(|problem| vec![problem])?,
             unread: UnreadImports { imports, exports },
         })
     }
@@ -293,10 +314,13 @@ impl Engine {
     ///
     /// The statements are judged on their own, as a first program of them would be judged,
     /// so that their problems are reported against the statements as written.
+    /// Each problem is reported and the validation goes on,
+    /// so the program passes if no error is reported.
+    /// Fails for a problem that ends the validation early.
     /// What depends on the stored tables, such as whether the stored values fit a new
     /// declaration, is judged by the translation of the program that the transformations make
     /// of them.
-    /// That translation then reports only these problems.
+    /// That translation then finds only these problems.
     ///
     /// In an engine with a program, the validation names, in an error about a type,
     /// the types that the engine's program held in the column.

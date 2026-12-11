@@ -1,13 +1,24 @@
 //! Helpers shared by the unit tests.
 //!
-//! They parse programs and rules, run programs to their fixpoint, and create temporary
-//! directories.
+//! They parse programs and rules, run programs to their fixpoint, take the one error of a
+//! failed call, and create temporary directories.
 
 mod temp_directory;
 
 pub(crate) use temp_directory::TempDirectory;
 
+use nemo_physical::diagnostics::Diagnostic;
+
 use crate::{engine::Engine, model::Program};
+
+/// Returns the error of a call that failed with exactly one error, and panics if it failed
+/// with more.
+pub(crate) fn one_error(errors: Vec<Diagnostic>) -> Diagnostic {
+    match <[Diagnostic; 1]>::try_from(errors) {
+        Ok([error]) => error,
+        Err(errors) => panic!("one error expected: {errors:#?}"),
+    }
+}
 
 /// Parses a program, and panics if parsing reports any diagnostic.
 pub(crate) fn parse(source: &str) -> Program {

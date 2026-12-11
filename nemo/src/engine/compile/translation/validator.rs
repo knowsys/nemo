@@ -127,14 +127,16 @@ pub(crate) struct ValidationSetup<'a> {
 pub(crate) enum ValidationPurpose<'a> {
     /// The validation of a written program before the transformations run over it.
     ///
-    /// The first error ends the validation, and the warnings are reported.
+    /// Every problem is reported, and the validation goes on.
     Validate,
     /// The validation of the program that the transformations made from a written program
     /// that passed its [validation](Self::Validate), whose data is then stored.
     ///
-    /// An error is a bug of the transformations or of the validation, and panics.
-    /// The exception is an error in a statement that calls a nondeterministic function,
-    /// since this validation evaluates the statement anew: it is returned.
+    /// A problem of the program with its data is reported, and the validation goes on
+    /// (see [report_data_problem](Validator::report_data_problem)).
+    /// Any other error is a bug of the transformations or of the validation, and panics,
+    /// unless a problem with the data was reported before it
+    /// (see [report_or_fail](Validator::report_or_fail)).
     /// A warning was already reported for the written program, and is dropped.
     Load {
         /// The names of the transformations that changed the program.
@@ -224,7 +226,7 @@ pub(crate) struct Validator<'a> {
     /// What the program's statements declare, and what earlier validations established,
     /// which [finish](Self::finish) returns.
     pub(crate) state: TranslationState,
-    /// The parameters that a check has no value for,
+    /// The parameters that the validation has no value for,
     /// which [resolve_parameters](Self::resolve_parameters) records.
     pub(super) unvalued: ParametersWithoutValue,
     /// The rows of the facts per table, encoded by the dictionary.
@@ -253,6 +255,9 @@ pub(crate) struct Validator<'a> {
     /// The `@use`s that bind an input to a predicate with another number of arguments,
     /// whose copies of the module are not translated.
     pub(super) unfit_copies: Vec<Span>,
+    /// Whether the validation of a program that is loaded reported a problem with the
+    /// program's data (see [report_data_problem](Self::report_data_problem)).
+    data_refused: bool,
 }
 
 impl<'a> Validator<'a> {
@@ -281,6 +286,7 @@ impl<'a> Validator<'a> {
             preloaded,
             previous_types: None,
             unfit_copies: Vec::new(),
+            data_refused: false,
         }
     }
 
@@ -305,20 +311,23 @@ impl<'a> Validator<'a> {
 
     /// Handles a problem with the program's statements according to the purpose.
     ///
-    /// A check reports the problem and continues,
-    /// the validation of a written program returns it as the error,
-    /// and that of a query program returns it as an internal error.
+    /// A check and the validation of a written program report the problem and continue,
+    /// and the validation of a query program returns it as an internal error.
+    /// The validation of a program that is loaded returns it if a problem with the program's
+    /// data was reported before, since a statement or a block of rows that was refused for its
+    /// data can cause it. The loading then fails with the problems with the data alone.
     ///
     /// # Panics
     ///
-    /// Panics in the validation of a program that is loaded, whose written program passed.
+    /// Panics in the validation of a program that is loaded, whose written program passed,
+    /// if no problem with the program's data was reported.
     pub(super) fn report_or_fail(&mut self, problem: Diagnostic) -> Result<(), Diagnostic> {
         match self.setup.purpose {
-            ValidationPurpose::Check => {
+            ValidationPurpose::Check | ValidationPurpose::Validate => {
                 self.stores.report(problem);
                 Ok(())
             }
-            ValidationPurpose::Validate => Err(problem),
+            ValidationPurpose::Load { .. } if self.data_refused => Err(problem),
             ValidationPurpose::Query { transformations } => Err(Diagnostic::internal(format!(
                 "translation refuses the program of a node query, as the transformations [{}] \
                  wrote it: {problem}",
@@ -335,6 +344,29 @@ impl<'a> Validator<'a> {
                      though its written program passed: {problem}",
                     transformation_names(transformations)
                 )
+            }
+        }
+    }
+
+    /// Handles a problem of the program with its data:
+    /// a stored value that a new declaration excludes, a block of rows given through
+    /// [add_rows](crate::engine::Engine::add_rows) that the program refuses,
+    /// or a problem of a statement that calls a nondeterministic function,
+    /// whose value every validation computes anew.
+    ///
+    /// The validation of a query program returns the problem.
+    /// Every other validation reports it and goes on.
+    pub(crate) fn report_data_problem(&mut self, problem: Diagnostic) -> Result<(), Diagnostic> {
+        match self.setup.purpose {
+            ValidationPurpose::Query { .. } => Err(problem),
+            ValidationPurpose::Load { .. } => {
+                self.data_refused = true;
+                self.stores.report(problem);
+                Ok(())
+            }
+            ValidationPurpose::Check | ValidationPurpose::Validate => {
+                self.stores.report(problem);
+                Ok(())
             }
         }
     }
@@ -373,8 +405,8 @@ impl<'a> Validator<'a> {
     /// exports, and analyzes the compiled program.
     /// It registers the predicates that the statements use, and reads no data.
     ///
-    /// A check has no value for some parameters, and validates the statements that read them
-    /// as for any value (see [rewrite_unvalued]).
+    /// The validation may have no value for some parameters,
+    /// and validates the statements that read them as for any value (see [rewrite_unvalued]).
     pub(crate) fn validate(
         &mut self,
         pipeline: &Pipeline,
@@ -426,10 +458,8 @@ impl<'a> Validator<'a> {
         // The predicates of the rows given through `add_rows` are registered as those of the
         // program's facts are.
         for block in self.setup.imported {
-            match self.register_imported_rows(block) {
-                Ok(()) => {}
-                Err(problem) if self.is_check() => self.stores.report(problem),
-                Err(problem) => return Err(problem),
+            if let Err(problem) = self.register_imported_rows(block) {
+                self.report_data_problem(problem)?;
             }
         }
         for (name, arity) in self.setup.whole {
@@ -483,22 +513,22 @@ impl<'a> Validator<'a> {
         // `@type` definitions come before anything typed or evaluated,
         // since parameters, declarations, and facts are all checked
         // against them.
+        let mut recorded = Vec::new();
         for &statement in statements {
-            if let Statement::Directive(Directive::Type(directive)) = statement
-                && let Err(problem) = self.type_directive(directive)
-            {
-                self.report_or_fail(problem)?;
+            if let Statement::Directive(Directive::Type(directive)) = statement {
+                match self.type_directive(directive) {
+                    Ok(()) => recorded.push(directive),
+                    Err(problem) => self.report_or_fail(problem)?,
+                }
             }
         }
 
-        // A second loop translates every definition once, so a bad field
+        // A second loop translates every recorded definition once, so a bad field
         // is reported at its own directive however the definitions are
         // ordered.
         self.create_type_names();
-        for &statement in statements {
-            if let Statement::Directive(Directive::Type(directive)) = statement
-                && let Err(problem) = self.define_type_name(directive)
-            {
+        for directive in recorded {
+            if let Err(problem) = self.define_type_name(directive) {
                 self.report_or_fail(problem)?;
             }
         }
@@ -543,7 +573,9 @@ impl<'a> Validator<'a> {
         // Stored values exist only in the translation of a program that is loaded,
         // whose problems with them are errors of the loading method.
         for (name, span) in fresh {
-            self.check_declaration_against_store(&name, span)?;
+            if let Err(problem) = self.check_declaration_against_store(&name, span) {
+                self.report_data_problem(problem)?;
+            }
         }
 
         Ok(())
@@ -624,10 +656,10 @@ impl<'a> Validator<'a> {
                 // written program's validation did not compute,
                 // which is no bug of a transformation.
                 if self.is_staged() && is_volatile(statement) {
-                    return Err(problem);
+                    self.report_data_problem(problem)?;
+                } else {
+                    self.report_or_fail(problem)?;
                 }
-
-                self.report_or_fail(problem)?;
             }
         }
 

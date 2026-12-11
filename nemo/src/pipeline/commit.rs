@@ -141,11 +141,13 @@ fn stable_hash(text: &str) -> u32 {
 /// let mut engine = Engine::new();
 /// let mut transformations = engine.program_transformations().clone();
 /// transformations.push(SplitBodies);
-/// engine.set_program_transformations(transformations)?;
+/// engine
+///     .set_program_transformations(transformations)
+///     .expect("the transformations are set");
 /// let (program, _) = Program::parse(
 ///     "e(1, 2) . e(2, 3) . f(3) . p(?x) :- e(?x, ?y), e(?y, ?z), f(?z) .",
 /// );
-/// engine.set_program(program)?;
+/// engine.set_program(program).expect("the program is set");
 /// engine.reason()?;
 /// assert_eq!(engine.rows("p")?.len(), 1);
 ///

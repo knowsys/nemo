@@ -7,12 +7,19 @@ use super::{files::identity, *};
 
 use nemo_physical::diagnostics::Severity;
 
-use crate::{codes, engine::Engine, model::Program, testing::TempDirectory};
+use crate::{
+    codes,
+    engine::Engine,
+    model::Program,
+    testing::{TempDirectory, one_error},
+};
 
 mod blocks;
 
 /// Sets and reasons over a program whose modules are given in memory,
 /// under the names that their `@use`s write.
+///
+/// Panics if setting the program fails with more than one error.
 fn run(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
     let mut engine = load(program, modules)?;
     engine.reason()?;
@@ -20,7 +27,15 @@ fn run(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
 }
 
 /// Sets a program whose modules are given in memory.
+///
+/// Panics if setting the program fails with more than one error.
 fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
+    set(program, modules).map_err(one_error)
+}
+
+/// Sets a program whose modules are given in memory, and returns the engine or the errors of
+/// the program.
+fn set(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Vec<Diagnostic>> {
     let mut engine = Engine::new();
     for (name, text) in modules {
         engine
@@ -38,13 +53,15 @@ fn load(program: &str, modules: &[(&str, &str)]) -> Result<Engine, Diagnostic> {
 }
 
 /// Sets and reasons over a program in an engine with registered module roots and texts.
+///
+/// Panics if setting the program fails with more than one error.
 fn run_in(mut engine: Engine, program: &str) -> Result<Engine, Diagnostic> {
     let file = engine
         .register_source("main.rls", program)
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine.set_program(parsed)?;
+    engine.set_program(parsed).map_err(one_error)?;
     engine.reason()?;
     Ok(engine)
 }
@@ -57,9 +74,23 @@ fn link_in(directory: &Path, program: &str) -> Result<Program, Diagnostic> {
         .expect("the text is small");
     let (parsed, diagnostics) = Program::parse_with_file(program, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine
-        .link_program(parsed, &mut ModuleFiles::default())
-        .map(|linked| linked.program)
+    engine.try_link(parsed).map(|linked| linked.program)
+}
+
+impl Engine {
+    /// Links a program, and returns it linked, or the error that linking reported.
+    ///
+    /// Panics if linking reported more than one error.
+    fn try_link(&mut self, program: Program) -> Result<Linked, Diagnostic> {
+        let mark = self.reports.mark();
+        let linked = self.link_program(program, &mut ModuleFiles::default());
+        let errors = self.reports.take_errors_since(mark);
+        if errors.is_empty() {
+            Ok(linked)
+        } else {
+            Err(one_error(errors))
+        }
+    }
 }
 
 /// Creates a temporary directory holding the given files.
@@ -250,7 +281,7 @@ fn a_prefix_cannot_form_a_module_name_either() {
 fn a_base_cannot_put_the_program_inside_a_module() {
     // A `@base` moves every bare name of the file at once, which
     // would merge the whole program into the instantiation.
-    let problem = load(
+    let errors = set(
         "
         @base <t::> .
         link(1, 2) .
@@ -260,8 +291,12 @@ fn a_base_cannot_put_the_program_inside_a_module() {
         &[("tc", SECRETIVE)],
     )
     .expect_err("every name here resolves into the module's namespace");
-    assert_eq!(problem.code(), codes::OWNED_NAME, "{problem:?}");
-    assert_eq!(problem.field("alias"), Some("t"));
+    // The fact, the binding of the `@use` and the rule each write a name of the module.
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    for problem in &errors {
+        assert_eq!(problem.code(), codes::OWNED_NAME, "{problem:?}");
+        assert_eq!(problem.field("alias"), Some("t"));
+    }
 }
 
 /// A predicate that a `@use` binds is checked for ownership like any other name that the
@@ -369,6 +404,7 @@ seen(?x) :- l::rows(?x) .";
         .expect("the engine has no program");
     let problem = engine
         .set_program(program)
+        .map_err(one_error)
         .and_then(|()| engine.reason())
         .expect_err("there is no such file");
     let resource = problem
@@ -507,7 +543,7 @@ fn a_module_that_uses_itself_is_an_error() {
 fn an_input_bound_to_its_own_offer_is_a_cycle() {
     // The module offers its input, which the `@use` binds to that very offer,
     // so following the name never reaches a predicate.
-    let problem = run(
+    let errors = set(
         "
         @use pass { inp: a::inp } as a .
         q(?x) :- a::inp(?x) .
@@ -515,15 +551,19 @@ fn an_input_bound_to_its_own_offer_is_a_cycle() {
         &[("pass", "@input inp . @output inp .")],
     )
     .expect_err("the binding leads back to itself");
-    assert_eq!(problem.code(), codes::PASSED_IN_CYCLE, "{problem:?}");
-    assert_eq!(problem.field("module"), Some("a"));
-    assert_eq!(problem.field("name"), Some("inp"));
+    // The `@use` and the rule that reads `a::inp` each follow the cycle.
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for problem in &errors {
+        assert_eq!(problem.code(), codes::PASSED_IN_CYCLE, "{problem:?}");
+        assert_eq!(problem.field("module"), Some("a"));
+        assert_eq!(problem.field("name"), Some("inp"));
+    }
 }
 
 /// Two instances whose inputs are bound to each other's offers are an error.
 #[test]
 fn inputs_bound_to_each_others_offers_are_a_cycle() {
-    let problem = run(
+    let errors = set(
         "
         @use pass { inp: b::inp } as a .
         @use pass { inp: a::inp } as b .
@@ -532,7 +572,9 @@ fn inputs_bound_to_each_others_offers_are_a_cycle() {
         &[("pass", "@input inp . @output inp .")],
     )
     .expect_err("the bindings lead back to each other");
-    assert_eq!(problem.code(), codes::PASSED_IN_CYCLE, "{problem:?}");
+    // Both `@use`s and the rule that reads `a::inp` each follow the cycle.
+    let found: Vec<_> = errors.iter().map(Diagnostic::code).collect();
+    assert_eq!(found, [codes::PASSED_IN_CYCLE; 3], "{errors:?}");
 }
 
 /// A `@use` that leaves an input of the module unbound is an error.
@@ -633,6 +675,7 @@ fn a_modules_import_reads_from_where_the_module_is() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let problem = engine
         .set_program(program)
+        .map_err(one_error)
         .and_then(|()| engine.reason())
         .expect_err("there is no such file");
 
@@ -668,9 +711,7 @@ fn a_module_chain_deeper_than_the_limit_is_an_error() {
         .expect("the text is small");
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine
-        .link_program(program, &mut ModuleFiles::default())
-        .expect_err("the chain is too deep");
+    let problem = engine.try_link(program).expect_err("the chain is too deep");
     assert_eq!(problem.code(), codes::MODULES_TOO_DEEP, "{problem:?}");
 }
 
@@ -899,9 +940,7 @@ fn a_module_with_two_iris_for_a_prefix_is_an_error() {
 fn a_program_without_modules_links_to_itself() {
     let mut engine = Engine::new();
     let (program, _) = Program::parse("p(1) . q(?x) :- p(?x) .");
-    let linked = engine
-        .link_program(program.clone(), &mut ModuleFiles::default())
-        .expect("nothing to link");
+    let linked = engine.try_link(program.clone()).expect("nothing to link");
     assert_eq!(linked.program, program);
 }
 
@@ -1160,7 +1199,7 @@ fn a_root_reads_its_modules_from_its_directory() {
             .expect("the text is small");
         let (parsed, diagnostics) = Program::parse_with_file(source, file);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        engine.link_program(parsed, &mut ModuleFiles::default())
+        engine.try_link(parsed)
     };
     let source = "link(1, 2) .\n@use shared::graph::tc { edge: link } as t .";
     link(source).expect("the root's modules link");
@@ -1187,9 +1226,7 @@ fn an_unregistered_program_shares_no_file_id_with_its_modules() {
         "link(1, 2) .\n@use sub::a { edge: link } as x .\n@use sub::b { edge: link } as y .",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    engine
-        .link_program(parsed, &mut ModuleFiles::default())
-        .expect("the modules link");
+    engine.try_link(parsed).expect("the modules link");
 
     let names: Vec<&str> = engine.sources().map(|source| source.name).collect();
     assert!(names.contains(&"sub/a.rls"), "{names:?}");
@@ -1217,7 +1254,7 @@ anc(?p) :- parent(?c, ?p) .
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let linked = engine
-        .link_program(parsed, &mut ModuleFiles::default())
+        .try_link(parsed)
         .expect("the module links")
         .program
         .to_string();
@@ -1258,7 +1295,7 @@ fn a_modules_query_is_read_in_the_modules_scope() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let linked = engine
-        .link_program(parsed, &mut ModuleFiles::default())
+        .try_link(parsed)
         .expect("the module links")
         .program
         .to_string();
@@ -1286,7 +1323,7 @@ fn a_modules_query_does_not_take_the_using_programs_prefixes() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let problem = engine
-        .link_program(parsed, &mut ModuleFiles::default())
+        .try_link(parsed)
         .expect_err("the module does not declare `ex:`");
     assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
 }

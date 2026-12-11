@@ -3,7 +3,7 @@
 
 use nemo::engine::Engine;
 
-use crate::common::{count, run};
+use crate::common::{count, one_error, run};
 
 /// Returns the column types of a predicate as the engine writes them.
 fn types_of(engine: &Engine, predicate: &str) -> Vec<String> {
@@ -232,9 +232,11 @@ fn a_test_against_a_written_type_narrows_at_every_level() {
     let (program, _) = nemo::model::Program::parse(&format!(
         "{declared} {TWO_LISTS} out(?x) :- mixed(?n, ?x) ."
     ));
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("a list with a string may be written");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("a list with a string may be written"),
+    );
     assert_eq!(problem.code(), nemo::codes::RULE_MAY_WRITE_OUTSIDE);
 
     let engine = set(&format!(

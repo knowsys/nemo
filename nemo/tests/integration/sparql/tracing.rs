@@ -58,7 +58,7 @@ fn served<T>(
     let mut answer = None;
     parents_generic().serve(engine, |engine| {
         answer = Some(call(engine)?);
-        Ok(())
+        Ok::<(), Diagnostic>(())
     })?;
     Ok(answer.expect("the call answered"))
 }
@@ -309,7 +309,7 @@ fn a_failed_fetch_of_a_query_names_the_written_import() {
                 }),
             }),
         );
-        Ok(())
+        Ok::<(), Diagnostic>(())
     });
     outcome.unwrap_or_else(|problem| panic!("{problem:?}"));
 

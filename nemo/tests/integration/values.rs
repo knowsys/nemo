@@ -16,7 +16,7 @@ fn round_trips(value: DataValue) {
     let mut engine = Engine::new();
     engine
         .set_program(program)
-        .unwrap_or_else(|report| panic!("{source}: {report}"));
+        .unwrap_or_else(|reports| panic!("{source}: {reports:?}"));
     engine
         .reason()
         .unwrap_or_else(|report| panic!("{source}: {report}"));

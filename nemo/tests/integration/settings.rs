@@ -5,7 +5,7 @@
 use nemo::{codes, engine::Engine};
 use nemo_physical::diagnostics::{Code, Diagnostic};
 
-use crate::common::{Reads, TempDirectory, extend, parse, rows};
+use crate::common::{Reads, TempDirectory, extend, one_error, parse, rows};
 
 /// The program of the tests of resources: two imports, each the only source of a predicate.
 const TWO_IMPORTS: &str = r#"@import p from csv { resource: "p.csv", format: (int) } .
@@ -184,7 +184,7 @@ fn a_setting_leaves_the_program_with_the_modules_that_it_read() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    let refused = extend(&mut engine, "r(1) .").expect_err("the module offers no `p`");
+    let refused = one_error(extend(&mut engine, "r(1) .").expect_err("the module offers no `p`"));
     assert_eq!(refused.code(), codes::NOT_OFFERED);
 }
 
@@ -511,9 +511,11 @@ fn a_use_reads_a_module_from_a_registered_resource() {
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    let refused = engine
-        .set_program(parse(&uses("p")))
-        .expect_err("the module offers no `p`");
+    let refused = one_error(
+        engine
+            .set_program(parse(&uses("p")))
+            .expect_err("the module offers no `p`"),
+    );
     assert_eq!(refused.code(), codes::NOT_OFFERED);
     engine
         .set_program(parse(&uses("other")))
@@ -529,9 +531,11 @@ fn a_use_reads_a_module_from_a_registered_resource() {
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
     assert_eq!(rows(&mut engine, "q"), ["2", "3"]);
 
-    let refused = engine
-        .set_program(parse(&uses("other")))
-        .expect_err("the module is not registered");
+    let refused = one_error(
+        engine
+            .set_program(parse(&uses("other")))
+            .expect_err("the module is not registered"),
+    );
     assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
 }
 
@@ -545,9 +549,11 @@ fn an_engine_without_file_access_finds_no_module_file() {
         .forbid_file_access()
         .expect("no reasoning is suspended");
 
-    let refused = engine
-        .set_program(parse(&source))
-        .expect_err("the module was not given");
+    let refused = one_error(
+        engine
+            .set_program(parse(&source))
+            .expect_err("the module was not given"),
+    );
     assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
     assert!(
         refused
@@ -562,9 +568,11 @@ fn an_engine_without_file_access_finds_no_module_file() {
     engine
         .register_resource("lib/m.rls", vec![0xff, 0xfe])
         .expect("the engine has no program");
-    let refused = engine
-        .set_program(parse(&source))
-        .expect_err("the resource is not UTF-8");
+    let refused = one_error(
+        engine
+            .set_program(parse(&source))
+            .expect_err("the resource is not UTF-8"),
+    );
     assert_eq!(refused.code(), codes::MODULE_UNREADABLE);
 }
 
@@ -892,7 +900,7 @@ fn forbidding_file_access_governs_the_reads_that_follow() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "q"), ["1"]);
 
-    let refused = extend(&mut engine, "r(1) .").expect_err("the module is only a file");
+    let refused = one_error(extend(&mut engine, "r(1) .").expect_err("the module is only a file"));
     assert_eq!(refused.code(), codes::NO_SUCH_MODULE);
 
     // With the module registered, linking needs no file.

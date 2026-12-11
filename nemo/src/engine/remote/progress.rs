@@ -18,7 +18,7 @@ use crate::engine::remote::PendingRequest;
 ///     r#"@import p from csv { resource: "https://example.org/p.csv" } . @output p ."#,
 /// );
 /// let mut engine = Engine::new();
-/// engine.set_program(program)?;
+/// engine.set_program(program).expect("the program is set");
 /// let Progress::Suspended(pending) = engine.start_reason()? else {
 ///     panic!("the import needs its resource");
 /// };

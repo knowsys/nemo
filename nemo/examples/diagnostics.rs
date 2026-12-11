@@ -16,7 +16,7 @@ const PROGRAM: &str = r#"
 "#;
 
 fn main() {
-    // A check reads no data and stores nothing, and it does not stop at the first problem.
+    // A check reads no data and stores nothing. It returns every problem, warnings included.
     let mut engine = Engine::new();
     let report = engine.check_program_text("people.rls", PROGRAM);
 

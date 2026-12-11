@@ -3,6 +3,7 @@
 use nemo::{codes, engine::Engine, model::Program};
 
 use super::run;
+use crate::common::one_error;
 
 /// An RDF export of a predicate with the wrong arity is an error at
 /// load, naming the number of columns the format takes.
@@ -12,9 +13,11 @@ fn rdf_exports_check_the_column_count() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine
-        .set_program(program)
-        .expect_err("two columns are no triple");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("two columns are no triple"),
+    );
     assert_eq!(problem.code(), codes::RDF_EXPORT_ARITY, "{problem:?}");
     assert_eq!(problem.field("columns"), Some("3"));
     assert_eq!(problem.field("arity"), Some("2"));

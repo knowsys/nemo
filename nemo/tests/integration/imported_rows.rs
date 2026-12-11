@@ -12,7 +12,7 @@ use nemo_physical::{
     value::{DataValue, TupleValue},
 };
 
-use crate::common::{cells, count, parse};
+use crate::common::{cells, count, one_error, parse};
 
 /// One row of integers.
 fn integers(values: &[i64]) -> Vec<DataValue> {
@@ -38,11 +38,13 @@ fn imported_rows_are_refused_as_facts_are() {
             ],
         )
         .expect("the rows are checked when a program loads");
-    let refusal = engine
-        .set_program(parse(
-            "@input p . @declare p(int, int) . q(?x) :- p(?x, _) .",
-        ))
-        .expect_err("the declaration refuses two rows");
+    let refusal = one_error(
+        engine
+            .set_program(parse(
+                "@input p . @declare p(int, int) . q(?x) :- p(?x, _) .",
+            ))
+            .expect_err("the declaration refuses two rows"),
+    );
     assert_eq!(
         refusal.code(),
         codes::FACT_OUTSIDE_DECLARATION,
@@ -67,11 +69,13 @@ fn imported_structures_are_checked_against_their_type_names() {
     engine
         .add_rows("p", [vec![DataValue::tuple(point)]])
         .expect("the rows are checked when a program loads");
-    let refusal = engine
-        .set_program(parse(
-            "@type point = point(int, int) . @input p(point) . q(?x) :- p(?x) .",
-        ))
-        .expect_err("the type of the column refuses the row");
+    let refusal = one_error(
+        engine
+            .set_program(parse(
+                "@type point = point(int, int) . @input p(point) . q(?x) :- p(?x) .",
+            ))
+            .expect_err("the type of the column refuses the row"),
+    );
     assert_eq!(
         refusal.code(),
         codes::FACT_OUTSIDE_DECLARATION,
@@ -324,9 +328,11 @@ fn imported_rows_need_an_input() {
     engine
         .add_rows("given", [integers(&[1])])
         .expect("the rows are kept for the load");
-    let refusal = engine
-        .set_program(parse("q(?x) :- given(?x) ."))
-        .expect_err("`given` is no input");
+    let refusal = one_error(
+        engine
+            .set_program(parse("q(?x) :- given(?x) ."))
+            .expect_err("`given` is no input"),
+    );
     assert_eq!(refusal.code(), codes::FACTS_WITHOUT_INPUT, "{refusal:?}");
     assert_eq!(refusal.field("predicate"), Some("given"), "{refusal:?}");
 
@@ -370,9 +376,11 @@ fn a_replacement_keeps_the_rows_given_before_the_load() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(cells(&mut engine, "r"), [["1"]]);
 
-    let refusal = engine
-        .set_program(parse("@input p . @declare p(string) . q(?x) :- p(?x) ."))
-        .expect_err("the given row is no string");
+    let refusal = one_error(
+        engine
+            .set_program(parse("@input p . @declare p(string) . q(?x) :- p(?x) ."))
+            .expect_err("the given row is no string"),
+    );
     assert_eq!(
         refusal.code(),
         codes::FACT_OUTSIDE_DECLARATION,

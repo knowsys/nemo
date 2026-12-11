@@ -5,9 +5,15 @@
 //! and, in an engine with a program, a change of a setting that the program depends on)
 //! first links its program and *stages* it: it makes a pipeline with the program as the
 //! written revision, validates it, and runs the transformations over it.
+//! Linking, the checks of the modules that the program uses and the validation go on after a
+//! problem, and the method fails with all the errors that they find before the transformations
+//! run.
 //! A change of a setting links nothing: it stages the engine's program again as it was linked.
 //! The method then [translates](translate) the staged program, which validates what the
 //! transformations made of it, and stores the rows of its facts.
+//! The translation goes on after a problem of the program with its data,
+//! such as a block of rows given through [add_rows](crate::engine::Engine::add_rows) that the
+//! program refuses, and the method fails with all of them.
 //! The imports are left for the next run to [read](super::evaluate::read).
 //! The program methods share these steps, and differ in what they keep:
 //! a first program starts from nothing,
@@ -45,7 +51,7 @@ use crate::{
     analysis::NameScope,
     diagnostics::EngineError,
     engine::{
-        Engine, PredicateSelection,
+        Engine, PredicateSelection, check,
         compile::compiled::CompiledProgram,
         evaluate::{extensional::ExtensionalOrigin, read::ReadImport},
         link::{InputBinding, InstanceNames, Linked, ModuleFiles, is_instance_parameter},
@@ -178,7 +184,7 @@ pub(in crate::engine) struct StagedLoad {
 
 impl Engine {
     /// Sets a program: the first, or one that replaces the engine's.
-    pub(in crate::engine) fn begin_set(&mut self, program: Program) -> Result<(), Diagnostic> {
+    pub(in crate::engine) fn begin_set(&mut self, program: Program) -> Result<(), Vec<Diagnostic>> {
         let kind = if self.loaded.is_some() {
             LoadKind::Replace
         } else {
@@ -201,40 +207,42 @@ impl Engine {
     /// and link nothing: they write the engine's program again as it was linked,
     /// with the values that are set for its parameters now.
     /// A change of the data rebuilds the predicates in `reread`.
-    /// A method that fails in an engine with a program takes back what it reported
-    /// (see [fail](Self::fail)).
+    /// The method fails with the errors that staging finds (see [stage_for](Self::stage_for)),
+    /// or with those of the translation (see [finish_loading](Self::finish_loading)),
+    /// and takes back what it reported as [fail](Self::fail) describes.
     pub(in crate::engine) fn start_loading(
         &mut self,
         kind: LoadKind,
         program: Program,
         reread: Vec<String>,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Vec<Diagnostic>> {
         tracing::info!(statements = program.statements.len(), "{}", kind.activity());
 
         let reports = self.reports.mark();
         let links = !matches!(kind, LoadKind::Restage | LoadKind::Reread);
         let mut files = ModuleFiles::default();
-        let (given, linked) = match kind {
+        let (given, linked, module_errors) = match kind {
             LoadKind::Restage | LoadKind::Reread => {
-                (self.held().given.clone(), Ok(self.held_linked()))
+                (self.held().given.clone(), self.held_linked(), Vec::new())
             }
             LoadKind::Load | LoadKind::Replace => {
-                (program.clone(), self.link_checked(program, &mut files))
+                let (linked, module_errors) = self.link_checked(program.clone(), &mut files);
+                (program, linked, module_errors)
             }
         };
         // The reports of linking stay while the program is linked as it is,
         // so a change of a setting, which reports the problems of the program anew, keeps them.
         self.reports.own_by_linking_since(reports);
 
-        let mut instances = InstanceNames::default();
-        let mut stated = Vec::new();
-        let written = linked.map(|linked| {
-            let mut program = linked.program;
-            stated = self.supply_parameters(&mut program);
-            instances = linked.instances;
-            (self.write(program), linked.bindings)
-        });
-        let mut load = self.stage_for(kind, given, written, reports)?;
+        let Linked {
+            mut program,
+            bindings,
+            instances,
+            ..
+        } = linked;
+        let stated = self.supply_parameters(&mut program);
+        let pipeline = self.write(program);
+        let mut load = self.stage_for(kind, given, pipeline, bindings, module_errors, reports)?;
         load.linked = links;
         load.stated = stated;
         load.instances = instances;
@@ -278,23 +286,22 @@ impl Engine {
     /// Links a given program, and checks each module that it instantiates on its own
     /// (see [module_errors](Self::module_errors)).
     ///
-    /// Fails for the first problem of linking, or the first error of a module.
+    /// Returns the linked program and the errors of all of its modules.
+    /// The problems of linking are added to the reports.
     /// `files` are the module files of the load, which each of its linkings reads through.
     fn link_checked(
         &mut self,
         program: Program,
         files: &mut ModuleFiles,
-    ) -> Result<Linked, Diagnostic> {
+    ) -> (Linked, Vec<Diagnostic>) {
         let given = program.clone();
-        let linked = self.link_program(program, files)?;
+        let linked = self.link_program(program, files);
+        let mut module_errors = Vec::new();
         for module in &linked.modules {
-            let errors = self.module_errors(&given, module, files);
-            if let Some(problem) = errors.into_iter().next() {
-                return Err(problem);
-            }
+            module_errors.extend(self.module_errors(&given, module, files));
         }
 
-        Ok(linked)
+        (linked, module_errors)
     }
 
     /// Stages the engine's program again after a change of a setting that it depends on,
@@ -305,12 +312,12 @@ impl Engine {
     /// so the change reads no module,
     /// and the result is compared with the engine's program as a replacement is:
     /// a statement that the change leaves as it was keeps what it stored.
-    /// If the program no longer passes, `undo` puts the setting back,
-    /// the engine stays as it was, and the error is returned.
+    /// If the program does not pass with the new setting, `undo` puts the setting back,
+    /// the engine stays as it was, and the errors are returned.
     pub(in crate::engine) fn restage(
         &mut self,
         undo: impl FnOnce(&mut Settings),
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Vec<Diagnostic>> {
         if self.loaded.is_none() {
             return Ok(());
         }
@@ -320,7 +327,7 @@ impl Engine {
             undo(&mut self.settings);
         }
 
-        self.located(staged)
+        staged
     }
 
     /// Rebuilds the given predicates after a change of the data that their read imports read,
@@ -329,12 +336,12 @@ impl Engine {
     /// The written program of the engine is staged again with no change,
     /// so every other statement keeps what it stored.
     /// If that fails, `undo` puts the setting back,
-    /// the engine stays as it was, and the error is returned.
+    /// the engine stays as it was, and the errors are returned.
     pub(in crate::engine) fn reread(
         &mut self,
         predicates: Vec<String>,
         undo: impl FnOnce(&mut Settings),
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Vec<Diagnostic>> {
         if predicates.is_empty() {
             return Ok(());
         }
@@ -344,7 +351,7 @@ impl Engine {
             undo(&mut self.settings);
         }
 
-        self.located(staged)
+        staged
     }
 
     /// Returns the predicates of the read imports that `affected` selects, by resolved name.
@@ -381,14 +388,14 @@ impl Engine {
     pub(in crate::engine) fn keep_selected(
         &mut self,
         selection: PredicateSelection,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Vec<Diagnostic>> {
         self.settings.kept.push(selection);
         self.restage(|settings| {
             settings.kept.pop();
         })
     }
 
-    /// Runs the transformations over the written revision of a program method,
+    /// Runs the transformations over the written revision `pipeline` of a program method,
     /// which began at the report mark `reports`.
     ///
     /// The program as written is validated on its own before the transformations run,
@@ -398,38 +405,51 @@ impl Engine {
     /// and the translation of the program that the transformations make of it reports nothing new.
     /// The parameter transformation then replaces the parameters by their values,
     /// and the registered transformations follow.
+    /// `bindings` are the inputs of modules that the program's own `@use`s bind.
     ///
-    /// A method whose program could not be linked or written, or does not pass, ends here
-    /// (see [fail](Self::fail)).
+    /// The method ends here (see [fail](Self::fail)) if linking or the validation reported an
+    /// error, or if `module_errors`, the errors that the checks of the program's modules
+    /// found, are not empty.
+    /// It fails with the errors reported since `reports`,
+    /// a problem that ended the validation early after them,
+    /// and the errors of the modules,
+    /// in the order and without the repeats of a [check](Engine::check_program).
     fn stage_for(
         &mut self,
         kind: LoadKind,
         given: Program,
-        written: Result<(Pipeline, Vec<InputBinding>), Diagnostic>,
+        mut pipeline: Pipeline,
+        bindings: Vec<InputBinding>,
+        module_errors: Vec<Diagnostic>,
         reports: ReportMark,
-    ) -> Result<StagedLoad, Diagnostic> {
-        let staged = written.and_then(|(mut pipeline, bindings)| {
-            let (parameters, referenced_types) = self.validate_written(&pipeline, &bindings)?;
-            let transformations =
-                self.transformations_with(&parameters, referenced_types, &pipeline);
-            pipeline.apply(&transformations);
-            Ok((pipeline, bindings, parameters))
-        });
+    ) -> Result<StagedLoad, Vec<Diagnostic>> {
+        let validated = match self.validate_written(&pipeline, &bindings) {
+            Ok(validated) => Some(validated),
+            Err(problem) => {
+                self.reports.add(problem, &self.sources);
+                None
+            }
+        };
+        let reported = self.reports.take_errors_since(reports);
+        let errors = check::with_module_errors(reported, module_errors);
+        let Some((parameters, referenced_types)) = validated.filter(|_| errors.is_empty()) else {
+            return Err(self.fail(kind, reports, errors));
+        };
 
-        match staged {
-            Ok((pipeline, bindings, parameters)) => Ok(StagedLoad {
-                kind,
-                given,
-                linked: true,
-                stated: Vec::new(),
-                pipeline,
-                bindings,
-                instances: InstanceNames::default(),
-                parameters,
-                reread: Vec::new(),
-            }),
-            Err(problem) => Err(self.fail(kind, reports, problem)),
-        }
+        let transformations = self.transformations_with(&parameters, referenced_types, &pipeline);
+        pipeline.apply(&transformations);
+
+        Ok(StagedLoad {
+            kind,
+            given,
+            linked: true,
+            stated: Vec::new(),
+            pipeline,
+            bindings,
+            instances: InstanceNames::default(),
+            parameters,
+            reread: Vec::new(),
+        })
     }
 
     /// Returns the transformations that a written program passes through:
@@ -459,11 +479,16 @@ impl Engine {
     /// A method that fails changes nothing, and its pipeline is dropped.
     ///
     /// The reports made since `reports` are rewritten to refer to the written program,
-    /// as is the error.
+    /// as are the errors of a translation that fails, which are the problems of the program
+    /// with its data (see [translate](Self::translate)).
     /// A change of the data that imports read drops those that the engine reported already:
     /// it validates the statements of the engine's program again, whose warnings were
     /// reported when it was set.
-    fn finish_loading(&mut self, load: StagedLoad, reports: ReportMark) -> Result<(), Diagnostic> {
+    fn finish_loading(
+        &mut self,
+        load: StagedLoad,
+        reports: ReportMark,
+    ) -> Result<(), Vec<Diagnostic>> {
         let program = self.staged_program(&load.pipeline);
         let outcome = match load.kind {
             LoadKind::Load => self.load_staged(&load, &program),
@@ -520,25 +545,45 @@ impl Engine {
 
                 Ok(())
             }
-            Err(problem) => {
-                let problem = program.written.present(problem);
-                Err(self.fail(load.kind, reports, problem))
+            Err(problems) => {
+                let problems = problems
+                    .into_iter()
+                    .map(|problem| program.written.present(problem))
+                    .collect();
+                Err(self.fail(load.kind, reports, problems))
             }
         }
     }
 
-    /// Ends a program method that failed, and returns its error.
+    /// Ends a program method that failed, and returns its errors,
+    /// each with the location of every label that points into a registered source.
     ///
+    /// The errors are not among the reports.
     /// A method that fails in an engine with a program takes back the warnings that it reported
     /// since `reports`, which are about a program that the engine does not hold.
     /// A failed `set_program` in an engine without a program keeps them,
-    /// so that a front end can show them beside the error.
-    fn fail(&mut self, kind: LoadKind, reports: ReportMark, problem: Diagnostic) -> Diagnostic {
+    /// so that a front end can show them beside the errors.
+    fn fail(
+        &mut self,
+        kind: LoadKind,
+        reports: ReportMark,
+        errors: Vec<Diagnostic>,
+    ) -> Vec<Diagnostic> {
+        debug_assert!(
+            !errors.is_empty()
+                && errors
+                    .iter()
+                    .all(|error| error.severity() == Severity::Error),
+            "a program method fails with at least one error, and with errors only: {errors:?}"
+        );
         if kind != LoadKind::Load {
             self.reports.take_since(reports);
         }
 
-        problem
+        errors
+            .into_iter()
+            .map(|error| self.sources.locate(error))
+            .collect()
     }
 
     /// Translates a staged first program and stores the rows of its facts.
@@ -551,15 +596,15 @@ impl Engine {
         &mut self,
         load: &StagedLoad,
         program: &StagedProgram,
-    ) -> Result<CompiledProgram, Diagnostic> {
+    ) -> Result<CompiledProgram, Vec<Diagnostic>> {
         let checkpoint = self.checkpoint();
         let waiting = std::mem::take(&mut self.unloaded_rows);
         let translated =
             match self.translate(load, program, Vec::new(), waiting.blocks(), checkpoint) {
                 Ok(translated) => translated,
-                Err(problem) => {
+                Err(problems) => {
                     self.unloaded_rows = waiting;
-                    return Err(problem);
+                    return Err(problems);
                 }
             };
 
@@ -806,12 +851,12 @@ impl Engine {
     ///
     /// Returns [SOURCE_TOO_LARGE](crate::codes::SOURCE_TOO_LARGE) for a text of 4 GiB or more,
     /// every diagnostic of a parse that reported an error,
-    /// or the error of `call`.
+    /// or the errors of `call`.
     pub fn with_program_text(
         &mut self,
         name: impl Into<String>,
         text: impl Into<String>,
-        call: impl FnOnce(&mut Engine, Program) -> Result<(), Diagnostic>,
+        call: impl FnOnce(&mut Engine, Program) -> Result<(), Vec<Diagnostic>>,
     ) -> Result<(), Vec<Diagnostic>> {
         let (program, diagnostics) = self
             .parse_program_text(name, text)
@@ -823,7 +868,7 @@ impl Engine {
             return Err(diagnostics);
         }
 
-        call(self, program).map_err(|failed| vec![failed])
+        call(self, program)
     }
 }
 

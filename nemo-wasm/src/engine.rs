@@ -49,10 +49,7 @@ impl Inner {
     fn set_program(&mut self, program: NemoProgram) -> Result<(), JsValue> {
         let outcome = match program.attach(&mut self.engine) {
             Ok((_, parsing)) if has_error(&parsing) => Err(parsing),
-            Ok((model, _)) => self
-                .engine
-                .set_program(model)
-                .map_err(|problem| vec![problem]),
+            Ok((model, _)) => self.engine.set_program(model),
             Err(refused) => Err(vec![refused]),
         };
         // Linking reads the program's modules, so their sources are copied before the
@@ -68,15 +65,15 @@ impl Inner {
     }
 
     /// Runs `call`, which changes a setting of the engine,
-    /// and returns the error to throw for its diagnostic.
+    /// and returns the error to throw for its diagnostics.
     fn change_setting<T>(
         &mut self,
-        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic>,
+        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, Vec<nemo::diagnostics::Diagnostic>>,
     ) -> Result<T, JsValue> {
         let outcome = call(&mut self.engine);
         // The engine's sources are copied before the outcome is rendered against them.
         self.sources.mirror(self.engine.sources());
-        outcome.map_err(|diagnostic| self.throw(diagnostic))
+        outcome.map_err(|diagnostics| diagnostics::throw(diagnostics, &self.sources))
     }
 }
 
@@ -586,8 +583,11 @@ impl NemoEngine {
     /// Throws if `name` is not a module name.
     #[wasm_bindgen(js_name = "registerModule")]
     pub fn register_module(&mut self, name: &str, text: String) -> Result<(), JsValue> {
-        self.state_mut()?
-            .change_setting(|engine| engine.register_module(name, text))
+        self.state_mut()?.change_setting(|engine| {
+            engine
+                .register_module(name, text)
+                .map_err(|problem| vec![problem])
+        })
     }
 
     /// Makes imports keep every column, also the columns that no rule reads.

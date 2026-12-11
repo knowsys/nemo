@@ -22,7 +22,7 @@ use nemo_physical::diagnostics::{Diagnostic, Severity};
 use crate::{
     diagnostics::{AboutResource, EngineError, ModuleError},
     engine::{
-        link::{Linker, find::Blocks, location::Location},
+        link::{Linker, UseProblems, find::Blocks, location::Location},
         resources::{FileOrigin, lies_inside},
     },
     model::{Program, SourceId, UseDirective},
@@ -151,7 +151,7 @@ impl Linker<'_> {
         location: &Location,
         program: &Path,
         directive: &UseDirective,
-    ) -> Result<Option<&Blocks>, Diagnostic> {
+    ) -> Result<Option<&Blocks>, UseProblems> {
         if !self.exists(location, program) {
             return Ok(None);
         }
@@ -300,11 +300,12 @@ impl Linker<'_> {
     /// Returns a module file that [read](Self::read) registered under `file`,
     /// parsed under that source id, unless a linking of the same call parsed it.
     ///
-    /// Fails for a file that does not parse, or that has two blocks of one name.
-    /// The first error is returned, and the file's other problems of these kinds are reported.
-    /// Such a file is not kept, so each `@use` of it finds and reports the same problems,
-    /// of which a check reports each once.
-    pub(super) fn parsed(&mut self, file: SourceId) -> Result<&ParsedFile, Diagnostic> {
+    /// Fails for a file that does not parse, with every error of the parse,
+    /// and for a file that has two blocks of one name, with a problem for each block that
+    /// repeats a name.
+    /// The warnings of the parse are reported.
+    /// A file that fails is not kept, so each `@use` of it finds the same problems.
+    pub(super) fn parsed(&mut self, file: SourceId) -> Result<&ParsedFile, UseProblems> {
         let entry = match self.files.parsed.entry(file) {
             hash_map::Entry::Occupied(entry) => return Ok(entry.into_mut()),
             hash_map::Entry::Vacant(entry) => entry,
@@ -312,27 +313,22 @@ impl Linker<'_> {
 
         let text = self.sources.text(file).unwrap_or_default();
         let (program, diagnostics) = Program::parse_with_file(text, file);
-        let mut failure = None;
+        let mut errors = Vec::new();
         for diagnostic in diagnostics {
-            if failure.is_none() && diagnostic.severity() == Severity::Error {
-                failure = Some(diagnostic);
+            if diagnostic.severity() == Severity::Error {
+                errors.push(diagnostic);
             } else {
                 self.reports.add(diagnostic, self.sources);
             }
         }
-        if let Some(problem) = failure {
-            return Err(problem);
+        if !errors.is_empty() {
+            return Err(UseProblems(errors));
         }
 
         let mut taken = Vec::new();
         let blocks = Blocks::of(&program.statements, &mut taken);
-        let mut taken = taken.into_iter();
-        if let Some(problem) = taken.next() {
-            for other in taken {
-                self.reports.add(other, self.sources);
-            }
-
-            return Err(problem);
+        if !taken.is_empty() {
+            return Err(UseProblems(taken));
         }
 
         Ok(entry.insert(ParsedFile { program, blocks }))

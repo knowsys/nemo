@@ -6,9 +6,9 @@ use std::path::Path;
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::diagnostics::{Code, Diagnostic};
 
-use crate::common::{check, count, parse};
+use crate::common::{check, count, one_error, parse};
 
-/// A check reports every problem it finds, where a load stops at the first.
+/// A check reports every problem that it finds.
 #[test]
 fn checking_collects_every_problem() {
     // `broken` does not bind `?y`, and `cycle` negates itself.
@@ -286,9 +286,11 @@ fn a_refused_type_of_a_parameter_is_reported_once() {
 #[test]
 fn a_run_needs_a_value_for_every_parameter() {
     let (program, _) = Program::parse("@parameter $limit: int .\np(1) .");
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("the parameter has no value");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("the parameter has no value"),
+    );
     assert_eq!(
         problem.code(),
         codes::PARAMETER_WITHOUT_VALUE,
@@ -301,9 +303,11 @@ fn a_run_needs_a_value_for_every_parameter() {
 fn an_input_cannot_also_be_imported() {
     let (program, _) =
         Program::parse("@input p .\n@import p from csv { resource: \"data.csv\" } .");
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("an input is supplied from outside");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("an input is supplied from outside"),
+    );
     assert_eq!(problem.code(), codes::IMPORT_INTO_INPUT, "{problem:?}");
     assert_eq!(problem.field("predicate"), Some("p"));
 }

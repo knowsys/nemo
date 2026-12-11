@@ -41,14 +41,7 @@ impl<'a> Validator<'a> {
     /// A block that the program refuses as a whole was reported when it was registered.
     pub(crate) fn report_imported_values(&mut self) {
         for block in self.setup.imported {
-            let name = block.predicate();
-            let registered = self.state.inputs.contains(name)
-                && self
-                    .stores
-                    .predicates
-                    .get(name)
-                    .is_some_and(|registered| registered.width == block.arity());
-            if !registered {
+            if !self.is_registered(block) {
                 continue;
             }
 
@@ -56,6 +49,18 @@ impl<'a> Validator<'a> {
                 self.stores.report(problem);
             }
         }
+    }
+
+    /// Returns whether a block of given rows was [registered](Self::register_imported_rows),
+    /// which the program refuses as a whole otherwise.
+    pub(crate) fn is_registered(&self, block: &RowBlock) -> bool {
+        let name = block.predicate();
+        self.state.inputs.contains(name)
+            && self
+                .stores
+                .predicates
+                .get(name)
+                .is_some_and(|registered| registered.width == block.arity())
     }
 
     /// Checks the values of a block whose predicate is

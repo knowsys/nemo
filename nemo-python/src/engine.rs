@@ -135,20 +135,21 @@ impl Default for Engine {
 
 impl Engine {
     /// Runs `call`, which changes a setting of the engine, with the GIL released,
-    /// and raises its error.
+    /// and raises its errors.
     ///
-    /// The engine's sources are copied before the error is rendered against them.
+    /// The engine's sources are copied before the errors are rendered against them.
     fn change_setting<T: Send>(
         &self,
         py: Python<'_>,
-        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, nemo::diagnostics::Diagnostic> + Send,
+        call: impl FnOnce(&mut nemo::engine::Engine) -> Result<T, Vec<nemo::diagnostics::Diagnostic>>
+        + Send,
     ) -> PyResult<T> {
         let mut inner = self.lock()?;
         let inner = &mut *inner;
         let engine = &mut inner.engine;
         let outcome = py.detach(|| call(engine));
         inner.sources.mirror(inner.engine.sources());
-        outcome.map_err(|diagnostic| raise(py, vec![diagnostic], &inner.sources))
+        outcome.map_err(|diagnostics| raise(py, diagnostics, &inner.sources))
     }
 
     /// Runs `call` with the GIL released, on a thread of its own,
@@ -308,7 +309,11 @@ impl Engine {
     /// so the engine's program keeps the module text that it has.
     /// Raises `DiagnosticsError` if `name` is not a module name.
     fn register_module(&self, py: Python<'_>, name: &str, text: &str) -> PyResult<()> {
-        self.change_setting(py, |engine| engine.register_module(name, text))
+        self.change_setting(py, |engine| {
+            engine
+                .register_module(name, text)
+                .map_err(|problem| vec![problem])
+        })
     }
 
     /// Declares a module root, a directory whose modules a `@use` refers to as `name::module`.
@@ -318,7 +323,11 @@ impl Engine {
     /// so the engine's program keeps the modules that it has.
     /// Raises `DiagnosticsError` if `name` is not a single plain name, or is `super`.
     fn register_module_root(&self, py: Python<'_>, name: &str, directory: &str) -> PyResult<()> {
-        self.change_setting(py, |engine| engine.register_module_root(name, directory))
+        self.change_setting(py, |engine| {
+            engine
+                .register_module_root(name, directory)
+                .map_err(|problem| vec![problem])
+        })
     }
 
     /// Sets the value of a parameter that the program declares with `@parameter`.
@@ -372,7 +381,9 @@ impl Engine {
     /// and the rows that its imports have read from files.
     /// This cannot be taken back.
     fn forbid_file_access(&self, py: Python<'_>) -> PyResult<()> {
-        self.change_setting(py, nemo::engine::Engine::forbid_file_access)
+        self.change_setting(py, |engine| {
+            engine.forbid_file_access().map_err(|problem| vec![problem])
+        })
     }
 
     /// Makes imports keep every column, also the columns that no rule reads.
@@ -445,7 +456,7 @@ impl Engine {
                 return Err(parsing);
             }
 
-            engine.set_program(model).map_err(|problem| vec![problem])
+            engine.set_program(model)
         });
         // Linking reads the program's modules, so their sources are copied before the
         // outcome is rendered against them.

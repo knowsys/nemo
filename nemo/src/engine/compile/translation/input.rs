@@ -111,16 +111,29 @@ impl<'a> InputReader<'a> {
         std::mem::take(&mut self.documents)
     }
 
-    /// Checks and encodes the rows given through [add_rows](crate::engine::Engine::add_rows)
-    /// before the program was set, and returns them by table.
+    /// Checks and encodes the blocks of rows given through
+    /// [add_rows](crate::engine::Engine::add_rows) that wait for the program,
+    /// and returns those that the program takes, by table.
     ///
-    /// A refused row ends the encoding.
+    /// The first refused value of a block is a problem of the block,
+    /// which [report_data_problem](Validator::report_data_problem) handles.
+    /// A block that the program refuses as a whole was handled when it was registered,
+    /// and is left out.
     pub(crate) fn encode_waiting_rows(&mut self) -> Result<Vec<(TableId, RowBuffer)>, Diagnostic> {
         let blocks = self.validator.setup.imported;
-        blocks
-            .iter()
-            .map(|block| self.encode_imported_rows(block))
-            .collect()
+        let mut encoded = Vec::new();
+        for block in blocks {
+            if !self.validator.is_registered(block) {
+                continue;
+            }
+
+            match self.encode_imported_rows(block) {
+                Ok(rows) => encoded.push(rows),
+                Err(problem) => self.validator.report_data_problem(problem)?,
+            }
+        }
+
+        Ok(encoded)
     }
 
     /// Dissolves the reader into the translation state that persists,

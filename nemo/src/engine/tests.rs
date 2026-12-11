@@ -13,7 +13,7 @@ use crate::{
     codes,
     engine::{stores::Registered, transform::projection_pushdown::LeftOutColumns},
     model::Program,
-    testing::{TempDirectory, arities, parse, run},
+    testing::{TempDirectory, arities, one_error, parse, run},
 };
 
 mod imported_rows;
@@ -24,7 +24,7 @@ mod tracing;
 mod types;
 
 /// Sets the engine's program again with the statements of `source` after its own.
-fn extend(engine: &mut Engine, source: &str) -> Result<(), Diagnostic> {
+fn extend(engine: &mut Engine, source: &str) -> Result<(), Vec<Diagnostic>> {
     let mut program = engine.program().cloned().expect("the engine has a program");
     program.statements.extend(parse(source).statements);
     engine.set_program(program)

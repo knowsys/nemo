@@ -275,3 +275,30 @@ fn an_iri_with_a_space_is_one_error() {
         outcome.stderr
     );
 }
+
+/// A program with two errors fails with both, each at its place.
+#[test]
+fn every_error_of_a_program_is_shown() {
+    let directory = workspace("two-errors");
+    write(
+        &directory,
+        "program.rls",
+        "p(1) .\nq(?a) :- p(?y) .\nr(?b) :- p(?z) .\n@output q .\n",
+    );
+
+    let outcome = run(&directory, &["program.rls", "-e", "none"]);
+    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stderr.matches("[N2101] Error").count(),
+        2,
+        "{}",
+        outcome.stderr
+    );
+    for place in ["program.rls:2:", "program.rls:3:"] {
+        assert!(
+            outcome.stderr.contains(place),
+            "{place}: {}",
+            outcome.stderr
+        );
+    }
+}

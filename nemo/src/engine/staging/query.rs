@@ -258,7 +258,15 @@ impl Engine {
         };
         let checkpoint = self.checkpoint();
         let preloaded = vec![false; staged_statements(&load.pipeline).len()];
-        let translated = self.translate(&load, &staged_program, preloaded, &[], checkpoint)?;
+        // The validation of a query program ends at its first problem.
+        let translated = self
+            .translate(&load, &staged_program, preloaded, &[], checkpoint)
+            .map_err(|problems| {
+                problems
+                    .into_iter()
+                    .next()
+                    .expect("a translation fails with a problem")
+            })?;
 
         // The program's own facts are stored at the revision of its input rows, before its run.
         self.store_input(translated.facts, Revision(start), ExtensionalOrigin::Load);

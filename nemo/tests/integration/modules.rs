@@ -11,7 +11,7 @@ use nemo::{
 };
 use nemo_physical::diagnostics::{Diagnostic, Location, Severity};
 
-use crate::common::{extend_text, rows};
+use crate::common::{extend_text, one_error, rows};
 
 /// Returns an engine with the given module texts registered under their names.
 fn engine_with(modules: &[(&str, &str)]) -> Engine {
@@ -25,13 +25,14 @@ fn engine_with(modules: &[(&str, &str)]) -> Engine {
     engine
 }
 
-/// Returns the problem that loading `main.rls` with the given text fails with.
+/// Returns the problem that loading `main.rls` with the given text fails with, and panics
+/// unless it is the only one.
 fn refusal(modules: &[(&str, &str)], main: &str) -> Diagnostic {
     let refused = engine_with(modules)
         .set_program_text("main.rls", main)
         .expect_err("the program is refused");
     let [problem] = refused.as_slice() else {
-        panic!("the load returns its first problem: {refused:?}");
+        panic!("the program has one problem: {refused:?}");
     };
 
     problem.clone()
@@ -253,7 +254,7 @@ fn an_extension_cannot_give_a_bound_predicate_values_outside_its_input() {
     let refused =
         extend_text(&mut engine, "more.rls", "l(\"a\") .\n").expect_err("`l` would hold a string");
     let [problem] = refused.as_slice() else {
-        panic!("the extension returns its first problem: {refused:?}");
+        panic!("the extension has one problem: {refused:?}");
     };
 
     assert_eq!(problem.code(), codes::BINDING_OUTSIDE_INPUT, "{problem:?}");
@@ -356,9 +357,11 @@ fn a_block_reads_no_prefix_of_another_text() {
     for texts in [[prefix, user], [user, prefix]] {
         let mut engine = Engine::new();
         let program = joined(&mut engine, &texts);
-        let problem = engine
-            .set_program(program)
-            .expect_err("`ex:` is undeclared in the block");
+        let problem = one_error(
+            engine
+                .set_program(program)
+                .expect_err("`ex:` is undeclared in the block"),
+        );
 
         assert_eq!(
             problem.code(),

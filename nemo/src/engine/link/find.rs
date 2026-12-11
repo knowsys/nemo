@@ -18,7 +18,7 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ModuleError,
     engine::link::{
-        Linker,
+        Linker, UseProblems,
         files::identity,
         location::{Location, root_of},
     },
@@ -131,7 +131,7 @@ impl Linker<'_> {
         directive: &UseDirective,
         context: &Context<'_>,
         program: &Path,
-    ) -> Result<Definition, Diagnostic> {
+    ) -> Result<Definition, UseProblems> {
         let name = &directive.module;
         if let Some(root) = root_of(name, self.roots) {
             if let Some(local) = self.local(root, context, program) {
@@ -139,7 +139,8 @@ impl Linker<'_> {
                     root: root.to_owned(),
                     local,
                 }
-                .at(directive.span));
+                .at(directive.span)
+                .into());
             }
 
             let directory = Location {
@@ -159,7 +160,7 @@ impl Linker<'_> {
                 .at(&blocks)
                 .expect("the path leads to a block");
             if let Some(problem) = missing_block(inside, &name.segments, directive) {
-                return Err(problem);
+                return Err(problem.into());
             }
 
             blocks.extend(name.segments.iter().cloned());
@@ -186,7 +187,7 @@ impl Linker<'_> {
         first: usize,
         directive: &UseDirective,
         program: &Path,
-    ) -> Result<Definition, Diagnostic> {
+    ) -> Result<Definition, UseProblems> {
         let parts = &directive.module.segments[first..];
         let mut location = directory;
         // A file passed on the way that has no block of the next part's name,
@@ -197,7 +198,7 @@ impl Linker<'_> {
             let Some(next) = parts.get(index + 1) else {
                 if !self.exists(&location, program) {
                     let tree = location.tree(program, self.roots);
-                    return Err(self.missing(&location, tree, directive, lacking));
+                    return Err(self.missing(&location, tree, directive, lacking).into());
                 }
 
                 return Ok(Definition {
@@ -229,9 +230,10 @@ impl Linker<'_> {
                         file: identity(&location.file(tree)),
                         other: identity(&entry.path(tree)),
                     }
-                    .at(directive.span));
+                    .at(directive.span)
+                    .into());
                 }
-                (Some(Some(problem)), None) => return Err(problem),
+                (Some(Some(problem)), None) => return Err(problem.into()),
                 (Some(None), None) => {
                     return Ok(Definition {
                         file: Some(location),

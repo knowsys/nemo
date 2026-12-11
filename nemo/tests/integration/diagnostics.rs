@@ -16,13 +16,16 @@ use nemo::{
 use nemo_io::file_format::FileFormat;
 use nemo_physical::diagnostics::{Code, Diagnostic, Location};
 
-use crate::common::parse;
+use crate::common::{one_error, parse};
 
-/// Returns the problem that loading a source fails with.
+/// Returns the problem that loading a source fails with, and panics unless it is the only
+/// one.
 fn refusal(source: &str) -> Diagnostic {
-    Engine::new()
-        .set_program(parse(source))
-        .expect_err("the program is refused")
+    one_error(
+        Engine::new()
+            .set_program(parse(source))
+            .expect_err("the program is refused"),
+    )
 }
 
 /// Returns the warning of the given code that loading a source reports.
@@ -290,9 +293,11 @@ fn a_named_argument_and_a_prefixed_name_point_to_each_other() {
         .expect("the source registers");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine
-        .set_program(program)
-        .expect_err("the program is refused");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("the program is refused"),
+    );
     assert!(
         problem
             .hints()
@@ -329,7 +334,7 @@ const REMOTE: &str =
     "p(1) .\n@import q from csv { resource: \"http://example.org/q.csv\" } .\n@output q .\n";
 
 /// A loading method, in the form that [Engine::with_program_text] calls.
-type Method = fn(&mut Engine, Program) -> Result<(), Diagnostic>;
+type Method = fn(&mut Engine, Program) -> Result<(), Vec<Diagnostic>>;
 
 /// A client that fails every request.
 struct Unreachable;
@@ -364,7 +369,7 @@ fn refused_at(
             let refused = engine
                 .with_program_text("test.rls", text, method)
                 .expect_err("the program is refused");
-            (name, refused[0].location().cloned())
+            (name, one_error(refused).location().cloned())
         })
         .collect()
 }
@@ -389,7 +394,7 @@ fn a_problem_in_a_module_is_located_and_rendered_in_the_modules_text() {
         )
         .expect_err("the module's rule is unsafe");
     let [problem] = refused.as_slice() else {
-        panic!("the load returns its first problem: {refused:?}");
+        panic!("the module's rule is the only problem: {refused:?}");
     };
 
     assert_eq!(problem.location(), Some(&at("lib/broken.rls", 3, 7)));
@@ -435,7 +440,7 @@ fn a_problem_of_linking_is_located() {
         .expect("the text is small");
     let (program, diagnostics) = engine.parse_source(file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let problem = engine.set_program(program).expect_err("`m` offers no `q`");
+    let problem = one_error(engine.set_program(program).expect_err("`m` offers no `q`"));
     assert_eq!(problem.location(), Some(&at("main.rls", 2, 10)));
 }
 
@@ -458,21 +463,26 @@ fn a_program_method_locates_the_problem_it_returns() {
 fn a_run_locates_a_problem_of_its_responses() {
     let resumed: Method = |engine, program| {
         engine.set_program(program)?;
-        let Progress::Suspended(pending) = engine.start_reason()? else {
+        let Progress::Suspended(pending) =
+            engine.start_reason().map_err(|problem| vec![problem])?
+        else {
             panic!("the import needs its resource");
         };
 
         let failure = Failure::transport("the host is unreachable");
-        engine.resume([(pending[0].id, Err(failure))]).map(drop)
+        engine
+            .resume([(pending[0].id, Err(failure))])
+            .map(drop)
+            .map_err(|problem| vec![problem])
     };
     let methods: [(&str, bool, Method); 3] = [
         ("set", false, |engine, program| {
             engine.set_program(program)?;
-            engine.reason()
+            engine.reason().map_err(|problem| vec![problem])
         }),
         ("replace", true, |engine, program| {
             engine.set_program(program)?;
-            engine.reason()
+            engine.reason().map_err(|problem| vec![problem])
         }),
         ("resume", false, resumed),
     ];
@@ -604,9 +614,11 @@ fn a_problem_with_a_statement_built_in_code_quotes_the_statement() {
         assert_eq!(labelled.labels().len(), 1, "{labelled:?}");
         assert!(!labelled.notes().iter().any(|note| note == quote));
 
-        let refused = Engine::new()
-            .set_program(program)
-            .expect_err("the program is refused");
+        let refused = one_error(
+            Engine::new()
+                .set_program(program)
+                .expect_err("the program is refused"),
+        );
         assert!(refused.labels().is_empty(), "{refused:?}");
         assert_eq!(refused.notes().last().map(String::as_str), Some(quote));
     }
@@ -692,9 +704,11 @@ fn a_planning_problem_quotes_a_statement_built_in_code() {
         },
         vec![Term::integer(1)],
     );
-    let refused = Engine::new()
-        .set_program(Program::new(vec![Statement::Fact(fact)]))
-        .expect_err("the prefix is not declared");
+    let refused = one_error(
+        Engine::new()
+            .set_program(Program::new(vec![Statement::Fact(fact)]))
+            .expect_err("the prefix is not declared"),
+    );
     assert!(
         refused.notes().iter().any(|note| note.starts_with("in `")),
         "{refused:?}"
@@ -718,9 +732,11 @@ fn arguments_built_in_code_are_all_named_or_none_is() {
     for statement in [Statement::Fact(fact), Statement::Rule(rule)] {
         let mut program = parse("@declare p(a: int, b: int) . p(1, 2) .");
         program.statements.push(statement);
-        let refused = Engine::new()
-            .set_program(program)
-            .expect_err("one argument has no name");
+        let refused = one_error(
+            Engine::new()
+                .set_program(program)
+                .expect_err("one argument has no name"),
+        );
         assert_eq!(refused.code(), codes::MIXED_ARGUMENTS, "{refused:?}");
     }
 }

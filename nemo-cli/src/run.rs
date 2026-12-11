@@ -109,6 +109,24 @@ fn stdout_conflict(claimant: &str) -> Diagnostic {
     .diagnostic()
 }
 
+/// The errors with which a step of a run fails, of which there is at least one.
+#[derive(Debug)]
+struct Failure(Vec<Diagnostic>);
+
+impl From<Diagnostic> for Failure {
+    /// Returns the failure with one error.
+    fn from(error: Diagnostic) -> Self {
+        Self(vec![error])
+    }
+}
+
+impl From<Vec<Diagnostic>> for Failure {
+    /// Returns the failure with the given errors.
+    fn from(errors: Vec<Diagnostic>) -> Self {
+        Self(errors)
+    }
+}
+
 /// One command line run, which reads the programs, reasons, writes the exports,
 /// and reports what happened.
 #[derive(Debug)]
@@ -166,12 +184,14 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Performs the run, shows its error if it fails, and returns the process exit code.
+    /// Performs the run, shows its errors if it fails, and returns the process exit code.
     pub(crate) fn execute(mut self) -> ExitCode {
         match self.perform() {
             Ok(code) => code,
-            Err(problem) => {
-                self.show(&problem);
+            Err(Failure(errors)) => {
+                for error in &errors {
+                    self.show(error);
+                }
                 ExitCode::FAILURE
             }
         }
@@ -179,10 +199,10 @@ impl<'a> Run<'a> {
 
     /// Performs the stages of the run in order, and returns the exit code.
     ///
-    /// It returns anything it cannot recover from as one diagnostic.
+    /// It returns the errors of a stage that it cannot recover from.
     /// A program that fails to parse is not returned as an error.
     /// Its diagnostics are shown, and the exit code is a failure.
-    fn perform(&mut self) -> Result<ExitCode, Diagnostic> {
+    fn perform(&mut self) -> Result<ExitCode, Failure> {
         if let Some(code) = &self.arguments.explain {
             // With `--explain`, explaining the code is all that the run does.
             explain::print(code)?;
@@ -252,7 +272,7 @@ impl<'a> Run<'a> {
     /// which the engine is told to keep.
     /// Returns an error for a module root that is not written as `name=directory` with a
     /// nonempty name, or whose name the engine rejects.
-    fn engine(&self) -> Result<Engine, Diagnostic> {
+    fn engine(&self) -> Result<Engine, Failure> {
         if let Some(threads) = self.arguments.threads {
             // The thread count is read by the first parallel phase, and none runs before the
             // engine is created.
@@ -271,7 +291,8 @@ impl<'a> Run<'a> {
                 return Err(CliError::InvalidModuleRoot {
                     setting: setting.clone(),
                 }
-                .diagnostic());
+                .diagnostic()
+                .into());
             };
             engine.register_module_root(name.trim(), directory)?;
         }
@@ -337,11 +358,13 @@ impl<'a> Run<'a> {
     ///
     /// Returns the program with the `--param` settings,
     /// or `None` if a program failed to parse, after showing its diagnostics.
+    /// Fails with the errors of every `--param` setting that is malformed or that the engine
+    /// refuses.
     fn program(
         &mut self,
         engine: &mut Engine,
         times: &mut Times,
-    ) -> Result<Option<(Program, Vec<Parameter>)>, Diagnostic> {
+    ) -> Result<Option<(Program, Vec<Parameter>)>, Failure> {
         // The engine assigns the source ids, since it also reads files that the command line
         // does not name: the modules that a program uses. Registering every text through
         // the engine before parsing gives all files one numbering.
@@ -357,8 +380,15 @@ impl<'a> Run<'a> {
             programs.push(file);
         }
         let mut parameters = Vec::with_capacity(self.arguments.param.len());
+        let mut malformed = Vec::new();
         for setting in &self.arguments.param {
-            parameters.push(self.parameter(engine, setting)?);
+            match self.parameter(engine, setting) {
+                Ok(parameter) => parameters.push(parameter),
+                Err(problem) => malformed.push(problem),
+            }
+        }
+        if !malformed.is_empty() {
+            return Err(malformed.into());
         }
         self.sources.mirror(engine.sources());
 
@@ -366,9 +396,7 @@ impl<'a> Run<'a> {
         let Some(program) = self.parse(engine, &programs) else {
             return Ok(None);
         };
-        for parameter in &parameters {
-            self.supply(engine, parameter)?;
-        }
+        self.supply_all(engine, &parameters)?;
         times.parse = start.elapsed();
         Ok(Some((program, parameters)))
     }
@@ -391,11 +419,12 @@ impl<'a> Run<'a> {
 
     /// Sets the program: links its modules and stores its facts.
     ///
-    /// The engine's reports are shown before an error is returned,
+    /// The engine's reports are shown before the errors are returned,
     /// so that a failed stage still shows the warnings that came before the failure.
     /// A `--param` setting for a parameter that the program does not declare fails the run:
     /// the engine sets such a program with a warning, and refuses the value once the program
-    /// is set, so each of the `parameters` is given again then.
+    /// is set, so each of the `parameters` is given again then,
+    /// and the run fails with the errors of every setting that is refused.
     /// Each `@input` of a program that is set gets a warning,
     /// since a run gives no rows to it.
     /// The recorder, if there is one, receives the texts of the compiled program's rules.
@@ -409,7 +438,7 @@ impl<'a> Run<'a> {
         traced: &[Fact],
         times: &mut Times,
         recorder: Option<&Recorder>,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Failure> {
         let start = Instant::now();
         let inputs = unsupplied_inputs(&program);
         let predicates: Vec<String> = traced
@@ -428,17 +457,16 @@ impl<'a> Run<'a> {
             engine.keep_predicates(PredicateSelection::Named(predicates))
         }
         .and_then(|()| engine.set_program(program))
-        .and_then(|()| {
-            parameters
-                .iter()
-                .try_for_each(|parameter| self.supply(engine, parameter))
-        });
+        .and_then(|()| self.supply_all(engine, parameters));
         times.program = start.elapsed();
         // Linking reads the program's modules, so their sources are copied before any
         // diagnostic is shown against them.
         self.sources.mirror(engine.sources());
         // The error for a setting says what the engine's warning about its value says.
-        let refused = matches!(&set, Err(problem) if problem.code() == UNKNOWN_PARAMETER);
+        let refused = matches!(
+            &set,
+            Err(errors) if errors.iter().any(|error| error.code() == UNKNOWN_PARAMETER)
+        );
         self.reports_where(engine, |report| {
             !(refused && report.code() == UNUSED_PARAMETER_VALUE)
         });

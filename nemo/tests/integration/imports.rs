@@ -10,7 +10,8 @@ use nemo::{
 use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::common::{
-    TempDirectory, arities, check, count, extend, load_resources, parse, reported_count, rows,
+    TempDirectory, arities, check, count, extend, load_resources, one_error, parse, reported_count,
+    rows,
 };
 
 /// An extension that reads rows the import left out reads the import again:
@@ -134,14 +135,16 @@ fn an_option_given_twice_is_refused() {
     engine
         .register_resource("p.csv", b"1,5,6\n".to_vec())
         .expect("the engine has no program");
-    let refusal = engine
-        .set_program(parse(
-            "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
+    let refusal = one_error(
+        engine
+            .set_program(parse(
+                "@import p from csv { resource: \"p.csv\", format: (int, skip, int), \
              format: (int, int, skip) } .\n\
              q(?a) :- p(?a, 5) .\n\
              @output q .",
-        ))
-        .expect_err("two formats");
+            ))
+            .expect_err("two formats"),
+    );
     assert_eq!(refusal.code(), codes::DUPLICATE_OPTION, "{refusal:?}");
     assert_eq!(refusal.field("option"), Some("format"));
 
@@ -207,9 +210,11 @@ fn limits_and_term_column_formats_apply() {
     engine
         .register_resource("graph.nt", "".as_bytes().to_vec())
         .expect("the engine has no program");
-    let refusal = engine
-        .set_program(program)
-        .expect_err("terms take any or skip");
+    let refusal = one_error(
+        engine
+            .set_program(program)
+            .expect_err("terms take any or skip"),
+    );
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
 }
 
@@ -287,9 +292,11 @@ fn a_declaration_chooses_no_format_for_its_import() {
     engine
         .register_resource("data.csv", b"1,true\n".to_vec())
         .expect("the engine has no program");
-    let refusal = engine
-        .set_program(program)
-        .expect_err("terms are not all integers");
+    let refusal = one_error(
+        engine
+            .set_program(program)
+            .expect_err("terms are not all integers"),
+    );
     assert_eq!(
         refusal.code(),
         codes::IMPORT_OUTSIDE_DECLARATION,
@@ -358,9 +365,11 @@ fn a_format_must_lie_within_the_declaration() {
         engine
             .register_resource("n.csv", b"1\n".to_vec())
             .expect("the engine has no program");
-        let refusal = engine
-            .set_program(program)
-            .expect_err("the format reads values outside the declaration");
+        let refusal = one_error(
+            engine
+                .set_program(program)
+                .expect_err("the format reads values outside the declaration"),
+        );
         assert_eq!(
             refusal.code(),
             codes::IMPORT_OUTSIDE_DECLARATION,
@@ -551,9 +560,11 @@ _:blank <http://x/p> \"6\"^^<http://www.w3.org/2001/XMLSchema#integer> .
     engine
         .register_resource("graph.nt", GRAPH.as_bytes().to_vec())
         .expect("the engine has no program");
-    let refusal = engine
-        .set_program(program)
-        .expect_err("terms take any or skip");
+    let refusal = one_error(
+        engine
+            .set_program(program)
+            .expect_err("terms take any or skip"),
+    );
     assert_eq!(refusal.code(), codes::TERM_COLUMN_FORMAT, "{refusal:?}");
     assert_eq!(refusal.field("format"), Some("string"));
 }
@@ -960,6 +971,7 @@ fn a_header_without_a_named_column_fails_the_import() {
         .expect("the engine has no program");
     let failure = engine
         .set_program(program)
+        .map_err(one_error)
         .and_then(|()| engine.reason())
         .expect_err("the header has no `age`");
 
@@ -989,6 +1001,7 @@ fn a_json_import_of_unknown_arity_needs_an_array_as_its_first_record() {
         .set_program(parse(
             "@import person from json { resource: \"person.json\" } . @output person .",
         ))
+        .map_err(one_error)
         .and_then(|()| engine.reason())
         .expect_err("the first record is an object");
 

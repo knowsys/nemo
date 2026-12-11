@@ -15,7 +15,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, TempDirectory, extend_with, parse, set_and_reason};
+use crate::common::{Responder, TempDirectory, extend_with, one_error, parse, set_and_reason};
 
 use super::load_into;
 
@@ -330,7 +330,9 @@ fn a_suspended_run_refuses_changes_until_discarded() {
     let refusals = [
         (
             "setting the program",
-            engine.set_program(parse("g(?x) :- h(?x) .")),
+            engine
+                .set_program(parse("g(?x) :- h(?x) ."))
+                .map_err(one_error),
         ),
         (
             "giving facts",
@@ -343,7 +345,10 @@ fn a_suspended_run_refuses_changes_until_discarded() {
         ("discarding derived facts", engine.discard_derived_facts()),
         (
             "removing a resource",
-            engine.unregister_resource("p.csv").map(drop),
+            engine
+                .unregister_resource("p.csv")
+                .map(drop)
+                .map_err(one_error),
         ),
     ];
     // The message says what is refused in words, since the frontends name the methods

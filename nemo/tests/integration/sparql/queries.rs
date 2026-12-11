@@ -4,7 +4,7 @@
 use nemo::{engine::Engine, model::Fact};
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, parse_into};
+use crate::common::{Responder, one_error, parse_into};
 
 use super::{values_blocks, written_only};
 
@@ -205,7 +205,10 @@ fn type_tests_reach_the_endpoint_as_datatype_tests() {
     );
     fetcher
         .serve(&mut engine, |engine| {
-            engine.set_program(program).and_then(|()| engine.reason())
+            engine
+                .set_program(program)
+                .map_err(one_error)
+                .and_then(|()| engine.reason())
         })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     assert_eq!(

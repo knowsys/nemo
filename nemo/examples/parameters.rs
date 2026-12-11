@@ -61,6 +61,8 @@ fn main() {
     let refused = engine
         .set_parameter("minimun", 10)
         .expect_err("the program has no `$minimun`");
-    println!("setting `$minimun` reports: {}", refused.message());
-    println!("  note: {}", refused.notes().join("; "));
+    for error in &refused {
+        println!("setting `$minimun` reports: {}", error.message());
+        println!("  note: {}", error.notes().join("; "));
+    }
 }

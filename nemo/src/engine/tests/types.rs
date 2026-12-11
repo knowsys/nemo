@@ -64,8 +64,10 @@ fn a_late_declaration_checks_a_pruned_import_at_its_written_columns() {
         .expect("the stored columns fit the declaration");
 
     let mut engine = load_resources(PRUNED_IMPORT, &data);
-    let refusal = extend(&mut engine, "@declare c(a: string, b: int, c: int) .")
-        .expect_err("the third column reads strings");
+    let refusal = one_error(
+        extend(&mut engine, "@declare c(a: string, b: int, c: int) .")
+            .expect_err("the third column reads strings"),
+    );
     assert_eq!(
         refusal.code(),
         codes::IMPORT_OUTSIDE_DECLARATION,

@@ -201,9 +201,7 @@ fn linking_removes_the_blocks() {
     let (program, diagnostics) = Program::parse_with_file(source, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let linked = engine
-        .link_program(program, &mut ModuleFiles::default())
-        .expect("the program links");
+    let linked = engine.try_link(program).expect("the program links");
     assert_eq!(linked.program.to_string(), "p(1) .");
 }
 
@@ -319,7 +317,7 @@ fn a_use_in_a_block_is_resolved_beside_the_blocks_file() {
         }
 
         let linked = engine
-            .link_program(Program::new(statements), &mut ModuleFiles::default())
+            .try_link(Program::new(statements))
             .expect("the program links")
             .program
             .to_string();

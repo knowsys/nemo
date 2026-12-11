@@ -11,7 +11,7 @@ use nemo_physical::{
     value::DataValue,
 };
 
-use crate::common::{Responder, count, parse, rows};
+use crate::common::{Responder, count, one_error, parse, rows};
 
 /// Returns the selection of the predicates with the given names.
 fn named(names: &[&str]) -> PredicateSelection {
@@ -89,9 +89,11 @@ fn a_refused_keep_selects_nothing() {
     let progress = engine.start_reason().expect("the run is suspended");
     assert!(matches!(progress, Progress::Suspended(_)), "{progress:?}");
 
-    let refused = engine
-        .keep_predicates(named(&["p"]))
-        .expect_err("a run is suspended");
+    let refused = one_error(
+        engine
+            .keep_predicates(named(&["p"]))
+            .expect_err("a run is suspended"),
+    );
     assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
     assert!(engine.cancel_suspended());
     engine
@@ -168,9 +170,11 @@ fn a_keep_leaves_the_imports_to_the_next_run() {
     let progress = engine.start_reason().expect("the run is suspended");
     assert!(matches!(progress, Progress::Suspended(_)), "{progress:?}");
     assert_eq!(count(&mut engine, "q"), 1, "the program's facts are stored");
-    let refused = engine
-        .keep_predicates(PredicateSelection::All)
-        .expect_err("a run is suspended");
+    let refused = one_error(
+        engine
+            .keep_predicates(PredicateSelection::All)
+            .expect_err("a run is suspended"),
+    );
     assert_eq!(refused.code(), codes::METHOD_SUSPENDED, "{refused:?}");
     assert_eq!(
         refused.field("refused"),

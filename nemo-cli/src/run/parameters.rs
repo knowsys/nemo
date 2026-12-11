@@ -95,15 +95,17 @@ impl Run<'_> {
     ///
     /// The value is parsed as part of the registered declaration, so it must be one term,
     /// and a diagnostic about it points into the setting.
-    /// Fails for a setting that does not parse as one declaration of the named parameter.
+    /// Fails with every diagnostic of the parse for a setting that does not parse,
+    /// with a malformed setting for one that is not one declaration of the named parameter,
+    /// and with the errors of the engine's program with the value.
     pub(super) fn supply(
         &self,
         engine: &mut Engine,
         parameter: &Parameter,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), Vec<Diagnostic>> {
         let (parsed, diagnostics) = engine.parse_source(parameter.file);
-        if let Some(problem) = diagnostics.into_iter().next() {
-            return Err(problem);
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
         }
         // The setting must parse as exactly one declaration of the named parameter, with a
         // value. Anything else, such as a name that is not a valid name or a value followed
@@ -117,8 +119,29 @@ impl Run<'_> {
             _ => None,
         };
         let Some(value) = value else {
-            return Err(malformed_setting(&parameter.setting));
+            return Err(vec![malformed_setting(&parameter.setting)]);
         };
         engine.set_parameter(&parameter.name, value)
+    }
+
+    /// Gives the engine the value of every setting in `parameters` (see [supply](Self::supply)),
+    /// and fails with the errors of all the settings that it refuses.
+    ///
+    /// A refused setting leaves the engine as it was, so the settings after it are still given.
+    pub(super) fn supply_all(
+        &self,
+        engine: &mut Engine,
+        parameters: &[Parameter],
+    ) -> Result<(), Vec<Diagnostic>> {
+        let refused: Vec<Diagnostic> = parameters
+            .iter()
+            .filter_map(|parameter| self.supply(engine, parameter).err())
+            .flatten()
+            .collect();
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(refused)
+        }
     }
 }

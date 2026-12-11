@@ -8,7 +8,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, count, extend, load_resources, parse, rows};
+use crate::common::{Responder, count, extend, load_resources, one_error, parse, rows};
 
 /// A program whose rule keeps the numbers below `$limit`, which is declared without a value.
 const BELOW_LIMIT: &str = "@parameter $limit: int .
@@ -112,9 +112,11 @@ fn a_value_for_a_parameter_that_the_engines_program_lacks_is_refused() {
         .set_program(parse("@parameter $limit: int = 1 .\np($limit) ."))
         .expect("the program is set");
 
-    let problem = engine
-        .set_parameter("limt", 3)
-        .expect_err("the program has no `$limt`");
+    let problem = one_error(
+        engine
+            .set_parameter("limt", 3)
+            .expect_err("the program has no `$limt`"),
+    );
     assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
     assert_eq!(problem.field("name"), Some("limt"));
     assert!(
@@ -128,9 +130,11 @@ fn a_value_for_a_parameter_that_the_engines_program_lacks_is_refused() {
     );
 
     for value in [0, 1] {
-        let problem = engine
-            .set_parameter("floor", value)
-            .expect_err("the program has no `$floor`");
+        let problem = one_error(
+            engine
+                .set_parameter("floor", value)
+                .expect_err("the program has no `$floor`"),
+        );
         assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
     }
     assert_eq!(engine.unset_parameter("floor"), Ok(true));
@@ -257,9 +261,11 @@ fn an_extension_takes_the_values_of_its_own_parameters() {
         .set_program(parse(BELOW_LIMIT))
         .expect("the parameter has a value");
 
-    let problem = engine
-        .set_parameter("floor", 1)
-        .expect_err("the program does not declare `$floor` yet");
+    let problem = one_error(
+        engine
+            .set_parameter("floor", 1)
+            .expect_err("the program does not declare `$floor` yet"),
+    );
     assert_eq!(problem.code(), codes::UNKNOWN_PARAMETER, "{problem:?}");
 
     extend(
@@ -310,16 +316,20 @@ fn a_value_set_after_the_program_takes_effect_at_once() {
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(rows(&mut engine, "small"), rows(&mut before, "small"));
 
-    let problem = engine
-        .set_parameter("limit", "four")
-        .expect_err("the value is no integer");
+    let problem = one_error(
+        engine
+            .set_parameter("limit", "four")
+            .expect_err("the value is no integer"),
+    );
     assert_eq!(problem.code(), codes::PARAMETER_OUTSIDE_TYPE, "{problem:?}");
     engine.reason().expect("reasoning reaches the fixpoint");
     assert_eq!(count(&mut engine, "small"), 3, "the value stays 4");
 
-    let problem = engine
-        .unset_parameter("limit")
-        .expect_err("the declaration states no value");
+    let problem = one_error(
+        engine
+            .unset_parameter("limit")
+            .expect_err("the declaration states no value"),
+    );
     assert_eq!(
         problem.code(),
         codes::PARAMETER_WITHOUT_VALUE,
@@ -502,7 +512,10 @@ event(?e) :- t(?e, <urn:p31>, $kind) .
     );
     Responder::endpoint(|_| String::from("?e\n"))
         .serve(&mut engine, |engine| {
-            engine.set_program(program).and_then(|()| engine.reason())
+            engine
+                .set_program(program)
+                .map_err(one_error)
+                .and_then(|()| engine.reason())
         })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
 
@@ -571,6 +584,7 @@ fn a_rule_that_a_parameter_switches_off_reads_no_import() {
         .expect("the engine has no program");
     let problem = engine
         .set_program(parse(source))
+        .map_err(one_error)
         .and_then(|()| engine.reason())
         .expect_err("the import's resource is missing");
     assert!(

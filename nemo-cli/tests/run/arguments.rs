@@ -112,6 +112,30 @@ fn a_setting_for_an_undeclared_parameter_fails_the_run() {
     assert!(!outcome.stderr.contains("N6007"), "{}", outcome.stderr);
 }
 
+/// Every setting that the program refuses fails the run with its own error.
+#[test]
+fn every_refused_setting_is_reported() {
+    let directory = workspace("undeclared-params");
+    write(
+        &directory,
+        "program.rls",
+        "@parameter $limit = 1 .\np($limit) .\n",
+    );
+
+    let outcome = run(&directory, &["program.rls", "-p", "limt=3", "-p", "lmit=4"]);
+    assert_eq!(outcome.status, Some(1), "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stderr.matches("[N6006] Error").count(),
+        2,
+        "{}",
+        outcome.stderr
+    );
+    for name in ["`$limt`", "`$lmit`"] {
+        assert!(outcome.stderr.contains(name), "{name}: {}", outcome.stderr);
+    }
+    assert!(!outcome.stderr.contains("N6007"), "{}", outcome.stderr);
+}
+
 #[test]
 fn a_malformed_parameter_setting_is_reported_rather_than_fatal() {
     let directory = workspace("malformed-param");

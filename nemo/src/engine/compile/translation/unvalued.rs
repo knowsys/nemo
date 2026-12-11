@@ -1,15 +1,17 @@
-//! Parameters without a value, as a check of a program treats them.
+//! Parameters without a value, as a check and the validation of a written program treat them.
 //!
 //! A program may leave a parameter for whoever runs it to supply, as `@parameter $limit: int .`
 //! does, and a module leaves one for each `@use` of it.
 //! A check looks at the program on its own and has no value for such a parameter.
-//! It has none either for a parameter with a problem, such as a value outside its declared
+//! The validation of a written program reports such a parameter as an error,
+//! and has no value for it either.
+//! Neither has a value for a parameter with a problem, such as a value outside its declared
 //! type, which it reports, or for a parameter whose value reads a parameter without a value.
-//! The check treats each of these parameters as an input instead:
+//! Both treat each of these parameters as an input instead:
 //! a one-column predicate that may contain any value of the parameter's declared type,
 //! as an `@input` predicate may contain any rows its declaration allows.
 //! Every statement that reads the parameter is then checked as for any value it may take.
-//! The validation of the check finds these parameters when it resolves the parameters.
+//! A validation finds these parameters when it resolves the parameters.
 //! Before it validates the statements, [rewrite_unvalued] rewrites them to this end,
 //! with a [hidden](Hidden::Parameter) predicate and variable for each such parameter.
 
@@ -25,12 +27,13 @@ use crate::{
     pipeline::StatementId,
 };
 
-/// Rewrites the statements of a program for its check, each with its id,
-/// so that the parameters that the check has no value for are treated as inputs.
+/// Rewrites the statements of a program for its validation, each with its id,
+/// so that the parameters that the validation has no value for are treated as inputs.
 ///
 /// - The parameter's directive becomes an `@input` of a hidden predicate,
 ///   typed by the parameter's declared type.
-///   The input is untyped if the parameter declares no type or the check refused the type.
+///   The input is untyped if the parameter declares no type or the validation refused the
+///   type.
 ///   The other directives of a parameter declared twice are left out.
 /// - A rule that reads the parameter reads a hidden variable instead,
 ///   which an extra body atom over that predicate binds.
@@ -64,7 +67,7 @@ pub(super) fn rewrite_unvalued(
 }
 
 /// Returns the predicates of the imports that read a parameter without a value,
-/// which the check treats as inputs.
+/// which the validation treats as inputs.
 fn input_predicates(
     statements: &[(StatementId, Statement)],
     unvalued: &ParametersWithoutValue,
@@ -95,9 +98,9 @@ fn global(term: &Term) -> Option<&str> {
     }
 }
 
-/// Returns a statement as the check reads it, or `None` if the check leaves it out.
+/// Returns a statement as the validation reads it, or `None` if the validation leaves it out.
 ///
-/// `as_inputs` are the predicates the check treats as inputs (see [input_predicates]),
+/// `as_inputs` are the predicates the validation treats as inputs (see [input_predicates]),
 /// and `given` the predicates given their `@input` so far.
 fn rewrite_statement(
     statement: Statement,

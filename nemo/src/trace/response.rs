@@ -26,7 +26,7 @@ use crate::trace::{Proof, TraceNode, WrittenRule};
 ///      reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .",
 /// );
 /// let mut engine = Engine::new();
-/// engine.set_program(program)?;
+/// engine.set_program(program).expect("the program is set");
 /// engine.reason()?;
 ///
 /// let response = engine.trace(&[fact!(reach(1, 3))])?;

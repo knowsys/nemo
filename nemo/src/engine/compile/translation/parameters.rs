@@ -1,5 +1,5 @@
 //! Parameters: resolving the `@parameter` directives of a program into values,
-//! and the parameters that a check has no value for.
+//! and the parameters that a validation has no value for.
 
 use std::collections::HashSet;
 
@@ -16,16 +16,16 @@ use crate::{
     values::TypeSyntax,
 };
 
-/// The parameters that a check has no value for.
+/// The parameters that a validation has no value for.
 ///
-/// They are the parameters declared without a value, those with a problem that the check
+/// They are the parameters declared without a value, those with a problem that the validation
 /// reported, and those whose value reads one of these.
-/// A check reads such a parameter as any value of its declared type.
+/// The validation reads such a parameter as any value of its declared type.
 #[derive(Debug, Default)]
 pub(crate) struct ParametersWithoutValue {
     /// The names of the parameters, without the `$`.
     names: HashSet<String>,
-    /// The parameters among them whose declared type the check refused,
+    /// The parameters among them whose declared type the validation refused,
     /// which it reads as any value.
     untyped: HashSet<String>,
 }
@@ -36,23 +36,24 @@ impl ParametersWithoutValue {
         self.names.is_empty()
     }
 
-    /// Returns whether the check has no value for the parameter with the given name.
+    /// Returns whether the validation has no value for the parameter with the given name.
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
 
-    /// Returns whether the declared type of a parameter stands for its values in the check.
+    /// Returns whether the declared type of a parameter stands for its values in the
+    /// validation.
     pub(crate) fn keeps_type(&self, name: &str) -> bool {
         !self.untyped.contains(name)
     }
 
-    /// Records a parameter as one that the check has no value for.
+    /// Records a parameter as one that the validation has no value for.
     fn insert(&mut self, name: &str) {
         self.names.insert(name.to_owned());
     }
 
-    /// Records a parameter as one that the check has no value for,
-    /// and whose declared type the check refused.
+    /// Records a parameter as one that the validation has no value for,
+    /// and whose declared type the validation refused.
     fn insert_untyped(&mut self, name: &str) {
         self.insert(name);
         self.untyped.insert(name.to_owned());
@@ -69,7 +70,7 @@ impl Validator<'_> {
     /// Each problem is handled as [report_or_fail](Self::report_or_fail) describes.
     /// A parameter without a value is a problem too, except in a check.
     ///
-    /// A check has no value for a parameter that is declared without one,
+    /// The validation has no value for a parameter that is declared without one,
     /// for a parameter with a problem, and for a parameter whose value reads one of these.
     /// These are recorded in [unvalued](Self::unvalued).
     /// A parameter that the state already gives a value keeps it.
@@ -162,7 +163,7 @@ impl Validator<'_> {
     /// Resolves a parameter if every parameter that its value reads is resolved.
     ///
     /// Returns whether the parameter is settled: it has its value,
-    /// or it is recorded as a parameter that a check has no value for.
+    /// or it is recorded as a parameter that the validation has no value for.
     /// Returns `false` for a parameter that waits for another one.
     fn resolve_parameter(&mut self, parameter: &ParameterDirective) -> Result<bool, Diagnostic> {
         let name = &parameter.variable.name;

@@ -8,7 +8,7 @@ use nemo::{
 };
 use nemo_physical::diagnostics::{Diagnostic, Severity};
 
-use crate::common::{cells, check, count, extend, parse, run};
+use crate::common::{cells, check, count, extend, one_error, parse, run};
 
 /// A builtin's name in predicate position is refused with a label that says it is a builtin,
 /// and the same name in another case is the name of a predicate.
@@ -46,9 +46,11 @@ fn a_second_base_iri_is_an_error() {
         @base <https://example.com/> .
         p(1) .
     ";
-    let problem = Engine::new()
-        .set_program(parse(source))
-        .expect_err("a file declares one base IRI");
+    let problem = one_error(
+        Engine::new()
+            .set_program(parse(source))
+            .expect_err("a file declares one base IRI"),
+    );
     assert_eq!(problem.code(), codes::CONFLICTING_BASE, "{problem:?}");
 
     // The second `@base`, and the first it conflicts with.
@@ -68,9 +70,11 @@ fn a_second_iri_for_a_prefix_is_an_error() {
         p(ex:k) .
         @prefix ex: <https://example.com/> .
     ";
-    let problem = Engine::new()
-        .set_program(parse(source))
-        .expect_err("a prefix has one IRI");
+    let problem = one_error(
+        Engine::new()
+            .set_program(parse(source))
+            .expect_err("a prefix has one IRI"),
+    );
     assert_eq!(problem.code(), codes::CONFLICTING_PREFIX, "{problem:?}");
 
     // The second `@prefix`, and the first it conflicts with.
@@ -229,9 +233,11 @@ fn a_rule_without_positive_atoms_fires_once_and_hides_what_it_reads() {
 /// A rule without positive body atoms must still bind every variable.
 #[test]
 fn a_rule_without_positive_atoms_still_binds_every_variable() {
-    let problem = Engine::new()
-        .set_program(parse("p(?x) :- ?x > 1 ."))
-        .expect_err("the variable is unbound");
+    let problem = one_error(
+        Engine::new()
+            .set_program(parse("p(?x) :- ?x > 1 ."))
+            .expect_err("the variable is unbound"),
+    );
     assert_eq!(problem.code(), codes::UNSAFE_VARIABLE, "{problem:?}");
 }
 
@@ -312,7 +318,7 @@ fn a_fact_whose_draw_fails_refuses_the_program() {
     // The division fails for every second draw.
     let source = "drawn(1 / INT(FLOOR(RAND() * 2))) .";
     for _ in 0..64 {
-        if let Err(problem) = Engine::new().set_program(parse(source)) {
+        if let Err(problem) = Engine::new().set_program(parse(source)).map_err(one_error) {
             assert_eq!(
                 problem.code(),
                 codes::CONSTANT_EXPRESSION_ERRORS,

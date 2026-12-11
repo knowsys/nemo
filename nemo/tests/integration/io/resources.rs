@@ -4,7 +4,7 @@
 use nemo::{codes, engine::Engine, model::Program};
 use nemo_physical::value::DataValue;
 
-use crate::common::{TempDirectory, parse};
+use crate::common::{TempDirectory, one_error, parse};
 
 /// A malformed query is a check-time diagnostic with the option's
 /// span, not a runtime surprise.
@@ -15,9 +15,11 @@ fn a_broken_query_is_diagnosed_before_any_fetch() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine
-        .set_program(program)
-        .expect_err("the query is broken");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("the query is broken"),
+    );
     assert_eq!(problem.code(), codes::NOT_A_SPARQL_QUERY, "{problem:?}");
 }
 
@@ -29,9 +31,11 @@ fn a_query_selecting_nothing_is_diagnosed_before_any_fetch() {
         query: "SELECT * WHERE { }" } ."#,
     );
     let mut engine = Engine::new();
-    let problem = engine
-        .set_program(program)
-        .expect_err("the query has no columns");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("the query has no columns"),
+    );
     assert_eq!(problem.code(), codes::SPARQL_SELECTS_NOTHING, "{problem:?}");
     assert!(
         engine.pending_requests().is_empty(),
@@ -47,9 +51,11 @@ fn an_invalid_base_of_a_query_is_the_options_fault() {
         r#"@import q from sparql { endpoint: "http://127.0.0.1:1/sparql",
         base: "not an iri", query: "SELECT ?a WHERE { ?a ?b <x> }" } ."#,
     );
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("the base is not an IRI");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("the base is not an IRI"),
+    );
     assert_eq!(problem.code(), codes::OPTION_VALUE_TYPE, "{problem:?}");
     assert_eq!(problem.field("option"), Some("base"), "{problem:?}");
 }
@@ -63,9 +69,11 @@ fn headers_on_a_local_resource_are_an_error() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine
-        .set_program(program)
-        .expect_err("nothing sends these headers");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("nothing sends these headers"),
+    );
     assert_eq!(problem.code(), codes::HEADERS_NOT_REMOTE, "{problem:?}");
 }
 
@@ -73,16 +81,20 @@ fn headers_on_a_local_resource_are_an_error() {
 #[test]
 fn on_error_on_a_local_resource_is_an_error() {
     let program = parse(r#"@import p from csv { resource: "local.csv", on_error: warn } ."#);
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("nothing is fetched");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("nothing is fetched"),
+    );
     assert_eq!(problem.code(), codes::ON_ERROR_NOT_REMOTE, "{problem:?}");
 
     let program =
         parse(r#"@import p from csv { resource: "https://example.org/p.csv", on_error: maybe } ."#);
-    let problem = Engine::new()
-        .set_program(program)
-        .expect_err("the value is no behavior");
+    let problem = one_error(
+        Engine::new()
+            .set_program(program)
+            .expect_err("the value is no behavior"),
+    );
     assert_eq!(problem.code(), codes::UNKNOWN_OPTION_VALUE, "{problem:?}");
 }
 

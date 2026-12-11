@@ -1,6 +1,6 @@
 //! What the tests share: programs parsed from source, engines reasoned
-//! to their fixpoint, a predicate's rows as text, a client responding to
-//! an engine's requests, and temporary directories.
+//! to their fixpoint, the one error of a failed call, a predicate's rows as text,
+//! a client responding to an engine's requests, and temporary directories.
 
 // The unit tests use the same temporary directories.
 #[path = "../../src/testing/temp_directory.rs"]
@@ -44,13 +44,22 @@ pub(crate) fn parse_into(engine: &mut Engine, source: &str) -> Program {
     program
 }
 
+/// Returns the error of a call that failed with exactly one error, and panics if it failed
+/// with more.
+pub(crate) fn one_error(errors: Vec<Diagnostic>) -> Diagnostic {
+    match <[Diagnostic; 1]>::try_from(errors) {
+        Ok([error]) => error,
+        Err(errors) => panic!("one error expected: {errors:#?}"),
+    }
+}
+
 /// Sets the engine's program again with the statements of `source` after its own.
-pub(crate) fn extend(engine: &mut Engine, source: &str) -> Result<(), Diagnostic> {
+pub(crate) fn extend(engine: &mut Engine, source: &str) -> Result<(), Vec<Diagnostic>> {
     extend_with(engine, parse(source))
 }
 
 /// Sets the engine's program again with the statements of `more` after its own.
-pub(crate) fn extend_with(engine: &mut Engine, more: Program) -> Result<(), Diagnostic> {
+pub(crate) fn extend_with(engine: &mut Engine, more: Program) -> Result<(), Vec<Diagnostic>> {
     let mut program = engine.program().cloned().expect("the engine has a program");
     program.statements.extend(more.statements);
     engine.set_program(program)
@@ -76,8 +85,10 @@ pub(crate) fn run(source: &str) -> Engine {
 }
 
 /// Sets a program and reasons to the fixpoint.
+///
+/// Panics if setting the program fails with more than one error.
 pub(crate) fn set_and_reason(engine: &mut Engine, program: Program) -> Result<(), Diagnostic> {
-    engine.set_program(program)?;
+    engine.set_program(program).map_err(one_error)?;
     engine.reason()
 }
 
@@ -283,11 +294,11 @@ impl Responder {
 
     /// Calls an engine method with this responder as the engine's client,
     /// and gives the engine its own client back afterwards.
-    pub(crate) fn serve(
+    pub(crate) fn serve<E>(
         &self,
         engine: &mut Engine,
-        call: impl FnOnce(&mut Engine) -> Result<(), Diagnostic>,
-    ) -> Result<(), Diagnostic> {
+        call: impl FnOnce(&mut Engine) -> Result<(), E>,
+    ) -> Result<(), E> {
         let own = engine.set_remote_client(Some(Box::new(self.clone())));
         let outcome = call(engine);
         engine.set_remote_client(own);

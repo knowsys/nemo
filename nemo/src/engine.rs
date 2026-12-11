@@ -33,12 +33,12 @@
 //! After a change, the results are out of date until the next [reason](Engine::reason),
 //! which computes only what the change requires.
 //!
-//! A method that makes a change either succeeds, or returns an error and leaves the engine as
-//! it was.
-//! Two errors are common to these methods, so their own docs do not list them:
+//! A method that makes a change either succeeds, or fails and leaves the engine as it was.
+//! Two kinds of error are common to these methods, so their own docs do not list them:
 //!
-//! - A problem that the engine's program has after the change,
+//! - The errors that the engine's program has after the change,
 //!   such as a parameter value of the wrong type.
+//!   The method returns every one that it finds.
 //! - [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) while reasoning is
 //!   [suspended](#data-from-the-network).
 //!
@@ -197,7 +197,7 @@ use crate::{
 /// assert!(diagnostics.is_empty());
 ///
 /// let mut engine = Engine::new();
-/// engine.set_program(program)?;
+/// engine.set_program(program).expect("the program is set");
 /// engine.reason()?;
 /// assert!(engine.is_at_fixpoint());
 /// assert_eq!(engine.row_count("reach")?, 3);
@@ -452,8 +452,9 @@ impl Engine {
     pub fn set_import_directory(
         &mut self,
         directory: impl Into<PathBuf>,
-    ) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("setting the import directory")?;
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("setting the import directory")
+            .map_err(|refused| vec![refused])?;
         let directory = directory.into();
         if self.settings.import_directory.as_ref() == Some(&directory) {
             return Ok(());
@@ -494,8 +495,9 @@ impl Engine {
         &mut self,
         name: impl Into<String>,
         bytes: impl Into<Arc<[u8]>>,
-    ) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("registering a resource")?;
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("registering a resource")
+            .map_err(|refused| vec![refused])?;
         let name = name.into();
         let bytes = bytes.into();
         if self
@@ -530,8 +532,9 @@ impl Engine {
     /// # Errors
     ///
     /// Returns only the errors that [every change](crate::engine#changes) can return.
-    pub fn unregister_resource(&mut self, name: &str) -> Result<bool, Diagnostic> {
-        self.refuse_while_suspended("removing a resource")?;
+    pub fn unregister_resource(&mut self, name: &str) -> Result<bool, Vec<Diagnostic>> {
+        self.refuse_while_suspended("removing a resource")
+            .map_err(|refused| vec![refused])?;
         let Some(previous) = self.settings.resources.remove(name) else {
             return Ok(false);
         };
@@ -558,7 +561,7 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [UNKNOWN_PARAMETER](crate::codes::UNKNOWN_PARAMETER) if the engine's program does
-    /// not declare the parameter, and otherwise the first problem of the program with the value.
+    /// not declare the parameter, and otherwise the errors of the program with the value.
     /// An engine without a program takes a value for any name,
     /// and a program that does not declare the parameter is then set with an
     /// [UNUSED_PARAMETER_VALUE](crate::codes::UNUSED_PARAMETER_VALUE) warning.
@@ -575,22 +578,27 @@ impl Engine {
     /// );
     ///
     /// let mut engine = Engine::new();
-    /// engine.set_parameter("limit", 3)?;
-    /// engine.set_program(program)?;
+    /// engine.set_parameter("limit", 3).expect("the value is set");
+    /// engine.set_program(program).expect("the program is set");
     /// engine.reason()?;
     /// assert_eq!(engine.row_count("small")?, 2);
     ///
-    /// engine.set_parameter("limit", 4)?;
+    /// engine.set_parameter("limit", 4).expect("the value is set");
     /// engine.reason()?;
     /// assert_eq!(engine.row_count("small")?, 3);
     /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
     /// ```
-    pub fn set_parameter(&mut self, name: &str, value: impl Into<Term>) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("setting a parameter")?;
+    pub fn set_parameter(
+        &mut self,
+        name: &str,
+        value: impl Into<Term>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("setting a parameter")
+            .map_err(|refused| vec![refused])?;
         let name = parameter_name(name).to_owned();
         let value = value.into();
         if let Some(problem) = self.undeclared_parameter(&name) {
-            return Err(problem);
+            return Err(vec![problem]);
         }
         if self.settings.parameters.get(&name) == Some(&value) {
             return Ok(());
@@ -614,10 +622,11 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns the first problem of the engine's program without the value,
+    /// Returns the errors of the engine's program without the value,
     /// such as a declaration that states no value.
-    pub fn unset_parameter(&mut self, name: &str) -> Result<bool, Diagnostic> {
-        self.refuse_while_suspended("removing the value of a parameter")?;
+    pub fn unset_parameter(&mut self, name: &str) -> Result<bool, Vec<Diagnostic>> {
+        self.refuse_while_suspended("removing the value of a parameter")
+            .map_err(|refused| vec![refused])?;
         let name = parameter_name(name);
         let Some(previous) = self.settings.parameters.remove(name) else {
             return Ok(false);
@@ -663,8 +672,9 @@ impl Engine {
     /// # Errors
     ///
     /// Returns only the errors that [every change](crate::engine#changes) can return.
-    pub fn keep_import_columns(&mut self) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("keeping every column of the imports")?;
+    pub fn keep_import_columns(&mut self) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("keeping every column of the imports")
+            .map_err(|refused| vec![refused])?;
         if self.settings.retain_import_columns {
             return Ok(());
         }
@@ -682,10 +692,13 @@ impl Engine {
     /// # Errors
     ///
     /// Returns only the errors that [every change](crate::engine#changes) can return.
-    pub fn keep_predicates(&mut self, selection: PredicateSelection) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("keeping predicates")?;
-        let kept = self.keep_selected(selection);
-        self.located(kept)
+    pub fn keep_predicates(
+        &mut self,
+        selection: PredicateSelection,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("keeping predicates")
+            .map_err(|refused| vec![refused])?;
+        self.keep_selected(selection)
     }
 
     /// Returns the transformations that rewrite every program before the engine evaluates it.
@@ -718,7 +731,7 @@ impl Engine {
     /// transformations.remove("sparql");
     /// engine.set_program_transformations(transformations)?;
     /// assert_eq!(engine.program_transformations().names(), ["unused", "filter", "projection"]);
-    /// # Ok::<(), nemo::diagnostics::Diagnostic>(())
+    /// # Ok::<(), Vec<nemo::diagnostics::Diagnostic>>(())
     /// ```
     ///
     /// # Errors
@@ -735,8 +748,9 @@ impl Engine {
     pub fn set_program_transformations(
         &mut self,
         transformations: Transformations,
-    ) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("setting the transformations")?;
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("setting the transformations")
+            .map_err(|refused| vec![refused])?;
         let previous = self.settings.transformations.list.clone();
         self.settings.transformations.set(transformations);
         self.restage(|settings| settings.transformations.list = previous)
@@ -778,23 +792,23 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// - Returns the first problem of the program or of a module that it uses.
+    /// - Returns the errors of the program and of the modules that it uses.
     /// - Returns [BINDING_ARITY](crate::codes::BINDING_ARITY) or
     ///   [BINDING_OUTSIDE_INPUT](crate::codes::BINDING_OUTSIDE_INPUT) for a `@use` that binds an
     ///   input of a module to a predicate with another number of arguments,
     ///   or with values of other types than the input declares.
-    /// - Returns the problem of a row added through [add_rows](Self::add_rows) that does not fit
-    ///   the program.
+    /// - Returns an error for each predicate whose rows added through [add_rows](Self::add_rows)
+    ///   do not fit the program.
     ///
     /// # Panics
     ///
     /// Panics if a transformation added through
     /// [set_program_transformations](Self::set_program_transformations) writes a program that the
     /// engine refuses.
-    pub fn set_program(&mut self, program: Program) -> Result<(), Diagnostic> {
-        self.refuse_while_suspended("setting the program")?;
-        let set = self.begin_set(program);
-        self.located(set)
+    pub fn set_program(&mut self, program: Program) -> Result<(), Vec<Diagnostic>> {
+        self.refuse_while_suspended("setting the program")
+            .map_err(|refused| vec![refused])?;
+        self.begin_set(program)
     }
 
     /// Returns the engine's program as [set_program](Self::set_program) was given it,
@@ -830,8 +844,7 @@ impl Engine {
 
     /// Checks a program without setting it.
     ///
-    /// The check finds every problem that [set_program](Self::set_program) would return,
-    /// and does not stop at the first.
+    /// The check finds every problem that [set_program](Self::set_program) would return.
     /// The report lists them with the warnings, has the types that the check inferred,
     /// and says where the check looked for module files.
     /// The check reads no import and leaves the engine as it was,
@@ -866,8 +879,7 @@ impl Engine {
         let module_mark = self.reports.mark();
         self.check_modules(&program, modules, &mut files);
         let module_errors = self.reports.take_since(module_mark);
-        let mut reports = check::without_repeats(self.reports.take_since(mark), &module_errors);
-        reports.extend(module_errors);
+        let reports = check::with_module_errors(self.reports.take_since(mark), module_errors);
 
         CheckReport::new(reports, types).with_module_lookups(files.lookups())
     }
@@ -884,7 +896,7 @@ impl Engine {
         name: impl Into<String>,
         text: impl Into<String>,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.with_program_text(name, text, |engine, program| engine.set_program(program))
+        self.with_program_text(name, text, Engine::set_program)
     }
 
     /// Adds facts to a predicate that the program declares with `@input`.

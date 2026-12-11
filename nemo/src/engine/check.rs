@@ -16,7 +16,7 @@ use crate::{
     analysis::NameScope,
     engine::{
         Engine,
-        link::{LinkPurpose, Linked, ModuleDefinition, ModuleFiles, is_instance_parameter},
+        link::{Linked, ModuleDefinition, ModuleFiles, is_instance_parameter},
         written::WrittenProgram,
     },
     model::{Directive, Program, Span, Statement},
@@ -68,7 +68,7 @@ impl Engine {
         files: &mut ModuleFiles,
     ) -> Result<InferredTypes, Diagnostic> {
         tracing::debug!(statements = program.statements.len(), "checking a program");
-        let linked = self.link_reaching(program.clone(), reached, LinkPurpose::Check, files)?;
+        let linked = self.link_reaching(program.clone(), reached, files);
         modules.extend(linked.modules.iter().cloned());
         self.check_linked(linked, program, Checked::Program, files)
     }
@@ -104,7 +104,7 @@ impl Engine {
             .map(|path| {
                 let mark = self.reports.mark();
                 let mut reached = HashSet::new();
-                let _ = self.link_block(program, path, &mut reached, files);
+                self.link_block(program, path, &mut reached, files);
                 self.reports.take_since(mark);
                 reached
             })
@@ -125,13 +125,9 @@ impl Engine {
             }
             covered.extend(reaches[index].iter().cloned());
 
-            let checked = self
-                .link_block(program, &unreached[index], &mut HashSet::new(), files)
-                .and_then(|linked| {
-                    modules.extend(linked.modules.iter().cloned());
-                    self.check_linked(linked, program, Checked::Block, files)
-                });
-            if let Err(problem) = checked {
+            let linked = self.link_block(program, &unreached[index], &mut HashSet::new(), files);
+            modules.extend(linked.modules.iter().cloned());
+            if let Err(problem) = self.check_linked(linked, program, Checked::Block, files) {
                 self.reports.add(problem, &self.sources);
             }
         }
@@ -202,10 +198,15 @@ impl Engine {
                 &linked.prefixes_around,
             )
             .map(|_| ())
+            .map_err(|problem| vec![problem])
         });
         let mut problems = self.reports.take_since(mark);
-        if let Err(problem) = checked {
-            problems.push(self.sources.locate(problem));
+        if let Err(failed) = checked {
+            problems.extend(
+                failed
+                    .into_iter()
+                    .map(|problem| self.sources.locate(problem)),
+            );
         }
 
         let in_module = |problem: &Diagnostic| {
@@ -264,16 +265,25 @@ impl Engine {
     }
 }
 
-/// Returns the reports of a check without repeats.
+/// Returns the problems that a check or a program method found:
+/// its reports without repeats, followed by the errors that the checks of the program's
+/// modules found (see [module_errors](Engine::module_errors)).
+pub(in crate::engine) fn with_module_errors(
+    reports: Vec<Diagnostic>,
+    module_errors: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let mut problems = without_repeats(reports, &module_errors);
+    problems.extend(module_errors);
+    problems
+}
+
+/// Returns the reports of a check or of a program method without repeats.
 ///
 /// A report repeats an error of a module's own check if it has the same code at the same
 /// place: the check of the program found it in a copy of the module.
 /// A report repeats an earlier one if the two are equal:
 /// several `@use`s of one module file found the same problem of the file.
-pub(in crate::engine) fn without_repeats(
-    reports: Vec<Diagnostic>,
-    module_errors: &[Diagnostic],
-) -> Vec<Diagnostic> {
+fn without_repeats(reports: Vec<Diagnostic>, module_errors: &[Diagnostic]) -> Vec<Diagnostic> {
     // The kept reports by their code and the place of their first label,
     // so that a report is compared with the few that could equal it.
     let mut alike: HashMap<(Code, Option<Span>), Vec<usize>> = HashMap::new();

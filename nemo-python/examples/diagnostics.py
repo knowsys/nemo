@@ -34,8 +34,8 @@ program = nmo.Program.parse(PROGRAM, name="people.rls")
 for diagnostic in nmo.Engine().check_program(program):
     print(summary(diagnostic))
 
-# Setting the program raises at the first error. The exception's message is the rendering that a
-# terminal shows, and its `diagnostics` holds the same as data.
+# Setting the program raises with every error that it finds. The exception's message is the
+# rendering that a terminal shows, and its `diagnostics` holds the same as data.
 try:
     nmo.Engine().set_program(program)
 except nmo.DiagnosticsError as error:

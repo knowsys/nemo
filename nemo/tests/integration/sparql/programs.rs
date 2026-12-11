@@ -7,7 +7,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{Responder, arities, extend_with, parse_into, roles};
+use crate::common::{Responder, arities, extend_with, one_error, parse_into, roles};
 
 use super::{
     ANCESTORS, ANCESTORS_GENERIC, generic_ancestors, parents, parents_generic, values_blocks,
@@ -223,7 +223,10 @@ fn an_import_that_no_output_needs_is_not_fetched() {
     let mut engine = Engine::new();
     let program = parse_into(&mut engine, &format!("{import}@output t ."));
     let Err(problem) = endpoint.serve(&mut engine, |engine| {
-        engine.set_program(program).and_then(|()| engine.reason())
+        engine
+            .set_program(program)
+            .map_err(one_error)
+            .and_then(|()| engine.reason())
     }) else {
         panic!("the fetch fails");
     };
@@ -321,7 +324,10 @@ dead(?x, ?y) :- word(?x), value(?x), triple(?x, <urn:parent>, ?y) .
     );
     endpoint
         .serve(&mut engine, |engine| {
-            engine.set_program(program).and_then(|()| engine.reason())
+            engine
+                .set_program(program)
+                .map_err(one_error)
+                .and_then(|()| engine.reason())
         })
         .unwrap_or_else(|problem| panic!("{problem:?}"));
     let warnings: Vec<_> = engine
@@ -463,9 +469,11 @@ fn an_import_the_transformation_answers_at_its_endpoint_is_checked_as_written() 
             .any(|problem| problem.code() == codes::BATCH_NOT_A_COUNT),
         "{checked:?}"
     );
-    let problem = engine
-        .set_program(program)
-        .expect_err("the option is refused");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("the option is refused"),
+    );
     assert_eq!(problem.code(), codes::BATCH_NOT_A_COUNT, "{problem:?}");
     assert_eq!(problem.labels().len(), 1, "{problem:?}");
 }

@@ -1,4 +1,4 @@
-//! The reports of an engine, which are warnings and non-fatal errors,
+//! The reports of an engine, which are the warnings and errors that its calls found,
 //! and the note that quotes a statement that was built in code.
 //!
 //! Every label of a report has its location if its file is registered,
@@ -7,6 +7,8 @@
 //! A call that wants its own reports apart from the earlier ones takes a [ReportMark] when
 //! it begins. The reports *since* the mark are then the call's own,
 //! also when earlier reports are dropped in between.
+//! A call that fails with the errors that it reported takes them out of the reports
+//! (see [take_errors_since](Reports::take_errors_since)).
 //!
 //! A report about reading an import belongs to the import,
 //! and stays while the import's rows are stored (see [own_since](Reports::own_since)).
@@ -20,7 +22,10 @@
 
 use std::fmt::Display;
 
-use nemo_physical::{diagnostics::Diagnostic, management::TableId};
+use nemo_physical::{
+    diagnostics::{Diagnostic, Severity},
+    management::TableId,
+};
 
 use crate::{engine::sources::Sources, model::Span};
 
@@ -123,6 +128,23 @@ impl Reports {
             .into_iter()
             .map(|(diagnostic, _)| diagnostic)
             .collect()
+    }
+
+    /// Takes the errors made since `mark` out of the reports, and returns them in the order
+    /// in which they were made.
+    ///
+    /// The warnings stay, in their order.
+    pub(crate) fn take_errors_since(&mut self, mark: ReportMark) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        for (diagnostic, entry) in self.take_entries_since(mark) {
+            if diagnostic.severity() == Severity::Error {
+                errors.push(diagnostic);
+            } else {
+                self.push(diagnostic, entry);
+            }
+        }
+
+        errors
     }
 
     /// Takes the reports made since `mark` out of the reports, and returns them with their

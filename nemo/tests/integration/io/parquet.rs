@@ -9,7 +9,7 @@ use nemo::{
 };
 use nemo_physical::value::DataValue;
 
-use crate::common::{TempDirectory, parse, set_and_reason};
+use crate::common::{TempDirectory, one_error, parse, set_and_reason};
 
 use super::run;
 
@@ -152,9 +152,11 @@ fn parquet_rejects_stream_compression() {
     let (program, diagnostics) = Program::parse(source);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let mut engine = Engine::new();
-    let problem = engine
-        .set_program(program)
-        .expect_err("parquet compresses itself");
+    let problem = one_error(
+        engine
+            .set_program(program)
+            .expect_err("parquet compresses itself"),
+    );
     assert_eq!(problem.code(), codes::UNKNOWN_OPTION, "{problem:?}");
     assert_eq!(problem.field("option"), Some("compression"));
     assert_eq!(problem.field("format"), Some("parquet"));

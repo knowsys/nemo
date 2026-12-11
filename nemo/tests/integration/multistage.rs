@@ -16,7 +16,7 @@ use nemo_physical::{
     value::DataValue,
 };
 
-use crate::common::{TempDirectory, extend, extend_with, parse, rows, run};
+use crate::common::{TempDirectory, extend, extend_with, one_error, parse, rows, run};
 
 /// One integer row.
 fn row(values: &[i64]) -> Vec<DataValue> {
@@ -440,7 +440,8 @@ fn an_extension_checks_the_bindings_of_a_changed_module() {
     engine
         .register_module("lib::m", module("int"))
         .expect("the text is not linked");
-    let refused = extend(&mut engine, "e(\"b\") .").expect_err("the input holds integers");
+    let refused =
+        one_error(extend(&mut engine, "e(\"b\") .").expect_err("the input holds integers"));
     assert_eq!(refused.code(), codes::BINDING_OUTSIDE_INPUT);
     assert_eq!(rows(&mut engine, "q"), ["\"a\""]);
 }
@@ -465,7 +466,7 @@ fn a_failed_extension_after_a_module_changed_leaves_the_engine_as_it_was() {
     engine
         .register_module("lib::m", "@output other . other(2) .")
         .expect("the text is not linked");
-    let refused = extend(&mut engine, "r(1) .").expect_err("the module offers no `p`");
+    let refused = one_error(extend(&mut engine, "r(1) .").expect_err("the module offers no `p`"));
     assert_eq!(refused.code(), codes::NOT_OFFERED);
 
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");
@@ -512,7 +513,8 @@ fn extension_wakes_existing_negation() {
 #[test]
 fn extensions_keep_the_one_arity_rule() {
     let mut engine = run("p(1) .");
-    let refusal = extend(&mut engine, "p(1, 2) .").expect_err("one predicate, one arity");
+    let refusal =
+        one_error(extend(&mut engine, "p(1, 2) .").expect_err("one predicate, one arity"));
     assert_eq!(refusal.code(), codes::ARITY_MISMATCH, "{refusal:?}");
     assert_eq!(refusal.field("arity"), Some("2"));
 
@@ -532,8 +534,10 @@ fn added_statements_share_the_prefixes_of_the_program() {
         "@prefix ex: <http://example.org/> . @prefix other: <http://other.org/> . other:q(1) .",
     )
     .expect("the declarations agree");
-    let refusal = extend(&mut engine, "@prefix ex: <http://other.org/> . ex:q(2) .")
-        .expect_err("one prefix has one IRI");
+    let refusal = one_error(
+        extend(&mut engine, "@prefix ex: <http://other.org/> . ex:q(2) .")
+            .expect_err("one prefix has one IRI"),
+    );
     assert_eq!(refusal.code(), codes::CONFLICTING_PREFIX, "{refusal:?}");
 
     engine.reason().expect("the engine still reasons");
@@ -574,7 +578,7 @@ fn a_problem_of_an_added_statement_is_located_in_its_text() {
         .expect("the text is small");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let problem = extend_with(&mut engine, more).expect_err("the rule is unsafe");
+    let problem = one_error(extend_with(&mut engine, more).expect_err("the rule is unsafe"));
     let location = problem.location().expect("the problem has a location");
     assert_eq!(location.to_string(), "more.rls:2:3");
 }
@@ -599,8 +603,9 @@ fn added_statements_can_declare_a_parameter() {
 #[test]
 fn late_declarations_check_the_store() {
     let mut engine = run("p(\"text\") .");
-    let refusal =
-        extend(&mut engine, "@declare p(v: int) .").expect_err("the fact violates the declaration");
+    let refusal = one_error(
+        extend(&mut engine, "@declare p(v: int) .").expect_err("the fact violates the declaration"),
+    );
     assert_eq!(
         refusal.code(),
         codes::FACT_OUTSIDE_DECLARATION,
@@ -611,8 +616,10 @@ fn late_declarations_check_the_store() {
     engine
         .add_rows("p", [vec![DataValue::string("text")]])
         .expect("the row is taken");
-    let refusal = extend(&mut engine, "@declare p(v: int) .")
-        .expect_err("the row given to the engine violates the declaration");
+    let refusal = one_error(
+        extend(&mut engine, "@declare p(v: int) .")
+            .expect_err("the row given to the engine violates the declaration"),
+    );
     assert_eq!(
         refusal.code(),
         codes::FACT_OUTSIDE_DECLARATION,
@@ -890,14 +897,18 @@ fn replacement_with_another_declaration_keeps_what_was_derived() {
 fn replacement_with_a_declaration_that_a_kept_fact_does_not_fit_is_refused() {
     let source = "q(\"a\") . r(?x) :- q(?x) .";
     let declared = format!("@declare q(int) . {source}");
-    let first = Engine::new()
-        .set_program(parse(&declared))
-        .expect_err("the fact is a string");
+    let first = one_error(
+        Engine::new()
+            .set_program(parse(&declared))
+            .expect_err("the fact is a string"),
+    );
 
     let mut engine = run(source);
-    let refused = engine
-        .set_program(parse(&declared))
-        .expect_err("the fact is a string");
+    let refused = one_error(
+        engine
+            .set_program(parse(&declared))
+            .expect_err("the fact is a string"),
+    );
     assert_eq!(refused.code(), first.code());
     assert_eq!(refused.message(), first.message());
     assert!(engine.is_at_fixpoint(), "the engine keeps its program");

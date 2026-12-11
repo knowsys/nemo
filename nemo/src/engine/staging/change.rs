@@ -163,11 +163,14 @@ impl Engine {
     /// Translates the staged program of a method that changes the engine's program,
     /// and stores the rows of its facts, keeping what the engine's program stored as far as the
     /// new program has the same statements (see the module documentation).
+    ///
+    /// Fails with the problems of the translation (see [translate](Self::translate)),
+    /// and leaves the engine as it was.
     pub(super) fn change_staged(
         &mut self,
         load: &StagedLoad,
         program: &StagedProgram,
-    ) -> Result<CompiledProgram, Diagnostic> {
+    ) -> Result<CompiledProgram, Vec<Diagnostic>> {
         let held = self.held();
         let loaded_program = Arc::clone(&held.compiled);
         let loaded = staged_statements(&held.pipeline);

@@ -19,7 +19,7 @@ use nemo_physical::{
     value::{DataValue, ValueRef},
 };
 
-use crate::common::{TempDirectory, arities, count, extend, parse, roles, run};
+use crate::common::{TempDirectory, arities, count, extend, one_error, parse, roles, run};
 
 /// A predicate's role follows from where its rows come from: rules and facts, imports and
 /// `@input`, or both.
@@ -395,9 +395,11 @@ fn an_export_rejects_the_options_that_describe_reading() {
         );
         let program = parse(&source);
         let mut engine = Engine::new();
-        let problem = engine
-            .set_program(program)
-            .expect_err("an option about reading has no business here");
+        let problem = one_error(
+            engine
+                .set_program(program)
+                .expect_err("an option about reading has no business here"),
+        );
         assert_eq!(problem.code(), codes::READ_OPTION_ON_EXPORT, "{problem:?}");
     }
 }
