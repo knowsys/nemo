@@ -303,7 +303,7 @@ impl Engine {
         if kind == LoadKind::Extend {
             state.globals = self.translation.globals.clone();
         }
-        let previous = self.previous_types();
+        let previous = self.previous_types(&mut state.referenced_types);
 
         let mut scratch = self.scratch_stores(HashMap::new());
         let (stores, mut setup, _) = self.parts(ValidationPurpose::Validate, Some(&mut scratch));
@@ -318,18 +318,26 @@ impl Engine {
 
     /// Returns the column types with which the engine's program was analyzed, by predicate,
     /// or `None` if the engine has no program.
-    fn previous_types(&self) -> Option<HashMap<String, Vec<Type>>> {
+    ///
+    /// The types are carried into `types`, which gets a copy of every place that they
+    /// refer to in the analysis of the engine's program.
+    fn previous_types(&self, types: &mut ReferencedTypes) -> Option<HashMap<String, Vec<Type>>> {
         let loaded = self.loaded.as_ref()?;
-        let types = self
+        let analyzed = &loaded.compiled.types;
+        let previous = self
             .stores
             .predicates
             .iter()
             .filter_map(|(name, registered)| {
-                let types = loaded.compiled.types.columns_of(registered.table)?;
-                Some((name.clone(), types.to_vec()))
+                let columns = analyzed.columns_of(registered.table)?;
+                let carried = columns
+                    .iter()
+                    .map(|column| types.carried(column, analyzed))
+                    .collect();
+                Some((name.clone(), carried))
             })
             .collect();
-        Some(types)
+        Some(previous)
     }
 
     /// Validates the written revision of a pipeline that is checked, in stores apart from the

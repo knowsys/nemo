@@ -1,6 +1,8 @@
 //! The types of a rule's columns, narrowed by the rule's conditions,
 //! and the table columns that the rule writes.
 
+use std::collections::HashMap;
+
 use nemo_physical::{
     function::{Inferred, Outcome, StackProgram, UnprovedCast},
     management::TableId,
@@ -8,139 +10,269 @@ use nemo_physical::{
 };
 
 use crate::{
-    engine::compile::{
-        compiled::{
-            AggregateColumn, CompiledAggregate, CompiledRule, ExistentialTerm, FilterOrigin,
-            RuleFilter,
-        },
-        strata::Recursion,
+    engine::compile::compiled::{
+        AggregateColumn, CompiledAggregate, CompiledRule, ExistentialTerm, FilterOrigin, RuleFilter,
     },
     model::{AggregateKind, Span},
 };
 
-/// A rule as the analysis reads it: the rule, and which predicates it reads within its own
-/// recursion.
-#[derive(Clone, Copy)]
-pub(super) struct AnalyzedRule<'a> {
-    /// The rule.
-    pub(super) rule: &'a CompiledRule,
-    /// The index of the rule in the program.
-    pub(super) index: usize,
-    /// The recursions of the program's rules.
-    pub(super) recursion: &'a Recursion,
+/// An expression of a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Expression {
+    /// The binding with this index.
+    Binding(usize),
+    /// The computed column with this index.
+    Computed(usize),
+}
+
+/// An instruction of an expression of a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Instruction {
+    /// The expression.
+    expression: Expression,
+    /// The position of the instruction in the program of the expression.
+    position: usize,
+}
+
+/// The places where the expressions of one rule make structures.
+///
+/// An instruction that builds a tuple or a map has a place, and so has a constant that is
+/// one. The type of what the instruction makes is the reference to its place.
+/// The place has the shapes of the structures that the instruction makes on the rows that
+/// the conditions of the rule keep, with what its operands can be as their components.
+#[derive(Debug)]
+pub(super) struct RulePlaces {
+    /// The place of each instruction that makes structures.
+    instructions: HashMap<Instruction, Reference>,
+}
+
+impl RulePlaces {
+    /// Adds a place for each instruction of a rule that makes structures.
+    ///
+    /// The place of a constant is that of its type, which constants and facts of the same
+    /// type share. It has the structure of the constant,
+    /// and each structure inside it has a place of its own.
+    pub(super) fn of(rule: &CompiledRule, types: &mut ReferencedTypes) -> Self {
+        let mut instructions = HashMap::new();
+        for produced in producing(rule) {
+            for (position, constant) in produced.program.structure_makers() {
+                let of_constant = constant.and_then(|constant| {
+                    let placed = types.placed(&Type::of_whole_value(constant.as_ref()));
+                    placed.as_reference().cloned()
+                });
+                let instruction = Instruction {
+                    expression: produced.expression,
+                    position,
+                };
+                instructions.insert(
+                    instruction,
+                    of_constant.unwrap_or_else(|| types.add_place()),
+                );
+            }
+        }
+
+        Self { instructions }
+    }
+
+    /// Returns the function that gives the instructions of an expression the reference to
+    /// the place where they make their structures.
+    ///
+    /// The structures that an instruction makes go into `made`, with its place.
+    fn place_of<'a>(
+        &'a self,
+        expression: Expression,
+        made: &'a mut Vec<(Reference, Type)>,
+    ) -> impl FnMut(usize, &Inferred) -> Option<Type> + 'a {
+        move |position, inferred| {
+            let instruction = Instruction {
+                expression,
+                position,
+            };
+            let place = self.instructions.get(&instruction)?;
+            made.push((place.clone(), inferred.bound().into_owned()));
+
+            Some(Type::reference(place.clone()))
+        }
+    }
+}
+
+/// The types of a rule's columns, with the structures that its instructions make.
+#[derive(Debug)]
+pub(super) struct RuleColumns {
+    /// The type of each column on the rows that the body atoms and the bindings give,
+    /// before a condition narrows it.
+    ///
+    /// A proof that the rule cannot fire is told in terms of these types.
+    pub(super) joined: Vec<Type>,
+    /// The type of each column on the rows that the conditions keep.
+    pub(super) columns: Vec<Type>,
+    /// The types of the structures that the instructions make on the kept rows,
+    /// each with the place of its instruction.
+    made: Vec<(Reference, Type)>,
+}
+
+impl RuleColumns {
+    /// Adds the structures that the instructions make to their places,
+    /// and returns whether the type of a place changed.
+    pub(super) fn keep_made(&self, types: &mut ReferencedTypes) -> bool {
+        let mut changed = false;
+        for (place, made) in &self.made {
+            changed |= types.add_to_place(place, made);
+        }
+
+        changed
+    }
 }
 
 /// Returns the types that each of a rule's columns can hold.
 ///
-/// A variable's type is the intersection of the types of the table columns that it joins,
-/// and for a bound column also of what its expression produces.
+/// A variable's type is met from the types of the table columns that it joins,
+/// and for a bound column also from what its expression produces.
 /// A computed column can hold what its expression produces.
 /// The rule's conditions, bindings and computed columns then narrow the columns that they
 /// read, since a row is kept only if every condition holds, every binding produces its
 /// column's value, and every computed column can be evaluated.
 ///
-/// `types` contains the types of the table columns.
-/// A structure that the rule builds from a value of a table column of its own recursion
-/// refers to that column in place of a copy of its type.
-/// The type of such a structure then stays the same while the recursion builds deeper values.
-pub(super) fn rule_columns(rule: AnalyzedRule<'_>, types: &ReferencedTypes) -> Vec<Type> {
-    columns_of(rule, types, true)
-}
-
-/// Returns the types that each of a rule's columns can hold before its conditions narrow
-/// them.
-///
-/// A proof that the rule cannot fire is told in terms of these types.
-pub(super) fn joined_columns(rule: AnalyzedRule<'_>, types: &ReferencedTypes) -> Vec<Type> {
-    columns_of(rule, types, false)
-}
-
-/// Returns the types that each of a rule's columns can hold,
-/// narrowed by its conditions, bindings and computed columns if `narrowing` is set
-/// (see [rule_columns]).
-fn columns_of(
-    analyzed: AnalyzedRule<'_>,
+/// `referenced` contains the types of the table columns and of the places,
+/// and `places` the places of the rule's instructions.
+/// While the columns are narrowed, a structure that an expression builds has its shapes as
+/// its type. On the rows that are kept, its type is the reference to the place of the
+/// instruction that builds it, and this is what the rule writes.
+/// No column is narrowed by the type of a place that the rule itself fills.
+pub(super) fn rule_columns(
+    rule: &CompiledRule,
+    places: &RulePlaces,
     referenced: &ReferencedTypes,
-    narrowing: bool,
-) -> Vec<Type> {
-    let AnalyzedRule {
-        rule,
-        index,
-        recursion,
-    } = analyzed;
+) -> RuleColumns {
     let types = referenced
         .columns()
         .expect("the analysis keeps the column types in the table");
-    let mut columns = vec![Type::ANY; rule.variables + rule.computed.len()];
 
-    // The table column that contains every value of a rule column, where one is known.
-    let mut origins: Vec<Option<Reference>> = vec![None; columns.len()];
+    // The joined rows: every expression gives its column a type, and narrows none.
+    let mut joined = vec![Type::ANY; rule.variables + rule.computed.len()];
     for atom in &rule.body {
         let table = &types[&atom.table];
-        let recursive = recursion.reads_own(index, atom.table);
         for (position, &variable) in atom.variables.iter().enumerate() {
-            columns[variable] = columns[variable].intersect_within(&table[position], referenced);
-            if recursive && origins[variable].is_none() {
-                origins[variable] = Some(Reference::Column(atom.table, position));
-            }
+            joined[variable] = joined[variable].intersect_within(&table[position], referenced);
         }
     }
+    each_state(&mut joined, |joined| {
+        for produced in producing(rule) {
+            let inferred = produced
+                .program
+                .infer(&read(joined, produced.inputs), referenced);
+            refine(joined, produced.target, inferred, referenced);
+        }
+    });
 
-    // Expressions read columns that other expressions narrow. The loop ends because the
-    // columns only shrink, and a column gets an origin once.
-    loop {
-        let mut changed = false;
-        for binding in &rule.bindings {
-            let inputs = read(&columns, &binding.inputs);
-            let inferred = binding.program.infer_from(
-                &read_with_origins(&columns, &origins, &binding.inputs),
-                referenced,
-            );
-            changed |= refine(
-                &mut columns,
-                &mut origins,
-                binding.target,
-                inferred,
-                referenced,
-            );
-            if narrowing {
-                let outcome = Outcome::Within(columns[binding.target].clone());
-                let narrowed = binding.program.narrow(&inputs, referenced, &outcome);
-                changed |= narrow(&mut columns, &binding.inputs, narrowed, referenced);
-            }
+    // The kept rows: the conditions, bindings and computed columns narrow what they read.
+    let mut columns = joined.clone();
+    each_state(&mut columns, |columns| {
+        for produced in producing(rule) {
+            let Produced {
+                target,
+                program,
+                inputs,
+                ..
+            } = produced;
+            let inferred = program.infer(&read(columns, inputs), referenced);
+            refine(columns, target, inferred, referenced);
+
+            // A row for which the expression fails, or gives another value than its
+            // column has, is dropped.
+            let outcome = Outcome::Within(columns[target].clone());
+            let narrowed = program.narrow(&read(columns, inputs), referenced, &outcome);
+            narrow(columns, inputs, narrowed, referenced);
         }
 
-        if narrowing {
-            for filter in &rule.filters {
-                let inputs = read(&columns, &filter.inputs);
-                let narrowed = filter.program.narrow(&inputs, referenced, &Outcome::Holds);
-                changed |= narrow(&mut columns, &filter.inputs, narrowed, referenced);
-            }
+        for filter in &rule.filters {
+            let known = read(columns, &filter.inputs);
+            let narrowed = filter.program.narrow(&known, referenced, &Outcome::Holds);
+            narrow(columns, &filter.inputs, narrowed, referenced);
         }
+    });
 
-        for (index, computed) in rule.computed.iter().enumerate() {
-            let column = rule.variables + index;
-            let inputs = read(&columns, &computed.inputs);
-            let inferred = computed.program.infer_from(
-                &read_with_origins(&columns, &origins, &computed.inputs),
-                referenced,
-            );
-            changed |= refine(&mut columns, &mut origins, column, inferred, referenced);
-
-            // A row for which a computed column fails is dropped.
-            if narrowing {
-                let outcome = Outcome::Within(columns[column].clone());
-                let narrowed = computed.program.narrow(&inputs, referenced, &outcome);
-                changed |= narrow(&mut columns, &computed.inputs, narrowed, referenced);
-            }
-        }
-
-        if !changed {
-            break;
-        }
+    // What the expressions make on the kept rows, at the places of their instructions.
+    let mut made = Vec::new();
+    for produced in producing(rule) {
+        let Produced {
+            expression,
+            target,
+            program,
+            inputs,
+        } = produced;
+        let mut place_of = places.place_of(expression, &mut made);
+        let inferred = program.infer_placed(&read(&columns, inputs), referenced, &mut place_of);
+        refine(&mut columns, target, inferred, referenced);
     }
 
-    columns
+    RuleColumns {
+        joined,
+        columns,
+        made,
+    }
+}
+
+/// An expression of a rule that gives a column its value.
+struct Produced<'a> {
+    /// The expression.
+    expression: Expression,
+    /// The column.
+    target: usize,
+    /// The program of the expression.
+    program: &'a StackProgram,
+    /// The columns that the program reads.
+    inputs: &'a [usize],
+}
+
+/// Returns the expressions of a rule that give a column its value,
+/// the bindings and then the computed columns.
+fn producing(rule: &CompiledRule) -> impl Iterator<Item = Produced<'_>> {
+    let bindings = rule
+        .bindings
+        .iter()
+        .enumerate()
+        .map(|(index, binding)| Produced {
+            expression: Expression::Binding(index),
+            target: binding.target,
+            program: &binding.program,
+            inputs: &binding.inputs,
+        });
+    let computed = rule
+        .computed
+        .iter()
+        .enumerate()
+        .map(|(index, computed)| Produced {
+            expression: Expression::Computed(index),
+            target: rule.variables + index,
+            program: &computed.program,
+            inputs: &computed.inputs,
+        });
+
+    bindings.chain(computed)
+}
+
+/// Calls `step` on the types of a rule's columns until they are as they were before a
+/// call.
+///
+/// Expressions read columns that other expressions narrow.
+/// A type of a column is made of the references and domains of the table columns and of
+/// the shapes that the rule's expressions write, so there are finitely many states of the
+/// columns, and this ends when one comes again.
+fn each_state(columns: &mut Vec<Type>, mut step: impl FnMut(&mut Vec<Type>)) {
+    let mut states: Vec<Vec<Type>> = Vec::new();
+    while !states.contains(columns) {
+        states.push(columns.clone());
+        step(columns);
+    }
+}
+
+/// Returns the types that the conditions and expressions of a rule test values against.
+pub(super) fn tested_types(rule: &CompiledRule) -> impl Iterator<Item = &Type> {
+    let produced = producing(rule).map(|produced| produced.program);
+    let filters = rule.filters.iter().map(|filter| &filter.program);
+
+    produced.chain(filters).flat_map(StackProgram::tested_types)
 }
 
 /// Returns the types of the columns that an expression reads, in input order.
@@ -148,71 +280,23 @@ pub(super) fn read(columns: &[Type], inputs: &[usize]) -> Vec<Type> {
     inputs.iter().map(|&input| columns[input].clone()).collect()
 }
 
-/// Returns what is known of the columns that an expression reads, in input order:
-/// the type of each, with its origin if it has one.
-fn read_with_origins(
-    columns: &[Type],
-    origins: &[Option<Reference>],
-    inputs: &[usize],
-) -> Vec<Inferred> {
-    inputs
-        .iter()
-        .map(|&input| match &origins[input] {
-            Some(origin) => Inferred::Referenced(columns[input].clone(), origin.clone()),
-            None => Inferred::Bound(columns[input].clone()),
-        })
-        .collect()
-}
-
-/// Narrows a rule column to what its expression is inferred to produce,
-/// and returns whether the column or its origin changed.
-///
-/// The inferred type goes first in the intersection: where the two differ only in that one
-/// refers to a table column and the other has a copy of its type, the reference stays.
-fn refine(
-    columns: &mut [Type],
-    origins: &mut [Option<Reference>],
-    column: usize,
-    inferred: Inferred,
-    referenced: &ReferencedTypes,
-) -> bool {
-    let mut changed = false;
-    if origins[column].is_none()
-        && let Some(reference) = inferred.reference()
-    {
-        origins[column] = Some(reference.clone());
-        changed = true;
-    }
-
-    let refined = inferred
+/// Narrows a rule column to what its expression is inferred to produce.
+fn refine(columns: &mut [Type], column: usize, inferred: Inferred, referenced: &ReferencedTypes) {
+    columns[column] = inferred
         .into_bound()
         .intersect_within(&columns[column], referenced);
-    if refined != columns[column] {
-        columns[column] = refined;
-        changed = true;
-    }
-
-    changed
 }
 
-/// Intersects the columns that an expression reads with their narrowed types, in input order,
-/// and returns whether any column shrank.
+/// Intersects the columns that an expression reads with their narrowed types, in input order.
 fn narrow(
     columns: &mut [Type],
     inputs: &[usize],
     narrowed: Vec<Type>,
     referenced: &ReferencedTypes,
-) -> bool {
-    let mut changed = false;
+) {
     for (&input, narrowed) in inputs.iter().zip(narrowed) {
-        let refined = columns[input].intersect_within(&narrowed, referenced);
-        if refined != columns[input] {
-            columns[input] = refined;
-            changed = true;
-        }
+        columns[input] = columns[input].intersect_within(&narrowed, referenced);
     }
-
-    changed
 }
 
 /// Calls `action` for every table column that a rule writes,
@@ -249,7 +333,9 @@ pub(super) fn each_write(
                         (columns[column].clone(), Some(column))
                     }
                     ExistentialTerm::Existential(_) => (Type::of(ValueDomain::Null), None),
-                    ExistentialTerm::Constant(value) => (Type::of_value(value.as_ref()), None),
+                    ExistentialTerm::Constant(value) => {
+                        (Type::of_whole_value(value.as_ref()), None)
+                    }
                 };
                 action(atom.table, position, &written, origin);
             }

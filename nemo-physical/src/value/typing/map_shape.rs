@@ -68,18 +68,6 @@ impl Shape for MapShape {
             .cmp(other.pairs.iter().map(|(key, _)| key))
     }
 
-    fn merge(&self, other: &Self) -> Self {
-        Self {
-            label: self.label.clone(),
-            pairs: self
-                .pairs
-                .iter()
-                .zip(&other.pairs)
-                .map(|((key, left), (_, right))| (key.clone(), left.union(right)))
-                .collect(),
-        }
-    }
-
     fn intersect(&self, other: &Self, component: Component<'_>) -> Option<Self> {
         if !self.same_keys(other) {
             return None;
@@ -114,7 +102,17 @@ impl Shape for MapShape {
         self.pairs.iter().map(|(_, value)| value)
     }
 
-    fn with_components(&self, change: impl Fn(&Type) -> Type) -> Self {
+    fn with_component(&self, position: usize, component: Type) -> Self {
+        let mut pairs = self.pairs.clone();
+        pairs[position].1 = component;
+
+        Self {
+            label: self.label.clone(),
+            pairs,
+        }
+    }
+
+    fn with_components(&self, change: &mut dyn FnMut(&Type) -> Type) -> Self {
         Self {
             label: self.label.clone(),
             pairs: self
@@ -125,14 +123,7 @@ impl Shape for MapShape {
         }
     }
 
-    fn capped(&self, depth: usize) -> Self {
-        Self {
-            label: self.label.clone(),
-            pairs: self
-                .pairs
-                .iter()
-                .map(|(key, value)| (key.clone(), value.capped(depth - 1)))
-                .collect(),
-        }
+    fn into_type(self) -> Type {
+        Type::map(self)
     }
 }

@@ -258,10 +258,11 @@ fn a_recursive_definition_accepts_an_inferred_list() {
     ",
     );
     // Both types contain `nil()`, so the write is not ruled out, only not shown to fit.
+    // What does not fit is a cell with a string.
     assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
     assert_eq!(
         problem.field("written"),
-        Some("T where T = nil() | cons(string, T)")
+        Some("cons(string, T) where T = nil() | cons(string, T)")
     );
     assert_eq!(problem.field("declared"), Some("list"));
 
@@ -281,7 +282,8 @@ fn a_recursive_definition_accepts_an_inferred_list() {
 }
 
 /// A list under a type name that is built on in a predicate without a declaration is
-/// refused in a column of another type name.
+/// refused in a column of another type name: the lists that came under the first name
+/// cannot enter it.
 #[test]
 fn a_named_list_does_not_enter_another_type_name() {
     let problem = refused(
@@ -296,10 +298,10 @@ fn a_named_list_does_not_enter_another_type_name() {
         stacks(?l) :- longer(?l) .
     ",
     );
-    assert_eq!(problem.code(), codes::RULE_MAY_WRITE_OUTSIDE, "{problem:?}");
+    assert_eq!(problem.code(), codes::RULE_WRITES_OUTSIDE, "{problem:?}");
     assert_eq!(
         problem.field("written"),
-        Some("T where T = cons(int, list)")
+        Some("T where T = list | cons(int, T)")
     );
     assert_eq!(problem.field("declared"), Some("stack"));
 }
@@ -677,6 +679,43 @@ fn a_cast_replaces_the_type_names_inside_a_value() {
     assert_eq!(problem.code(), codes::CAST_NOT_SHOWN, "{problem:?}");
 }
 
+/// A list that rules build from the lists of a declared column has the type name of that
+/// column at every level. `asType` takes it as a list of another type name all the same.
+#[test]
+fn a_cast_replaces_the_type_names_inside_a_value_that_rules_built() {
+    let mut engine = run("
+        @type stack = nil() | cons(int, stack) .
+        @type list = nil() | cons(int, list) .
+        @declare stacks(stack) .
+        @declare lists(list) .
+        item(1) . item(2) .
+        stacks(nil()) .
+        stacks(cons(?x, nil())) :- item(?x) .
+        stacks(cons(?x, cons(?y, ?rest))) :- item(?x), stacks(cons(?y, ?rest)), ?x < ?y .
+        lists(asType(?s, list)) :- stacks(?s) .
+    ");
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert_eq!(types_of(&engine, "lists"), ["list"]);
+    assert_eq!(count(&mut engine, "lists"), 4);
+}
+
+/// A type without shapes says nothing about the inside of a tuple, so a tuple that is
+/// taken as one stays what it is known to be, and only loses its type name.
+#[test]
+fn a_cast_to_a_type_without_shapes_keeps_what_is_known_of_a_structure() {
+    let mut engine = run("
+        @type list = nil() | cons(int, list) .
+        @declare lists(list) .
+        @declare heads(int) .
+        lists(cons(1, nil())) .
+        plain(asType(?l, tuple)) :- lists(?l) .
+        heads(?head) :- plain(cons(?head, ?rest)) .
+    ");
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert_eq!(types_of(&engine, "plain"), ["cons(int, nil())"]);
+    assert_eq!(count(&mut engine, "heads"), 1);
+}
+
 /// `asType` tests nothing, so a value that is not shown to lie in the type is refused,
 /// in a rule and in a fact.
 #[test]
@@ -710,6 +749,16 @@ fn a_cast_of_a_value_not_shown_to_fit_is_refused() {
     assert_eq!(problem.code(), codes::CAST_NOT_SHOWN, "{problem:?}");
 
     let problem = refused("@type angle = decimal . angles(asType(\"a\", angle)) .");
+    assert_eq!(problem.code(), codes::CAST_NOT_SHOWN, "{problem:?}");
+
+    // The same holds where a structure has the value itself beside its cast.
+    let problem = refused(
+        "
+        @type angle = decimal .
+        word(\"a\") .
+        pairs(pair(asType(?w, angle), ?w)) :- word(?w) .
+    ",
+    );
     assert_eq!(problem.code(), codes::CAST_NOT_SHOWN, "{problem:?}");
 
     // A value that a condition shows to lie in the type is accepted.

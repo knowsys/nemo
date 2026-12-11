@@ -156,7 +156,7 @@ fn rule_proofs(rule: &CompiledRule, context: &ProofContext<'_>, columns: &[Type]
                 Ok(false) => FilterFailure::False,
                 Err(_) => FilterFailure::Fails,
             },
-            Inferred::Bound(result) | Inferred::Referenced(result, _) => {
+            Inferred::Bound(result) => {
                 if result.domains().intersects(DomainSet::TRUTHY) {
                     continue;
                 }
@@ -336,7 +336,7 @@ fn variable_proof(rule: &CompiledRule, context: &ProofContext<'_>, variable: usi
                 return Proof::at(None, format!("`{predicate}` never has facts"));
             }
 
-            let narrowed = running.intersect(column);
+            let narrowed = running.intersect_within(column, context.referenced);
             if narrowed.is_empty() {
                 return Proof::at(
                     None,
@@ -505,8 +505,8 @@ fn comparisons(
         for &other in &filter.inputs {
             if other != column
                 && joined[column]
-                    .intersect(&joined[other])
-                    .name_clash()
+                    .intersect_within(&joined[other], referenced)
+                    .name_clash_within(referenced)
                     .is_some()
             {
                 found.push(Comparison {

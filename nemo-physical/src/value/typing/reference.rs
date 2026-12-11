@@ -1,12 +1,10 @@
-//! References, by which a component of a shape stands for a type that is kept elsewhere.
+//! References, by which a type stands for a type that is kept elsewhere.
 
 use std::{
     cmp::Ordering,
     hash::{Hash, Hasher},
     sync::Arc,
 };
-
-use crate::management::TableId;
 
 /// A name that a definition gives to a type.
 ///
@@ -81,7 +79,7 @@ impl Hash for TypeName {
     }
 }
 
-/// What a component of a shape stands for in place of a written-out type.
+/// What a type contains in place of a written-out type.
 ///
 /// A reference lets a type contain itself: the list of integers is the type `nil() | cons(int, T)`
 /// whose second component refers to the type itself.
@@ -90,6 +88,36 @@ impl Hash for TypeName {
 pub enum Reference {
     /// The values of a defined type, under its type name.
     Named(TypeName),
-    /// The values that a column of a table can hold.
-    Column(TableId, usize),
+    /// The values of a place with a number, which
+    /// [ReferencedTypes](super::ReferencedTypes) gives out:
+    /// a place where a program makes tuples or maps,
+    /// or the place of a tuple or map in a type that a program writes.
+    Place(u32),
+    /// The values that every one of the given references stands for.
+    ///
+    /// There are at least two references, in order, and none is itself of this kind.
+    /// [intersection](Self::intersection) creates such a reference.
+    Intersection(Box<[Reference]>),
+}
+
+impl Reference {
+    /// Returns the reference that stands for the values that both references stand for.
+    pub fn intersection(&self, other: &Self) -> Self {
+        let mut parts: Vec<Self> = self.parts().iter().chain(other.parts()).cloned().collect();
+        parts.sort_unstable();
+        parts.dedup();
+        match <[Self; 1]>::try_from(parts) {
+            Ok([only]) => only,
+            Err(parts) => Reference::Intersection(parts.into()),
+        }
+    }
+
+    /// Returns the references whose values the reference stands for together:
+    /// those of an intersection, or the reference itself.
+    pub(super) fn parts(&self) -> &[Self] {
+        match self {
+            Reference::Intersection(parts) => parts,
+            single => std::slice::from_ref(single),
+        }
+    }
 }

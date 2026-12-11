@@ -130,5 +130,116 @@ fn appending_two_lists_gives_one_list_type() {
     assert!(engine.reports().is_empty(), "{:?}", engine.reports());
     assert_eq!(count(&mut engine, "result"), 1);
     let types = types_of(&engine, "append");
-    assert_eq!(types[2], "T where T = cons(int, nil() | T)", "{types:?}");
+    assert_eq!(
+        types[2], "cons(int, T) where T = nil() | cons(int, T)",
+        "{types:?}"
+    );
+}
+
+/// Lists of integers and strings, and lists of integers, each built by one rule.
+const TWO_LISTS: &str = "
+    item(1) . item(\"a\") .
+    mixed(0, nil()) .
+    mixed(?n + 1, cons(?i, ?l)) :- item(?i), mixed(?n, ?l), ?n < 2 .
+    nums(0, nil()) .
+    nums(?n + 1, cons(1, ?l)) :- nums(?n, ?l), ?n < 2 .
+";
+
+/// Returns the engine with a program set, which is not reasoned over.
+fn set(source: &str) -> Engine {
+    let (program, diagnostics) = nemo::model::Program::parse(source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let mut engine = Engine::new();
+    engine
+        .set_program(program)
+        .expect("the program is accepted");
+    engine
+}
+
+/// A join keeps the structures of one column that can be structures of the other,
+/// and structures that are built apart stay apart: no pair mixes their fields.
+/// A join of columns that share no structure can never fire.
+#[test]
+fn a_join_keeps_the_structures_that_both_columns_can_hold() {
+    let engine = set("
+        p(pair(1, \"a\")) . p(pair(\"b\", 2)) . q(pair(3, \"c\")) .
+        r(?x) :- p(?x), q(?x) .
+    ");
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert_eq!(
+        types_of(&engine, "p"),
+        ["pair(string, int) | pair(int, string)"]
+    );
+    assert_eq!(types_of(&engine, "r"), ["pair(int, string)"]);
+
+    let engine = set("
+        words(cons(\"a\", nil())) . nums(cons(1, nil())) .
+        both(?x) :- words(?x), nums(?x) .
+    ");
+    let codes: Vec<_> = engine
+        .reports()
+        .iter()
+        .map(|report| report.code())
+        .collect();
+    assert_eq!(codes, [nemo::codes::NEVER_FIRES]);
+}
+
+/// A join of two columns of structures that rules build is not narrowed inside:
+/// the structures are those of the column of the first atom that can be ones of the other.
+#[test]
+fn a_join_of_built_structures_keeps_those_of_its_first_atom() {
+    let engine = set(&format!(
+        "{TWO_LISTS} both(?x) :- mixed(?n, ?x), nums(?m, ?x) ."
+    ));
+    assert_eq!(
+        types_of(&engine, "both"),
+        ["T where T = nil() | cons(string | int, T)"]
+    );
+
+    let engine = set(&format!(
+        "{TWO_LISTS} both(?x) :- nums(?m, ?x), mixed(?n, ?x) ."
+    ));
+    assert_eq!(
+        types_of(&engine, "both"),
+        ["T where T = nil() | cons(int, T)"]
+    );
+}
+
+/// A value that a rule passes on keeps the type of where it was built,
+/// whatever a condition says of its parts. A value that a rule builds has its own.
+#[test]
+fn a_value_that_is_passed_on_keeps_its_type() {
+    let engine = set(&format!(
+        "{TWO_LISTS}
+        copied(?x) :- mixed(?n, ?x), isType(?x[0], int) .
+        rebuilt(cons(?i, ?l)) :- mixed(?n, cons(?i, ?l)), isType(?i, int) ."
+    ));
+    assert_eq!(
+        types_of(&engine, "copied"),
+        ["T where T = nil() | cons(string | int, T)"]
+    );
+    assert_eq!(
+        types_of(&engine, "rebuilt"),
+        ["cons(int, T) where T = nil() | cons(string | int, T)"]
+    );
+}
+
+/// A test against a written type narrows a structure at every level,
+/// so that a rule with the test is shown to write into a declaration of that type.
+#[test]
+fn a_test_against_a_written_type_narrows_at_every_level() {
+    let declared = "@type intlist = nil() | cons(int, intlist) . @declare out(intlist) .";
+    let (program, _) = nemo::model::Program::parse(&format!(
+        "{declared} {TWO_LISTS} out(?x) :- mixed(?n, ?x) ."
+    ));
+    let problem = Engine::new()
+        .set_program(program)
+        .expect_err("a list with a string may be written");
+    assert_eq!(problem.code(), nemo::codes::RULE_MAY_WRITE_OUTSIDE);
+
+    let engine = set(&format!(
+        "{declared} {TWO_LISTS} out(?x) :- mixed(?n, ?x), isType(?x, intlist) ."
+    ));
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+    assert_eq!(types_of(&engine, "out"), ["intlist"]);
 }

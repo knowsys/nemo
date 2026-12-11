@@ -165,6 +165,11 @@ impl DomainSet {
         Self(!self.0 & Self::ANY.0)
     }
 
+    /// Returns the set as a number that differs for any two sets.
+    pub(super) const fn bits(self) -> u32 {
+        self.0
+    }
+
     /// Returns whether no domain is in the set.
     pub const fn is_empty(&self) -> bool {
         self.0 == 0

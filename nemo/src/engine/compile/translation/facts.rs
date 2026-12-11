@@ -33,7 +33,7 @@ impl<'a> Validator<'a> {
         for (position, term) in fact.terms.iter().enumerate() {
             let value = self.evaluate(term)?;
             self.check_value(&name, position, value.as_ref(), term.span)?;
-            column_types.push(Type::of_value(value.as_ref()));
+            column_types.push(Type::of_whole_value(value.as_ref()));
             row.push(self.encode_value(value.as_ref(), term.span)?);
         }
 
@@ -116,6 +116,8 @@ impl<'a> Validator<'a> {
 
     /// Adds the types of the values stored in a table to the types that the type analysis
     /// starts its columns from.
+    ///
+    /// Every tuple and map of a type gets a place of its own, at every level.
     pub(super) fn seed(&mut self, table: TableId, column_types: &[Type]) {
         let seeds = self
             .state
@@ -123,7 +125,7 @@ impl<'a> Validator<'a> {
             .entry(table)
             .or_insert_with(|| vec![Type::EMPTY; column_types.len()]);
         for (seed, column_type) in seeds.iter_mut().zip(column_types) {
-            *seed = seed.union(column_type);
+            *seed = seed.union(&self.state.referenced_types.placed(column_type));
         }
     }
 }
