@@ -134,7 +134,7 @@ impl InstancesByAlias {
 
     /// Returns what an `alias::name` reference stands for,
     /// without following the qualified name an input may be bound to.
-    fn lookup(
+    pub(super) fn lookup(
         &self,
         module: &str,
         name: &str,

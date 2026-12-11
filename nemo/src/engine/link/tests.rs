@@ -514,6 +514,35 @@ fn a_module_cannot_read_the_using_programs_globals() {
     assert_eq!(problem.field("name"), Some("limit"));
 }
 
+/// A module passes one of its inputs to a module that offers it back.
+/// If the program bound that input to a name that another module offers,
+/// the name the module reads back stands for the predicate of the program.
+#[test]
+fn a_module_reads_back_an_input_bound_to_an_offered_name() {
+    let engine = run(
+        "
+        d(1) .
+        @use pass { inp: d } as a .
+        @use outer { x: a::inp } as o .
+        q(?v) :- o::out(?v) .
+        ",
+        &[
+            ("pass", "@input inp . @output inp ."),
+            (
+                "outer",
+                "
+                @input x .
+                @output out .
+                @use pass { inp: x } as i .
+                out(?v) :- i::inp(?v) .
+                ",
+            ),
+        ],
+    )
+    .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(count(&engine, "q"), 1);
+}
+
 /// A module that uses itself is an error.
 #[test]
 fn a_module_that_uses_itself_is_an_error() {

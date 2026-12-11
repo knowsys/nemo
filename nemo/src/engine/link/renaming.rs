@@ -42,7 +42,7 @@ impl IdentifierRenaming for InstanceRenaming<'_> {
         if let Identifier::Qualified { module, name } = identifier {
             return match role {
                 IdentifierRole::TypeName => self.nested.resolve_type(module, name, span),
-                _ => self.nested.resolve(module, name, span),
+                _ => self.nested.lookup(module, name, span),
             }
             .map(Some);
         }
