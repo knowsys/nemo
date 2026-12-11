@@ -210,6 +210,12 @@ export interface WrittenRule {
   instances?: WrittenStatement[];
 }
 
+/** An export of the program: its predicate, and the name of the file that it writes. */
+export interface ExportSpec {
+  predicate: string;
+  fileName: string;
+}
+
 /** The number of evaluation errors of one kind. */
 export interface EvaluationErrorCount {
   kind: string;

@@ -51,7 +51,8 @@ build, for example `node nemo-wasm/examples/quickstart.mjs`.
   set, and `engine.setProgram(engine.program().concat(more))` adds statements to it.
   `discardDerivedFacts` drops the derived facts, so that `reason` derives them again.
 - Results: `rows`, `cursor` with `readRows`, `rowCount`, `predicates`, `exportFiles` (the program's
-  exports, as `{ "file.csv": Uint8Array, … }`) and `exportPredicate` (one predicate as CSV).
+  exports, as `{ "file.csv": Uint8Array, … }`), `exportSpecs` with `exportFile` (one of them) and
+  `exportPredicate` (one predicate as CSV).
 - Tracing: `trace`, `traceAscii`, `writtenRule`, and `treeForTable` and
   `tableEntriesForTreeNodes`, the queries of the Nemo web application's explanation view.
 

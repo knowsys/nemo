@@ -10,7 +10,7 @@ use wasm_bindgen_futures::future_to_promise;
 use nemo::{
     diagnostics::{Severity, render::SourceTexts},
     engine::{
-        PredicateCursor, PredicateSelection,
+        ExportSpec, PredicateCursor, PredicateSelection,
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
@@ -422,6 +422,18 @@ fn protocol_query<T: serde::de::DeserializeOwned>(query: &JsValue) -> Result<T, 
         .map_err(|_| js_sys::Error::new("the query cannot be converted to JSON"))?;
     serde_json::from_str(&json)
         .map_err(|error| js_sys::Error::new(&format!("invalid query: {error}")).into())
+}
+
+/// Returns an export as the bindings list and serialize it.
+///
+/// An export to standard output becomes one without a resource,
+/// since the bindings return the content of every export under its file name.
+fn with_file(spec: &ExportSpec) -> ExportSpec {
+    let mut spec = spec.clone();
+    if spec.is_stdout() {
+        spec.resource = None;
+    }
+    spec
 }
 
 #[wasm_bindgen]
@@ -1107,17 +1119,48 @@ impl NemoEngine {
         })
     }
 
+    /// Returns the program's exports, in the order of their `@export` directives,
+    /// as `{predicate, fileName}` objects.
+    ///
+    /// The file name is the `resource` of the directive, or else the predicate and the
+    /// extension of the format, as in `person.csv`, with `_` for every character of the
+    /// predicate other than a letter, a digit, `.`, `-` or `_`.
+    /// The name of an export with gzip compression ends with `.gz`.
+    /// An export with an empty `resource`, which elsewhere writes to standard output,
+    /// is named as one without a `resource`.
+    #[wasm_bindgen(js_name = "exportSpecs", unchecked_return_type = "ExportSpec[]")]
+    pub fn export_specs(&self) -> Result<JsValue, JsValue> {
+        #[derive(Serialize)]
+        struct Export<'a> {
+            predicate: &'a str,
+            #[serde(rename = "fileName")]
+            file_name: String,
+        }
+        let state = self.state();
+        let exports: Vec<Export> = state
+            .engine
+            .export_specs()
+            .iter()
+            .map(|spec| Export {
+                predicate: &spec.predicate,
+                file_name: with_file(spec).file_name(),
+            })
+            .collect();
+        protocol_value(&exports)
+    }
+
     /// Serializes the program's exports.
     ///
-    /// Returns an object that maps the file name of each export to its content as a
-    /// `Uint8Array`, which is compressed if the export says so.
+    /// Returns an object that maps the file name of each export, as `exportSpecs()` gives it,
+    /// to its content as a `Uint8Array`, which is compressed if the export says so.
+    /// Of two exports with the same file name, the object has the later one.
     #[wasm_bindgen(
         js_name = "exportFiles",
         unchecked_return_type = "Record<string, Uint8Array>"
     )]
     pub fn export_files(&mut self) -> Result<Object, JsValue> {
         let mut inner = self.inner.borrow_mut();
-        let specs = inner.engine.export_specs().to_vec();
+        let specs: Vec<ExportSpec> = inner.engine.export_specs().iter().map(with_file).collect();
         let tables = Object::new();
         for spec in specs {
             let bytes = inner
@@ -1128,6 +1171,28 @@ impl NemoEngine {
             Reflect::set(&tables, &JsValue::from_str(&spec.file_name()), &content)?;
         }
         Ok(tables)
+    }
+
+    /// Serializes the one of the program's exports that has the given file name.
+    ///
+    /// Returns what `exportFiles()` has under the name,
+    /// and throws for a name that no export has.
+    #[wasm_bindgen(js_name = "exportFile")]
+    pub fn export_file(&mut self, name: &str) -> Result<Uint8Array, JsValue> {
+        let mut inner = self.inner.borrow_mut();
+        let spec = inner
+            .engine
+            .export_specs()
+            .iter()
+            .rev()
+            .map(with_file)
+            .find(|spec| spec.file_name() == name)
+            .ok_or_else(|| js_sys::Error::new(&format!("no export has the file name `{name}`")))?;
+        let bytes = inner
+            .engine
+            .export_bytes(&spec)
+            .map_err(|diagnostic| inner.throw(diagnostic))?;
+        Ok(Uint8Array::from(bytes.as_slice()))
     }
 
     /// Serializes one predicate, exported or not, as comma-separated values with each value in
@@ -1142,7 +1207,7 @@ impl NemoEngine {
             .engine
             .row_count(predicate)
             .map_err(|diagnostic| inner.throw(diagnostic))?;
-        let spec = nemo::engine::ExportSpec::csv(predicate);
+        let spec = ExportSpec::csv(predicate);
         let bytes = inner
             .engine
             .export_bytes(&spec)

@@ -716,6 +716,81 @@ fn exports_serialize_to_bytes() {
 }
 
 #[wasm_bindgen_test]
+fn each_listed_export_serializes_by_its_file_name() {
+    let mut engine = NemoEngine::new();
+    let program = NemoProgram::parse(
+        String::from(
+            "p(1, alice) . q(2, bob) . r(3, <http://example.org/is>, 4) .\n\
+             @export p to csv .\n\
+             @export p to tsv { resource: \"out/pairs.tsv\" } .\n\
+             @export q to tsv { resource: \"\" } .\n\
+             @export r to ntriples { resource: \"\" } .",
+        ),
+        None,
+    );
+    engine.set_program(&program).expect("the program is set");
+    engine.reason().expect("reasoning reaches the fixpoint");
+    let specs: Array = engine.export_specs().expect("the exports convert").into();
+    let listed: Vec<(String, String)> = specs
+        .iter()
+        .map(|spec| {
+            let field = |name: &str| {
+                Reflect::get(&spec, &JsValue::from_str(name))
+                    .expect("a field")
+                    .as_string()
+                    .expect("a string")
+            };
+            (field("predicate"), field("fileName"))
+        })
+        .collect();
+    // The export to standard output has the name of one without a resource.
+    let expected = [
+        ("p", "p.csv"),
+        ("p", "out/pairs.tsv"),
+        ("q", "q.tsv"),
+        ("r", "r.nt"),
+    ];
+    assert_eq!(
+        listed
+            .iter()
+            .map(|(predicate, name)| (predicate.as_str(), name.as_str()))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let content = |engine: &mut NemoEngine, name: &str| {
+        let bytes = engine
+            .export_file(name)
+            .expect("a listed export serializes");
+        String::from_utf8(bytes.to_vec()).expect("the export is text")
+    };
+    assert_eq!(content(&mut engine, "p.csv").trim_end(), "1,alice");
+    assert_eq!(content(&mut engine, "out/pairs.tsv").trim_end(), "1\talice");
+    assert_eq!(content(&mut engine, "q.tsv").trim_end(), "2\tbob");
+    let files = engine.export_files().expect("exports serialize");
+    assert_eq!(
+        js_sys::Object::keys(&files)
+            .iter()
+            .filter_map(|name| name.as_string())
+            .collect::<Vec<_>>(),
+        ["p.csv", "out/pairs.tsv", "q.tsv", "r.nt"]
+    );
+    assert!(engine.export_file("p.tsv").is_err());
+    // A warning about an export names the file as the export is listed: RDF cannot write the
+    // fact of `r`, whose subject is a number.
+    assert_eq!(content(&mut engine, "r.nt"), "");
+    let reports: Array = engine.reports().into();
+    let warning = reports.get(reports.length() - 1);
+    let fields = Reflect::get(&warning, &JsValue::from_str("fields")).expect("the fields");
+    assert_eq!(
+        Reflect::get(&fields, &JsValue::from_str("resource"))
+            .expect("a field")
+            .as_string()
+            .as_deref(),
+        Some("r.nt")
+    );
+}
+
+#[wasm_bindgen_test]
 fn the_engine_continues_across_stages() {
     // Rows given after the fixpoint are deltas; the program set again with one more rule
     // keeps the stored data; another program refuses the given rows until they are
