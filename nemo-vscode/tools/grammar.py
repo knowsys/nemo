@@ -555,10 +555,12 @@ def grammar():
             # `not p(?x)` and `NOT p(?x)` negate an atom, as `~` does: the
             # word negates where a term follows it after a space, so that
             # `NOT(…)` stays a call, `not = ?x` a constant and `not:p` a
-            # prefix.
+            # prefix. The word is scoped as a keyword: the default themes
+            # give an operator the colour of plain text, which suits `~`
+            # but would leave a word looking like a name.
             "negation-word": {
                 "match": rf"{AFTER_NAME}(?:not|NOT){NOT_NAME}(?=\s+(?:{STARTS_NEGATED}))",
-                "name": "keyword.operator.negation.nemo",
+                "name": "keyword.other.negation.nemo",
             },
             # Builtin names are reserved exactly as written, like the
             # aggregates; scoped as keywords, they also stand apart from
