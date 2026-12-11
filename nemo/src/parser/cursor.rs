@@ -1,7 +1,7 @@
 //! The parser's state, a cursor over the token buffer,
 //! and the basic operations that the grammar uses to read the buffer.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::OnceCell};
 
 use nemo_physical::{
     diagnostics::{Diagnostic, Location},
@@ -48,6 +48,9 @@ pub(super) struct Parser<'a> {
     blocks: usize,
     /// The name of the end of the token buffer in messages, such as `the end of the input`.
     end: &'static str,
+    /// The [line starts](Span::line_starts) of the source text,
+    /// which are computed when a statement does not parse.
+    lines: OnceCell<Vec<usize>>,
 }
 
 /// The deepest nesting of terms that the parser accepts.
@@ -74,6 +77,7 @@ impl<'a> Parser<'a> {
             depth,
             blocks: 0,
             end,
+            lines: OnceCell::new(),
         }
     }
 
@@ -126,7 +130,10 @@ impl<'a> Parser<'a> {
             return (statements, parser.diagnostics);
         }
 
-        let lines = Span::line_starts(source);
+        let lines = parser
+            .lines
+            .take()
+            .unwrap_or_else(|| Span::line_starts(source));
         let diagnostics = parser
             .diagnostics
             .into_iter()
@@ -139,11 +146,16 @@ impl<'a> Parser<'a> {
     /// or up to the end of the input.
     ///
     /// A statement that does not parse becomes a diagnostic,
-    /// and parsing resumes after the next ` .`.
+    /// and parsing resumes where the next statement begins (see [recover](Self::recover)).
     /// A statement that fails only because it reaches a token that the lexer rejected
     /// adds no diagnostic, since the lexer has already reported one.
+    /// Parsing may resume before the token at which a statement failed.
+    /// A statement that then fails at or before that token adds no diagnostic either,
+    /// since the token has one.
     pub(super) fn statements_until(&mut self, end: &TokenKind) -> Vec<Statement> {
         let mut statements = Vec::new();
+        // The furthest position at which a statement failed.
+        let mut failure = None;
         while !self.at(end) && !self.at(&TokenKind::End) {
             let begin = self.position;
             match self.statement() {
@@ -151,19 +163,13 @@ impl<'a> Parser<'a> {
                 Err(diagnostic) => {
                     let repeats_lexer =
                         self.at(&TokenKind::Error) && diagnostic.code() == codes::EXPECTED;
-                    if !repeats_lexer {
+                    let repeats_parser = failure.is_some_and(|failure| self.position <= failure);
+                    if !repeats_lexer && !repeats_parser {
                         self.diagnostics.push(diagnostic);
                     }
 
-                    let open =
-                        self.tokens[begin..self.position]
-                            .iter()
-                            .fold(0usize, |open, token| match token.kind {
-                                TokenKind::BraceOpen => open + 1,
-                                TokenKind::BraceClose => open.saturating_sub(1),
-                                _ => open,
-                            });
-                    self.recover(open);
+                    failure = failure.max(Some(self.position));
+                    self.recover(begin);
                 }
             }
         }
@@ -404,18 +410,49 @@ impl<'a> Parser<'a> {
         .at(Some(token.span))
     }
 
-    /// Skips past the next ` .` token, which ends a statement, or to the end of the input.
+    /// Moves to where the next statement begins, after the statement that began at the token
+    /// `begin` failed at the current position.
     ///
-    /// Inside a `@module` block, it stops before a `}` that closes the block,
-    /// so that the block's other statements are parsed.
-    /// `braces` is the number of braces that the failed statement opened and left open,
-    /// so that the `}` of a map or of options does not close the block.
-    fn recover(&mut self, mut braces: usize) {
+    /// The broken statement ends with the next ` .`,
+    /// or before the next token that [begins a statement](Self::begins_statement),
+    /// so that a statement without its ` .` does not take the statement after it along.
+    /// If the broken statement was read into a line that begins a statement,
+    /// as `p(?x) :- q(?x),` reads the head of a rule on the next line as its own,
+    /// parsing resumes at the start of that line, before the current position.
+    ///
+    /// Inside a `@module` block, the broken statement also ends before a `}` that closes the
+    /// block, so that the block's other statements are parsed.
+    /// The `}` of a map or of options that the broken statement opened does not close the
+    /// block.
+    fn recover(&mut self, begin: usize) {
+        let failure = self.position;
+        let indentation = self.indentation(begin);
+
+        let line_start = (begin + 1..=failure)
+            .rev()
+            .find(|&index| self.starts_line(index));
+        if let Some(start) = line_start
+            && self.begins_statement(start, indentation)
+        {
+            self.position = start;
+            return;
+        }
+
+        let mut braces = self.tokens[begin..failure]
+            .iter()
+            .fold(0usize, |open, token| match token.kind {
+                TokenKind::BraceOpen => open + 1,
+                TokenKind::BraceClose => open.saturating_sub(1),
+                _ => open,
+            });
         loop {
             match self.peek() {
                 TokenKind::End => return,
                 TokenKind::Dot => {
                     self.advance();
+                    return;
+                }
+                _ if self.position > begin && self.begins_statement(self.position, indentation) => {
                     return;
                 }
                 TokenKind::BraceOpen => braces += 1,
@@ -426,6 +463,53 @@ impl<'a> Parser<'a> {
 
             self.advance();
         }
+    }
+
+    /// Returns whether a statement begins at the token at `index`,
+    /// as far as that can be told after a statement on a line indented by `indentation`
+    /// did not parse.
+    ///
+    /// The name of a directive and the `#[` of an attribute only ever begin a statement.
+    /// A name begins one if it is the first token on its line, and the line is not indented
+    /// deeper than `indentation`.
+    /// A statement that continues on further lines usually has them indented deeper.
+    fn begins_statement(&self, index: usize, indentation: usize) -> bool {
+        match self.tokens[index].kind {
+            TokenKind::At | TokenKind::AttributeOpen => true,
+            TokenKind::Ident | TokenKind::Iri | TokenKind::Colon => {
+                self.starts_line(index) && self.indentation(index) <= indentation
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns the [line starts](Span::line_starts) of the source text.
+    fn line_starts(&self) -> &[usize] {
+        self.lines.get_or_init(|| Span::line_starts(self.source))
+    }
+
+    /// Returns the index of the line of the source text that contains the byte at `offset`.
+    fn line(&self, offset: u32) -> usize {
+        self.line_starts()
+            .partition_point(|&start| start <= offset as usize)
+            - 1
+    }
+
+    /// Returns whether the token at `index` is the first one on its line.
+    fn starts_line(&self, index: usize) -> bool {
+        index.checked_sub(1).is_none_or(|previous| {
+            self.line(self.tokens[previous].span.end) < self.line(self.tokens[index].span.start)
+        })
+    }
+
+    /// Returns the number of spaces and tabs at the start of the line on which the token at
+    /// `index` begins.
+    fn indentation(&self, index: usize) -> usize {
+        let start = self.line_starts()[self.line(self.tokens[index].span.start)];
+        self.source.as_bytes()[start..]
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count()
     }
 }
 

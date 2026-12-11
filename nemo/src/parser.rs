@@ -1,8 +1,10 @@
 //! The parser, which turns source text into program components.
 //!
 //! The parser of a whole program recovers from errors statement by statement.
-//! A statement that does not parse becomes a diagnostic, the parser resumes after the next ` .`,
-//! and the other statements still parse.
+//! A statement that does not parse becomes a diagnostic, and the other statements still parse.
+//! The broken statement ends with the next ` .`, or before the next directive, attribute,
+//! or line that begins with a name and is not indented deeper than the line on which the
+//! broken statement begins.
 //!
 //! The public interface of the parser is the `parse` function of each component type.
 //! [Program::parse] returns the program together with all diagnostics.

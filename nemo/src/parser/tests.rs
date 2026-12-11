@@ -677,6 +677,57 @@ fn recovery_keeps_the_healthy_statements() {
     assert_eq!(program.to_string(), "good(1) .\ngood(2) .");
 }
 
+/// A statement without its ` .` ends before the next directive, attribute or line that
+/// begins a statement, so the statements after it still parse.
+#[test]
+fn a_statement_without_its_dot_ends_where_the_next_one_begins() {
+    for (source, kept) in [
+        // The broken statement fails at the first token of the next one.
+        ("p(?x\nq(1) .\nr(2) .", "q(1) .\nr(2) ."),
+        // It fails after it has read the start of the next statement as its own.
+        ("p(?x,\nq(1) .\nr(2) .", "q(1) .\nr(2) ."),
+        (
+            "p(?x) :- q(?x),\nr(?y) :- s(?y) .\nt(1) .",
+            "r(?y) :- s(?y) .\nt(1) .",
+        ),
+        // A directive and an attribute begin a statement in the middle of a line too.
+        ("p(?x :- q(?x) @output p .", "@output p ."),
+        (
+            "p(1 #[name(\"r\")] q(?x) :- p(?x) .",
+            "#[name(\"r\")] q(?x) :- p(?x) .",
+        ),
+        // The statements of a block are indented as the broken one is.
+        (
+            "@module m {\n    p(?x) :- q(?x\n    r(1) .\n}",
+            "@module m {\n    r(1) .\n}",
+        ),
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(
+            program.to_string(),
+            Program::parse(kept).0.to_string(),
+            "{source}"
+        );
+    }
+}
+
+/// A line that is indented deeper than the broken statement continues it,
+/// and so does a line that fails at the token at which the broken statement failed.
+#[test]
+fn the_lines_of_a_broken_statement_are_not_statements() {
+    for source in [
+        // `r(?y) .` is not a fact.
+        "p(?x) :-\n    q(?x ?y),\n    r(?y) .\ns(1) .",
+        // `r(?x) s(?x) .` fails at `s` as the rule does, which is reported once.
+        "p(?x) :- q(?x),\nr(?x) s(?x) .\ns(1) .",
+    ] {
+        let (program, diagnostics) = Program::parse(source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(program.to_string(), "s(1) .", "{source}");
+    }
+}
+
 /// A `@module` block ends at its `}` without a `.`, and the statements after it still parse.
 #[test]
 fn a_module_block_holds_statements_and_ends_at_its_brace() {
