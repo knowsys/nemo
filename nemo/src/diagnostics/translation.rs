@@ -304,9 +304,9 @@ diagnostic_kinds! {
                "expected a column format name, such as int, string, iri, any, or skip",
                explain "The `format` option contains something other than the names of \
                         column formats. A column format is named like the type of its \
-                        values, such as `int`, `string` or `iri`, or it is `any`, `nemo`, \
-                        `text` or `skip`. A `?` after a name, as in `int?`, makes the column \
-                        allow a missing value.";
+                        values, such as `int`, `string` or `iri`, or it is `any`, `json`, \
+                        `nemo`, `text` or `skip`. A `?` after a name, as in `int?`, makes the \
+                        column allow a missing value.";
         ColumnFormatCount { format: String, columns: Count, found: Count }
             => COLUMN_FORMAT_COUNT = 5102, error,
                "`format` lists {found} column format{found:#}, but a `{format}` source has \
@@ -327,14 +327,6 @@ diagnostic_kinds! {
                         format writes the text of a value without saying what the value is, \
                         so no value can be read back from it.",
                hint "read the column as `string`";
-        JsonTextFormat { format: String }
-            => JSON_TEXT_FORMAT = 5115, error,
-               "column format `{format}` cannot be used in JSON",
-               explain "The `nemo` format reads and writes a value as text in Nemo's \
-                        syntax. A JSON value is not text to read this way: it already is a \
-                        string, a number, a boolean, an array or an object.",
-               hint "use `any`, which reads each value as the string, number or other value \
-                     it is in JSON";
         ColumnNameCount { names: Count, columns: Count }
             => COLUMN_NAME_COUNT = 5105, error,
                "`columns` has {names} name{names:#} for {columns} column{columns:#}",
@@ -381,6 +373,14 @@ diagnostic_kinds! {
             => LIMIT_NOT_A_COUNT = 5114, error, "`{value}` is not a valid row limit",
                explain "The `limit` option is not a non-negative integer.",
                hint "give `limit` a non-negative integer, such as `limit: 100`";
+        JsonOnlyFormat { format: String }
+            => JSON_ONLY_FORMAT = 5115, error,
+               "column format `{format}` only applies to JSON",
+               explain "An import or export of delimiter-separated values was given a column \
+                        format that only applies to JSON. The `json` format reads and writes \
+                        a JSON value as it is, and a cell of delimiter-separated values is \
+                        text.",
+               hint "use `any`, for a cell that holds a value in Nemo's syntax, or `string`";
         BindingsOnFormat { format: String }
             => BINDINGS_ON_FORMAT = 5201, error,
                "a `{format}` import cannot have atoms in its `where` clause, only conditions",
@@ -514,7 +514,7 @@ diagnostic_kinds! {
                "skipped {dropped} fact{dropped:#} of `{predicate}` that the export format \
                 cannot write",
                explain "An export left out facts that its format cannot write: a value \
-                        outside the column format a CSV export declares for it, a term \
+                        outside the column format a CSV or JSON export declares for it, a term \
                         that RDF does not allow in its position, such as a literal as a \
                         subject, a statement that RDF/XML cannot carry, such as one with a \
                         control character in a string or with a predicate that is no name \

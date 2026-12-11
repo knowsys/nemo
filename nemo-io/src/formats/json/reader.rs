@@ -37,7 +37,7 @@ pub struct JsonReaderOptions {
     ///
     /// With keys, a record is an object.
     /// A key that is not named here is not read, and a named key that a record does not have
-    /// is a missing value.
+    /// is read as `null` is.
     pub columns: Option<Vec<String>>,
     /// The place of the array of records inside the document, as a JSON Pointer (RFC 6901),
     /// or `None` if the document is the array.
@@ -74,13 +74,12 @@ impl JsonReaderOptions {
 /// or has one record per line.
 /// A record is an array with one element per column,
 /// or an object if the options name the [keys](JsonReaderOptions::columns) of the columns.
-/// Each cell is read by its column's format:
-/// under [Any](ValueFormat::Any) the JSON value says what it is,
-/// and under any other format it is the bare form of a value.
+/// Each cell is read by its column's format, as the [module](crate::json) describes.
 ///
 /// A record of the wrong kind or length, and a cell that its format does not read,
 /// make the row malformed.
-/// `null` and an absent key are missing values:
+/// Under `any` and `json`, `null` and an absent key are nulls, each of its own.
+/// Under any other format they are missing values:
 /// a fresh null in a column that admits one, and counted apart in any other column.
 ///
 /// # Example
@@ -98,12 +97,14 @@ impl JsonReaderOptions {
 ///     ColumnFormat::optional(ValueFormat::Integer),
 /// ]);
 /// options.columns = Some(vec![String::from("name"), String::from("age")]);
-/// let text = r#"[{"name": "Alice", "age": 34}, {"name": "Bob"}, {"name": 7}]"#;
+/// let text = r#"[
+///     {"name": "Alice", "age": 34}, {"name": "Bob"}, {"name": "Eve", "age": "old"}
+/// ]"#;
 /// let loaded = JsonReader::new(options)
 ///     .read(text.as_bytes(), &mut Dictionary::new(), EvaluationContext::now())
 ///     .expect("the text is JSON");
 ///
-/// // Bob has no age, which his column admits, and a number is no name.
+/// // Bob has no age, which his column admits, and `old` is no integer.
 /// assert_eq!((loaded.rows.len(), loaded.counts.malformed), (2, 1));
 /// ```
 #[derive(Debug, Clone)]
@@ -316,7 +317,10 @@ impl Records<'_> {
                 (None, _) => None,
             };
             let delivered = self.intake.selection().keeps(column) && !unadmitted;
-            let mut null = |label: &str| self.blanks.null(label, dictionary);
+            let mut null = |label: Option<&str>| match label {
+                Some(label) => self.blanks.null(label, dictionary),
+                None => DataValue::null(dictionary.fresh_null()),
+            };
             match value::read(cell, *format, &mut null) {
                 JsonCell::Value(value) if delivered => self.kept.push(value),
                 JsonCell::Missing if delivered => {

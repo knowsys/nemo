@@ -1,0 +1,17 @@
+% A file from another tool knows nothing of Nemo. The `json` format reads
+% a JSON value as it is: an object is a map whatever its keys, so `@type`
+% is a key like any other, an array is a tuple, and each `null` is a new
+% null, at any depth, distinct from every other. Read with `any`, an
+% object with a key that starts with `@` is a value that says what it
+% is, and `@type` names no such value, so `tagged` reads no row of this
+% file.
+
+@import contact from json { resource: "sources/contacts.json",
+    columns: ("id", "contact"), format: (int, json) } .
+@import tagged from json { resource: "sources/contacts.json",
+    columns: ("id", "contact"), format: (int, any) } .
+
+kind(?id, ?type) :- contact(?id, ?contact), ?type = ?contact["@type"] .
+city(?id, ?city) :- contact(?id, ?contact), ?city = ?contact["address"]["city"] .
+
+@output contact, tagged, kind, city .

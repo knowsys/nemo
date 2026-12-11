@@ -76,8 +76,8 @@ DIRECTIVES = [
     "input", "module", "output", "parameter", "prefix", "type", "use",
 ]
 # The base types and the column formats: one vocabulary where a type
-# has a strict reading, plus the lexical formats `nemo` and `skip`.
-TYPES = ["any", "string", "langstring", "iri", "int", "double", "float", "decimal", "number", "datetime", "date", "time", "duration", "daytimeduration", "yearmonthduration", "bool", "null", "tuple", "map", "nemo", "skip"]
+# has a strict reading, plus the formats `json`, `nemo` and `skip`.
+TYPES = ["any", "string", "langstring", "iri", "int", "double", "float", "decimal", "number", "datetime", "date", "time", "duration", "daytimeduration", "yearmonthduration", "bool", "null", "tuple", "map", "json", "nemo", "skip"]
 # The aggregate scope word: `#sum(?v per ?w)`.
 # Only before a variable sigil, so the plain constant `per` keeps its
 # constant colour.

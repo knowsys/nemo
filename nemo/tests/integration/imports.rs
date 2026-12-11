@@ -1,13 +1,18 @@
 //! Imports: pruned columns, pushed filters, column formats, and the checks
 //! against declarations.
 
+use std::collections::HashSet;
+
 use nemo::{
     codes,
     engine::{Engine, PredicateSelection, remote::Progress},
     model::{Fact, Program},
     values::TypeSyntax,
 };
-use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    value::{DataValue, MapValue, TupleValue, ValueRef},
+};
 
 use crate::common::{
     TempDirectory, arities, check, count, extend, load_resources, one_error, parse, reported_count,
@@ -605,6 +610,30 @@ fn json_imports_are_typed_by_their_formats() {
     assert_eq!(reported_count(&engine, codes::MALFORMED_ROWS), Some(1));
 }
 
+/// A JSON import takes column formats as delimiter-separated values do, so a declaration that
+/// an import without formats does not fit points to the `format` option.
+#[test]
+fn a_declaration_outside_a_json_import_points_to_the_format_option() {
+    for format in ["json", "jsonl"] {
+        let problems = check(&format!(
+            "@declare p(int) . @import p from {format} {{ resource: \"p.{format}\" }} ."
+        ));
+        assert_eq!(problems.len(), 1, "{format}: {problems:?}");
+        assert_eq!(
+            problems[0].code(),
+            codes::IMPORT_OUTSIDE_DECLARATION,
+            "{format}: {problems:?}"
+        );
+        assert!(
+            problems[0]
+                .hints()
+                .iter()
+                .any(|hint| hint.contains("the format `int` with the `format` option")),
+            "{format}: {problems:?}"
+        );
+    }
+}
+
 /// The conditions of an import's `where` clause keep the rows for which they hold,
 /// and narrow the import's types, so a declaration can be proved against them
 /// even for a format that reads any term.
@@ -1063,20 +1092,21 @@ fn json_directives_check_their_options() {
     );
 }
 
-/// JSON has no cells of text, so `nemo` is refused on a JSON import and export and points at
-/// `any`, while a CSV file takes both.
-/// RDF statements take `any` and `skip` only.
+/// A cell of delimiter-separated values is text, so `csv`, `tsv` and `dsv` refuse the `json`
+/// format on imports and exports, with or without `?`, and point to `any`.
+/// JSON takes `json` and `nemo` alike, and RDF statements take only `any` and `skip`.
 #[test]
-fn the_nemo_format_needs_cells_of_text() {
+fn the_json_format_needs_json() {
     for directive in [
-        "@import p from json { resource: \"p.json\", format: (int, nemo) } .",
-        "@import p from jsonl { resource: \"p.jsonl\", format: (int, nemo?) } .",
-        "p(1, 2) . @export p to json { resource: \"p.json\", format: (int, nemo) } .",
+        "@import p from csv { resource: \"p.csv\", format: (int, json) } .",
+        "@import p from tsv { resource: \"p.tsv\", format: (json?, int) } .",
+        "@import p from dsv { resource: \"p.txt\", delimiter: \";\", format: json } .",
+        "p(1, 2) . @export p to csv { resource: \"p.csv\", format: (int, json) } .",
     ] {
         let problems = check(directive);
         assert_eq!(
             problems.first().map(Diagnostic::code),
-            Some(codes::JSON_TEXT_FORMAT),
+            Some(codes::JSON_ONLY_FORMAT),
             "{directive}: {problems:?}"
         );
         assert!(
@@ -1088,15 +1118,221 @@ fn the_nemo_format_needs_cells_of_text() {
         );
     }
 
-    let problems = check("@import p from csv { resource: \"p.csv\", format: (any, nemo) } .");
-    assert!(problems.is_empty(), "{problems:?}");
+    for directive in [
+        "@import p from json { resource: \"p.json\", format: (json, nemo) } .",
+        "@import p from jsonl { resource: \"p.jsonl\", format: (json?, nemo?) } .",
+        "p(1, 2) . @export p to json { resource: \"p.json\", format: (json, nemo) } .",
+    ] {
+        let problems = check(directive);
+        assert!(problems.is_empty(), "{directive}: {problems:?}");
+    }
+
     let problems =
-        check("@import g from ntriples { resource: \"g.nt\", format: (nemo, skip, any) } .");
+        check("@import g from ntriples { resource: \"g.nt\", format: (json, skip, any) } .");
     assert_eq!(
         problems.first().map(Diagnostic::code),
         Some(codes::TERM_COLUMN_FORMAT),
         "{problems:?}"
     );
+}
+
+/// Appends the ids of the nulls in a value, nested ones included, in order of occurrence.
+fn null_ids(value: ValueRef<'_>, into: &mut Vec<u64>) {
+    match value {
+        ValueRef::Null(id) => into.push(id),
+        ValueRef::Tuple(tuple) => tuple.elements().for_each(|element| null_ids(element, into)),
+        ValueRef::Map(map) => {
+            for (key, value) in map.pairs() {
+                null_ids(key, into);
+                null_ids(value, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Returns the ids of the nulls in some rows, nested ones included, in order of occurrence,
+/// and checks that no null occurs twice.
+fn distinct_nulls(rows: &[Vec<DataValue>]) -> Vec<u64> {
+    let mut nulls = Vec::new();
+    for value in rows.iter().flatten() {
+        null_ids(value.as_ref(), &mut nulls);
+    }
+    let distinct: HashSet<u64> = nulls.iter().copied().collect();
+    assert_eq!(distinct.len(), nulls.len(), "a null occurs twice: {rows:?}");
+
+    nulls
+}
+
+/// The `json` format reads a JSON value as it is, also from a tool that knows nothing of Nemo:
+/// an object is a map whatever its keys, an `@type` key included, and each `null` is a new
+/// null at any depth, so every row is read and no two nulls are the same.
+#[test]
+fn the_json_format_reads_json_values_as_they_are() {
+    let mut engine = load_resources(
+        r#"@import person from json { resource: "people.json",
+               columns: ("id", "data"), format: (int, json) } .
+           @output person ."#,
+        &[(
+            "people.json",
+            r#"[
+                {"id": 1, "data": {"@type": "Person", "tags": ["a", null], "rating": 4.5}},
+                {"id": 2, "data": {"@type": "Person", "address": {"city": null}}},
+                {"id": 3, "data": null}
+            ]"#,
+        )],
+    );
+    assert!(engine.reports().is_empty(), "{:?}", engine.reports());
+
+    let mut read = engine.rows("person").expect("registered");
+    read.sort();
+    let nulls = distinct_nulls(&read);
+    assert_eq!(nulls.len(), 3, "{read:?}");
+
+    // The pairs of a map are in the order of their keys, so the nulls are met in this order.
+    let null = |index: usize| DataValue::null(nulls[index]);
+    let map = |pairs: Vec<(&str, DataValue)>| {
+        let pairs = pairs
+            .into_iter()
+            .map(|(key, value)| (DataValue::string(key), value));
+        DataValue::map(MapValue::new(pairs).expect("the keys differ"))
+    };
+    let person = DataValue::string("Person");
+    assert_eq!(
+        read,
+        vec![
+            vec![
+                DataValue::integer(1),
+                map(vec![
+                    ("@type", person.clone()),
+                    ("rating", DataValue::double(4.5)),
+                    (
+                        "tags",
+                        DataValue::tuple(TupleValue::new(vec![DataValue::string("a"), null(0)])),
+                    ),
+                ]),
+            ],
+            vec![
+                DataValue::integer(2),
+                map(vec![
+                    ("@type", person),
+                    ("address", map(vec![("city", null(1))])),
+                ]),
+            ],
+            vec![DataValue::integer(3), null(2)],
+        ]
+    );
+}
+
+/// Under `any`, `null` and an absent key are new nulls, at any depth, so the import reads
+/// every row. Under a format such as `string`, they are missing values that need a `?`,
+/// and an array makes its row malformed.
+#[test]
+fn null_under_any_is_a_new_null() {
+    let mut engine = load_resources(
+        r#"@import loose from json { resource: "p.json",
+               columns: ("id", "value"), format: (int, any) } .
+           @import strict from json { resource: "p.json",
+               columns: ("id", "value"), format: (int, string) } .
+           @output loose, strict ."#,
+        &[(
+            "p.json",
+            r#"[{"id": 1, "value": null}, {"id": 2}, {"id": 3, "value": [null]},
+                {"id": 4, "value": "x"}]"#,
+        )],
+    );
+
+    let loose = engine.rows("loose").expect("registered");
+    assert_eq!(loose.len(), 4, "{loose:?}");
+    assert_eq!(distinct_nulls(&loose).len(), 3, "{loose:?}");
+
+    assert_eq!(rows(&mut engine, "strict"), ["4,\"x\""]);
+    assert_eq!(reported_count(&engine, codes::MISSING_VALUE_ROWS), Some(2));
+    assert_eq!(reported_count(&engine, codes::MALFORMED_ROWS), Some(1));
+}
+
+/// A column with a format other than `any` and `json` reads the text of its cell as it reads a
+/// cell of a CSV file: the content of a JSON string, or the spelling of a number or a boolean.
+/// So the first two records are one fact, and an array makes its row malformed.
+#[test]
+fn typed_json_columns_read_strings_and_numbers_alike() {
+    let mut engine = load_resources(
+        r#"@import offer from json { resource: "offers.json",
+               format: (decimal, double, string, bool) } .
+           @output offer ."#,
+        &[(
+            "offers.json",
+            r#"[["19.99", "INF", 5, "true"],
+                [19.99, "INF", "5", true],
+                [[19, 99], "INF", "5", true]]"#,
+        )],
+    );
+    assert_eq!(
+        engine.rows("offer").expect("registered"),
+        vec![vec![
+            DataValue::decimal_from_lexical("19.99").expect("it is a decimal"),
+            DataValue::double(f64::INFINITY),
+            DataValue::string("5"),
+            DataValue::boolean(true),
+        ]]
+    );
+    assert_eq!(reported_count(&engine, codes::MALFORMED_ROWS), Some(1));
+}
+
+/// In JSON, the `nemo` format reads a string, a number or a boolean as one term in Nemo's
+/// syntax, and writes each value as a string in that syntax,
+/// so it reads and writes values that JSON lacks, such as IRIs and labeled tuples.
+#[test]
+fn the_nemo_format_reads_and_writes_terms_in_json() {
+    let mut engine = load_resources(
+        r#"@import p from json { resource: "p.json", format: (nemo, nemo) } .
+           @export p to json { resource: "out.json", format: (nemo, nemo) } ."#,
+        &[(
+            "p.json",
+            r#"[["<http://example.org/a>", "point(1, 2)"], ["\"hallo\"@de", 5]]"#,
+        )],
+    );
+    assert_eq!(
+        rows(&mut engine, "p"),
+        ["\"hallo\"@de,5", "<http://example.org/a>,point(1, 2)"]
+    );
+
+    let spec = engine.export_specs()[0].clone();
+    let written = String::from_utf8(engine.export_bytes(&spec).expect("the export writes"))
+        .expect("JSON is text");
+    for record in [
+        r#"["<http://example.org/a>", "point(1, 2)"]"#,
+        r#"["\"hallo\"@de", "5"]"#,
+    ] {
+        assert!(written.contains(record), "{record} in {written}");
+    }
+}
+
+/// A `json` column holds the kinds of values that JSON has: strings, booleans, integers,
+/// doubles, tuples, maps and nulls. A declaration that leaves out one of them is refused,
+/// and one that allows them all is accepted.
+#[test]
+fn json_columns_are_typed_by_the_kinds_of_json_values() {
+    let source = |declared: &str| {
+        format!(
+            "@declare j(id: int, data: {declared}) .
+             @import j from json {{ resource: \"data.json\", format: (int, json) }} .
+             @output j ."
+        )
+    };
+
+    for narrower in ["map", "string | bool | int | double | tuple | map"] {
+        let problems = check(&source(narrower));
+        assert_eq!(problems.len(), 1, "{narrower}: {problems:?}");
+        assert_eq!(
+            problems[0].code(),
+            codes::IMPORT_OUTSIDE_DECLARATION,
+            "{narrower}: {problems:?}"
+        );
+    }
+
+    let problems = check(&source("string | bool | int | double | tuple | map | null"));
+    assert!(problems.is_empty(), "{problems:?}");
 }
 
 /// A program that names the column format `term` is pointed to `any`.

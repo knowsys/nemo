@@ -8,6 +8,7 @@ value("labeled", point(1, 2)) .
 value("langstring", "hallo"@de) .
 value("large", 123456789012345678901234567890) .
 value("map", {"inner": (1, (2, 3))}) .
+value("nothing", _:1) .
 value("null", _:0) .
 value("same", _:0) .
 value("string", "Größe") .

@@ -651,11 +651,13 @@ impl<'a> Validator<'a> {
                     let kind = TypeSyntax::of(column_type).to_string();
                     let declared_syntax = TypeSyntax::of(declared).to_string();
 
-                    // Only a DSV format can read a column in a chosen format,
+                    // Only delimiter-separated values and JSON read a column in a chosen format,
                     // and only some types have a format of their name.
                     let elsewhere = "import into a predicate without a declaration and copy the \
                                      values you need with a rule";
-                    let hint = if !import.format.is_dsv() {
+                    let takes_formats = import.format.is_dsv()
+                        || matches!(import.format, FileFormat::Json | FileFormat::Jsonl);
+                    let hint = if !takes_formats {
                         format!("declare the argument as {kind}, or {elsewhere}")
                     } else if ValueFormat::from_name(&declared_syntax).is_some() {
                         format!(

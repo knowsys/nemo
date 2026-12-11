@@ -3,8 +3,9 @@
 % are read as they are, an array as a tuple and an object as a map, and
 % every other value is an object with an `@` key that names its format.
 % The spelling of a number decides: `2.0` is a double, and `2` an
-% integer. An object with an unknown `@` key makes its row malformed,
-% and `null` is a missing value, which a column admits only by a `?`.
+% integer. `{"@null": 5}` names the same null wherever the file has it,
+% while each `null` is a new null of its own. An object with an unknown
+% `@` key makes its row malformed.
 
 @import value from json { resource: "sources/values.json" } .
 

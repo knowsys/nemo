@@ -284,7 +284,7 @@ fn column_names(value: ValueRef<'_>) -> Option<Vec<String>> {
 
 /// Checks the `columns` and `format` options of a directive in `format` against each other:
 /// there is one name per column format, an import has no column format that only writes,
-/// and JSON has no column format that reads or writes text.
+/// and delimiter-separated values have no column format that only applies to JSON.
 fn check_columns(
     format: FileFormat,
     options: &DirectiveOptions,
@@ -314,15 +314,16 @@ fn check_columns(
         .at(formats.value_span));
     }
 
-    if matches!(format, FileFormat::Json | FileFormat::Jsonl)
+    // A cell of delimiter-separated values is text, not a JSON value.
+    if format.is_dsv()
         && let Some(formats) = &options.formats
-        && let Some(text) = formats
+        && let Some(json) = formats
             .value
             .iter()
-            .find(|column| column.value == ValueFormat::Nemo)
+            .find(|column| column.value == ValueFormat::Json)
     {
-        return Err(TranslationError::JsonTextFormat {
-            format: text.to_string(),
+        return Err(TranslationError::JsonOnlyFormat {
+            format: json.to_string(),
         }
         .at(formats.value_span));
     }

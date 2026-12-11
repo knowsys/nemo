@@ -1,0 +1,7 @@
+[
+  {"id": 1, "contact": {"@type": "Person", "name": "Alice", "rating": 4.5,
+                        "address": {"city": "Dresden", "zip": "01069"}}},
+  {"id": 2, "contact": {"@type": "Person", "name": "Bob", "tags": ["new", null],
+                        "address": {"city": "Berlin", "zip": null}}},
+  {"id": 3, "contact": {"@type": "Organization", "name": "ACME", "address": null}}
+]

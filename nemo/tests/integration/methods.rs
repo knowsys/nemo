@@ -353,29 +353,39 @@ fn a_predicate_that_no_output_needs_is_refused_alike_by_reads_and_exports() {
     assert_eq!(exported.message(), read.message());
 }
 
-/// A JSON export refuses the `nemo` format also when it is given through the API,
-/// since the format writes no JSON value.
+/// An export of delimiter-separated values refuses the `json` format also when it is given
+/// through the API, since a cell is text and not a JSON value, while a JSON export takes it.
 #[test]
-fn a_json_export_refuses_the_nemo_format() {
+fn only_a_json_export_takes_the_json_format() {
     let mut engine = Engine::new();
     engine
         .set_program(parse("p(1, \"a\") ."))
         .expect("the program loads");
     engine.reason().expect("reasoning reaches the fixpoint");
 
+    let formats = Some(vec![
+        ColumnFormat::new(ValueFormat::Any),
+        ColumnFormat::new(ValueFormat::Json),
+    ]);
     let mut spec = ExportSpec::csv("p");
-    spec.format = ExportFormat::Json {
-        lines: false,
-        formats: Some(vec![
-            ColumnFormat::new(ValueFormat::Any),
-            ColumnFormat::new(ValueFormat::Nemo),
-        ]),
+    spec.format = ExportFormat::Dsv {
+        delimiter: b',',
+        extension: String::from("csv"),
+        formats: formats.clone(),
         columns: None,
     };
     let problem = engine
         .export_bytes(&spec)
-        .expect_err("JSON has no cells of text");
-    assert_eq!(problem.code(), codes::JSON_TEXT_FORMAT, "{problem:?}");
+        .expect_err("a cell of CSV is text");
+    assert_eq!(problem.code(), codes::JSON_ONLY_FORMAT, "{problem:?}");
+
+    spec.format = ExportFormat::Json {
+        lines: true,
+        formats,
+        columns: None,
+    };
+    let written = engine.export_bytes(&spec).expect("JSON takes `json`");
+    assert_eq!(String::from_utf8_lossy(&written).trim_end(), r#"[1, "a"]"#);
 }
 
 /// An export directive with an option that only applies to reading fails the load.

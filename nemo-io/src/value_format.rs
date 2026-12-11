@@ -15,6 +15,7 @@ use nemo_physical::value::{
 ///
 /// [Nemo](Self::Nemo) reads a cell as a constant in Nemo's term syntax, which says what its
 /// value is, and [Any](Self::Any) reads a value as the resource itself writes it.
+/// [Json](Self::Json) reads a JSON value as it is.
 /// [Text](Self::Text) only writes, and [Skip](Self::Skip) neither reads nor writes.
 /// Every other format is *typed*: it reads only values of its own [domains](Self::domains),
 /// and a cell that does not contain such a value makes its row malformed.
@@ -25,7 +26,7 @@ pub enum ValueFormat {
     ///
     /// In delimiter-separated values, this is [Nemo](Self::Nemo).
     /// In JSON, a value is read and written as JSON writes it, with a tag for each kind of value
-    /// that JSON lacks.
+    /// that JSON lacks, and each `null` is a null of its own.
     /// Where a source writes terms itself, as RDF and SPARQL results do,
     /// it is the term as written, and the only format besides [Skip](Self::Skip).
     Any,
@@ -46,8 +47,17 @@ pub enum ValueFormat {
     /// A null label, such as `_:5`, names the same null throughout one resource
     /// and another null in another resource.
     ///
-    /// JSON has no cells of text, so in JSON the format reads and writes no value.
+    /// In JSON, a cell is a string that holds the constant, such as `"<http://example.org/a>"`,
+    /// or a number or a boolean, which is read by its spelling.
+    /// A value is written as such a string.
     Nemo,
+    /// A JSON value as it is, without tags: a string, a boolean, an integer, a double,
+    /// a tuple without a label (an array), a map without a label whose keys are strings
+    /// (an object), or a null (`null`), at any depth.
+    ///
+    /// Each `null` is a null of its own, and a value of any other kind has no form.
+    /// In delimiter-separated values, the format reads and writes no cell.
+    Json,
     /// The cell as it is, as a plain string.
     String,
     /// The cell as it is, as an IRI, if it is a [valid](Iri::is_valid) one.
@@ -93,6 +103,10 @@ pub enum ValueFormat {
     /// a language string without its tag, and any other literal as its lexical form.
     /// A null, a tuple and a map have no lexical form and are written in term syntax.
     /// The text does not say what its value is, so the format reads no cell.
+    ///
+    /// In JSON, a boolean, a null, a tuple and a map are written in JSON's own form,
+    /// and so is a number whose text is a JSON number;
+    /// every other value is a string that holds its lexical form.
     Text,
     /// A column that is not read.
     ///
@@ -104,12 +118,14 @@ pub enum ValueFormat {
 impl ValueFormat {
     /// The names that [from_name](Self::from_name) accepts, as one comma-separated list.
     pub const NAMES: &str = "int, double, decimal, number, float, bool, string, langstring, iri, \
-        datetime, date, time, duration, daytimeduration, yearmonthduration, any, nemo, text, skip";
+        datetime, date, time, duration, daytimeduration, yearmonthduration, any, nemo, json, text, \
+        skip";
 
     /// Every format.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         ValueFormat::Any,
         ValueFormat::Nemo,
+        ValueFormat::Json,
         ValueFormat::String,
         ValueFormat::Iri,
         ValueFormat::Integer,
@@ -149,6 +165,7 @@ impl ValueFormat {
             "yearmonthduration" => ValueFormat::YearMonthDuration,
             "any" => ValueFormat::Any,
             "nemo" => ValueFormat::Nemo,
+            "json" => ValueFormat::Json,
             "text" => ValueFormat::Text,
             "skip" => ValueFormat::Skip,
             _ => return None,
@@ -175,6 +192,7 @@ impl ValueFormat {
             ValueFormat::YearMonthDuration => "yearmonthduration",
             ValueFormat::Any => "any",
             ValueFormat::Nemo => "nemo",
+            ValueFormat::Json => "json",
             ValueFormat::Text => "text",
             ValueFormat::Skip => "skip",
         }
@@ -187,6 +205,13 @@ impl ValueFormat {
     pub fn domains(&self) -> DomainSet {
         match self {
             ValueFormat::Any | ValueFormat::Nemo => DomainSet::ANY,
+            ValueFormat::Json => DomainSet::STRING
+                .union(DomainSet::BOOLEAN)
+                .union(DomainSet::INTEGER)
+                .union(DomainSet::DOUBLE)
+                .union(DomainSet::TUPLE)
+                .union(DomainSet::MAP)
+                .union(DomainSet::NULL),
             ValueFormat::String => DomainSet::STRING,
             ValueFormat::Iri => DomainSet::IRI,
             ValueFormat::Integer => DomainSet::INTEGER,
@@ -257,7 +282,7 @@ impl ValueFormat {
             }
             ValueFormat::String => return Some(ReadValue::String(cell)),
             ValueFormat::Iri => return Iri::is_valid(cell).then_some(ReadValue::Iri(cell)),
-            ValueFormat::Text | ValueFormat::Skip => return None,
+            ValueFormat::Json | ValueFormat::Text | ValueFormat::Skip => return None,
             ValueFormat::Decimal => DataValue::decimal_from_lexical(cell)?,
             ValueFormat::Number => {
                 let integer = ValueFormat::Integer.datatype()?;
@@ -294,7 +319,7 @@ impl ValueFormat {
     /// - A typed format writes only values of its own domains,
     ///   as their lexical forms without a datatype.
     ///   [Iri](Self::Iri) writes only an IRI that it reads back, a [valid](Iri::is_valid) one.
-    /// - No value fits [Skip](Self::Skip).
+    /// - No value fits [Json](Self::Json) or [Skip](Self::Skip).
     ///
     /// Nothing is appended for a value that does not fit.
     pub fn write_into(&self, value: ValueRef<'_>, cell: &mut String) -> bool {
@@ -382,12 +407,17 @@ impl Display for ValueFormat {
 ///   so the column also holds nulls.
 ///   Without the marker, a row with a missing value is skipped and
 ///   [counted](crate::load::RowCounts::missing).
-/// - Written under the marker, a null is a missing value,
-///   and a value whose cell would be empty has no form ([write_into](Self::write_into)).
+/// - Written under the marker, a null is a missing value.
 ///
-/// In delimiter-separated values the missing value is the empty cell.
+/// In delimiter-separated values the missing value is the empty cell,
+/// so under the marker a value whose cell would be empty has no form
+/// ([write_into](Self::write_into)).
 /// Without the marker, a format that reads the empty text, as `string` does,
 /// reads the empty cell as that value.
+///
+/// In JSON the missing value is `null` or an absent key.
+/// [Any](ValueFormat::Any) and [Json](ValueFormat::Json) read either as a null of its own,
+/// with or without the marker, so no row misses a value in their columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnFormat {
     /// How a cell that holds a value is read and written.
@@ -597,6 +627,42 @@ mod tests {
 
         assert_eq!(read(ValueFormat::Text, "plain"), None);
         assert!(ValueFormat::Text.domains().is_empty());
+    }
+
+    /// The `json` format holds the values of JSON's own kinds and nulls,
+    /// and reads and writes no cell of delimiter-separated values.
+    #[test]
+    fn the_json_format_holds_json_values_and_no_cells() {
+        let domains = ValueFormat::Json.domains();
+        for domain in [
+            ValueDomain::String,
+            ValueDomain::Boolean,
+            ValueDomain::Integer,
+            ValueDomain::Double,
+            ValueDomain::Tuple,
+            ValueDomain::Map,
+            ValueDomain::Null,
+        ] {
+            assert!(domains.contains(domain), "{domain:?}");
+        }
+        for domain in [
+            ValueDomain::Iri,
+            ValueDomain::Decimal,
+            ValueDomain::Float,
+            ValueDomain::LanguageString,
+            ValueDomain::Date,
+            ValueDomain::Other,
+        ] {
+            assert!(!domains.contains(domain), "{domain:?}");
+        }
+
+        for cell in ["1", "\"a\"", "[1]"] {
+            assert_eq!(read(ValueFormat::Json, cell), None, "cell {cell:?}");
+        }
+        assert_eq!(
+            ValueFormat::Json.write(DataValue::integer(1).as_ref()),
+            None
+        );
     }
 
     /// The `nemo` format writes a value in term syntax and reads it back,

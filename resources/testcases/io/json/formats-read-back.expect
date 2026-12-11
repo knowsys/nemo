@@ -1,0 +1,2 @@
+offer("coffee", {"origin": "Peru", "roast": ("medium", 3)}, <http://example.org/coffee>, "Kaffee"@de, 2.5d) .
+offer("ebook", {"formats": ("epub", "pdf"), "pages": 120}, ebook(42), "Buch"@de, "INF"^^<http://www.w3.org/2001/XMLSchema#double>) .

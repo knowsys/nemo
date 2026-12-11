@@ -49,10 +49,8 @@ impl JsonWriterOptions {
 /// or the lines of a resource without an enclosing array.
 /// A record is an array with one element per column,
 /// or an object if the options name the [keys](JsonWriterOptions::columns) of the columns.
-/// Each value is written by its column's format:
-/// under [Any](ValueFormat::Any) the JSON value says what it is,
-/// and under any other format it is the bare form of the value.
-/// A [JsonReader](super::JsonReader) with the same options reads the rows back.
+/// Each value is written by its column's format, as the [module](crate::json) describes,
+/// which also says what a [JsonReader](super::JsonReader) with the same options reads back.
 ///
 /// A row with a value that has no form in its column's format is dropped and counted.
 #[derive(Debug, Clone)]
