@@ -14,7 +14,7 @@ use nemo::{
         remote::{Failure, PendingRequest, Progress, RequestId, Response},
     },
     trace::TraceResponse,
-    values::{DataValue, DomainSet, TermPart, Type, TypeSyntax},
+    values::{DataValue, DomainSet, FileFormat, TermPart, Type, TypeSyntax},
 };
 
 use crate::{
@@ -1121,19 +1121,39 @@ impl NemoEngine {
         Ok(tables)
     }
 
-    /// Serializes one predicate, exported or not, as comma-separated values with each value in
-    /// Nemo syntax.
+    /// Serializes one predicate, exported or not, in a format, which is `"csv"` if none is
+    /// given.
     ///
-    /// Returns the bytes, and throws as `rows` does.
+    /// The bytes are those of the file that the directive `@export predicate to format .`
+    /// writes.
+    /// Comma- and tab-separated values have each value in Nemo syntax,
+    /// and an RDF serialization writes the program's `@base` and `@prefix` declarations and
+    /// abbreviates IRIs by them.
+    /// Facts that the format cannot write are left out, with a warning among the `reports`.
+    ///
+    /// Returns the bytes.
+    /// Throws as `rows` does, and for a name that is no format.
+    /// Throws for an RDF serialization of a predicate that has facts but not three arguments,
+    /// or four for `"nquads"` and `"trig"`, with the graph first.
     #[wasm_bindgen(js_name = "exportPredicate")]
-    pub fn export_predicate(&mut self, predicate: &str) -> Result<Uint8Array, JsValue> {
+    pub fn export_predicate(
+        &mut self,
+        predicate: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "ExportFormat")] format: Option<String>,
+    ) -> Result<Uint8Array, JsValue> {
+        let name = format.as_deref().unwrap_or("csv");
+        let format = FileFormat::from_name(name)
+            .ok_or_else(|| js_sys::Error::new(&format!("`{name}` is not a format")))?;
         let mut inner = self.inner.borrow_mut();
         // A predicate that cannot be read throws here, as it does for `rows`.
         inner
             .engine
             .row_count(predicate)
             .map_err(|diagnostic| inner.throw(diagnostic))?;
-        let spec = nemo::engine::ExportSpec::csv(predicate);
+        let spec = inner
+            .engine
+            .export_spec(predicate, format)
+            .map_err(|diagnostic| inner.throw(diagnostic))?;
         let bytes = inner
             .engine
             .export_bytes(&spec)

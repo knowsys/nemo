@@ -1,6 +1,12 @@
-//! RDF exports: the column count the format takes, and the rows without an RDF form.
+//! RDF exports: the column count the format takes, the rows without an RDF form,
+//! and the export of a predicate that the program does not export.
 
-use nemo::{codes, engine::Engine, model::Program};
+use nemo::{
+    codes,
+    engine::Engine,
+    model::Program,
+    values::{FileFormat, RdfVariant},
+};
 
 use super::run;
 use crate::common::one_error;
@@ -42,4 +48,32 @@ t("no subject", <http://example.org/p>, 2) .
         "the dropped row is reported: {:?}",
         engine.reports()
     );
+}
+
+/// The export of a predicate in an RDF format abbreviates IRIs by the program's prefixes,
+/// as an export that the program declares does,
+/// and a format that cannot do without an option gives no export.
+#[test]
+fn a_predicate_exports_in_a_format_without_a_directive() {
+    let mut engine =
+        run("@prefix ex: <http://example.org/> .\nknows(ex:ann, ex:knows, ex:bob) .\n");
+    let spec = engine
+        .export_spec("knows", FileFormat::Rdf(Some(RdfVariant::Turtle)))
+        .expect("Turtle needs no option");
+    assert_eq!(spec.file_name(), "knows.ttl");
+    let bytes = engine.export_bytes(&spec).expect("the export writes");
+    let text = String::from_utf8(bytes).expect("text");
+    assert!(text.contains("@prefix ex: <http://example.org/>"), "{text}");
+    assert!(text.contains("ex:ann ex:knows ex:bob"), "{text}");
+
+    for (format, code) in [
+        (FileFormat::Dsv, codes::OPTION_MISSING),
+        (FileFormat::Rdf(None), codes::OPTION_MISSING),
+        (FileFormat::Sparql, codes::UNSUPPORTED),
+    ] {
+        let problem = engine
+            .export_spec("knows", format)
+            .expect_err("the format needs what no option gives");
+        assert_eq!(problem.code(), code, "{format}: {problem:?}");
+    }
 }

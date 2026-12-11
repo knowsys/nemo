@@ -13,7 +13,7 @@ use nemo_io::{
     codes,
     compression::Compression,
     dsv::{DsvWriter, DsvWriterOptions},
-    file_format::RdfVariant,
+    file_format::{FileFormat, RdfVariant},
     json::{JsonWriter, JsonWriterOptions},
     rdf::{RdfWriter, RdfWriterOptions},
     value_format::{ColumnFormat, ValueFormat},
@@ -23,12 +23,13 @@ use nemo_physical::{diagnostics::Diagnostic, management::ColumnOrder, value::Val
 
 use crate::{
     diagnostics::{AboutResource, EngineError, TranslationError},
-    engine::{Engine, stores::decode_stored},
+    engine::{Engine, compile::translation::exports::spec_without_options, stores::decode_stored},
 };
 
 /// One export: the predicate, and the file and serialization to write it to.
 ///
-/// [export_specs](Engine::export_specs) returns the program's export directives in this form.
+/// [export_specs](Engine::export_specs) returns the program's export directives in this form,
+/// and [export_spec](Engine::export_spec) the export of any predicate in a format.
 ///
 /// # Example
 ///
@@ -373,6 +374,38 @@ impl Engine {
         }
 
         Ok(())
+    }
+
+    /// Returns the specification that writes a predicate in a format,
+    /// as the export directive without options gives it: `@export predicate to format .`
+    ///
+    /// The export writes every fact of the predicate to the file that
+    /// [ExportSpec::file_name] names.
+    /// Delimiter-separated values and JSON have each column in the
+    /// [Any](crate::values::ValueFormat::Any) format,
+    /// and an RDF serialization writes the program's base IRI and prefixes and abbreviates
+    /// IRIs by them.
+    /// `predicate` is the resolved name of the predicate.
+    /// It is checked when the export is written:
+    /// [export_bytes](Self::export_bytes) and [export_only](Self::export_only) return the
+    /// error for a predicate that they cannot write.
+    ///
+    /// # Errors
+    ///
+    /// - Returns [OPTION_MISSING](crate::codes::OPTION_MISSING) for
+    ///   [Dsv](FileFormat::Dsv), which needs a delimiter,
+    ///   and for the generic RDF format, which takes its serialization from the name of its
+    ///   resource.
+    /// - Returns [UNSUPPORTED](crate::codes::UNSUPPORTED) for [Sparql](FileFormat::Sparql),
+    ///   which is only imported.
+    /// - Returns [FEATURE_UNAVAILABLE](crate::codes::FEATURE_UNAVAILABLE) for
+    ///   [Parquet](FileFormat::Parquet) in a build without the `parquet` feature.
+    pub fn export_spec(
+        &self,
+        predicate: &str,
+        format: FileFormat,
+    ) -> Result<ExportSpec, Diagnostic> {
+        spec_without_options(predicate.to_owned(), format, &self.translation.scope)
     }
 
     /// Returns the bytes that [export_only](Self::export_only) would write to the file of one

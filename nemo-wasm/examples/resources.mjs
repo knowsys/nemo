@@ -44,8 +44,10 @@ for (const [name, bytes] of Object.entries(engine.exportFiles())) {
     console.log(`${name}:\n${decoder.decode(bytes)}`);
 }
 
-// Any output can be serialized as CSV, whether the program exports it or not.
+// Any output can be serialized, whether the program exports it or not: as CSV, or in the
+// format that is named.
 console.log(decoder.decode(engine.exportPredicate("visited")));
+console.log(decoder.decode(engine.exportPredicate("visited", "jsonl")));
 
 // Rows given after the program is set are new facts, and the next run continues from them.
 engine.addRows("trip", [[city("Dresden"), 3]]);

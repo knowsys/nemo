@@ -803,28 +803,28 @@ impl Validator<'_> {
             })
             .collect()
     }
+}
 
-    /// Returns the variant of an RDF format,
-    /// and resolves the generic `rdf` format by the resource's extension.
-    ///
-    /// Fails if the generic format has no resource to resolve by,
-    /// or if the extension names no variant.
-    pub(super) fn rdf_variant(
-        &self,
-        format: FileFormat,
-        resource: Option<&str>,
-        span: Option<Span>,
-    ) -> Result<RdfVariant, Diagnostic> {
-        if resource.is_none() && format == FileFormat::Rdf(None) {
-            return Err(TranslationError::OptionMissing {
-                format: format.name().to_owned(),
-                option: String::from("resource"),
-            }
-            .at(span));
+/// Returns the variant of an RDF format,
+/// and resolves the generic `rdf` format by the resource's extension.
+///
+/// Fails if the generic format has no resource to resolve by,
+/// or if the extension names no variant.
+/// `span` is the directive's position, for the error.
+pub(super) fn rdf_variant(
+    format: FileFormat,
+    resource: Option<&str>,
+    span: Option<Span>,
+) -> Result<RdfVariant, Diagnostic> {
+    if resource.is_none() && format == FileFormat::Rdf(None) {
+        return Err(TranslationError::OptionMissing {
+            format: format.name().to_owned(),
+            option: String::from("resource"),
         }
-
-        format
-            .rdf_variant(resource)
-            .ok_or_else(|| TranslationError::RdfExtensionUnknown.at(span))
+        .at(span));
     }
+
+    format
+        .rdf_variant(resource)
+        .ok_or_else(|| TranslationError::RdfExtensionUnknown.at(span))
 }
