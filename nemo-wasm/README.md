@@ -17,7 +17,7 @@ wasm-pack build --out-dir nemoWASMWeb --target web --weak-refs --release
 
 - In order to use the `FileSystemSyncAccessHandle` APIs, the `web_sys_unstable_apis` `cfg` flag needs to be set
   - See https://rustwasm.github.io/docs/wasm-bindgen/web-sys/unstable-apis.html
-  - See https://rustwasm.github.io/wasm-bindgen/api/web_sys/struct.FileSystemSyncAccessHandle.html
+  - See https://wasm-bindgen.github.io/wasm-bindgen/api/web_sys/struct.FileSystemSyncAccessHandle.html
 
 ## Example usage
 
