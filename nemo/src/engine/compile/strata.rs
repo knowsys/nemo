@@ -20,7 +20,10 @@
 //! So a rule is evaluated before a rule that it restrains, or in one stratum with it,
 //! unless their restrain edge is left out.
 
-use std::collections::HashMap;
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+};
 
 use nemo_physical::{diagnostics::Diagnostic, management::TableId};
 
@@ -278,27 +281,25 @@ fn condense(edges: &[Vec<(usize, bool)>]) -> Vec<Vec<usize>> {
     for (producer, targets) in edges.iter().enumerate() {
         for &(consumer, _) in targets {
             let (from, to) = (component_of[producer], component_of[consumer]);
-            if from != to && !outgoing[from].contains(&to) {
+            if from != to {
                 outgoing[from].push(to);
                 incoming[to] += 1;
             }
         }
     }
 
-    let mut ready: Vec<usize> = (0..count).filter(|&index| incoming[index] == 0).collect();
+    // The heap has the smallest rule of each ready component.
+    let mut ready: BinaryHeap<Reverse<usize>> = (0..count)
+        .filter(|&index| incoming[index] == 0)
+        .map(|index| Reverse(components[index][0]))
+        .collect();
     let mut ordered = Vec::with_capacity(count);
-    while !ready.is_empty() {
-        let position = ready
-            .iter()
-            .enumerate()
-            .min_by_key(|&(_, &component)| components[component][0])
-            .map(|(position, _)| position)
-            .expect("the ready set is not empty");
-        let component = ready.swap_remove(position);
+    while let Some(Reverse(rule)) = ready.pop() {
+        let component = component_of[rule];
         for &next in &outgoing[component] {
             incoming[next] -= 1;
             if incoming[next] == 0 {
-                ready.push(next);
+                ready.push(Reverse(components[next][0]));
             }
         }
 
@@ -375,6 +376,8 @@ fn tarjan(edges: &[Vec<(usize, bool)>]) -> Vec<Vec<usize>> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     /// Returns the components of a graph given by its edge list alone.
@@ -400,6 +403,32 @@ mod tests {
     fn independent_components_order_by_smallest_rule() {
         let strata = components(4, &[(3, 1)]);
         assert_eq!(strata, vec![vec![0], vec![2], vec![3], vec![1]]);
+    }
+
+    /// Several edges from one component to another order the two like one edge.
+    #[test]
+    fn several_edges_between_two_components_order_them_like_one() {
+        // 0 → 2 twice, and 1 → 2 and 3 → 2 from the cycle 1 ↔ 3.
+        let strata = components(4, &[(0, 2), (0, 2), (1, 3), (3, 1), (1, 2), (3, 2)]);
+        assert_eq!(strata, vec![vec![0], vec![1, 3], vec![2]]);
+    }
+
+    /// Components that do not depend on each other are all ready at once.
+    #[test]
+    fn many_independent_components_do_not_make_the_order_quadratic() {
+        let count = 50_000;
+
+        let started = Instant::now();
+        let strata = components(count, &[]);
+        let taken = started.elapsed();
+
+        assert!(
+            taken < Duration::from_secs(2),
+            "{count} components took {taken:?}"
+        );
+
+        let in_rule_order: Vec<Vec<usize>> = (0..count).map(|rule| vec![rule]).collect();
+        assert!(strata == in_rule_order, "the components are in rule order");
     }
 
     /// A restrain edge is left out if it closes a cycle through a negative edge,

@@ -232,6 +232,7 @@ impl NameScope {
         statements: impl IntoIterator<Item = &'s Statement>,
     ) -> Vec<String> {
         let mut outputs: Vec<String> = Vec::new();
+        let mut listed: HashSet<String> = HashSet::new();
         for statement in statements {
             let predicates: Vec<&Identifier> = match statement {
                 Statement::Directive(Directive::Output(output)) => {
@@ -242,7 +243,7 @@ impl NameScope {
             };
             for predicate in predicates {
                 if let Some(name) = self.lookup(predicate)
-                    && !outputs.contains(&name)
+                    && listed.insert(name.clone())
                 {
                     outputs.push(name);
                 }
