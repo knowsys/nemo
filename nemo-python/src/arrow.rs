@@ -3,9 +3,6 @@
 //! The rows are converted to Arrow arrays by [nemo-io's mapping](nemo_io::arrow),
 //! and passed to Python through the Arrow C stream interface (`__arrow_c_stream__`),
 //! which libraries such as pandas, polars and duckdb read without pyarrow.
-//! The mapping loses information: a column whose values are all integers, all doubles
-//! or all booleans becomes an Arrow array of that type, and every other column becomes text.
-//! The engine's `rows` and `cursor` keep the exact values.
 
 use std::sync::Arc;
 
@@ -15,7 +12,7 @@ use arrow::{
     ffi_stream::FFI_ArrowArrayStream,
     record_batch::{RecordBatchIterator, RecordBatchOptions},
 };
-use nemo_io::arrow::ColumnKind;
+use nemo_io::arrow::{ColumnForm, ColumnSurvey};
 use pyo3::{prelude::*, types::PyCapsule};
 
 /// The rows of a predicate as Arrow record batches,
@@ -65,8 +62,8 @@ pub(crate) fn stream(
     sources: &nemo::diagnostics::render::SourceTexts,
     predicate: &str,
 ) -> PyResult<ArrowStream> {
-    // The whole cursor is read first, since the type of a column depends on all of its
-    // values, and every array needs that type.
+    // The whole cursor is read first, since the form of a column depends on all of its
+    // values, and every batch has that form.
     let mut cursor = engine
         .cursor(predicate)
         .map_err(|diagnostic| crate::errors::raise(py, vec![diagnostic], sources))?;
@@ -82,27 +79,26 @@ pub(crate) fn stream(
         chunks.push(chunk);
     }
 
-    let kinds: Vec<ColumnKind> = (0..arity)
+    let forms: Vec<ColumnForm> = (0..arity)
         .map(|column| {
-            chunks
-                .iter()
-                .flat_map(|chunk| chunk.column(column))
-                .fold(None, |running, value| {
-                    Some(ColumnKind::unify(running, value.as_ref()))
-                })
-                .unwrap_or(ColumnKind::Text)
+            let mut survey = ColumnSurvey::default();
+            for value in chunks.iter().flat_map(|chunk| chunk.column(column)) {
+                survey.add(value.as_ref());
+            }
+
+            survey.form()
         })
         .collect();
 
-    let schema = ColumnKind::schema(&kinds);
+    let schema = ColumnForm::schema(&forms);
     let batches: Vec<RecordBatch> = chunks
         .iter()
         .map(|chunk| {
-            let arrays: Vec<ArrayRef> = kinds
+            let arrays: Vec<ArrayRef> = forms
                 .iter()
                 .enumerate()
-                .map(|(index, &kind)| {
-                    kind.array(chunk.column(index).iter().map(|value| value.as_ref()))
+                .map(|(index, form)| {
+                    form.array(chunk.column(index).iter().map(|value| value.as_ref()))
                 })
                 .collect();
             // The batch states its row count, since the row of a predicate without columns

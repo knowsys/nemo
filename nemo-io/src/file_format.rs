@@ -287,8 +287,7 @@ impl FileFormat {
                 columns: true,
                 path: false,
             },
-            // Parquet has its own compression, and is read from local
-            // files only.
+            // Parquet has its own compression.
             FileFormat::Parquet => AcceptedOptions {
                 base: false,
                 compression: false,

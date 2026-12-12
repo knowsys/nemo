@@ -12,16 +12,16 @@ use nemo_physical::{
 
 use crate::{
     AboutResource,
-    arrow::ColumnKind,
+    arrow::{ColumnForm, ColumnSurvey},
     error::IoError,
     write::{RowSink, Written, create, write_rows},
 };
 
-/// A writer of Parquet files, which maps columns onto Arrow arrays as [ColumnKind] describes.
+/// A writer of Parquet files, which writes each column in the Arrow form that the
+/// [mapping](crate::arrow) gives its values.
 ///
-/// Each column's type is inferred from all rows written,
-/// and a column with values of different kinds becomes text.
-/// All rows are written as one record batch.
+/// The form of a column depends on all of its values, so the rows are written as one record
+/// batch when the file is finished.
 /// A file cannot hold a row without columns, so such rows are dropped and counted.
 #[derive(Debug, Clone, Default)]
 pub struct ParquetWriter {
@@ -115,7 +115,7 @@ impl ParquetWriter {
 /// The sink of the rows of one Parquet file.
 ///
 /// The rows are collected and written as one record batch when the file is finished,
-/// since each column's type is inferred from all of its values.
+/// since the form of each column depends on all of its values.
 #[derive(Debug)]
 pub struct ParquetSink<W: Write + Send> {
     /// The number of columns of a row.
@@ -146,20 +146,21 @@ impl<W: Write + Send> RowSink for ParquetSink<W> {
 
     fn finish(self) -> Result<Written, Diagnostic> {
         let rows = self.rows;
-        let kinds: Vec<ColumnKind> = (0..self.arity)
+        let forms: Vec<ColumnForm> = (0..self.arity)
             .map(|column| {
-                rows.iter()
-                    .fold(None, |running, row| {
-                        Some(ColumnKind::unify(running, row[column].as_ref()))
-                    })
-                    .unwrap_or(ColumnKind::Text)
+                let mut survey = ColumnSurvey::default();
+                for row in &rows {
+                    survey.add(row[column].as_ref());
+                }
+
+                survey.form()
             })
             .collect();
-        let schema = ColumnKind::schema(&kinds);
-        let arrays: Vec<ArrayRef> = kinds
+        let schema = ColumnForm::schema(&forms);
+        let arrays: Vec<ArrayRef> = forms
             .iter()
             .enumerate()
-            .map(|(index, &kind)| kind.array(rows.iter().map(move |row| row[index].as_ref())))
+            .map(|(index, form)| form.array(rows.iter().map(|row| row[index].as_ref())))
             .collect();
         let batch = RecordBatch::try_new_with_options(
             schema.clone(),

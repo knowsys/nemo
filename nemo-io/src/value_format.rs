@@ -8,7 +8,7 @@
 use std::fmt::{self, Display, Formatter, Write};
 
 use nemo_physical::value::{
-    DataValue, DomainSet, Iri, NumberRef, ReadValue, ValueDomain, ValueRef,
+    DataValue, DomainSet, Iri, IriRef, NumberRef, ReadValue, ValueDomain, ValueRef,
 };
 
 /// The way the cells of one column are read and written.
@@ -303,6 +303,11 @@ impl ValueFormat {
             .then_some(ReadValue::Value(value))
     }
 
+    /// Returns whether [Iri](Self::Iri) writes an IRI, which is whether it reads the cell back.
+    pub(crate) fn writes_iri(iri: IriRef<'_>) -> bool {
+        Iri::is_valid(iri.namespace()) && Iri::is_valid(iri.local())
+    }
+
     /// Returns the text of a value as a cell, or `None` if the value does not fit the format,
     /// as [write_into](Self::write_into) decides.
     pub fn write(&self, value: ValueRef<'_>) -> Option<String> {
@@ -336,9 +341,7 @@ impl ValueFormat {
                 cell.push_str(text);
                 Ok(())
             }
-            (ValueFormat::Iri, ValueRef::Iri(iri))
-                if Iri::is_valid(iri.namespace()) && Iri::is_valid(iri.local()) =>
-            {
+            (ValueFormat::Iri, ValueRef::Iri(iri)) if ValueFormat::writes_iri(iri) => {
                 write!(cell, "{iri}")
             }
             (ValueFormat::Integer, ValueRef::Number(value)) if value.is_integral() => {

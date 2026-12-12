@@ -675,8 +675,12 @@ class Engine:
         so libraries that accept it read it directly,
         as in `polars.DataFrame(stream)` or `pyarrow.table(stream)`.
         It needs no pyarrow.
-        A column whose values are all integers, all doubles or all booleans becomes an Arrow
-        array of that type, and every other column becomes text.
+        The arrays hold the exact values.
+        A column whose values are all of one kind has that kind's Arrow type,
+        and a kind that Arrow lacks, such as an IRI, is marked by an Arrow extension name,
+        such as `nemo.iri`.
+        A column with values of several kinds is a struct with one field per kind,
+        of which one is set in each row.
         Raises `DiagnosticsError` as `rows` does.
         """
         ...

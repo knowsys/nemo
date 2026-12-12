@@ -7,7 +7,7 @@ use nemo::{
     model::Program,
     trace::query::{QueryChildren, TableEntriesForTreeNodesQuery},
 };
-use nemo_physical::value::DataValue;
+use nemo_physical::value::{DataValue, ValueDomain};
 
 use crate::common::{TempDirectory, one_error, parse, set_and_reason};
 
@@ -45,6 +45,59 @@ p(2, "beta") .
             vec![DataValue::integer(2), DataValue::string("beta")],
         ]
     );
+}
+
+/// A Parquet export reads back as the same values: an IRI and a string with the same text stay
+/// apart, a column of several kinds keeps the kind of each value, and a null in two places is
+/// read back as one null.
+#[test]
+fn parquet_exports_read_back_as_the_same_values() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let mut engine = run(r#"p(<http://example.org/a>, "http://example.org/a", 1) .
+p(<http://example.org/b>, "b", "two") .
+s(!n) :- p(?x, "b", ?k) .
+u(?n, ?n) :- s(?n) .
+@export p to parquet .
+@export u to parquet .
+"#);
+    engine.export(directory).expect("the export writes");
+
+    let mut reader = Engine::new();
+    let program = parse(
+        r#"@import q from parquet { resource: "p.parquet" } .
+@import v from parquet { resource: "u.parquet" } .
+@output q .
+@output v ."#,
+    );
+    reader
+        .set_import_directory(directory)
+        .expect("the engine has no program");
+    set_and_reason(&mut reader, program).expect("the files read back");
+    reader.reason().expect("nothing to derive");
+
+    let mut rows = reader.rows("q").expect("the predicate loaded");
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec![
+            vec![
+                DataValue::iri("http://example.org/a"),
+                DataValue::string("http://example.org/a"),
+                DataValue::integer(1),
+            ],
+            vec![
+                DataValue::iri("http://example.org/b"),
+                DataValue::string("b"),
+                DataValue::string("two"),
+            ],
+        ]
+    );
+
+    let nulls = reader.rows("v").expect("the predicate loaded");
+    assert_eq!(nulls.len(), 1);
+    assert_eq!(nulls[0][0].domain(), ValueDomain::Null);
+    assert_eq!(nulls[0][0], nulls[0][1]);
 }
 
 /// A Parquet import delivers only the columns the rules read,

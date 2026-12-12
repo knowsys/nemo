@@ -38,8 +38,7 @@ engine.set_program(
 )
 engine.reason()
 
-# Results come out as an Arrow stream. A column whose values are all integers, all doubles
-# or all booleans has that type, and any other column is text.
+# Results come out as an Arrow stream, each column in the Arrow type of its values.
 # The columns have no names of their own, so the frame gets them here.
 warmest = engine.to_pandas("warmest")
 warmest.columns = ["sensor", "degrees"]

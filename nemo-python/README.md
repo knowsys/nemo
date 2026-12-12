@@ -53,8 +53,8 @@ run against the built module, for example `python examples/quickstart.py`.
   `row_count`, `predicates`, and `export(directory)` for the program's exports.
   `term_parts` returns a value as the parts of its Nemo syntax, with each IRI abbreviated by
   the program's `@prefix` and `@base` declarations, for showing it. `arrow_stream` returns a predicate as an Arrow
-  stream, `to_arrow` as a `pyarrow.Table` and `to_pandas` as a `pandas.DataFrame`; columns of only
-  integers, doubles or booleans are native arrays, and all other columns are text.
+  stream and `to_arrow` as a `pyarrow.Table`, both with the exact values, and `to_pandas` as a
+  `pandas.DataFrame`.
 - Tracing: `trace`, `trace_ascii`, `tree_for_table` and `table_entries_for_tree_nodes`.
 
 A relative `@import` resource is resolved against the directory of the program file

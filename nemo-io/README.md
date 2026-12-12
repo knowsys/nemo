@@ -11,4 +11,4 @@ used by [nemo](../nemo/README.md) and contains no rule-engine logic.
 
 - `http`: remote resources, fetched over HTTP(S) with retries.
 - `parquet`: Parquet import and export (enables `arrow`).
-- `arrow`: conversion of rows to Arrow record batches.
+- `arrow`: the mapping between values and Arrow arrays.

@@ -2,13 +2,6 @@
 
 use std::{fmt::Display, fs::File, path::Path};
 
-use arrow::{
-    array::{Array, ArrayRef, AsArray},
-    datatypes::{
-        DataType, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type,
-        UInt16Type, UInt32Type, UInt64Type,
-    },
-};
 use bytes::Bytes;
 use parquet::{
     arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder},
@@ -20,8 +13,9 @@ use nemo_physical::{
 };
 
 use crate::{
+    arrow::CellReading,
     error::IoError,
-    load::{Loaded, Resource, RowIntake},
+    load::{BlankNodes, Loaded, Resource, RowIntake},
     selection::RowSelection,
 };
 
@@ -29,15 +23,12 @@ use crate::{
 ///
 /// It reads a file or bytes in memory rather than a stream, since Parquet is read by seeking:
 /// first the footer, then the record batches.
-/// The columns' Arrow types are read as values:
-/// - integers of every width as integers,
-/// - 32-bit and 64-bit floats as floats and doubles,
-/// - strings, including dictionary-encoded ones, as strings,
-/// - booleans as booleans.
-///
-/// A column of any other type fails the read with an error that names the type.
-/// A null cell is a missing value, which no column admits:
-/// its row is dropped and counted among the rows with a missing value.
+/// Each cell is read by the Arrow field of its column, as the [mapping](crate::arrow)
+/// describes.
+/// A null label names one null throughout the resource,
+/// and an Arrow null is a null of its own.
+/// A cell that its field does not read makes its row malformed.
+/// A column that the mapping does not read fails the read with an error that names its type.
 #[derive(Debug, Clone, Default)]
 pub struct ParquetReader {
     /// The columns delivered and the rows admitted.
@@ -54,8 +45,9 @@ impl ParquetReader {
 
     /// Creates a reader that delivers the columns and rows of a selection.
     ///
-    /// A column that is not delivered still decides whether a row is well-formed,
-    /// but it is read from the resource only if its statistics allow a null.
+    /// Every column decides whether a row is well-formed, delivered or not,
+    /// but a column that is not delivered is read from the resource only if one of its cells
+    /// can make a row malformed.
     pub fn with_selection(selection: RowSelection) -> Self {
         Self { selection }
     }
@@ -81,7 +73,7 @@ impl ParquetReader {
     /// # Errors
     ///
     /// Returns an error if the resource cannot be opened or read as Parquet,
-    /// or if a column has a type that the reader does not support.
+    /// or if a column has a type that the reader does not read.
     pub fn read(
         &self,
         resource: &Resource,
@@ -107,37 +99,28 @@ impl ParquetReader {
         dictionary: &mut Dictionary,
         context: EvaluationContext,
     ) -> Result<Loaded, Diagnostic> {
-        let mut builder = ParquetRecordBatchReaderBuilder::try_new(input)
-            .map_err(|error| unreadable(resource, error))?;
+        let mut builder = open_builder(input, resource)?;
 
-        // Every column decides whether a row is well-formed, including the columns that are not
-        // delivered, so a column of an unsupported type fails the file even if it is not
-        // delivered.
-        if let Some(outside) = builder
+        // Every column decides whether a row is well-formed, delivered or not,
+        // so a column of a type that is not read fails the file in either case.
+        let readings: Vec<CellReading> = builder
             .schema()
             .fields()
             .iter()
-            .map(|field| match field.data_type() {
-                DataType::Dictionary(_, value_type) => value_type.as_ref(),
-                data_type => data_type,
+            .map(|field| {
+                CellReading::of(field).map_err(|unread| unsupported_type(resource, unread))
             })
-            .find(|data_type| !supported(data_type))
-        {
-            return Err(unsupported_type(resource, outside));
-        }
+            .collect::<Result<_, _>>()?;
 
-        // A column that is not delivered is read only if it may have a null,
-        // which makes its row malformed.
-        let width = builder.schema().fields().len();
+        let width = readings.len();
         let delivered: Vec<bool> = (0..width)
             .map(|position| self.selection.keeps(position))
             .collect();
         let read: Vec<usize> = (0..width)
-            .filter(|&position| delivered[position] || may_hold_nulls(builder.metadata(), position))
+            .filter(|&position| delivered[position] || readings[position].fallible())
             .collect();
-        let delivered: Vec<bool> = read.iter().map(|&position| delivered[position]).collect();
         if read.len() < width {
-            let mask = ProjectionMask::roots(builder.parquet_schema(), read);
+            let mask = ProjectionMask::roots(builder.parquet_schema(), read.iter().copied());
             builder = builder.with_projection(mask);
         }
 
@@ -146,41 +129,44 @@ impl ParquetReader {
             .map_err(|error| unreadable(resource, error))?;
 
         let mut intake = RowIntake::new(width, &self.selection, context);
+        let blanks = BlankNodes::open(None, "file", dictionary);
         let mut kept: Vec<DataValue> = Vec::new();
-        for batch in reader {
-            let batch = batch.map_err(|error| unreadable(resource, error))?;
+        let take_batches = || -> Result<(), Diagnostic> {
+            for batch in reader {
+                let batch = batch.map_err(|error| unreadable(resource, error))?;
+                for row in 0..batch.num_rows() {
+                    kept.clear();
+                    let well_formed =
+                        read.iter().zip(batch.columns()).all(|(&position, column)| {
+                            let reading = &readings[position];
+                            if !delivered[position] {
+                                return reading
+                                    .read(column.as_ref(), row, &mut |_| DataValue::null(0))
+                                    .is_some();
+                            }
 
-            // Dictionary-encoded columns are read as their value type.
-            let columns: Vec<ArrayRef> = batch
-                .columns()
-                .iter()
-                .map(|column| match column.data_type() {
-                    DataType::Dictionary(_, value_type) => arrow::compute::cast(column, value_type)
-                        .map_err(|error| unreadable(resource, error)),
-                    _ => Ok(column.clone()),
-                })
-                .collect::<Result<_, _>>()?;
-            for index in 0..batch.num_rows() {
-                kept.clear();
-
-                // `None` here is a null cell, which is a missing value that no column admits.
-                let complete = columns.iter().zip(&delivered).all(|(column, &delivered)| {
-                    if !delivered {
-                        return !column.is_null(index);
+                            let mut null = |label: Option<&str>| match label {
+                                Some(label) => blanks.null(label, dictionary),
+                                None => DataValue::null(dictionary.fresh_null()),
+                            };
+                            reading
+                                .read(column.as_ref(), row, &mut null)
+                                .map(|value| kept.push(value))
+                                .is_some()
+                        });
+                    if well_formed {
+                        intake.take(&kept, dictionary, 0);
+                    } else {
+                        intake.count_malformed(0);
                     }
-
-                    arrow_value(column.as_ref(), index).is_some_and(|value| {
-                        kept.push(value);
-                        true
-                    })
-                });
-                if complete {
-                    intake.take(&kept, dictionary, 0);
-                } else {
-                    intake.count_missing(0);
                 }
             }
-        }
+
+            Ok(())
+        };
+        let outcome = take_batches();
+        blanks.close(dictionary);
+        outcome?;
 
         let loaded = intake.finish();
         tracing::debug!(rows = loaded.rows.len(), counts = ?loaded.counts, "read a Parquet resource");
@@ -199,9 +185,15 @@ fn schema_width<T: ChunkReader + 'static>(
     input: T,
     resource: &Resource,
 ) -> Result<usize, Diagnostic> {
-    let builder = ParquetRecordBatchReaderBuilder::try_new(input)
-        .map_err(|error| unreadable(resource, error))?;
-    Ok(builder.schema().fields().len())
+    Ok(open_builder(input, resource)?.schema().fields().len())
+}
+
+/// Returns the builder of the reader of `input`, the content of `resource`.
+fn open_builder<T: ChunkReader + 'static>(
+    input: T,
+    resource: &Resource,
+) -> Result<ParquetRecordBatchReaderBuilder<T>, Diagnostic> {
+    ParquetRecordBatchReaderBuilder::try_new(input).map_err(|error| unreadable(resource, error))
 }
 
 /// Returns the diagnostic of a resource that cannot be read as Parquet.
@@ -213,83 +205,9 @@ fn unreadable(resource: &Resource, reason: impl Display) -> Diagnostic {
     .diagnostic()
 }
 
-/// Returns whether a column of the given Arrow type can be read, as [ParquetReader] describes.
-fn supported(data_type: &DataType) -> bool {
-    matches!(
-        data_type,
-        DataType::Boolean
-            | DataType::Int8
-            | DataType::Int16
-            | DataType::Int32
-            | DataType::Int64
-            | DataType::UInt8
-            | DataType::UInt16
-            | DataType::UInt32
-            | DataType::UInt64
-            | DataType::Float32
-            | DataType::Float64
-            | DataType::Utf8
-            | DataType::LargeUtf8
-            | DataType::Utf8View
-    )
-}
-
-/// Returns the value of one cell, read by the column's Arrow type, or `None` for a null cell.
-///
-/// The column's type must be [supported].
-fn arrow_value(column: &dyn Array, row: usize) -> Option<DataValue> {
-    if column.is_null(row) {
-        return None;
-    }
-
-    let value = match column.data_type() {
-        DataType::Boolean => DataValue::boolean(column.as_boolean().value(row)),
-        DataType::Int8 => DataValue::integer(column.as_primitive::<Int8Type>().value(row).into()),
-        DataType::Int16 => DataValue::integer(column.as_primitive::<Int16Type>().value(row).into()),
-        DataType::Int32 => DataValue::integer(column.as_primitive::<Int32Type>().value(row).into()),
-        DataType::Int64 => DataValue::integer(column.as_primitive::<Int64Type>().value(row)),
-        DataType::UInt8 => DataValue::integer(column.as_primitive::<UInt8Type>().value(row).into()),
-        DataType::UInt16 => {
-            DataValue::integer(column.as_primitive::<UInt16Type>().value(row).into())
-        }
-        DataType::UInt32 => {
-            DataValue::integer(column.as_primitive::<UInt32Type>().value(row).into())
-        }
-        DataType::UInt64 => {
-            let value = column.as_primitive::<UInt64Type>().value(row);
-            match i64::try_from(value) {
-                Ok(value) => DataValue::integer(value),
-                // Beyond the signed range, the value is read as a wide integer
-                // from its lexical form.
-                Err(_) => return DataValue::decimal_from_lexical(&value.to_string()),
-            }
-        }
-        DataType::Float32 => DataValue::float(column.as_primitive::<Float32Type>().value(row)),
-        DataType::Float64 => DataValue::double(column.as_primitive::<Float64Type>().value(row)),
-        DataType::Utf8 => DataValue::string(column.as_string::<i32>().value(row)),
-        DataType::LargeUtf8 => DataValue::string(column.as_string::<i64>().value(row)),
-        DataType::Utf8View => DataValue::string(column.as_string_view().value(row)),
-        other => unreachable!("column type {other} was rejected before"),
-    };
-    Some(value)
-}
-
-/// Returns whether a column of a file may have a null cell.
-///
-/// Returns `false` only if the statistics of every row group count no null in the column.
-/// The columns are flat, so a column's position is the position of its leaf.
-fn may_hold_nulls(metadata: &parquet::file::metadata::ParquetMetaData, position: usize) -> bool {
-    metadata.row_groups().iter().any(|group| {
-        group
-            .column(position)
-            .statistics()
-            .and_then(parquet::file::statistics::Statistics::null_count_opt)
-            != Some(0)
-    })
-}
-
-/// Returns the error for a column of an unsupported type.
-fn unsupported_type(resource: &Resource, data_type: &DataType) -> Diagnostic {
+/// Returns the error for a column whose type, described by `data_type`, the reader does not
+/// read.
+fn unsupported_type(resource: &Resource, data_type: impl Display) -> Diagnostic {
     IoError::UnsupportedColumnType {
         resource: resource.name(),
         data_type: data_type.to_string(),
