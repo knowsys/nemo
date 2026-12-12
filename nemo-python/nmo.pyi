@@ -271,6 +271,38 @@ class Cursor(Iterator[tuple[Value, ...]]):
 class ArrowStream:
     """The rows of a predicate as Arrow record batches,
     which other libraries read through the Arrow C stream interface.
+
+    The columns are named `column0`, `column1` and so on, and hold the exact values.
+    A column whose values are all of one kind has the Arrow type of that kind:
+
+    - booleans are `bool`, floats `float32`, doubles `float64` and strings `string`,
+    - integers are `int64`, and integers and decimals are `decimal128` if one of them is a
+      decimal or beyond 64 bits,
+    - dates are `date32`, times `time64[us]` and dateTimes `timestamp[us]`,
+      with the offset of the dateTimes as the time zone,
+    - tuples are lists or structs, and maps are Arrow maps or structs.
+
+    A kind that Arrow lacks is marked by an Arrow extension name on the column's field,
+    and a library that does not know the name reads the column by its Arrow type:
+
+    - IRIs are `string` marked `nemo.iri`,
+    - nulls are `string` marked `nemo.null`, each written as `_:` and its label,
+    - durations are `string` marked `nemo.duration`,
+    - language strings are a struct of `value` and `language` marked `nemo.langstring`,
+    - literals of other datatypes are a struct of `lexical` and `datatype` marked `nemo.literal`,
+    - tuples are marked `nemo.tuple` if they are a struct or have a label,
+      and maps are marked `nemo.map` if they have a label.
+
+    Dates, times and dateTimes are `string` marked `nemo.date`, `nemo.time` or `nemo.datetime`
+    if one of them does not fit these types: a date or a dateTime outside the years 1 to 9999,
+    a time or a dateTime finer than a microsecond, a date or a time with an offset,
+    or dateTimes that differ in their offsets.
+    A column with values of several kinds is a struct marked `nemo.any` with one field per kind,
+    such as `iri`, `string` and `int`, of which one is set in each row.
+    A value that the Arrow type of its kind does not hold, such as an integer of more than 38
+    digits or a tuple among tuples with other labels, is `string` in Nemo syntax marked
+    `nemo.term`.
+    A column of a predicate without rows has the type `null`.
     """
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
@@ -669,23 +701,20 @@ class Engine:
         ...
     # The three Arrow methods exist only with the `arrow` feature (see `ArrowStream`).
     def arrow_stream(self, predicate: str) -> ArrowStream:
-        """Returns a predicate's rows as an Arrow stream.
+        """Returns a predicate's rows as an Arrow stream,
+        with the columns that `ArrowStream` describes.
 
         The stream implements the Arrow C stream interface (`__arrow_c_stream__`),
         so libraries that accept it read it directly,
         as in `polars.DataFrame(stream)` or `pyarrow.table(stream)`.
         It needs no pyarrow.
-        The arrays hold the exact values.
-        A column whose values are all of one kind has that kind's Arrow type,
-        and a kind that Arrow lacks, such as an IRI, is marked by an Arrow extension name,
-        such as `nemo.iri`.
-        A column with values of several kinds is a struct with one field per kind,
-        of which one is set in each row.
         Raises `DiagnosticsError` as `rows` does.
         """
         ...
     def to_arrow(self, predicate: str) -> Any:
-        """Returns a predicate's rows as a `pyarrow.Table`, which needs pyarrow."""
+        """Returns a predicate's rows as a `pyarrow.Table`
+        with the columns that `ArrowStream` describes, which needs pyarrow.
+        """
         ...
     def to_pandas(self, predicate: str) -> Any:
         """Returns a predicate's rows as a `pandas.DataFrame`, which needs pyarrow and pandas.

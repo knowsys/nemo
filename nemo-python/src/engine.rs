@@ -805,18 +805,13 @@ impl Engine {
             .map_err(|diagnostic| inner.raise(py, diagnostic))
     }
 
-    /// Returns a predicate's rows as an Arrow stream.
+    /// Returns a predicate's rows as an Arrow stream,
+    /// with the columns that `ArrowStream` describes.
     ///
     /// The stream implements the Arrow C stream interface (`__arrow_c_stream__`),
     /// so libraries that accept it read it directly,
     /// as in `polars.DataFrame(stream)` or `pyarrow.table(stream)`.
     /// It needs no pyarrow.
-    /// The arrays hold the exact values.
-    /// A column whose values are all of one kind has that kind's Arrow type,
-    /// and a kind that Arrow lacks, such as an IRI, is marked by an Arrow extension name,
-    /// such as `nemo.iri`.
-    /// A column with values of several kinds is a struct with one field per kind,
-    /// of which one is set in each row.
     /// Raises `DiagnosticsError` as `rows` does.
     #[cfg(feature = "arrow")]
     fn arrow_stream(&self, py: Python<'_>, predicate: &str) -> PyResult<crate::arrow::ArrowStream> {
@@ -825,7 +820,8 @@ impl Engine {
         crate::arrow::stream(py, &mut inner.engine, &inner.sources, predicate)
     }
 
-    /// Returns a predicate's rows as a `pyarrow.Table`, which needs pyarrow.
+    /// Returns a predicate's rows as a `pyarrow.Table`
+    /// with the columns that `ArrowStream` describes, which needs pyarrow.
     #[cfg(feature = "arrow")]
     fn to_arrow(&self, py: Python<'_>, predicate: &str) -> PyResult<Py<PyAny>> {
         let stream = self.arrow_stream(py, predicate)?;
