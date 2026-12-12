@@ -38,11 +38,17 @@ engine.set_program(
 )
 engine.reason()
 
-# Results come out as an Arrow stream, each column in the Arrow type of its values.
+# Results come out as a pandas frame.
+# Columns of booleans, 64-bit integers, floats, doubles, strings or IRIs get pandas types,
+# with an IRI as its text, and any other column holds the Python values that `rows` returns.
 # The columns have no names of their own, so the frame gets them here.
 warmest = engine.to_pandas("warmest")
 warmest.columns = ["sensor", "degrees"]
 print(warmest.sort_values("sensor").to_string(index=False))
+
+# pandas can also hold every column in the Arrow type of its values, as `to_arrow` gives them.
+arrow_typed = engine.to_arrow("warmest").to_pandas(types_mapper=pandas.ArrowDtype)
+print(arrow_typed.dtypes.tolist())
 
 # `arrow_stream` needs no pyarrow on the engine's side: any library that reads the Arrow
 # C stream interface takes it, such as pyarrow, polars or duckdb.

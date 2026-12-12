@@ -834,10 +834,27 @@ impl Engine {
     }
 
     /// Returns a predicate's rows as a `pandas.DataFrame`, which needs pyarrow and pandas.
+    ///
+    /// The columns are named `column0`, `column1` and so on.
+    /// A column whose values are all booleans, all integers of 64 bits, all floats or all
+    /// doubles has the pandas type `bool`, `int64`, `float32` or `float64`.
+    /// A column whose values are all strings or all IRIs has the type that pandas gives strings,
+    /// and holds each IRI as its text.
+    /// Every other column, such as one with values of several kinds, is an `object` column of
+    /// the values that `rows` returns.
+    /// For columns that keep the Arrow types of `to_arrow`, use
+    /// `engine.to_arrow(predicate).to_pandas(types_mapper=pandas.ArrowDtype)`.
+    /// Raises `DiagnosticsError` and `ValueError` as `rows` does.
     #[cfg(feature = "arrow")]
     fn to_pandas(&self, py: Python<'_>, predicate: &str) -> PyResult<Py<PyAny>> {
-        let table = self.to_arrow(py, predicate)?;
-        Ok(table.bind(py).call_method0("to_pandas")?.unbind())
+        // The engine is unlocked before pandas builds the frame,
+        // so that other threads can use it meanwhile.
+        let rows = {
+            let mut inner = self.lock()?;
+            let inner = &mut *inner;
+            crate::arrow::PredicateRows::read(py, &mut inner.engine, &inner.sources, predicate)?
+        };
+        Ok(rows.data_frame(py)?.unbind())
     }
 
     /// Returns the diagnostics that the methods reported so far,

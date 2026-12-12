@@ -688,7 +688,19 @@ class Engine:
         """Returns a predicate's rows as a `pyarrow.Table`, which needs pyarrow."""
         ...
     def to_pandas(self, predicate: str) -> Any:
-        """Returns a predicate's rows as a `pandas.DataFrame`, which needs pyarrow and pandas."""
+        """Returns a predicate's rows as a `pandas.DataFrame`, which needs pyarrow and pandas.
+
+        The columns are named `column0`, `column1` and so on.
+        A column whose values are all booleans, all integers of 64 bits, all floats or all
+        doubles has the pandas type `bool`, `int64`, `float32` or `float64`.
+        A column whose values are all strings or all IRIs has the type that pandas gives strings,
+        and holds each IRI as its text.
+        Every other column, such as one with values of several kinds, is an `object` column of
+        the values that `rows` returns.
+        For columns that keep the Arrow types of `to_arrow`, use
+        `engine.to_arrow(predicate).to_pandas(types_mapper=pandas.ArrowDtype)`.
+        Raises `DiagnosticsError` and `ValueError` as `rows` does.
+        """
         ...
     def reports(self) -> list[Diagnostic]:
         """Returns the diagnostics that the methods reported so far,

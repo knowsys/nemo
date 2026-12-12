@@ -489,6 +489,100 @@ def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
     assert engine.to_arrow("flag").num_rows == 1
 
 
+# `kinds` has a column of each kind for which pandas has a column type.
+# `q` has a column with values of several kinds, integers, decimals, dateTimes, tuples, maps
+# and nulls. `clash` has a map whose keys are one dict key in Python,
+# `flag` has no columns and `far` has no rows.
+FRAMES = """
+    @input p .
+    q(?mixed, ?int, ?decimal, ?datetime, ?tuple, ?map, !null) :-
+        p(?mixed, ?int, ?decimal, ?datetime, ?tuple, ?map) .
+    kinds(true, 1, 1.5f, 2.5e0, "text", <http://example.org/a>) .
+    kinds(false, -2, 0.25f, 3.0e0, "more", <http://example.org/b>) .
+    clash({1: "a", true: "b"}) .
+    flag() .
+    link(1, 2) .
+    far(?x, ?y) :- link(?x, ?y), ?x > 5 .
+"""
+
+FRAME_ROWS = [
+    (nmo.Iri("http://example.org/a"), 1, decimal.Decimal("1.5"),
+     datetime.datetime(2026, 12, 12, 10, 30), (1, 2), {"a": 1}),
+    ("a", 2, 2, datetime.datetime(2026, 1, 1), (3, 4), {"b": "x"}),
+    (nmo.LanguageString("eins", "de"), 3, decimal.Decimal("0.25"),
+     datetime.datetime(2026, 6, 1, 12), (5, 6), {}),
+]
+
+
+def frames():
+    engine = nmo.Engine()
+    engine.add_rows("p", FRAME_ROWS)
+    engine.set_program(nmo.Program.parse(FRAMES))
+    engine.reason()
+    return engine
+
+
+def test_to_pandas_gives_columns_of_pandas_types_where_pandas_has_one():
+    pytest.importorskip("pandas")
+    pyarrow = pytest.importorskip("pyarrow")
+    frame = frames().to_pandas("kinds")
+    # pyarrow gives strings the type `str` from pandas 3 on, and `object` before.
+    string = str(pyarrow.array(["a"]).to_pandas().dtype)
+    assert list(frame.columns) == [f"column{index}" for index in range(6)]
+    assert [str(dtype) for dtype in frame.dtypes] == [
+        "bool", "int64", "float32", "float64", string, string]
+    assert set(frame["column4"]) == {"text", "more"}
+    # An IRI is a plain string.
+    assert set(frame["column5"]) == {"http://example.org/a", "http://example.org/b"}
+
+
+def test_to_pandas_holds_the_values_of_rows_in_every_other_column():
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    engine = frames()
+    frame = engine.to_pandas("q")
+    assert list(frame.columns) == [f"column{index}" for index in range(7)]
+    assert [str(dtype) for dtype in frame.dtypes] == ["object", "int64"] + ["object"] * 5
+    # The types are compared too, since `Decimal("2.00") == 2`.
+    rows = engine.rows("q")
+    for index in range(7):
+        cells = frame[f"column{index}"].tolist()
+        assert [(type(cell), cell) for cell in cells] == [
+            (type(row[index]), row[index]) for row in rows], index
+    first = frame.set_index("column1").loc[1]
+    assert first.tolist()[:5] == [
+        nmo.Iri("http://example.org/a"), decimal.Decimal("1.5"),
+        datetime.datetime(2026, 12, 12, 10, 30), (1, 2), {"a": 1}]
+    assert isinstance(first["column6"], nmo.Null)
+    with pytest.raises(ValueError, match="`true` and `1`"):
+        engine.to_pandas("clash")
+
+
+def test_to_pandas_keeps_the_rows_without_columns_and_the_columns_without_rows():
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    engine = frames()
+    assert engine.to_pandas("flag").shape == (1, 0)
+    empty = engine.to_pandas("far")
+    assert list(empty.columns) == ["column0", "column1"]
+    assert [str(dtype) for dtype in empty.dtypes] == ["object", "object"]
+    assert len(empty) == 0
+
+
+def test_to_arrow_keeps_the_arrow_forms_of_the_columns():
+    pyarrow = pytest.importorskip("pyarrow")
+    engine = frames()
+    iri = engine.to_arrow("kinds").schema.field("column5")
+    assert iri.type == pyarrow.string()
+    assert iri.metadata[b"ARROW:extension:name"] == b"nemo.iri"
+    schema = engine.to_arrow("q").schema
+    mixed = schema.field("column0")
+    assert mixed.metadata[b"ARROW:extension:name"] == b"nemo.any"
+    assert [field.name for field in mixed.type] == ["iri", "string", "langstring"]
+    assert schema.field("column4").type == pyarrow.list_(
+        pyarrow.field("item", pyarrow.int64(), nullable=False))
+
+
 def test_rows_import_after_the_fixpoint():
     engine = reasoned(ANCESTORS_INPUT)
     engine.add_rows("parent", [(nmo.Iri("carol"), nmo.Iri("dave"))])
