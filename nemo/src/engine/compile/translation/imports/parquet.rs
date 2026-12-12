@@ -1,61 +1,45 @@
-//! Parquet imports: resolving a directive, and reading a resource's columns into a predicate
-//! with as many columns.
+//! Parquet imports: resolving a directive into the formats and names of its columns,
+//! and reading the columns of a file as the rows of a predicate.
 //!
 //! This module is part of a build with the `parquet` feature.
 
 use std::sync::Arc;
 
-use nemo_io::{parquet::ParquetReader, selection::RowSelection};
+use nemo_io::{
+    parquet::{ParquetReader, ParquetReaderOptions},
+    value_format::{ColumnFormat, ValueFormat},
+};
 use nemo_physical::{diagnostics::Diagnostic, value::Type};
 
 use crate::{
-    diagnostics::TranslationError,
+    diagnostics::{AboutResource, TranslationError},
     engine::compile::translation::{
         InputReader, Validator,
-        imports::{ImportReading, PendingImport, UnsizedImport, required_resource},
-        options::{DirectiveOptions, plain_directive},
+        imports::{ImportReading, PendingImport, UnsizedImport, json::PlainShape},
+        options::DirectiveOptions,
     },
+    model::Span,
 };
-
-/// What the program fixes of a Parquet import, before anything is read.
-#[derive(Clone)]
-pub(crate) struct ParquetShape {
-    /// The resource that the import reads.
-    pub(crate) resource: String,
-    /// The file's width, if the directive's column variables name its columns.
-    pub(crate) width: Option<usize>,
-}
 
 /// What reading a Parquet import takes, once its columns are known.
 #[derive(Clone)]
 pub(crate) struct ParquetReading {
-    /// The selection of the file's columns and rows.
-    selection: RowSelection,
+    /// How the file is read: the formats and names of its columns,
+    /// and the selection of its rows.
+    options: ParquetReaderOptions,
+    /// Whether the directive gives the formats of the columns.
+    listed: bool,
+    /// The position of the `format` option's value, if the directive gives it.
+    formats_span: Option<Span>,
     /// The resource that the import reads.
     resource: String,
-    /// The number of columns that the file must have.
-    source_width: usize,
     /// The number of columns that the import delivers to its table.
     width: usize,
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of a Parquet import, whose directive gives `options`:
-    /// its resource and its width.
-    fn parquet_shape(
-        &self,
-        import: &PendingImport,
-        options: &DirectiveOptions,
-    ) -> Result<ParquetShape, Diagnostic> {
-        let directive = plain_directive(import.format, options, true)?;
-        let resource = required_resource(directive.resource, import)?;
-        let width = (!import.variables.is_empty()).then_some(import.variables.len());
-
-        Ok(ParquetShape { resource, width })
-    }
-
     /// Resolves one Parquet import, whose directive gives `options`:
-    /// its resource, its number of columns and its table.
+    /// its options, its column formats and its table.
     ///
     /// The import is unsized if neither its directive nor the number of arguments of its
     /// predicate fixes the number of columns
@@ -65,29 +49,67 @@ impl Validator<'_> {
         import: &PendingImport,
         options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
-        let shape = self.parquet_shape(import, options)?;
-        match shape.width.or_else(|| self.unnamed_import_width(import)) {
+        let shape = self.plain_shape(import, options)?;
+        if shape.formats.is_some() {
+            return self.formatted_parquet(import, shape);
+        }
+
+        match self.unnamed_import_width(import) {
             Some(width) => self.sized_parquet(import, shape, width),
             None => Ok(ImportReading::Unsized(UnsizedImport::Parquet(shape))),
         }
     }
 
-    /// Resolves a Parquet import of a file with `width` columns, which are all kept:
-    /// registers its table, and settles the selection of its columns and rows.
+    /// Resolves a Parquet import whose shape gives no formats, of a file with `width`
+    /// columns, each of which is read as `any`.
     pub(super) fn sized_parquet(
         &mut self,
         import: &PendingImport,
-        shape: ParquetShape,
+        mut shape: PlainShape,
         width: usize,
     ) -> Result<ImportReading, Diagnostic> {
-        let layout = import.layout(vec![true; width]);
-        let selection = self.import_selection(import, &layout)?;
-        self.register_import(import, vec![Type::ANY; layout.arity()], &layout)?;
+        shape.formats = Some(vec![ColumnFormat::new(ValueFormat::Any); width]);
+        self.formatted_parquet(import, shape)
+    }
+
+    /// Resolves a Parquet import whose shape has the formats of its columns:
+    /// registers its table, and settles how its file is read.
+    fn formatted_parquet(
+        &mut self,
+        import: &PendingImport,
+        shape: PlainShape,
+    ) -> Result<ImportReading, Diagnostic> {
+        let PlainShape {
+            directive,
+            resource,
+            formats,
+        } = shape;
+        let formats = formats.expect("the import's columns have their formats");
+
+        let kept = formats
+            .iter()
+            .map(|format| format.value != ValueFormat::Skip)
+            .collect();
+        let layout = import.layout(kept);
+
+        // What the kept columns can hold follows from their formats alone.
+        let kept_types: Vec<Type> = formats
+            .iter()
+            .filter(|format| format.value != ValueFormat::Skip)
+            .map(|format| Type::of_domains(format.domains()))
+            .collect();
+        let options = ParquetReaderOptions {
+            formats: Some(formats),
+            columns: directive.columns,
+            selection: self.import_selection(import, &layout)?,
+        };
+        self.register_import(import, kept_types, &layout)?;
 
         Ok(ImportReading::Parquet(ParquetReading {
-            selection,
-            resource: shape.resource,
-            source_width: layout.source_width(),
+            options,
+            listed: directive.formats.is_some(),
+            formats_span: directive.formats_span,
+            resource,
             width: layout.delivered_width(),
         }))
     }
@@ -97,7 +119,8 @@ impl InputReader<'_> {
     /// Reads one resolved Parquet import, and adds its rows to its predicate's facts.
     ///
     /// `fetched` holds the bytes fetched for the import or read from standard input, if any.
-    /// Fails for a resource with another number of columns than the import was resolved with.
+    /// Without names, the columns are read by position,
+    /// so a file with another number of columns than the import has formats is refused.
     pub(super) fn read_parquet(
         &mut self,
         import: &PendingImport,
@@ -105,27 +128,44 @@ impl InputReader<'_> {
         fetched: Option<Arc<[u8]>>,
     ) -> Result<(), Diagnostic> {
         let ParquetReading {
-            selection,
+            options,
+            listed,
+            formats_span,
             resource,
-            source_width,
             width,
         } = reading;
         let input = self.import_input(import, &resource, fetched)?;
-        let resource_width = ParquetReader::width(&input)?;
 
-        // The resource has a column per argument of the predicate, whether the directive names
-        // the columns, a transformation named them, or the rules fix the arity.
-        if resource_width != source_width {
-            return Err(TranslationError::ParquetArity {
-                resource,
-                columns: resource_width.into(),
-                predicate: import.predicate.clone(),
-                arity: source_width.into(),
+        // Without names, the file has a column per format: per format that the directive
+        // lists, or else per argument of the predicate, whether the directive's variables,
+        // a transformation or the rules fix their number.
+        if options.columns.is_none() {
+            let formats = options.formats.as_ref().map_or(0, |formats| formats.len());
+            let columns = ParquetReader::width(&input)?;
+            if columns != formats {
+                let problem = if listed {
+                    TranslationError::ColumnFormatCount {
+                        format: import.format.to_string(),
+                        columns: columns.into(),
+                        found: formats.into(),
+                    }
+                    .at(formats_span.or(import.span))
+                    .with_resource(resource)
+                } else {
+                    TranslationError::ParquetArity {
+                        resource,
+                        columns: columns.into(),
+                        predicate: import.predicate.clone(),
+                        arity: formats.into(),
+                    }
+                    .at(import.span)
+                };
+
+                return Err(problem);
             }
-            .at(import.span));
         }
 
-        let loaded = ParquetReader::with_selection(selection).read(
+        let loaded = ParquetReader::new(options).read(
             &input,
             self.validator.stores.dictionary,
             self.validator.setup.context,
@@ -135,7 +175,7 @@ impl InputReader<'_> {
             width,
             loaded,
             &resource,
-            false,
+            true,
         );
         Ok(())
     }
@@ -147,7 +187,7 @@ impl InputReader<'_> {
     pub(super) fn sniff_parquet(
         &self,
         import: &PendingImport,
-        shape: &ParquetShape,
+        shape: &PlainShape,
         fetched: Option<&Arc<[u8]>>,
     ) -> Result<usize, Diagnostic> {
         ParquetReader::width(&self.import_input(import, &shape.resource, fetched.cloned())?)

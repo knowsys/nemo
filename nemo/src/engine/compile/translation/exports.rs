@@ -138,7 +138,10 @@ impl<'a> Validator<'a> {
                     ExportSpec {
                         predicate,
                         resource: shape.resource,
-                        format: ExportFormat::Parquet,
+                        format: ExportFormat::Parquet {
+                            formats: shape.formats,
+                            columns: shape.columns,
+                        },
                         compression: Compression::Plain,
                         limit: shape.limit,
                     }

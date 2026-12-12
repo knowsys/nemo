@@ -293,8 +293,8 @@ impl FileFormat {
                 compression: false,
                 http_headers: false,
                 limit: !reading,
-                format: false,
-                columns: false,
+                format: true,
+                columns: true,
                 path: false,
             },
             FileFormat::Csv | FileFormat::Tsv | FileFormat::Dsv => AcceptedOptions {

@@ -1,15 +1,20 @@
 //! Parquet through Arrow: the round trip through the engine, pruned and filtered imports, the
-//! values an import's columns hold, and the compression the format refuses.
+//! formats and names of an import's and an export's columns, and the options the format
+//! refuses.
 
 use nemo::{
     codes,
-    engine::Engine,
+    engine::{Engine, ExportFormat, ExportSpec},
     model::Program,
     trace::query::{QueryChildren, TableEntriesForTreeNodesQuery},
+    values::{ColumnFormat, ValueFormat},
 };
-use nemo_physical::value::{DataValue, ValueDomain};
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    value::{DataValue, ValueDomain},
+};
 
-use crate::common::{TempDirectory, one_error, parse, set_and_reason};
+use crate::common::{TempDirectory, check, one_error, parse, set_and_reason};
 
 use super::run;
 
@@ -146,10 +151,11 @@ big(?n) :- q(?id, ?name, ?n), ?n > 15 .
     );
 }
 
-/// A Parquet import's columns hold any value, since the file's schema is read only with
-/// the file, so its columns can be declared only as `any`, or as what conditions establish.
+/// Without `format`, a Parquet import's columns hold any value, since the file's schema is read
+/// only with the file, so they can be declared only as `any`, or as what conditions establish.
+/// With `format`, each column holds what its format reads.
 #[test]
-fn parquet_imports_hold_any_value() {
+fn the_formats_of_a_parquet_import_give_the_types_of_its_columns() {
     let temporary = TempDirectory::new();
     let directory = temporary.path();
     let mut engine = run(r#"p(1, "alpha") .
@@ -157,45 +163,189 @@ p(2, "beta") .
 @export p to parquet .
 "#);
     engine.export(directory).expect("the export writes");
+    let read = |source: &str| {
+        let mut reader = Engine::new();
+        reader
+            .set_import_directory(directory)
+            .expect("the engine has no program");
+        set_and_reason(&mut reader, parse(source)).map(|()| reader)
+    };
 
-    let mut reader = Engine::new();
-    let program = parse(
+    let refusal = read(
         r#"@declare q(n: int, s: string) .
 @import q from parquet { resource: "p.parquet" } .
 @output q ."#,
-    );
-    reader
-        .set_import_directory(directory)
-        .expect("the engine has no program");
-    let refusal = set_and_reason(&mut reader, program)
-        .expect_err("the columns are not shown to be integers and strings");
+    )
+    .expect_err("the columns are not shown to be integers and strings");
     assert_eq!(refusal.code(), codes::IMPORT_OUTSIDE_DECLARATION);
+    assert!(
+        refusal.hints().iter().any(|hint| hint.contains("`format`")),
+        "{refusal:?}"
+    );
 
-    let mut reader = Engine::new();
-    let program = parse(
+    let mut reader = read(
         r#"@declare q(n: any, s: any) .
 @import q from parquet { resource: "p.parquet" } .
 @output q ."#,
-    );
-    reader
-        .set_import_directory(directory)
-        .expect("the engine has no program");
-    set_and_reason(&mut reader, program).expect("the file reads back");
+    )
+    .expect("the file reads back");
     assert_eq!(reader.rows("q").expect("registered").len(), 2);
     assert!(reader.reports().is_empty(), "{:?}", reader.reports());
 
     // Conditions on the import narrow its columns to what is declared.
-    let mut reader = Engine::new();
-    let program = parse(
+    let mut reader = read(
         r#"@declare q(n: int, s: string) .
 @import q(?n, ?s) from parquet { resource: "p.parquet" } where ISINTEGER(?n), ISSTRING(?s) .
 @output q ."#,
-    );
+    )
+    .expect("the conditions establish the declared types");
+    assert_eq!(reader.rows("q").expect("registered").len(), 2);
+
+    let mut reader = read(
+        r#"@declare q(n: int, s: string) .
+@import q from parquet { resource: "p.parquet", format: (int, string) } .
+@output q ."#,
+    )
+    .expect("the formats establish the declared types");
+    assert_eq!(reader.rows("q").expect("registered").len(), 2);
+}
+
+/// A Parquet export in typed formats, with named columns and missing values, reads back under
+/// the same `format` and `columns` as the same values, each missing value as a new null,
+/// and a fact with a value that has no form in its column is left out.
+#[test]
+fn a_typed_parquet_export_reads_back_under_the_same_options() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let options = r#"format: (int, iri, decimal, string?), columns: ("n", "i", "d", "z")"#;
+    let mut engine = run(&format!(
+        r#"s(1, <http://example.org/a>, 1.5) .
+s(2, <http://example.org/b>, 2) .
+s("three", <http://example.org/c>, 3) .
+p(?n, ?i, ?d, !z) :- s(?n, ?i, ?d) .
+@export p to parquet {{ {options} }} .
+"#
+    ));
+    engine.export(directory).expect("the export writes");
+    let dropped = engine
+        .reports()
+        .iter()
+        .find(|report| report.code() == codes::EXPORT_DROPPED)
+        .and_then(|report| report.field("dropped"));
+    assert_eq!(dropped, Some("1"), "{:?}", engine.reports());
+
+    let mut reader = Engine::new();
     reader
         .set_import_directory(directory)
         .expect("the engine has no program");
-    set_and_reason(&mut reader, program).expect("the conditions establish the declared types");
-    assert_eq!(reader.rows("q").expect("registered").len(), 2);
+    let program = parse(&format!(
+        r#"@import q from parquet {{ resource: "p.parquet", {options} }} . @output q ."#
+    ));
+    set_and_reason(&mut reader, program).expect("the file reads back");
+    let mut rows = reader.rows("q").expect("the predicate loaded");
+    rows.sort();
+    let nulls: Vec<DataValue> = rows.iter_mut().map(|row| row.remove(3)).collect();
+    assert_eq!(
+        rows,
+        vec![
+            vec![
+                DataValue::integer(1),
+                DataValue::iri("http://example.org/a"),
+                DataValue::decimal(15, -1).expect("a decimal"),
+            ],
+            vec![
+                DataValue::integer(2),
+                DataValue::iri("http://example.org/b"),
+                DataValue::integer(2),
+            ],
+        ]
+    );
+    assert!(nulls.iter().all(|null| null.domain() == ValueDomain::Null));
+    assert_ne!(nulls[0], nulls[1]);
+}
+
+/// With `format`, a Parquet file has one column per format, `skip` included,
+/// and with `columns` its columns are found by their names, whatever their number.
+#[test]
+fn the_formats_or_the_names_of_a_parquet_import_say_which_columns_it_reads() {
+    let temporary = TempDirectory::new();
+    let directory = temporary.path();
+    let mut engine = run("p(1, \"alpha\") .\np(2, \"beta\") .\n@export p to parquet .\n");
+    engine.export(directory).expect("the export writes");
+    let read = |options: &str| {
+        let mut reader = Engine::new();
+        reader
+            .set_import_directory(directory)
+            .expect("the engine has no program");
+        let program = parse(&format!(
+            r#"@import q from parquet {{ resource: "p.parquet", {options} }} . @output q ."#
+        ));
+        set_and_reason(&mut reader, program)?;
+        let mut rows = reader.rows("q").expect("the predicate loaded");
+        rows.sort();
+
+        Ok::<_, Diagnostic>(rows)
+    };
+    let names = vec![
+        vec![DataValue::string("alpha")],
+        vec![DataValue::string("beta")],
+    ];
+
+    assert_eq!(read("format: (skip, string)"), Ok(names.clone()));
+    assert_eq!(read(r#"columns: ("column1")"#), Ok(names));
+
+    let problem = read("format: (int)").expect_err("the file has two columns");
+    assert_eq!(problem.code(), codes::COLUMN_FORMAT_COUNT, "{problem:?}");
+    assert_eq!(
+        (problem.field("found"), problem.field("columns")),
+        (Some("1"), Some("2"))
+    );
+    let problem = read(r#"columns: ("name")"#).expect_err("the file has no column `name`");
+    assert_eq!(problem.code(), codes::HEADER_LACKS_COLUMN, "{problem:?}");
+}
+
+/// A Parquet import or export refuses the format `json`, since a cell of Parquet is no JSON
+/// value, also when an export is given through the API,
+/// and an import refuses `text`, which only writes.
+#[test]
+fn parquet_refuses_the_json_format_and_reading_text() {
+    for (directive, code) in [
+        (
+            r#"@import p from parquet { resource: "p.parquet", format: (int, json) } ."#,
+            codes::JSON_ONLY_FORMAT,
+        ),
+        (
+            "p(1, 2) . @export p to parquet { format: (json?, int) } .",
+            codes::JSON_ONLY_FORMAT,
+        ),
+        (
+            r#"@import p from parquet { resource: "p.parquet", format: (text) } ."#,
+            codes::WRITE_ONLY_FORMAT,
+        ),
+    ] {
+        let problems = check(directive);
+        assert_eq!(
+            problems.first().map(Diagnostic::code),
+            Some(code),
+            "{directive}: {problems:?}"
+        );
+    }
+    let problems = check("p(1) . @export p to parquet { format: (text) } .");
+    assert!(problems.is_empty(), "{problems:?}");
+
+    let mut engine = run("p(1, 2) .");
+    let mut spec = ExportSpec::csv("p");
+    spec.format = ExportFormat::Parquet {
+        formats: Some(vec![
+            ColumnFormat::new(ValueFormat::Any),
+            ColumnFormat::new(ValueFormat::Json),
+        ]),
+        columns: None,
+    };
+    let problem = engine
+        .export_bytes(&spec)
+        .expect_err("a cell of Parquet is no JSON value");
+    assert_eq!(problem.code(), codes::JSON_ONLY_FORMAT, "{problem:?}");
 }
 
 /// A gzip request on a Parquet export is an error, since the format compresses internally.

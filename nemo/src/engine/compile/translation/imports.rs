@@ -36,7 +36,7 @@ use nemo_io::{
 use nemo_physical::{diagnostics::Diagnostic, function::Outcome, management::TableId, value::Type};
 
 #[cfg(feature = "parquet")]
-use self::parquet::{ParquetReading, ParquetShape};
+use self::parquet::ParquetReading;
 use self::{
     dsv::{DsvReading, DsvShape, PreparedDsv},
     json::{JsonReading, PlainShape},
@@ -174,7 +174,7 @@ pub(crate) enum UnsizedImport {
     Json(PlainShape),
     /// A Parquet import, whose resource's schema has the number of columns.
     #[cfg(feature = "parquet")]
-    Parquet(ParquetShape),
+    Parquet(PlainShape),
 }
 
 /// The rows that a reader dropped from one resource, which are reported as warnings:
@@ -651,12 +651,15 @@ impl<'a> Validator<'a> {
                     let kind = TypeSyntax::of(column_type).to_string();
                     let declared_syntax = TypeSyntax::of(declared).to_string();
 
-                    // Only delimiter-separated values and JSON read a column in a chosen format,
-                    // and only some types have a format of their name.
+                    // Only delimiter-separated values, JSON and Parquet read a column in a
+                    // chosen format, and only some types have a format of their name.
                     let elsewhere = "import into a predicate without a declaration and copy the \
                                      values you need with a rule";
                     let takes_formats = import.format.is_dsv()
-                        || matches!(import.format, FileFormat::Json | FileFormat::Jsonl);
+                        || matches!(
+                            import.format,
+                            FileFormat::Json | FileFormat::Jsonl | FileFormat::Parquet
+                        );
                     let hint = if !takes_formats {
                         format!("declare the argument as {kind}, or {elsewhere}")
                     } else if ValueFormat::from_name(&declared_syntax).is_some() {

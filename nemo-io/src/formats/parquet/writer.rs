@@ -1,8 +1,11 @@
 //! Writing Parquet files.
 
-use std::{io::Write, path::Path};
+use std::{io::Write, path::Path, sync::Arc};
 
-use arrow::array::{ArrayRef, RecordBatch, RecordBatchOptions};
+use arrow::{
+    array::{ArrayRef, RecordBatch, RecordBatchOptions},
+    datatypes::{Field, Schema},
+};
 use parquet::arrow::ArrowWriter;
 
 use nemo_physical::{
@@ -14,32 +17,68 @@ use crate::{
     AboutResource,
     arrow::{ColumnForm, ColumnSurvey},
     error::IoError,
+    value_format::{ColumnFormat, ValueFormat},
     write::{RowSink, Written, create, write_rows},
 };
 
-/// A writer of Parquet files, which writes each column in the Arrow form that the
-/// [mapping](crate::arrow) gives its values.
+/// The options of a Parquet file for writing.
+#[derive(Debug, Clone)]
+pub struct ParquetWriterOptions {
+    /// The format of each column of the written rows.
+    ///
+    /// A [Skip](ValueFormat::Skip) column is not written.
+    pub formats: Vec<ColumnFormat>,
+    /// The name of each column, in the order of [formats](Self::formats),
+    /// or `None` to name the written columns `column0`, `column1`, …
+    pub columns: Option<Vec<String>>,
+}
+
+impl ParquetWriterOptions {
+    /// Creates options for rows with the given column formats, whose columns are named by
+    /// their positions.
+    pub fn new(formats: impl IntoIterator<Item = impl Into<ColumnFormat>>) -> Self {
+        Self {
+            formats: formats.into_iter().map(Into::into).collect(),
+            columns: None,
+        }
+    }
+}
+
+/// A writer of Parquet files, which writes each column in the Arrow form that its format and
+/// its values give it, as the [module](crate::parquet) describes.
 ///
 /// The form of a column depends on all of its values, so the rows are written as one record
 /// batch when the file is finished.
-/// A file cannot hold a row without columns, so such rows are dropped and counted.
-#[derive(Debug, Clone, Default)]
+/// A row with a value that has no form in its column is dropped and counted.
+/// A file cannot hold a row without columns, so such rows are dropped and counted as well.
+#[derive(Debug, Clone)]
 pub struct ParquetWriter {
-    /// The number of columns of the rows, which the schema of a file without rows still
-    /// declares.
-    arity: usize,
+    /// The options of the written files.
+    options: ParquetWriterOptions,
 }
 
 impl ParquetWriter {
-    /// Creates a writer of rows with the given number of columns.
-    pub fn new(arity: usize) -> Self {
-        Self { arity }
+    /// Creates a writer with the given options.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options have names, and not one name per format.
+    pub fn new(options: ParquetWriterOptions) -> Self {
+        if let Some(names) = &options.columns {
+            assert_eq!(
+                names.len(),
+                options.formats.len(),
+                "the options of a Parquet file give one name per column format"
+            );
+        }
+
+        Self { options }
     }
 
     /// Starts a file on a target.
     pub fn start<W: Write + Send>(&self, target: W) -> ParquetSink<W> {
         ParquetSink {
-            arity: self.arity,
+            options: self.options.clone(),
             target,
             rows: Vec::new(),
         }
@@ -53,7 +92,7 @@ impl ParquetWriter {
     ///
     /// # Panics
     ///
-    /// Panics if a row does not have the writer's number of columns.
+    /// Panics if a row does not have one value per format of the options.
     pub fn write<'a>(
         &self,
         target: impl Write + Send,
@@ -75,7 +114,7 @@ impl ParquetWriter {
     ///
     /// # Panics
     ///
-    /// Panics if a row does not have the writer's number of columns.
+    /// Panics if a row does not have one value per format of the options.
     pub fn write_path_with(
         &self,
         path: impl AsRef<Path>,
@@ -102,7 +141,7 @@ impl ParquetWriter {
     ///
     /// # Panics
     ///
-    /// Panics if a row does not have the writer's number of columns.
+    /// Panics if a row does not have one value per format of the options.
     pub fn write_path<'a>(
         &self,
         path: impl AsRef<Path>,
@@ -118,8 +157,8 @@ impl ParquetWriter {
 /// since the form of each column depends on all of its values.
 #[derive(Debug)]
 pub struct ParquetSink<W: Write + Send> {
-    /// The number of columns of a row.
-    arity: usize,
+    /// The options of the file.
+    options: ParquetWriterOptions,
     /// The target of the file.
     target: W,
     /// The rows collected so far.
@@ -131,12 +170,12 @@ impl<W: Write + Send> RowSink for ParquetSink<W> {
     ///
     /// # Panics
     ///
-    /// Panics if the row does not have the writer's number of columns.
+    /// Panics if the row does not have one value per format of the options.
     fn write_row(&mut self, row: &[ValueRef<'_>]) -> Result<(), Diagnostic> {
         assert_eq!(
             row.len(),
-            self.arity,
-            "a row of a Parquet export has the writer's number of columns"
+            self.options.formats.len(),
+            "a row of a Parquet export has one value per column format"
         );
         self.rows
             .push(row.iter().map(|&value| value.to_owned()).collect());
@@ -145,10 +184,32 @@ impl<W: Write + Send> RowSink for ParquetSink<W> {
     }
 
     fn finish(self) -> Result<Written, Diagnostic> {
-        let rows = self.rows;
-        let forms: Vec<ColumnForm> = (0..self.arity)
-            .map(|column| {
-                let mut survey = ColumnSurvey::default();
+        let ParquetSink {
+            options,
+            target,
+            rows,
+        } = self;
+
+        // The columns that are written, each with its position in a row and its name.
+        let written: Vec<(usize, String)> = options
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.value != ValueFormat::Skip)
+            .enumerate()
+            .map(|(count, (column, _))| {
+                let name = match &options.columns {
+                    Some(names) => names[column].clone(),
+                    None => format!("column{count}"),
+                };
+
+                (column, name)
+            })
+            .collect();
+        let forms: Vec<ColumnForm> = written
+            .iter()
+            .map(|&(column, _)| {
+                let mut survey = ColumnSurvey::new(options.formats[column]);
                 for row in &rows {
                     survey.add(row[column].as_ref());
                 }
@@ -156,39 +217,50 @@ impl<W: Write + Send> RowSink for ParquetSink<W> {
                 survey.form()
             })
             .collect();
-        let schema = ColumnForm::schema(&forms);
-        let arrays: Vec<ArrayRef> = forms
+
+        // A row group takes its number of rows from its first column,
+        // so a file without columns holds no rows.
+        let kept: Vec<&Vec<DataValue>> = if written.is_empty() {
+            Vec::new()
+        } else {
+            rows.iter()
+                .filter(|row| {
+                    written
+                        .iter()
+                        .zip(&forms)
+                        .all(|(&(column, _), form)| form.holds(row[column].as_ref()))
+                })
+                .collect()
+        };
+
+        let fields: Vec<Field> = written
             .iter()
-            .enumerate()
-            .map(|(index, form)| form.array(rows.iter().map(|row| row[index].as_ref())))
+            .zip(&forms)
+            .map(|((_, name), form)| form.field(name.as_str()))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let arrays: Vec<ArrayRef> = written
+            .iter()
+            .zip(&forms)
+            .map(|(&(column, _), form)| form.array(kept.iter().map(|row| row[column].as_ref())))
             .collect();
         let batch = RecordBatch::try_new_with_options(
             schema.clone(),
             arrays,
-            &RecordBatchOptions::new().with_row_count(Some(rows.len())),
+            &RecordBatchOptions::new().with_row_count(Some(kept.len())),
         )
         .map_err(IoError::output_unwritable)?;
 
         let mut writer =
-            ArrowWriter::try_new(self.target, schema, None).map_err(IoError::output_unwritable)?;
+            ArrowWriter::try_new(target, schema, None).map_err(IoError::output_unwritable)?;
         writer
             .write(&batch)
             .and_then(|()| writer.close().map(|_| ()))
             .map_err(IoError::output_unwritable)?;
 
-        // A row group takes its number of rows from its first column,
-        // so a file without columns holds no rows.
-        let count = rows.len() as u64;
-        Ok(if self.arity == 0 {
-            Written {
-                rows: 0,
-                dropped: count,
-            }
-        } else {
-            Written {
-                rows: count,
-                dropped: 0,
-            }
+        Ok(Written {
+            rows: kept.len() as u64,
+            dropped: (rows.len() - kept.len()) as u64,
         })
     }
 }

@@ -284,7 +284,7 @@ fn column_names(value: ValueRef<'_>) -> Option<Vec<String>> {
 
 /// Checks the `columns` and `format` options of a directive in `format` against each other:
 /// there is one name per column format, an import has no column format that only writes,
-/// and delimiter-separated values have no column format that only applies to JSON.
+/// and delimiter-separated values and Parquet have no column format that only applies to JSON.
 fn check_columns(
     format: FileFormat,
     options: &DirectiveOptions,
@@ -314,8 +314,9 @@ fn check_columns(
         .at(formats.value_span));
     }
 
-    // A cell of delimiter-separated values is text, not a JSON value.
-    if format.is_dsv()
+    // A cell of delimiter-separated values is text, and one of Parquet has the type of its
+    // column, so neither is a JSON value.
+    if (format.is_dsv() || format == FileFormat::Parquet)
         && let Some(formats) = &options.formats
         && let Some(json) = formats
             .value

@@ -309,7 +309,7 @@ diagnostic_kinds! {
                         column allow a missing value.";
         ColumnFormatCount { format: String, columns: Count, found: Count }
             => COLUMN_FORMAT_COUNT = 5102, error,
-               "`format` lists {found} column format{found:#}, but a `{format}` source has \
+               "`format` lists {found} column format{found:#}, but the `{format}` source has \
                 {columns} column{columns:#}",
                explain "The `format` option lists a different number of column formats \
                         than the source has columns.";
@@ -376,11 +376,12 @@ diagnostic_kinds! {
         JsonOnlyFormat { format: String }
             => JSON_ONLY_FORMAT = 5115, error,
                "column format `{format}` only applies to JSON",
-               explain "An import or export of delimiter-separated values was given a column \
-                        format that only applies to JSON. The `json` format reads and writes \
-                        a JSON value as it is, and a cell of delimiter-separated values is \
-                        text.",
-               hint "use `any`, for a cell that holds a value in Nemo's syntax, or `string`";
+               explain "An import or export of delimiter-separated values or Parquet was \
+                        given a column format that only applies to JSON. The `json` format \
+                        reads and writes a JSON value as it is, while a cell of \
+                        delimiter-separated values is text, and a cell of Parquet has the type \
+                        of its column.",
+               hint "use `any` for a value of any kind, or `string` for text";
         BindingsOnFormat { format: String }
             => BINDINGS_ON_FORMAT = 5201, error,
                "a `{format}` import cannot have atoms in its `where` clause, only conditions",
@@ -514,10 +515,10 @@ diagnostic_kinds! {
                "skipped {dropped} fact{dropped:#} of `{predicate}` that the export format \
                 cannot write",
                explain "An export left out facts that its format cannot write: a value \
-                        outside the column format a CSV or JSON export declares for it, a term \
-                        that RDF does not allow in its position, such as a literal as a \
-                        subject, a statement that RDF/XML cannot carry, such as one with a \
-                        control character in a string or with a predicate that is no name \
+                        outside the column format a CSV, JSON or Parquet export declares for \
+                        it, a term that RDF does not allow in its position, such as a literal \
+                        as a subject, a statement that RDF/XML cannot carry, such as one with \
+                        a control character in a string or with a predicate that is no name \
                         of an XML element, or the fact of a predicate without arguments, \
                         which a Parquet file cannot hold.";
         StdinReadAgain

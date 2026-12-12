@@ -8,7 +8,7 @@ use std::{
 };
 
 #[cfg(feature = "parquet")]
-use nemo_io::parquet::ParquetWriter;
+use nemo_io::parquet::{ParquetWriter, ParquetWriterOptions};
 use nemo_io::{
     codes,
     compression::Compression,
@@ -108,8 +108,20 @@ pub enum ExportFormat {
         /// or `None` to write each record as an array.
         columns: Option<Vec<String>>,
     },
-    /// A Parquet file.
-    Parquet,
+    /// A Parquet file, in which each column has the Arrow form that its format and its values
+    /// give it.
+    Parquet {
+        /// The column formats, or `None` to write every column in the
+        /// [Any](crate::values::ValueFormat::Any) format.
+        ///
+        /// A column whose format admits a missing value writes a null as an Arrow null.
+        /// The [Json](crate::values::ValueFormat::Json) format is refused,
+        /// since a cell is not a JSON value.
+        formats: Option<Vec<ColumnFormat>>,
+        /// The names of the written columns,
+        /// or `None` to name them `column0`, `column1`, … in order.
+        columns: Option<Vec<String>>,
+    },
 }
 
 impl ExportFormat {
@@ -120,7 +132,7 @@ impl ExportFormat {
             ExportFormat::Rdf { variant, .. } => variant.extension(),
             ExportFormat::Json { lines: false, .. } => "json",
             ExportFormat::Json { lines: true, .. } => "jsonl",
-            ExportFormat::Parquet => "parquet",
+            ExportFormat::Parquet { .. } => "parquet",
         }
     }
 }
@@ -142,12 +154,28 @@ fn rdf_export_arity(variant: RdfVariant, predicate: &str, arity: usize) -> Trans
     }
 }
 
+/// Returns an error if one of `formats` is the [Json](ValueFormat::Json) format,
+/// which applies only to JSON.
+fn refuse_json(formats: Option<&[ColumnFormat]>) -> Result<(), Diagnostic> {
+    match formats
+        .into_iter()
+        .flatten()
+        .find(|column| column.value == ValueFormat::Json)
+    {
+        Some(json) => Err(TranslationError::JsonOnlyFormat {
+            format: json.to_string(),
+        }
+        .diagnostic()),
+        None => Ok(()),
+    }
+}
+
 impl ExportSpec {
     /// Returns the problem with writing rows of `arity` columns in the specification's
     /// format, if there is one:
-    /// the `format` and `columns` options of delimiter-separated values and JSON list one
-    /// format and one name per column, and an RDF statement has three columns, or four with
-    /// its graph.
+    /// the `format` and `columns` options of delimiter-separated values, JSON and Parquet list
+    /// one format and one name per column, and an RDF statement has three columns, or four
+    /// with its graph.
     pub(crate) fn arity_problem(&self, arity: usize) -> Option<TranslationError> {
         match &self.format {
             ExportFormat::Dsv {
@@ -155,6 +183,10 @@ impl ExportSpec {
                 ..
             }
             | ExportFormat::Json {
+                formats: Some(formats),
+                ..
+            }
+            | ExportFormat::Parquet {
                 formats: Some(formats),
                 ..
             } if formats.len() != arity => Some(TranslationError::ExportFormatArity {
@@ -167,6 +199,10 @@ impl ExportSpec {
                 ..
             }
             | ExportFormat::Json {
+                columns: Some(names),
+                ..
+            }
+            | ExportFormat::Parquet {
                 columns: Some(names),
                 ..
             } if names.len() != arity => Some(TranslationError::ColumnNameCount {
@@ -223,7 +259,7 @@ impl ExportSpec {
         // the stream. Parquet is never gzipped.
         if self.compression == Compression::Gzip
             && !name.ends_with(".gz")
-            && !matches!(self.format, ExportFormat::Parquet)
+            && !matches!(self.format, ExportFormat::Parquet { .. })
         {
             return format!("{name}.gz");
         }
@@ -333,7 +369,7 @@ impl Engine {
     ///   [RDF_EXPORT_ARITY](crate::codes::RDF_EXPORT_ARITY) for a specification whose column
     ///   formats, column names or RDF layout do not fit the predicate's number of columns,
     ///   [JSON_ONLY_FORMAT](crate::codes::JSON_ONLY_FORMAT) for an export of
-    ///   delimiter-separated values with a column in the
+    ///   delimiter-separated values or Parquet with a column in the
     ///   [Json](crate::values::ValueFormat::Json) format,
     ///   and [FEATURE_UNAVAILABLE](crate::codes::FEATURE_UNAVAILABLE) for Parquet in a build
     ///   without the `parquet` feature.
@@ -462,20 +498,8 @@ impl Engine {
                 columns,
                 ..
             } => {
-                if let Some(json) = formats
-                    .iter()
-                    .flatten()
-                    .find(|column| column.value == ValueFormat::Json)
-                {
-                    return Err(TranslationError::JsonOnlyFormat {
-                        format: json.to_string(),
-                    }
-                    .diagnostic());
-                }
-                let arity = self.arity_of(&spec.predicate).unwrap_or(0);
-                let formats = formats
-                    .clone()
-                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Any); arity]);
+                refuse_json(formats.as_deref())?;
+                let formats = self.export_formats(spec, formats);
                 let mut options = DsvWriterOptions::new(*delimiter, formats);
                 options.columns = columns.clone();
                 options.compression = spec.compression;
@@ -497,10 +521,7 @@ impl Engine {
                 formats,
                 columns,
             } => {
-                let arity = self.arity_of(&spec.predicate).unwrap_or(0);
-                let formats = formats
-                    .clone()
-                    .unwrap_or_else(|| vec![ColumnFormat::new(ValueFormat::Any); arity]);
+                let formats = self.export_formats(spec, formats);
                 let mut options = JsonWriterOptions::new(formats);
                 options.lines = *lines;
                 options.columns = columns.clone();
@@ -508,17 +529,33 @@ impl Engine {
                 ExportWriter::Json(JsonWriter::new(options))
             }
             #[cfg(feature = "parquet")]
-            ExportFormat::Parquet => ExportWriter::Parquet(ParquetWriter::new(
-                self.arity_of(&spec.predicate).unwrap_or(0),
-            )),
+            ExportFormat::Parquet { formats, columns } => {
+                refuse_json(formats.as_deref())?;
+                let mut options = ParquetWriterOptions::new(self.export_formats(spec, formats));
+                options.columns = columns.clone();
+                ExportWriter::Parquet(ParquetWriter::new(options))
+            }
             #[cfg(not(feature = "parquet"))]
-            ExportFormat::Parquet => {
+            ExportFormat::Parquet { .. } => {
                 return Err(TranslationError::FeatureUnavailable {
                     what: String::from("a Parquet export"),
                     feature: String::from("parquet"),
                 }
                 .diagnostic());
             }
+        })
+    }
+
+    /// Returns the column formats of an export, which are `formats` if the specification gives
+    /// them, and else `any` for each argument of the predicate.
+    fn export_formats(
+        &self,
+        spec: &ExportSpec,
+        formats: &Option<Vec<ColumnFormat>>,
+    ) -> Vec<ColumnFormat> {
+        formats.clone().unwrap_or_else(|| {
+            let arity = self.arity_of(&spec.predicate).unwrap_or(0);
+            vec![ColumnFormat::new(ValueFormat::Any); arity]
         })
     }
 

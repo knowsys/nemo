@@ -5,9 +5,9 @@ use std::{collections::HashMap, sync::Arc};
 use arrow::{
     array::{
         Array, ArrayRef, BinaryArray, Date32Array, Decimal128Array, Decimal256Array,
-        DictionaryArray, DurationMillisecondArray, Float32Array, Int32Array, Int64Array,
-        Int64Builder, LargeStringArray, ListArray, MapBuilder, RecordBatch, StringArray,
-        StringBuilder, StructArray, Time64NanosecondArray, TimestampMicrosecondArray,
+        DictionaryArray, DurationMillisecondArray, Float32Array, Float64Array, Int32Array,
+        Int64Array, Int64Builder, LargeStringArray, ListArray, MapBuilder, RecordBatch,
+        StringArray, StringBuilder, StructArray, Time64NanosecondArray, TimestampMicrosecondArray,
         TimestampMillisecondArray, TimestampSecondArray, UInt64Array,
     },
     buffer::NullBuffer,
@@ -32,10 +32,10 @@ use crate::{
     load::{Resource, RowCounts},
     selection::RowSelection,
     testing::TempDirectory,
-    value_format::ValueFormat,
+    value_format::{ColumnFormat, ValueFormat},
 };
 
-use super::{ParquetReader, ParquetWriter};
+use super::{ParquetReader, ParquetReaderOptions, ParquetWriter, ParquetWriterOptions};
 
 /// Returns the value that a format reads from a cell.
 fn parse(format: ValueFormat, cell: &str) -> DataValue {
@@ -44,10 +44,26 @@ fn parse(format: ValueFormat, cell: &str) -> DataValue {
         .unwrap_or_else(|| panic!("{format} reads {cell}"))
 }
 
+/// Returns a writer of rows with the given number of columns, each in the format `any`.
+fn writer_of_any(arity: usize) -> ParquetWriter {
+    ParquetWriter::new(ParquetWriterOptions::new(vec![ValueFormat::Any; arity]))
+}
+
+/// Returns a reader that delivers the given columns, each in the format `any`.
+fn reader_of(columns: Vec<bool>) -> ParquetReader {
+    ParquetReader::new(ParquetReaderOptions {
+        selection: RowSelection {
+            columns: Some(columns),
+            condition: None,
+        },
+        ..ParquetReaderOptions::default()
+    })
+}
+
 /// Writes rows with the given number of columns to the bytes of a Parquet file.
 fn written(arity: usize, rows: &[Vec<DataValue>]) -> Vec<u8> {
     let mut target = Vec::new();
-    let written = ParquetWriter::new(arity)
+    let written = writer_of_any(arity)
         .write(&mut target, rows.iter().map(Vec::as_slice))
         .expect("the rows write");
     assert_eq!(written.dropped, 0);
@@ -84,7 +100,7 @@ fn read_with(
 
 /// Reads all rows of the bytes of a Parquet file, which are all well-formed.
 fn read_back(bytes: Vec<u8>) -> Vec<Vec<DataValue>> {
-    let (rows, counts) = read_with(&ParquetReader::new(), bytes).expect("the file reads");
+    let (rows, counts) = read_with(&ParquetReader::default(), bytes).expect("the file reads");
     assert_eq!(counts.malformed, 0, "{counts:?}");
 
     rows
@@ -631,10 +647,7 @@ fn columns_that_nemo_does_not_read_are_refused() {
         ]));
         let kept: ArrayRef = Arc::new(Int64Array::from(vec![1]));
         let batch = RecordBatch::try_new(schema, vec![kept, column]).expect("the batch builds");
-        let reader = ParquetReader::with_selection(RowSelection {
-            columns: Some(vec![true, false]),
-            condition: None,
-        });
+        let reader = reader_of(vec![true, false]);
 
         let error = read_with(&reader, file_of(&batch)).expect_err("the column is not read");
         assert_eq!(error.code(), crate::codes::UNSUPPORTED_COLUMN_TYPE);
@@ -741,7 +754,8 @@ fn cells_that_are_not_read_make_their_rows_malformed() {
     // The first row is well-formed, and each other row has one cell that is not read:
     // an invalid IRI, an unclosed string, a malformed language tag, a mixed cell with two
     // values, and a time beyond a day.
-    let (rows, counts) = read_with(&ParquetReader::new(), file_of(&batch)).expect("the file reads");
+    let (rows, counts) =
+        read_with(&ParquetReader::default(), file_of(&batch)).expect("the file reads");
     assert_eq!((rows.len(), counts.malformed), (1, 5), "{rows:?}");
     assert_eq!(rows[0][0], DataValue::iri("a"));
 }
@@ -765,10 +779,7 @@ fn a_column_that_is_not_delivered_decides_whether_a_row_is_well_formed() {
     )
     .expect("the batch builds");
 
-    let reader = ParquetReader::with_selection(RowSelection {
-        columns: Some(vec![true, false, false]),
-        condition: None,
-    });
+    let reader = reader_of(vec![true, false, false]);
     let (rows, counts) = read_with(&reader, file_of(&batch)).expect("the file reads");
     assert_eq!(
         (rows, counts.malformed),
@@ -782,7 +793,7 @@ fn a_column_that_is_not_delivered_decides_whether_a_row_is_well_formed() {
 fn a_file_without_rows_keeps_its_columns() {
     let directory = TempDirectory::new();
     let path = directory.path().join("empty.parquet");
-    let written = ParquetWriter::new(2)
+    let written = writer_of_any(2)
         .write_path(&path, std::iter::empty())
         .expect("no rows write");
     assert_eq!(written.rows, 0);
@@ -811,14 +822,10 @@ fn a_file_without_rows_keeps_its_columns() {
             )
             .expect("the file reads")
     };
-    let whole = read(ParquetReader::new());
+    let whole = read(ParquetReader::default());
     assert_eq!((whole.rows.len(), whole.rows.arity()), (0, 2));
 
-    let selection = RowSelection {
-        columns: Some(vec![false, true]),
-        condition: None,
-    };
-    let selected = read(ParquetReader::with_selection(selection));
+    let selected = read(reader_of(vec![false, true]));
     assert_eq!((selected.rows.len(), selected.rows.arity()), (0, 1));
 }
 
@@ -827,7 +834,7 @@ fn a_file_without_rows_keeps_its_columns() {
 fn a_row_without_columns_is_dropped_and_counted() {
     let rows: Vec<Vec<DataValue>> = vec![Vec::new()];
     let mut target = Vec::new();
-    let written = ParquetWriter::new(0)
+    let written = writer_of_any(0)
         .write(&mut target, rows.iter().map(Vec::as_slice))
         .expect("the file writes");
     assert_eq!((written.rows, written.dropped), (0, 1));
@@ -836,8 +843,583 @@ fn a_row_without_columns_is_dropped_and_counted() {
         name: String::from("nullary.parquet"),
         bytes: target.into(),
     };
-    let loaded = ParquetReader::new()
+    let loaded = ParquetReader::default()
         .read(&resource, &mut Dictionary::new(), EvaluationContext::now())
         .expect("the file reads back");
     assert_eq!(loaded.rows.len(), 0);
+}
+
+/// Returns the options that read the columns of the given names in the given formats.
+fn named(columns: &[&str], formats: Vec<ColumnFormat>) -> ParquetReaderOptions {
+    ParquetReaderOptions {
+        formats: Some(formats),
+        columns: Some(columns.iter().map(|name| String::from(*name)).collect()),
+        ..ParquetReaderOptions::default()
+    }
+}
+
+/// Returns the bytes of a Parquet file with the given columns, all of them nullable.
+fn file_with(columns: Vec<(Field, ArrayRef)>) -> Vec<u8> {
+    let (fields, arrays): (Vec<Field>, Vec<ArrayRef>) = columns
+        .into_iter()
+        .map(|(field, array)| (field.with_nullable(true), array))
+        .unzip();
+    let batch =
+        RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).expect("the batch builds");
+
+    file_of(&batch)
+}
+
+/// A typed format reads each cell of a text column without a tag of Nemo as it reads a cell of
+/// delimiter-separated values, and from any other column the value that `any` reads, if it is
+/// of the format's domains.
+/// Every other cell makes its row malformed.
+#[test]
+fn typed_formats_read_plain_text_and_the_values_of_other_columns() {
+    let texts = || vec!["42", "http://example.org/a", "a b"];
+    let language = StructArray::new(
+        Fields::from(vec![
+            Field::new("value", DataType::Utf8, false),
+            Field::new("language", DataType::Utf8, false),
+        ]),
+        vec![
+            Arc::new(StringArray::from(vec!["a", "b", "c"])),
+            Arc::new(StringArray::from(vec!["en", "de", "fr"])),
+        ],
+        None,
+    );
+    let mixed = StructArray::new(
+        Fields::from(vec![
+            tagged(Field::new("iri", DataType::Utf8, true), "nemo.iri"),
+            Field::new("string", DataType::Utf8, true),
+        ]),
+        vec![
+            Arc::new(StringArray::from(vec![
+                Some("http://example.org/a"),
+                None,
+                Some("http://example.org/c"),
+            ])),
+            Arc::new(StringArray::from(vec![
+                None,
+                Some("http://example.org/b"),
+                None,
+            ])),
+        ],
+        None,
+    );
+    let words: DictionaryArray<Int32Type> = texts().into_iter().collect();
+    let column =
+        |name: &str, array: ArrayRef| (Field::new(name, array.data_type().clone(), true), array);
+    let bytes = file_with(vec![
+        column("text", Arc::new(StringArray::from(texts()))),
+        column("words", Arc::new(words)),
+        (
+            tagged(Field::new("other", DataType::Utf8, true), "example.text"),
+            Arc::new(StringArray::from(texts())),
+        ),
+        (
+            tagged(
+                Field::new("mixed", mixed.data_type().clone(), true),
+                "nemo.any",
+            ),
+            Arc::new(mixed),
+        ),
+        (
+            tagged(
+                Field::new("langstring", language.data_type().clone(), true),
+                "nemo.langstring",
+            ),
+            Arc::new(language),
+        ),
+        (
+            tagged(Field::new("iri", DataType::Utf8, true), "nemo.iri"),
+            Arc::new(StringArray::from(vec![
+                "http://example.org/a",
+                "http://example.org/b",
+                "http://example.org/c",
+            ])),
+        ),
+        column("double", Arc::new(Float64Array::from(vec![1.0, 2.5, 3.0]))),
+        column("float", Arc::new(Float32Array::from(vec![1.5, 2.0, 3.0]))),
+        column(
+            "decimal",
+            Arc::new(
+                Decimal128Array::from(vec![200, 250, 300])
+                    .with_precision_and_scale(3, 2)
+                    .expect("the type is valid"),
+            ),
+        ),
+        column("small", Arc::new(Int32Array::from(vec![1, -2, 3]))),
+        column(
+            "list",
+            Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>(vec![
+                Some(vec![Some(1)]),
+                Some(vec![]),
+                Some(vec![Some(2), Some(3)]),
+            ])),
+        ),
+    ]);
+
+    let integer = DataValue::integer;
+    let cases: Vec<(&str, ValueFormat, Vec<DataValue>, u64)> = vec![
+        // Text without a tag of Nemo, also dictionary-encoded or with a tag of another tool.
+        ("text", ValueFormat::Integer, vec![integer(42)], 2),
+        ("words", ValueFormat::Integer, vec![integer(42)], 2),
+        ("other", ValueFormat::Integer, vec![integer(42)], 2),
+        (
+            "text",
+            ValueFormat::Iri,
+            vec![DataValue::iri("42"), iri("a")],
+            1,
+        ),
+        (
+            "text",
+            ValueFormat::String,
+            texts().into_iter().map(DataValue::string).collect(),
+            0,
+        ),
+        ("text", ValueFormat::Nemo, vec![integer(42), iri("a")], 1),
+        // Every other column holds the values that `any` reads, and no text is read.
+        ("mixed", ValueFormat::Iri, vec![iri("a"), iri("c")], 1),
+        ("langstring", ValueFormat::Iri, vec![], 3),
+        (
+            "iri",
+            ValueFormat::Iri,
+            vec![iri("a"), iri("b"), iri("c")],
+            0,
+        ),
+        ("iri", ValueFormat::String, vec![], 3),
+        ("double", ValueFormat::Integer, vec![], 3),
+        ("float", ValueFormat::Double, vec![], 3),
+        (
+            "decimal",
+            ValueFormat::Integer,
+            vec![integer(2), integer(3)],
+            1,
+        ),
+        (
+            "small",
+            ValueFormat::Integer,
+            vec![integer(1), integer(-2), integer(3)],
+            0,
+        ),
+        ("list", ValueFormat::String, vec![], 3),
+    ];
+    for (name, format, values, malformed) in cases {
+        let reader = ParquetReader::new(named(&[name], vec![ColumnFormat::new(format)]));
+        let (rows, counts) = read_with(&reader, bytes.clone()).expect("the file reads");
+        let read: Vec<DataValue> = rows.into_iter().flatten().collect();
+        assert_eq!(
+            (read, counts.malformed),
+            (values, malformed),
+            "`{name}` under `{format}`"
+        );
+    }
+}
+
+/// Under a format other than `any`, an Arrow null is a missing value, and a cell that is not
+/// read after it still makes the row malformed.
+#[test]
+fn an_arrow_null_is_a_missing_value_under_other_formats_than_any() {
+    let bytes = file_with(vec![
+        (
+            Field::new("number", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![Some(1), None, None])),
+        ),
+        (
+            tagged(Field::new("iri", DataType::Utf8, true), "nemo.iri"),
+            Arc::new(StringArray::from(vec![
+                "http://example.org/a",
+                "http://example.org/a",
+                "a b",
+            ])),
+        ),
+    ]);
+    let read = |first: ColumnFormat| {
+        let options = ParquetReaderOptions {
+            formats: Some(vec![first, ColumnFormat::new(ValueFormat::Iri)]),
+            ..ParquetReaderOptions::default()
+        };
+        let (rows, counts) =
+            read_with(&ParquetReader::new(options), bytes.clone()).expect("the file reads");
+        let rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| row.iter().map(shown).collect())
+            .collect();
+
+        (rows, counts.missing, counts.malformed)
+    };
+    let row = |first: &str| vec![String::from(first), shown(&iri("a"))];
+
+    assert_eq!(
+        read(ColumnFormat::new(ValueFormat::Integer)),
+        (vec![row("1")], 1, 1)
+    );
+    assert_eq!(
+        read(ColumnFormat::optional(ValueFormat::Integer)),
+        (vec![row("1"), row("_:?")], 0, 1)
+    );
+    assert_eq!(
+        read(ColumnFormat::new(ValueFormat::Any)),
+        (vec![row("1"), row("_:?")], 0, 1)
+    );
+}
+
+/// A `skip` column is never read, so its type does not matter,
+/// while under a typed format a column of a type that Nemo does not read has only malformed
+/// rows.
+#[test]
+fn a_skip_column_is_not_read_whatever_its_type() {
+    let bytes = file_with(vec![
+        (
+            Field::new("bytes", DataType::Binary, true),
+            Arc::new(BinaryArray::from(vec![&b"\x00"[..], &b"\x01"[..]])),
+        ),
+        (
+            Field::new("number", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![1, 2])),
+        ),
+    ]);
+    let read = |first: ValueFormat| {
+        let options = ParquetReaderOptions {
+            formats: Some(vec![
+                ColumnFormat::new(first),
+                ColumnFormat::new(ValueFormat::Integer),
+            ]),
+            ..ParquetReaderOptions::default()
+        };
+        let (rows, counts) =
+            read_with(&ParquetReader::new(options), bytes.clone()).expect("the file reads");
+
+        (rows, counts.malformed)
+    };
+
+    assert_eq!(
+        read(ValueFormat::Skip),
+        (
+            vec![vec![DataValue::integer(1)], vec![DataValue::integer(2)]],
+            0
+        )
+    );
+    assert_eq!(read(ValueFormat::String), (vec![], 2));
+}
+
+/// Named columns are found by their names, in any order and also twice, and the other columns
+/// of the file are not read.
+/// A name that the file lacks or has twice is an error, except for a `skip` column.
+/// Without names, a file with another number of columns than formats has only malformed rows.
+#[test]
+fn columns_are_found_by_name_or_by_position() {
+    let bytes = file_with(vec![
+        (
+            Field::new("a", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![1])),
+        ),
+        (
+            Field::new("b", DataType::Binary, true),
+            Arc::new(BinaryArray::from(vec![&b"\x00"[..]])),
+        ),
+        (
+            Field::new("c", DataType::Utf8, true),
+            Arc::new(StringArray::from(vec!["x"])),
+        ),
+    ]);
+    let read =
+        |options: ParquetReaderOptions| read_with(&ParquetReader::new(options), bytes.clone());
+    let any = ColumnFormat::new(ValueFormat::Any);
+
+    let by_name = ParquetReaderOptions {
+        columns: Some(vec![String::from("c"), String::from("a")]),
+        ..ParquetReaderOptions::default()
+    };
+    let (rows, _) = read(by_name).expect("the file reads");
+    assert_eq!(
+        rows,
+        vec![vec![DataValue::string("x"), DataValue::integer(1)]]
+    );
+
+    let lacking = read(named(&["d", "a"], vec![any, any])).expect_err("`d` is not a column");
+    assert_eq!(lacking.code(), crate::codes::HEADER_LACKS_COLUMN);
+    let skipped = named(&["d", "a"], vec![ColumnFormat::new(ValueFormat::Skip), any]);
+    let (rows, _) = read(skipped).expect("a `skip` column is not looked up");
+    assert_eq!(rows, vec![vec![DataValue::integer(1)]]);
+    let (rows, _) = read(named(&["a", "a"], vec![any, any])).expect("a name can repeat");
+    assert_eq!(
+        rows,
+        vec![vec![DataValue::integer(1), DataValue::integer(1)]]
+    );
+
+    let by_position = ParquetReaderOptions {
+        formats: Some(vec![any; 4]),
+        ..ParquetReaderOptions::default()
+    };
+    let (rows, counts) = read(by_position).expect("the file reads");
+    assert_eq!((rows.len(), counts.malformed), (0, 1));
+
+    let twice = file_with(vec![
+        (
+            Field::new("a", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![1])),
+        ),
+        (
+            Field::new("a", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![2])),
+        ),
+    ]);
+    let repeated = read_with(&ParquetReader::new(named(&["a"], vec![any])), twice)
+        .expect_err("`a` is two columns");
+    assert_eq!(repeated.code(), crate::codes::HEADER_REPEATS_COLUMN);
+}
+
+/// A column in a typed format that is not delivered still decides whether a row is malformed
+/// or misses a value.
+#[test]
+fn a_typed_column_that_is_not_delivered_decides_whether_a_row_is_kept() {
+    let bytes = file_with(vec![
+        (
+            Field::new("a", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![1, 2, 3])),
+        ),
+        (
+            Field::new("b", DataType::Decimal128(3, 2), true),
+            Arc::new(
+                Decimal128Array::from(vec![200, 250, 300])
+                    .with_precision_and_scale(3, 2)
+                    .expect("the type is valid"),
+            ),
+        ),
+        (
+            Field::new("c", DataType::Int64, true),
+            Arc::new(Int64Array::from(vec![Some(1), Some(2), None])),
+        ),
+    ]);
+    let options = ParquetReaderOptions {
+        formats: Some(vec![ColumnFormat::new(ValueFormat::Integer); 3]),
+        columns: None,
+        selection: RowSelection {
+            columns: Some(vec![true, false, false]),
+            condition: None,
+        },
+    };
+
+    let (rows, counts) = read_with(&ParquetReader::new(options), bytes).expect("the file reads");
+    assert_eq!(
+        (rows, counts.malformed, counts.missing),
+        (vec![vec![DataValue::integer(1)]], 1, 1)
+    );
+}
+
+/// Writes rows with the given options, none of which is dropped,
+/// and returns the bytes and the fields of the written file.
+fn fields_written(options: ParquetWriterOptions, rows: &[Vec<DataValue>]) -> (Vec<u8>, Vec<Field>) {
+    let mut target = Vec::new();
+    let written = ParquetWriter::new(options)
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the rows write");
+    assert_eq!(written.dropped, 0);
+    let builder = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(target.clone()))
+        .expect("the file opens");
+    let fields = builder
+        .schema()
+        .fields()
+        .iter()
+        .map(|field| field.as_ref().clone())
+        .collect();
+
+    (target, fields)
+}
+
+/// A format other than `any` gives its column a form whatever its values,
+/// and a file written in typed formats reads back with the same options as the same rows.
+#[test]
+fn each_format_writes_its_column_in_its_own_form() {
+    let formats = [
+        "skip",
+        "int",
+        "decimal",
+        "float",
+        "double",
+        "bool",
+        "string",
+        "iri",
+        "langstring",
+        "date",
+        "yearmonthduration",
+        "number",
+        "nemo",
+        "int?",
+        "any?",
+    ]
+    .map(|name| ColumnFormat::from_name(name).expect("a format"));
+    let language = |text| DataValue::language_string(text, "en").expect("a tag");
+    let rows = vec![
+        vec![
+            DataValue::integer(1),
+            DataValue::integer(1),
+            parse(ValueFormat::Decimal, "1.5"),
+            DataValue::float(1.5),
+            DataValue::double(0.5),
+            DataValue::boolean(true),
+            DataValue::string("a"),
+            iri("a"),
+            language("a"),
+            parse(ValueFormat::Date, "2026-12-12"),
+            parse(ValueFormat::Duration, "P1Y"),
+            DataValue::integer(1),
+            iri("a"),
+            DataValue::integer(1),
+            DataValue::integer(1),
+        ],
+        vec![
+            DataValue::null(5),
+            DataValue::integer(2),
+            DataValue::integer(2),
+            DataValue::float(2.0),
+            DataValue::double(1.5),
+            DataValue::boolean(false),
+            DataValue::string(""),
+            iri("b"),
+            language("b"),
+            parse(ValueFormat::Date, "2026-12-13"),
+            parse(ValueFormat::Duration, "P2M"),
+            DataValue::integer(2),
+            DataValue::null(5),
+            DataValue::null(5),
+            DataValue::null(5),
+        ],
+    ];
+    let options = ParquetWriterOptions::new(formats);
+    let (bytes, fields) = fields_written(options.clone(), &rows);
+
+    let text = |name: &str, tag: &str| tagged(Field::new(name, DataType::Utf8, false), tag);
+    let language = Fields::from(vec![
+        Field::new("value", DataType::Utf8, false),
+        Field::new("language", DataType::Utf8, false),
+    ]);
+    let expected = vec![
+        Field::new("column0", DataType::Int64, false),
+        Field::new("column1", DataType::Decimal128(38, 1), false),
+        Field::new("column2", DataType::Float32, false),
+        Field::new("column3", DataType::Float64, false),
+        Field::new("column4", DataType::Boolean, false),
+        Field::new("column5", DataType::Utf8, false),
+        text("column6", "nemo.iri"),
+        tagged(
+            Field::new("column7", DataType::Struct(language), false),
+            "nemo.langstring",
+        ),
+        text("column8", "nemo.date"),
+        text("column9", "nemo.duration"),
+        Field::new("column10", DataType::Int64, false),
+        text("column11", "nemo.term"),
+        Field::new("column12", DataType::Int64, true),
+        Field::new("column13", DataType::Int64, true),
+    ];
+    assert_eq!(fields, expected);
+
+    // The `skip` column is not written, so the file is read back by name.
+    let names: Vec<String> = std::iter::once(String::from("skipped"))
+        .chain((0..expected.len()).map(|column| format!("column{column}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let reader = ParquetReader::new(named(&names, options.formats.clone()));
+    let (read, counts) = read_with(&reader, bytes).expect("the file reads");
+    assert_eq!(counts.malformed, 0);
+    let shown_rows = |rows: Vec<&[DataValue]>| -> Vec<Vec<String>> {
+        rows.into_iter()
+            .map(|row| row.iter().map(shown).collect())
+            .collect()
+    };
+    assert_eq!(
+        shown_rows(read.iter().map(Vec::as_slice).collect()),
+        shown_rows(rows.iter().map(|row| &row[1..]).collect())
+    );
+
+    // Without values, a typed column still has its form.
+    let empty = ParquetWriterOptions::new([
+        ColumnFormat::new(ValueFormat::Decimal),
+        ColumnFormat::optional(ValueFormat::Integer),
+        ColumnFormat::new(ValueFormat::Any),
+    ]);
+    let (_, fields) = fields_written(empty, &[]);
+    assert_eq!(
+        fields,
+        vec![
+            Field::new("column0", DataType::Decimal128(38, 0), false),
+            Field::new("column1", DataType::Int64, true),
+            Field::new("column2", DataType::Null, true),
+        ]
+    );
+}
+
+/// A row with a value that has no form in its column is dropped and counted.
+/// Under `decimal`, the scale is the largest among the column's numbers of at most 38 digits,
+/// and a number that does not fit 38 digits at that scale has no form.
+#[test]
+fn a_value_without_a_form_drops_its_row() {
+    let formats = ["int", "iri", "decimal", "text"]
+        .map(|name| ColumnFormat::from_name(name).expect("a format"));
+    let row = |number: DataValue, link: DataValue, decimal: &str| {
+        vec![
+            number,
+            link,
+            parse(ValueFormat::Decimal, decimal),
+            DataValue::integer(5),
+        ]
+    };
+    let one = || DataValue::integer(1);
+    let rows = [
+        row(one(), iri("a"), "1.5"),
+        row(
+            parse(ValueFormat::Integer, "1180591620717411303424"),
+            iri("a"),
+            "1.5",
+        ),
+        row(one(), DataValue::iri("a b"), "1.5"),
+        row(DataValue::null(5), iri("a"), "1.5"),
+        row(one(), DataValue::string("http://example.org/a"), "1.5"),
+        row(one(), iri("a"), &format!("1{}", "0".repeat(36))),
+        row(one(), iri("a"), "0.25"),
+    ];
+    let mut options = ParquetWriterOptions::new(formats);
+    options.columns = Some(["n", "i", "d", "t"].map(String::from).to_vec());
+    let mut target = Vec::new();
+    let written = ParquetWriter::new(options)
+        .write(&mut target, rows.iter().map(Vec::as_slice))
+        .expect("the rows write");
+    assert_eq!((written.rows, written.dropped), (2, 5));
+
+    let builder = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(target.clone()))
+        .expect("the file opens");
+    let schema = builder.schema();
+    assert_eq!(
+        schema
+            .fields()
+            .iter()
+            .map(|field| field.name().as_str())
+            .collect::<Vec<_>>(),
+        ["n", "i", "d", "t"]
+    );
+    assert_eq!(*schema.field(2).data_type(), DataType::Decimal128(38, 2));
+    assert_eq!(*schema.field(3).data_type(), DataType::Utf8);
+    assert_eq!(schema.field(3).extension_type_name(), None);
+
+    let (read, _) = read_with(&ParquetReader::default(), target).expect("the file reads");
+    assert_eq!(
+        read,
+        vec![
+            vec![
+                one(),
+                iri("a"),
+                parse(ValueFormat::Decimal, "1.5"),
+                DataValue::string("5")
+            ],
+            vec![
+                one(),
+                iri("a"),
+                parse(ValueFormat::Decimal, "0.25"),
+                DataValue::string("5")
+            ],
+        ]
+    );
 }

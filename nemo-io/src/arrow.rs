@@ -43,6 +43,25 @@
 //! and exactly one of them is set in each row.
 //! A column without values has the type `Null`.
 //!
+//! This is the form of a column in the [format](ColumnFormat) `any`.
+//! Other formats give a column its form as follows:
+//! - a typed format gives its column the form of the format's kind, whatever its values,
+//!   and a value outside the format's domains has no form,
+//! - `number` gives each number the form that `any` gives it, and other values have no form,
+//! - `nemo` writes every value in term syntax, as the field `term` does,
+//! - `text` writes every value as text without a tag, as the format [text](ValueFormat::Text)
+//!   writes a cell.
+//!
+//! A column in `int` is `Int64`, so an integer beyond 64 bits has no form there.
+//! An IRI that the format `iri` does not write has no form under `iri`.
+//! The three formats of durations write the form of durations.
+//! A column in `decimal` is `Decimal128(38, s)`,
+//! with `s` the largest scale among the column's numbers of at most 38 digits,
+//! and a number has a form there if it fits 38 digits at that scale.
+//! Under the marker `?`, the column is nullable and a null is an Arrow null.
+//! Under `any?` and `number?`, a null is then no kind of the column.
+//! Without the marker, a null has no form under a typed format.
+//!
 //! In the other direction, each cell of an Arrow array is read by the field of the array.
 //! A cell is read back as the value that it was written from, except that a null is read back
 //! as the null that its label names throughout the resource.
@@ -87,10 +106,12 @@ use arrow::{
 
 use nemo_physical::value::{NumberRef, ValueRef};
 
-use crate::value_format::ValueFormat;
+use crate::value_format::{ColumnFormat, ValueFormat};
 
-#[cfg(feature = "parquet")]
+#[cfg(all(test, feature = "parquet"))]
 pub(crate) use reading::CellReading;
+#[cfg(feature = "parquet")]
+pub(crate) use reading::ColumnReading;
 
 /// The metadata key of a field's tag.
 const TAG_KEY: &str = "ARROW:extension:name";
@@ -138,6 +159,10 @@ enum Kind {
     Null,
     /// A tuple, a map, or a value beyond the form of its kind, in term syntax.
     Term,
+    /// A value of any kind, as the format `text` writes it.
+    ///
+    /// Only a column in that format has this field.
+    Text,
 }
 
 impl Kind {
@@ -179,6 +204,34 @@ impl Kind {
         }
     }
 
+    /// Returns the kind of the one field of a column in a format,
+    /// or `None` for a format whose columns have no fixed field.
+    ///
+    /// The values decide the fields of a column in `any` and `number`,
+    /// and a column in `json` or `skip` has none.
+    fn of_format(format: ValueFormat) -> Option<Self> {
+        Some(match format {
+            ValueFormat::Nemo => Kind::Term,
+            ValueFormat::Text => Kind::Text,
+            ValueFormat::String => Kind::String,
+            ValueFormat::Iri => Kind::Iri,
+            ValueFormat::LanguageString => Kind::LanguageString,
+            ValueFormat::Boolean => Kind::Boolean,
+            ValueFormat::Integer | ValueFormat::Decimal => Kind::Exact,
+            ValueFormat::Float => Kind::Float,
+            ValueFormat::Double => Kind::Double,
+            ValueFormat::Date => Kind::Date,
+            ValueFormat::Time => Kind::Time,
+            ValueFormat::DateTime => Kind::DateTime,
+            ValueFormat::Duration
+            | ValueFormat::DayTimeDuration
+            | ValueFormat::YearMonthDuration => Kind::Duration,
+            ValueFormat::Any | ValueFormat::Number | ValueFormat::Json | ValueFormat::Skip => {
+                return None;
+            }
+        })
+    }
+
     /// Returns the bit of the kind in a set of kinds.
     fn bit(self) -> u16 {
         1 << self as u16
@@ -204,6 +257,7 @@ impl Kind {
             Kind::Literal => "literal",
             Kind::Null => "null",
             Kind::Term => "term",
+            Kind::Text => "text",
         }
     }
 
@@ -211,7 +265,7 @@ impl Kind {
     fn tagged(self) -> bool {
         !matches!(
             self,
-            Kind::String | Kind::Boolean | Kind::Exact | Kind::Float | Kind::Double
+            Kind::String | Kind::Boolean | Kind::Exact | Kind::Float | Kind::Double | Kind::Text
         )
     }
 
@@ -226,6 +280,7 @@ impl Kind {
             Kind::DateTime => ValueFormat::DateTime,
             Kind::Duration => ValueFormat::Duration,
             Kind::Null | Kind::Term => ValueFormat::Nemo,
+            Kind::Text => ValueFormat::Text,
             _ => return None,
         })
     }
@@ -392,7 +447,8 @@ impl fmt::Write for BoundedText {
 
 /// What the values of one column need of their Arrow form, gathered one value at a time.
 ///
-/// A survey of all values of a column decides the column's [form](ColumnForm).
+/// A survey of all values of a column decides the column's [form](ColumnForm),
+/// together with the column's format.
 ///
 /// # Example
 ///
@@ -411,8 +467,10 @@ impl fmt::Write for BoundedText {
 /// assert_eq!(*form.field("price").data_type(), DataType::Decimal128(2, 1));
 /// assert_eq!(form.array(values.iter().map(DataValue::as_ref)).len(), 2);
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ColumnSurvey {
+    /// The format of the column.
+    format: ColumnFormat,
     /// The kinds of the values, one bit for each kind, with no bit for the exact numbers.
     kinds: u16,
     /// Whether an exact number has more than 38 digits.
@@ -425,9 +483,37 @@ pub struct ColumnSurvey {
     scale: u8,
 }
 
+impl Default for ColumnSurvey {
+    /// Creates the survey of a column in the format `any`.
+    fn default() -> Self {
+        Self::new(ColumnFormat::new(ValueFormat::Any))
+    }
+}
+
 impl ColumnSurvey {
+    /// Creates the survey of a column in the given format.
+    pub fn new(format: ColumnFormat) -> Self {
+        Self {
+            format,
+            kinds: 0,
+            wide: false,
+            beyond_64_bits: false,
+            integer_digits: None,
+            scale: 0,
+        }
+    }
+
     /// Adds one value of the column to the survey.
+    ///
+    /// A value that has no form in the column's format is left out,
+    /// and so is a null in a column whose format has the marker `?`.
     pub fn add(&mut self, value: ValueRef<'_>) {
+        if (self.format.optional && matches!(value, ValueRef::Null(_)))
+            || !holds_domain(self.format.value, value)
+        {
+            return;
+        }
+
         let kind = Kind::of(value);
         if kind != Kind::Exact {
             self.kinds |= kind.bit();
@@ -449,6 +535,31 @@ impl ColumnSurvey {
 
     /// Returns the form of the column, as the [module](crate::arrow) describes it.
     pub fn form(&self) -> ColumnForm {
+        let (kinds, exact) = match self.format.value {
+            ValueFormat::Any | ValueFormat::Number => self.kinds_of_values(),
+            ValueFormat::Decimal => (
+                vec![Kind::Exact],
+                ExactForm::Decimal128 {
+                    precision: DECIMAL_DIGITS,
+                    scale: self.scale,
+                },
+            ),
+            format => (
+                Kind::of_format(format).into_iter().collect(),
+                ExactForm::Int64,
+            ),
+        };
+
+        ColumnForm {
+            kinds,
+            exact,
+            format: self.format,
+        }
+    }
+
+    /// Returns the kinds of a column whose values decide its form, in order,
+    /// and the form of its exact numbers.
+    fn kinds_of_values(&self) -> (Vec<Kind>, ExactForm) {
         let mut kinds = self.kinds;
         let mut exact = ExactForm::Int64;
         if let Some(integer_digits) = self.integer_digits {
@@ -472,23 +583,45 @@ impl ColumnSurvey {
             kinds |= Kind::Term.bit();
         }
 
-        ColumnForm {
-            kinds: Kind::ALL
-                .into_iter()
-                .filter(|kind| kinds & kind.bit() != 0)
-                .collect(),
-            exact,
-        }
+        let kinds = Kind::ALL
+            .into_iter()
+            .filter(|kind| kinds & kind.bit() != 0)
+            .collect();
+
+        (kinds, exact)
     }
 }
 
-/// The Arrow form of one column, which a [survey](ColumnSurvey) of the column's values decides.
+/// Returns whether a column in a format can hold a value of the value's domain.
+///
+/// The formats `nemo` and `text` write every value, and `json` and `skip` none.
+fn holds_domain(format: ValueFormat, value: ValueRef<'_>) -> bool {
+    match format {
+        ValueFormat::Any | ValueFormat::Nemo | ValueFormat::Text => true,
+        ValueFormat::Json | ValueFormat::Skip => false,
+        typed => typed.domains().contains(value.domain()),
+    }
+}
+
+/// The Arrow form of one column, which its format and a [survey](ColumnSurvey) of its values
+/// decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnForm {
     /// The kinds that have a field in the column, in order.
     kinds: Vec<Kind>,
     /// The form of the column's exact numbers.
     exact: ExactForm,
+    /// The format of the column.
+    format: ColumnFormat,
+}
+
+/// Where a value is written in a column.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// In the field at the given position among the fields of the column.
+    Field(usize),
+    /// As an Arrow null.
+    Null,
 }
 
 impl ColumnForm {
@@ -505,47 +638,59 @@ impl ColumnForm {
     }
 
     /// Returns the field of a column of this form with the given name.
+    ///
+    /// The field is nullable if the column's format has the marker `?`.
     pub fn field(&self, name: impl Into<String>) -> Field {
+        let nullable = self.format.optional;
         match self.kinds.as_slice() {
             [] => Field::new(name, DataType::Null, true),
-            [kind] => kind.field(name, self.exact, false),
+            [kind] => kind.field(name, self.exact, nullable),
             kinds => {
                 let fields: Fields = kinds
                     .iter()
                     .map(|kind| kind.field(kind.name(self.exact), self.exact, true))
                     .collect();
 
-                Field::new(name, DataType::Struct(fields), false).with_metadata(tag(MIXED))
+                Field::new(name, DataType::Struct(fields), nullable).with_metadata(tag(MIXED))
             }
         }
+    }
+
+    /// Returns whether a value has a form in a column of this form.
+    ///
+    /// A value has none if the column's format does not write it,
+    /// or if the survey that decided the form did not see it.
+    pub fn holds(&self, value: ValueRef<'_>) -> bool {
+        self.place(value).is_some()
     }
 
     /// Builds the Arrow array of a column of this form from its values.
     ///
     /// # Panics
     ///
-    /// Panics if a value needs a field that the form does not have,
-    /// which only happens if the survey that decided the form did not see the value.
+    /// Panics if a value has no form in the column, as [holds](Self::holds) decides.
     pub fn array<'a>(&self, values: impl IntoIterator<Item = ValueRef<'a>>) -> ArrayRef {
         let mut builders: Vec<FieldBuilder> = self
             .kinds
             .iter()
             .map(|&kind| FieldBuilder::new(kind, self.exact))
             .collect();
+        let mut present = NullBufferBuilder::new(0);
         let mut length = 0;
         for value in values {
             length += 1;
-            let kind = self.kind_of(value);
-            let position = self
-                .kinds
-                .binary_search(&kind)
-                .unwrap_or_else(|_| panic!("the survey of the column saw the value {value}"));
+            let place = self
+                .place(value)
+                .unwrap_or_else(|| panic!("the value {value} has no form in the column"));
             for (index, builder) in builders.iter_mut().enumerate() {
-                if index == position {
-                    builder.append(value);
-                } else {
-                    builder.append_null();
+                match place {
+                    Place::Field(position) if index == position => builder.append(value),
+                    _ => builder.append_null(),
                 }
+            }
+            match place {
+                Place::Field(_) => present.append_non_null(),
+                Place::Null => present.append_null(),
             }
         }
 
@@ -558,12 +703,31 @@ impl ColumnForm {
                 };
                 let arrays = builders.into_iter().map(FieldBuilder::finish).collect();
 
-                Arc::new(StructArray::new(fields, arrays, None))
+                Arc::new(StructArray::new(fields, arrays, present.finish()))
             }
         }
     }
 
-    /// Returns the kind of the field that holds a value in a column of this form.
+    /// Returns where a value is written in a column of this form,
+    /// or `None` if it has no form there.
+    fn place(&self, value: ValueRef<'_>) -> Option<Place> {
+        if self.format.optional && matches!(value, ValueRef::Null(_)) {
+            return Some(Place::Null);
+        }
+
+        let kind = match self.format.value {
+            ValueFormat::Nemo => Kind::Term,
+            ValueFormat::Text => Kind::Text,
+            format if holds_domain(format, value) => self.kind_of(value),
+            _ => return None,
+        };
+
+        self.kinds.binary_search(&kind).ok().map(Place::Field)
+    }
+
+    /// Returns the kind of a value in a column of this form,
+    /// which is [Term](Kind::Term) for an exact number that the column's form of exact numbers
+    /// does not hold.
     fn kind_of(&self, value: ValueRef<'_>) -> Kind {
         match (Kind::of(value), value) {
             (Kind::Exact, ValueRef::Number(number)) => match Digits::of(number) {
@@ -781,10 +945,11 @@ mod reading {
     };
 
     use nemo_physical::value::{
-        DataValue, DateTime, Duration, MapValue, Time, TimezoneOffset, TupleValue, ValueDomain,
+        DataValue, DateTime, DomainSet, Duration, MapValue, ReadValue, Time, TimezoneOffset,
+        TupleValue, ValueDomain,
     };
 
-    use crate::value_format::ValueFormat;
+    use crate::value_format::{CellRead, ColumnFormat, ValueFormat};
 
     use super::{MIXED, TAG_PREFIX};
 
@@ -858,7 +1023,7 @@ mod reading {
     pub(crate) enum TextReading {
         /// A cell is a string.
         String,
-        /// A cell is read by a typed format.
+        /// A cell is read by a format, as it reads a cell of delimiter-separated values.
         Format(ValueFormat),
         /// A cell is read by the format `nemo`.
         Term,
@@ -1162,6 +1327,170 @@ mod reading {
 
                     values.read(dictionary.values().as_ref(), key, null)
                 }
+            }
+        }
+
+        /// Returns the domains of the values read from the cells that are not Arrow nulls.
+        fn domains(&self) -> DomainSet {
+            match self {
+                CellReading::Null => DomainSet::EMPTY,
+                CellReading::Boolean => DomainSet::BOOLEAN,
+                CellReading::Integer => DomainSet::INTEGER,
+                CellReading::Float => DomainSet::FLOAT,
+                CellReading::Double => DomainSet::DOUBLE,
+                CellReading::Decimal(_) => DomainSet::EXACT,
+                CellReading::Text(TextReading::String) => DomainSet::STRING,
+                CellReading::Text(TextReading::Format(format)) => format.domains(),
+                CellReading::Text(TextReading::Term) => DomainSet::ANY,
+                CellReading::Text(TextReading::Null) => DomainSet::NULL,
+                CellReading::Date => DomainSet::DATE,
+                CellReading::Time => DomainSet::TIME,
+                CellReading::Timestamp(_) => DomainSet::DATE_TIME,
+                CellReading::Duration => DomainSet::DAY_TIME_DURATION,
+                CellReading::LanguageString { .. } => DomainSet::LANGUAGE_STRING,
+                // A literal of a datatype with native support is read as a value of that
+                // datatype.
+                CellReading::Literal { .. } => DomainSet::ANY,
+                // A struct in which no field is set is read as a null.
+                CellReading::Mixed(fields) => {
+                    fields.iter().fold(DomainSet::NULL, |domains, field| {
+                        domains.union(field.domains())
+                    })
+                }
+                CellReading::List(_) => DomainSet::TUPLE,
+                CellReading::Struct(_) | CellReading::Map(..) => DomainSet::MAP,
+                CellReading::Dictionary(values) => values.domains(),
+            }
+        }
+
+        /// Returns the reading of the same arrays under a format other than `any`,
+        /// or `None` if no cell of them is read.
+        fn under(self, format: ValueFormat) -> Option<Self> {
+            match (format, self.text()) {
+                // Each cell of text without a tag of Nemo is read by the column's format.
+                (_, Some(TextReading::String)) => Some(self.with_text(TextReading::Format(format))),
+                (ValueFormat::Nemo, Some(TextReading::Term)) => Some(self),
+                (ValueFormat::Nemo, _) => None,
+                _ => Some(self),
+            }
+        }
+
+        /// Returns how the reading reads text, or `None` for a reading of anything other than
+        /// text.
+        fn text(&self) -> Option<TextReading> {
+            match self {
+                CellReading::Text(reading) => Some(*reading),
+                CellReading::Dictionary(values) => values.text(),
+                _ => None,
+            }
+        }
+
+        /// Returns the reading of the same arrays of text with each text read by `reading`.
+        fn with_text(self, reading: TextReading) -> Self {
+            match self {
+                CellReading::Dictionary(values) => {
+                    CellReading::Dictionary(Box::new(values.with_text(reading)))
+                }
+                _ => CellReading::Text(reading),
+            }
+        }
+    }
+
+    /// The way the cells of an Arrow array are read under a column format.
+    ///
+    /// Under `any`, each cell is read as its [CellReading] reads it.
+    /// Under any other format, an Arrow null at the top of the array is a missing value,
+    /// and each other cell is read as follows:
+    /// - the text of a field without a tag of Nemo is read by the format,
+    ///   as the format reads a cell of delimiter-separated values,
+    /// - `nemo` also reads the text of a field tagged `nemo.term`,
+    /// - a typed format reads from any other field the value that `any` reads,
+    ///   if it is of the column format's [domains](ColumnFormat::domains),
+    /// - and no other cell is read.
+    #[derive(Debug, Clone)]
+    pub(crate) struct ColumnReading {
+        /// The format of the column.
+        format: ColumnFormat,
+        /// The reading of the cells that are not Arrow nulls, or `None` if none of them is read.
+        cells: Option<CellReading>,
+        /// Whether a cell can be an Arrow null.
+        nullable: bool,
+    }
+
+    impl ColumnReading {
+        /// Returns the reading of the arrays of a field under a column format,
+        /// or, under `any`, the description of the part of the field that is not read.
+        ///
+        /// Under any other format, a field that `any` does not read has no cell that is read.
+        pub(crate) fn of(field: &Field, format: ColumnFormat) -> Result<Self, String> {
+            let cells = match format.value {
+                ValueFormat::Any => Some(CellReading::of(field)?),
+                ValueFormat::Json | ValueFormat::Text | ValueFormat::Skip => None,
+                format => CellReading::of(field)
+                    .ok()
+                    .and_then(|cells| cells.under(format)),
+            };
+
+            Ok(Self {
+                format,
+                cells,
+                // The values of a dictionary can be Arrow nulls whatever the field says.
+                nullable: field.is_nullable()
+                    || matches!(field.data_type(), DataType::Null | DataType::Dictionary(..)),
+            })
+        }
+
+        /// Returns whether a cell can make its row malformed or miss a value that the column
+        /// does not admit.
+        pub(crate) fn fallible(&self) -> bool {
+            let Some(cells) = &self.cells else {
+                return true;
+            };
+
+            match self.format.value {
+                ValueFormat::Any => cells.fallible(),
+                _ => {
+                    cells.fallible()
+                        || (self.nullable && !self.format.optional)
+                        || !cells.domains().is_subset(self.format.domains())
+                }
+            }
+        }
+
+        /// Reads one cell of an array.
+        ///
+        /// `null` returns the null that a label names in the resource,
+        /// and a new null for `None`.
+        ///
+        /// # Panics
+        ///
+        /// Panics if the array is not of the field that the reading was built from.
+        pub(crate) fn read(
+            &self,
+            array: &dyn Array,
+            row: usize,
+            null: &mut dyn FnMut(Option<&str>) -> DataValue,
+        ) -> CellRead<'static> {
+            let value = match &self.cells {
+                Some(cells) if self.format.value == ValueFormat::Any => {
+                    cells.read(array, row, null)
+                }
+                _ if arrow_null(array, row) => {
+                    return if self.format.optional {
+                        CellRead::Missing
+                    } else {
+                        CellRead::Unadmitted
+                    };
+                }
+                Some(cells) => cells
+                    .read(array, row, null)
+                    .filter(|value| self.format.domains().contains(value.domain())),
+                None => None,
+            };
+
+            match value {
+                Some(value) => CellRead::Value(ReadValue::Value(value)),
+                None => CellRead::Malformed,
             }
         }
     }

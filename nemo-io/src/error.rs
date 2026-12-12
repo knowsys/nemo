@@ -38,17 +38,19 @@ diagnostic_kinds! {
     /// or they were not what the format expects.
     pub enum IoError {
         HeaderLacksColumn { name: String }
-            => HEADER_LACKS_COLUMN = 5107, error, "the header has no column `{name}`",
-               explain "An import that names its columns reads the first row of the \
-                        resource as the header, and finds each column by its name. One of \
-                        the names is not in the header.";
+            => HEADER_LACKS_COLUMN = 5107, error, "the resource has no column `{name}`",
+               explain "An import that names its columns finds each column of the resource \
+                        by its name. Delimiter-separated values have the names in their \
+                        first row, the header, and a Parquet file names its own columns. One \
+                        of the names is not among them.";
         HeaderRepeatsColumn { name: String }
             => HEADER_REPEATS_COLUMN = 5108, error,
-               "the header has more than one column `{name}`",
-               explain "An import that names its columns finds each column by its name in \
-                        the header, which is the first row of the resource. The header \
-                        has one of the names more than once, so the name does not say which \
-                        column is meant.";
+               "the resource has more than one column `{name}`",
+               explain "An import that names its columns finds each column of the resource \
+                        by its name. Delimiter-separated values have the names in their \
+                        first row, the header, and a Parquet file names its own columns. The \
+                        resource has one of the names more than once, so the name does not \
+                        say which column is meant.";
         SparqlResponseUnreadable { reason: String }
             => SPARQL_RESPONSE_UNREADABLE = 5305, error,
                "could not read the SPARQL response: {reason}",

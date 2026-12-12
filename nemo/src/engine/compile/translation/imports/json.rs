@@ -47,17 +47,18 @@ pub(crate) struct JsonReading {
 }
 
 impl Validator<'_> {
-    /// Returns what the program fixes of a JSON import, whose directive gives `options`:
-    /// its options, its resource, and the formats of its columns if the program gives them.
+    /// Returns what the program fixes of a JSON or Parquet import, whose directive gives
+    /// `options`: its options, its resource, and the formats of its columns if the program
+    /// gives them.
     ///
     /// - The directive's `format` option fixes them.
     /// - Otherwise the `columns` option or the directive's column variables fix the number of
     ///   columns, and every column is read as `any`.
     ///
-    /// Otherwise the formats are left open, and [resolve_json](Self::resolve_json) takes the
-    /// number of columns from the predicate.
+    /// Otherwise the formats are left open, and resolving the import takes the number of
+    /// columns from the predicate, or else from the resource.
     /// A `@declare` chooses no format: it is checked against the types that the formats give.
-    fn json_shape(
+    pub(super) fn plain_shape(
         &self,
         import: &PendingImport,
         options: &DirectiveOptions,
@@ -93,7 +94,7 @@ impl Validator<'_> {
         import: &PendingImport,
         options: &DirectiveOptions,
     ) -> Result<ImportReading, Diagnostic> {
-        let shape = self.json_shape(import, options)?;
+        let shape = self.plain_shape(import, options)?;
         if shape.formats.is_some() {
             return self.formatted_json(import, shape);
         }

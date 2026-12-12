@@ -19,6 +19,9 @@ use nemo_physical::value::{
 /// [Text](Self::Text) only writes, and [Skip](Self::Skip) neither reads nor writes.
 /// Every other format is *typed*: it reads only values of its own [domains](Self::domains),
 /// and a cell that does not contain such a value makes its row malformed.
+/// In Parquet, a typed format reads the cells of a text column without a tag of Nemo as text,
+/// and keeps from any other column the values of its domains that [Any](Self::Any) reads
+/// ([parquet](crate::parquet)).
 /// The [name](Self::name) of a typed format is the name of its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueFormat {
@@ -27,6 +30,8 @@ pub enum ValueFormat {
     /// In delimiter-separated values, this is [Nemo](Self::Nemo).
     /// In JSON, a value is read and written as JSON writes it, with a tag for each kind of value
     /// that JSON lacks, and each `null` is a null of its own.
+    /// In Parquet, the values of a column decide its Arrow form, with a tag for each kind of
+    /// value that Arrow lacks, and each Arrow null is a null of its own.
     /// Where a source writes terms itself, as RDF and SPARQL results do,
     /// it is the term as written, and the only format besides [Skip](Self::Skip).
     Any,
@@ -50,13 +55,16 @@ pub enum ValueFormat {
     /// In JSON, a cell is a string that holds the constant, such as `"<http://example.org/a>"`,
     /// or a number or a boolean, which is read by its spelling.
     /// A value is written as such a string.
+    ///
+    /// In Parquet, a cell is text that holds the constant, without a tag of Nemo or tagged
+    /// `nemo.term`, and a value is written as such text, tagged `nemo.term`.
     Nemo,
     /// A JSON value as it is, without tags: a string, a boolean, an integer, a double,
     /// a tuple without a label (an array), a map without a label whose keys are strings
     /// (an object), or a null (`null`), at any depth.
     ///
     /// Each `null` is a null of its own, and a value of any other kind has no form.
-    /// In delimiter-separated values, the format reads and writes no cell.
+    /// In delimiter-separated values and Parquet, the format reads and writes no cell.
     Json,
     /// The cell as it is, as a plain string.
     String,
@@ -421,6 +429,9 @@ impl Display for ValueFormat {
 /// In JSON the missing value is `null` or an absent key.
 /// [Any](ValueFormat::Any) and [Json](ValueFormat::Json) read either as a null of its own,
 /// with or without the marker, so no row misses a value in their columns.
+///
+/// In Parquet the missing value is an Arrow null at the top of a column.
+/// [Any](ValueFormat::Any) reads it as a null of its own, with or without the marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnFormat {
     /// How a cell that holds a value is read and written.
@@ -438,7 +449,7 @@ pub(crate) enum CellRead<'a> {
     Missing,
     /// A missing value, which the column does not admit.
     Unadmitted,
-    /// A text that the column's format does not read.
+    /// A cell that the column's format does not read.
     Malformed,
 }
 
