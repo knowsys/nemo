@@ -477,7 +477,7 @@ fn write_array<'a>(
 
 /// Appends a text as a JSON string, with the quote, the backslash and the control characters
 /// escaped.
-pub(super) fn write_string(text: &str, out: &mut String) {
+pub(crate) fn write_string(text: &str, out: &mut String) {
     out.push('"');
     for character in text.chars() {
         match character {

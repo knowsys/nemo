@@ -10,7 +10,7 @@ const MAX_NESTING: usize = 128;
 
 /// A JSON value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Json<'a> {
+pub(crate) enum Json<'a> {
     /// `null`.
     Null,
     /// `true` or `false`.
@@ -73,7 +73,7 @@ impl<'a> Json<'a> {
 
 /// Why a text is not JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ParseError {
+pub(crate) struct ParseError {
     /// What the parser expected or found.
     pub(super) reason: &'static str,
     /// The byte position in the text.
@@ -82,7 +82,7 @@ pub(super) struct ParseError {
 
 /// A parser at a position in a JSON text.
 #[derive(Debug)]
-pub(super) struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     /// The text parsed.
     text: &'a str,
     /// The position of the next byte to read.
@@ -102,7 +102,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses a text that holds exactly one value.
-    pub(super) fn document(text: &'a str) -> Result<Json<'a>, ParseError> {
+    pub(crate) fn document(text: &'a str) -> Result<Json<'a>, ParseError> {
         let mut parser = Self::new(text);
         let value = parser.value()?;
         parser.end()?;

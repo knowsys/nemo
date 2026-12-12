@@ -6,15 +6,15 @@ use arrow::{
     array::{
         Array, ArrayRef, BinaryArray, Date32Array, Decimal128Array, Decimal256Array,
         DictionaryArray, DurationMillisecondArray, Float32Array, Float64Array, Int32Array,
-        Int64Array, Int64Builder, LargeStringArray, ListArray, MapBuilder, RecordBatch,
-        StringArray, StringBuilder, StructArray, Time64NanosecondArray, TimestampMicrosecondArray,
-        TimestampMillisecondArray, TimestampSecondArray, UInt64Array,
+        Int64Array, Int64Builder, LargeListArray, LargeStringArray, ListArray, MapBuilder,
+        RecordBatch, StringArray, StringBuilder, StructArray, Time64NanosecondArray,
+        TimestampMicrosecondArray, TimestampMillisecondArray, TimestampSecondArray, UInt64Array,
     },
     buffer::NullBuffer,
     compute::cast,
     datatypes::{
-        DataType, Field, Fields, Int32Type, IntervalUnit, Schema, TimeUnit, UnionFields, UnionMode,
-        i256,
+        DataType, Field, Fields, Int32Type, Int64Type, IntervalUnit, Schema, TimeUnit, UnionFields,
+        UnionMode, i256,
     },
 };
 use bytes::Bytes;
@@ -28,7 +28,7 @@ use nemo_physical::{
 };
 
 use crate::{
-    arrow::CellReading,
+    arrow::{CellReading, ColumnForm, ColumnSurvey},
     load::{Resource, RowCounts},
     selection::RowSelection,
     testing::TempDirectory,
@@ -42,6 +42,16 @@ fn parse(format: ValueFormat, cell: &str) -> DataValue {
     format
         .parse(cell, &mut |_| DataValue::null(0))
         .unwrap_or_else(|| panic!("{format} reads {cell}"))
+}
+
+/// Returns the value that a cell in term syntax holds.
+fn term(cell: &str) -> DataValue {
+    parse(ValueFormat::Nemo, cell)
+}
+
+/// Returns the values that cells in term syntax hold.
+fn terms(cells: &[&str]) -> Vec<DataValue> {
+    cells.iter().map(|cell| term(cell)).collect()
 }
 
 /// Returns a writer of rows with the given number of columns, each in the format `any`.
@@ -115,12 +125,25 @@ fn field_of(values: &[DataValue]) -> Field {
     builder.schema().field(0).clone()
 }
 
-/// Returns a field with a tag.
+/// Returns a field with a tag without parameters.
 fn tagged(field: Field, tag: &str) -> Field {
+    tagged_with(field, tag, "")
+}
+
+/// Returns a field with a tag and its parameters.
+fn tagged_with(field: Field, tag: &str, parameters: &str) -> Field {
     field.with_metadata(HashMap::from([
         (String::from("ARROW:extension:name"), String::from(tag)),
-        (String::from("ARROW:extension:metadata"), String::new()),
+        (
+            String::from("ARROW:extension:metadata"),
+            String::from(parameters),
+        ),
     ]))
+}
+
+/// Returns a field with a tag whose parameters hold a label.
+fn labeled(field: Field, tag: &str, label: &str) -> Field {
+    tagged_with(field, tag, &format!("{{\"label\":\"{label}\"}}"))
 }
 
 /// Returns a value in term syntax with every null written as `_:?`,
@@ -147,7 +170,6 @@ fn iri(local: &str) -> DataValue {
 /// Returns three values of each kind, one kind after the other.
 fn values_of_each_kind() -> Vec<[DataValue; 3]> {
     let language = |text: &str, tag: &str| DataValue::language_string(text, tag).expect("a tag");
-    let term = |cell: &str| parse(ValueFormat::Nemo, cell);
 
     vec![
         [iri("a"), DataValue::iri("alice"), DataValue::iri("")],
@@ -213,8 +235,13 @@ fn values_of_each_kind() -> Vec<[DataValue; 3]> {
         ],
         [
             term("(1, \"a\")"),
-            term("point(1, <http://example.org/a>)"),
-            term("{a: 1, \"b\": (2, 3)}"),
+            term("()"),
+            term("(<http://example.org/a>,)"),
+        ],
+        [
+            term("point{\"b\": (2, 3), \"c\": <http://example.org/a>}"),
+            term("point{}"),
+            term("point{\"b\": 1}"),
         ],
     ]
 }
@@ -347,6 +374,291 @@ fn the_schema_follows_the_values() {
             tagged(Field::new("null", DataType::Utf8, true), "nemo.null"),
         ])
     );
+}
+
+/// The tuples and maps at a place take the first of their forms that applies, at every level
+/// down to the limit, and each is read back as the same values, alone and in a column with
+/// values of another kind.
+#[test]
+fn tuples_and_maps_take_the_first_form_that_applies() {
+    let int = |name: &str| Field::new(name, DataType::Int64, false);
+    let text = |name: &str| Field::new(name, DataType::Utf8, false);
+    let in_term = |name: &str| tagged(text(name), "nemo.term");
+    let list = |item: Field| DataType::List(Arc::new(item.with_name("item")));
+    let record = |fields: Vec<Field>| DataType::Struct(Fields::from(fields));
+    let map = |key: Field, value: Field| {
+        let entries = record(vec![key.with_name("key"), value.with_name("value")]);
+        DataType::Map(Arc::new(Field::new("entries", entries, false)), false)
+    };
+    let field = |data_type: DataType| Field::new("column0", data_type, false);
+    let mixed = |fields: Vec<Field>| {
+        let fields = fields.into_iter().map(|field| field.with_nullable(true));
+        tagged(field(record(fields.collect())), "nemo.any")
+    };
+    let strings_and_ints = || mixed(vec![text("string"), int("int")]);
+    let language = record(vec![text("value"), text("language")]);
+
+    let mut cases: Vec<(Vec<DataValue>, Field)> = vec![
+        // Tuples: different labels, where no label is one of them.
+        (terms(&["(1,)", "p(1)"]), in_term("column0")),
+        // Elements of one kind, or none.
+        (terms(&["(1, 2)", "(3,)", "()"]), field(list(int("")))),
+        (
+            terms(&["point(1, 2)", "point(3)"]),
+            labeled(field(list(int(""))), "nemo.tuple", "point"),
+        ),
+        (
+            terms(&["()", "()"]),
+            field(list(Field::new("", DataType::Null, true))),
+        ),
+        // The same number of elements of several kinds.
+        (
+            terms(&["(\"a\", 1)", "(\"b\", 2)"]),
+            tagged(field(record(vec![text("0"), int("1")])), "nemo.tuple"),
+        ),
+        (
+            terms(&["person(\"Alice\", 42)", "person(\"Bob\", 7)"]),
+            labeled(
+                field(record(vec![text("0"), int("1")])),
+                "nemo.tuple",
+                "person",
+            ),
+        ),
+        // Elements of several kinds, in tuples of different lengths.
+        (
+            terms(&["(1, \"a\")", "(2,)"]),
+            field(list(strings_and_ints())),
+        ),
+        // Maps: different labels, keys of several kinds, no entries.
+        (terms(&["{\"a\": 1}", "m{\"a\": 1}"]), in_term("column0")),
+        (terms(&["{1: \"a\", \"b\": \"c\"}"]), in_term("column0")),
+        (terms(&["{}", "{}"]), in_term("column0")),
+        // Values of one kind, under keys of any one form.
+        (
+            terms(&["{\"a\": 1, \"b\": 2}", "{\"c\": 3}", "{}"]),
+            field(map(text(""), int(""))),
+        ),
+        (
+            terms(&["server{\"host\": \"a\"}"]),
+            labeled(field(map(text(""), text(""))), "nemo.map", "server"),
+        ),
+        (
+            terms(&["{\"a\"@en: 1}"]),
+            field(map(
+                tagged(Field::new("", language, false), "nemo.langstring"),
+                int(""),
+            )),
+        ),
+        // The same keys, which are strings, with values of several kinds.
+        (
+            terms(&[
+                "{\"name\": \"Alice\", \"age\": 42}",
+                "{\"name\": \"Bob\", \"age\": 7}",
+            ]),
+            field(record(vec![int("age"), text("name")])),
+        ),
+        (
+            terms(&["r{\"name\": \"Alice\", \"age\": 42}"]),
+            labeled(
+                field(record(vec![int("age"), text("name")])),
+                "nemo.map",
+                "r",
+            ),
+        ),
+        // Values of several kinds, under different keys or keys that are no strings.
+        (
+            terms(&["{\"a\": 1}", "{\"b\": \"x\"}"]),
+            field(map(text(""), strings_and_ints())),
+        ),
+        (
+            terms(&["{1: \"x\", 2: 3}"]),
+            field(map(int(""), strings_and_ints())),
+        ),
+        // Structures inside structures.
+        (
+            terms(&["({\"a\": 1}, {\"b\": 2})", "({\"c\": 3},)"]),
+            field(list(field(map(text(""), int(""))))),
+        ),
+        (
+            terms(&["{\"a\": (1, 2), \"b\": (3, \"x\")}"]),
+            field(map(
+                text(""),
+                tagged(
+                    field(record(vec![int("0"), strings_and_ints().with_name("1")])),
+                    "nemo.tuple",
+                ),
+            )),
+        ),
+        (terms(&["(p(1), q(2))"]), field(list(in_term("")))),
+        // A mixed column, whose fields are nullable.
+        (
+            terms(&["\"s\"", "1", "p(\"a\", 1)", "{\"a\": 1}"]),
+            mixed(vec![
+                text("string"),
+                int("int"),
+                labeled(
+                    Field::new("tuple", record(vec![text("0"), int("1")]), false),
+                    "nemo.tuple",
+                    "p",
+                ),
+                Field::new("map", map(text(""), int("")), false),
+            ]),
+        ),
+    ];
+
+    // Tuples and maps in turn from level 1 to a tuple or a map at level 17,
+    // which is written in the field `term`.
+    for (innermost, tuples_at_odd_levels) in [("(1,)", true), ("{\"v\": 1}", false)] {
+        let mut value = term(innermost);
+        let mut expected = in_term("");
+        for level in (1..=16).rev() {
+            if (level % 2 == 1) == tuples_at_odd_levels {
+                value = DataValue::tuple(TupleValue::new(vec![value]));
+                expected = field(list(expected));
+            } else {
+                let pairs = [(DataValue::string("v"), value)];
+                value = DataValue::map(MapValue::new(pairs).expect("one key"));
+                expected = field(map(text(""), expected));
+            }
+        }
+        cases.push((vec![value], expected));
+    }
+
+    for (values, expected) in cases {
+        let rows: Vec<Vec<DataValue>> = values.iter().map(|value| vec![value.clone()]).collect();
+        assert_eq!(field_of(&values), expected, "{values:?}");
+        assert_eq!(read_back(written(1, &rows)), rows);
+
+        let mut mixed = rows.clone();
+        mixed.push(vec![DataValue::boolean(true)]);
+        assert_eq!(read_back(written(1, &mixed)), mixed);
+    }
+}
+
+/// Maps nested far beyond the limit, with values of several kinds at every level,
+/// have the most deeply nested forms, and are written and read back.
+#[test]
+fn the_most_deeply_nested_forms_are_read_back() {
+    let mut value = DataValue::integer(1);
+    for level in 0..40 {
+        let pairs = [
+            (DataValue::integer(1), value),
+            (DataValue::integer(level + 2), DataValue::string("x")),
+        ];
+        value = DataValue::map(MapValue::new(pairs).expect("the keys differ"));
+    }
+    let rows = vec![vec![value], vec![DataValue::string("top")]];
+
+    assert_eq!(read_back(written(1, &rows)), rows);
+}
+
+/// The tags `nemo.tuple` and `nemo.map` are read on every Arrow type that they fit:
+/// a struct tagged `nemo.tuple` holds the elements in the order of its fields, whatever their
+/// names, and a tag without parameters has no label.
+#[test]
+fn tuples_and_maps_of_other_tools_are_read_by_their_tags() {
+    let pair = StructArray::new(
+        Fields::from(vec![
+            Field::new("x", DataType::Utf8, false),
+            Field::new("y", DataType::Int64, false),
+        ]),
+        vec![
+            Arc::new(StringArray::from(vec!["a"])),
+            Arc::new(Int64Array::from(vec![1])),
+        ],
+        None,
+    );
+    let large =
+        LargeListArray::from_iter_primitive::<Int64Type, _, _>(vec![Some(vec![Some(1), Some(2)])]);
+    let mut entries = MapBuilder::new(None, StringBuilder::new(), Int64Builder::new());
+    entries.keys().append_value("k");
+    entries.values().append_value(1);
+    entries.append(true).expect("the map builds");
+    let entries = entries.finish();
+    let bare = |name: &str, array: &dyn Array| {
+        Field::new(name, array.data_type().clone(), false).with_metadata(HashMap::from([(
+            String::from("ARROW:extension:name"),
+            String::from("nemo.tuple"),
+        )]))
+    };
+
+    let bytes = file_with(vec![
+        (
+            labeled(
+                Field::new("pair", pair.data_type().clone(), false),
+                "nemo.tuple",
+                "p",
+            ),
+            Arc::new(pair.clone()),
+        ),
+        (bare("large", &large), Arc::new(large)),
+        (
+            labeled(
+                Field::new("record", pair.data_type().clone(), false),
+                "nemo.map",
+                "m",
+            ),
+            Arc::new(pair),
+        ),
+        (
+            labeled(
+                Field::new("entries", entries.data_type().clone(), false),
+                "nemo.map",
+                "m",
+            ),
+            Arc::new(entries),
+        ),
+    ]);
+
+    assert_eq!(
+        read_back(bytes),
+        vec![terms(&[
+            "p(\"a\", 1)",
+            "(1, 2)",
+            "m{\"x\": \"a\", \"y\": 1}",
+            "m{\"k\": 1}"
+        ])]
+    );
+}
+
+/// A tuple or a map that the survey did not see has a form in its column if it fits the forms
+/// of the tuples or maps there, and otherwise only in the column's field `term`.
+#[test]
+fn an_unseen_tuple_or_map_has_a_form_only_where_it_fits() {
+    let form = |seen: &[&str]| {
+        let mut survey = ColumnSurvey::default();
+        for value in terms(seen) {
+            survey.add(value.as_ref());
+        }
+
+        survey.form()
+    };
+    let holds = |form: &ColumnForm, cell: &str| form.holds(term(cell).as_ref());
+
+    let lists = form(&["p(1, 2)", "{\"a\": 1}"]);
+    let records = form(&["(\"a\", 1)", "{\"name\": \"Alice\", \"age\": 42}"]);
+    for (form, cell, expected) in [
+        (&lists, "p(3)", true),
+        (&lists, "q(3)", false),
+        (&lists, "(3,)", false),
+        (&lists, "p(\"a\")", false),
+        (&lists, "{\"b\": 2}", true),
+        (&lists, "{\"a\": \"x\"}", false),
+        (&lists, "m{\"a\": 1}", false),
+        (&records, "(\"b\", 2)", true),
+        (&records, "(\"b\",)", false),
+        (&records, "(\"b\", \"c\")", false),
+        (&records, "{\"name\": \"Bob\", \"age\": 7}", true),
+        (&records, "{\"name\": \"Bob\"}", false),
+        (&records, "{\"age\": 7, \"nick\": \"Bob\"}", false),
+        (&records, "{\"name\": \"Bob\", \"age\": \"x\"}", false),
+    ] {
+        assert_eq!(holds(form, cell), expected, "{cell}");
+    }
+
+    let wide = "9".repeat(39);
+    let with_term = form(&["p(1, 2)", &wide]);
+    assert!(holds(&with_term, "q(3)"));
 }
 
 /// The Arrow types that other tools write are read as the values they hold,
@@ -601,8 +913,11 @@ fn files_of_other_tools_read_as_their_values() {
     assert_eq!(nulls.len(), count);
 }
 
-/// A column of a type that Nemo does not read, or with an unknown tag of Nemo, fails the read
-/// with an error that names it, whether or not the column is delivered.
+/// A column of a type that Nemo does not read, with an unknown tag of Nemo,
+/// or with a tag of tuples or maps on a type that the tag does not fit or with parameters that
+/// hold no label, fails the read under `any` with an error that names it,
+/// whether or not the column is delivered.
+/// Under a typed format, such a column has only malformed rows.
 #[test]
 fn columns_that_nemo_does_not_read_are_refused() {
     let binary: ArrayRef = Arc::new(BinaryArray::from(vec![&b"\x00"[..]]));
@@ -613,6 +928,25 @@ fn columns_that_nemo_does_not_read_are_refused() {
         vec![binary.clone()],
         None,
     ));
+    let list: ArrayRef = Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>(vec![
+        Some(vec![Some(1)]),
+    ]));
+    let positions = Fields::from(vec![tagged(
+        Field::new("0", DataType::Int64, false),
+        "nemo.tuple",
+    )]);
+    let pair: ArrayRef = Arc::new(StructArray::new(
+        positions.clone(),
+        vec![number.clone()],
+        None,
+    ));
+    let list_field = |tag: &str, parameters: &str| {
+        tagged_with(
+            Field::new("list", list.data_type().clone(), false),
+            tag,
+            parameters,
+        )
+    };
 
     for (field, column, description) in [
         (
@@ -632,13 +966,42 @@ fn columns_that_nemo_does_not_read_are_refused() {
         ),
         (
             tagged(Field::new("any", DataType::Utf8, false), "nemo.any"),
-            text,
+            text.clone(),
             "Utf8 tagged nemo.any",
         ),
         (
             tagged(Field::new("number", DataType::Int64, false), "nemo.iri"),
             number,
             "Int64 tagged nemo.iri",
+        ),
+        (
+            tagged(Field::new("tuple", DataType::Utf8, false), "nemo.tuple"),
+            text,
+            "Utf8 tagged nemo.tuple",
+        ),
+        (list_field("nemo.map", ""), list.clone(), "tagged nemo.map"),
+        (
+            list_field("nemo.tuple", "{\"label\":5}"),
+            list.clone(),
+            "tagged nemo.tuple with the parameters {\"label\":5}",
+        ),
+        (
+            list_field("nemo.tuple", "{\"label\":\"p\",\"x\":1}"),
+            list.clone(),
+            "with the parameters {\"label\":\"p\",\"x\":1}",
+        ),
+        (
+            list_field("nemo.tuple", "point"),
+            list.clone(),
+            "with the parameters point",
+        ),
+        (
+            tagged(
+                Field::new("pair", DataType::Struct(positions), false),
+                "nemo.tuple",
+            ),
+            pair,
+            "Int64 tagged nemo.tuple",
         ),
     ] {
         let schema = Arc::new(Schema::new(vec![
@@ -654,6 +1017,14 @@ fn columns_that_nemo_does_not_read_are_refused() {
         let named = error.field("data_type").expect("the type is named");
         assert!(named.contains(description), "{named}");
     }
+
+    let unread = file_with(vec![(list_field("nemo.tuple", "point"), list)]);
+    let reader = ParquetReader::new(ParquetReaderOptions {
+        formats: Some(vec![ColumnFormat::new(ValueFormat::String)]),
+        ..ParquetReaderOptions::default()
+    });
+    let (rows, counts) = read_with(&reader, unread).expect("the file reads");
+    assert_eq!((rows.len(), counts.malformed), (0, 1));
 
     // Parquet holds no unions, and no intervals with nanoseconds.
     for data_type in [
@@ -761,29 +1132,45 @@ fn cells_that_are_not_read_make_their_rows_malformed() {
 }
 
 /// A cell that a column does not read makes its row malformed,
-/// whether or not the column is delivered.
+/// whether or not the column is delivered, and also if the cell is inside a tuple.
 #[test]
 fn a_column_that_is_not_delivered_decides_whether_a_row_is_well_formed() {
+    let iri = |name: &str| tagged(Field::new(name, DataType::Utf8, false), "nemo.iri");
+    let iris = |cells: Vec<&str>| -> ArrayRef { Arc::new(StringArray::from(cells)) };
+    let tuples = StructArray::new(
+        Fields::from(vec![iri("0")]),
+        vec![iris(vec![
+            "http://example.org/a",
+            "http://example.org/a",
+            "a b",
+        ])],
+        None,
+    );
     let schema = Arc::new(Schema::new(vec![
         Field::new("a", DataType::Int64, false),
-        tagged(Field::new("b", DataType::Utf8, false), "nemo.iri"),
+        iri("b"),
         Field::new("c", DataType::Int64, true),
+        tagged(
+            Field::new("d", tuples.data_type().clone(), false),
+            "nemo.tuple",
+        ),
     ]));
     let batch = RecordBatch::try_new(
         schema,
         vec![
-            Arc::new(Int64Array::from(vec![1, 2])),
-            Arc::new(StringArray::from(vec!["http://example.org/a", "a b"])),
-            Arc::new(Int64Array::from(vec![Some(10), None])),
+            Arc::new(Int64Array::from(vec![1, 2, 3])),
+            iris(vec!["http://example.org/a", "a b", "http://example.org/a"]),
+            Arc::new(Int64Array::from(vec![Some(10), None, Some(30)])),
+            Arc::new(tuples),
         ],
     )
     .expect("the batch builds");
 
-    let reader = reader_of(vec![true, false, false]);
+    let reader = reader_of(vec![true, false, false, false]);
     let (rows, counts) = read_with(&reader, file_of(&batch)).expect("the file reads");
     assert_eq!(
         (rows, counts.malformed),
-        (vec![vec![DataValue::integer(1)]], 1)
+        (vec![vec![DataValue::integer(1)]], 2)
     );
 }
 

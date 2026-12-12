@@ -53,8 +53,8 @@ p(2, "beta") .
 }
 
 /// A Parquet export reads back as the same values: an IRI and a string with the same text stay
-/// apart, a column of several kinds keeps the kind of each value, and a null in two places is
-/// read back as one null.
+/// apart, a column of several kinds keeps the kind of each value, a null in two places is
+/// read back as one null, and tuples and maps keep their labels.
 #[test]
 fn parquet_exports_read_back_as_the_same_values() {
     let temporary = TempDirectory::new();
@@ -63,8 +63,11 @@ fn parquet_exports_read_back_as_the_same_values() {
 p(<http://example.org/b>, "b", "two") .
 s(!n) :- p(?x, "b", ?k) .
 u(?n, ?n) :- s(?n) .
+w(point(1, "a"), {"x": 1, "y": (2, 3)}) .
+w(point(2, "b"), {"x": 2, "y": "z"}) .
 @export p to parquet .
 @export u to parquet .
+@export w to parquet .
 "#);
     engine.export(directory).expect("the export writes");
 
@@ -72,8 +75,10 @@ u(?n, ?n) :- s(?n) .
     let program = parse(
         r#"@import q from parquet { resource: "p.parquet" } .
 @import v from parquet { resource: "u.parquet" } .
+@import x from parquet { resource: "w.parquet" } .
 @output q .
-@output v ."#,
+@output v .
+@output x ."#,
     );
     reader
         .set_import_directory(directory)
@@ -103,6 +108,12 @@ u(?n, ?n) :- s(?n) .
     assert_eq!(nulls.len(), 1);
     assert_eq!(nulls[0][0].domain(), ValueDomain::Null);
     assert_eq!(nulls[0][0], nulls[0][1]);
+
+    let mut structures = reader.rows("x").expect("the predicate loaded");
+    structures.sort();
+    let mut expected = engine.rows("w").expect("the predicate is derived");
+    expected.sort();
+    assert_eq!(structures, expected);
 }
 
 /// A Parquet import delivers only the columns the rules read,

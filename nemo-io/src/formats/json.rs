@@ -61,9 +61,9 @@
 //! It writes a number as a JSON number where its text is one,
 //! and every other value as a string that holds its lexical form.
 
-mod parse;
+pub(crate) mod parse;
 mod reader;
-mod value;
+pub(crate) mod value;
 mod writer;
 
 pub use reader::{JsonReader, JsonReaderOptions};
