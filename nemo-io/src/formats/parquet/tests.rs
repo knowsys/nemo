@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use arrow::{
     array::{
-        Array, ArrayRef, BinaryArray, Date32Array, Decimal128Array, Decimal256Array,
+        Array, ArrayRef, AsArray, BinaryArray, Date32Array, Decimal128Array, Decimal256Array,
         DictionaryArray, DurationMillisecondArray, Float32Array, Float64Array, Int32Array,
         Int64Array, Int64Builder, LargeListArray, LargeStringArray, ListArray, MapBuilder,
         RecordBatch, StringArray, StringBuilder, StructArray, Time64NanosecondArray,
@@ -13,8 +13,8 @@ use arrow::{
     buffer::NullBuffer,
     compute::cast,
     datatypes::{
-        DataType, Field, Fields, Int32Type, Int64Type, IntervalUnit, Schema, TimeUnit, UnionFields,
-        UnionMode, i256,
+        DataType, Date32Type, Field, Fields, Int32Type, Int64Type, IntervalUnit, Schema,
+        Time64MicrosecondType, TimeUnit, TimestampMicrosecondType, UnionFields, UnionMode, i256,
     },
 };
 use bytes::Bytes;
@@ -370,7 +370,7 @@ fn the_schema_follows_the_values() {
                 "nemo.langstring"
             ),
             Field::new("int", DataType::Int64, true),
-            tagged(Field::new("date", DataType::Utf8, true), "nemo.date"),
+            Field::new("date", DataType::Date32, true),
             tagged(Field::new("null", DataType::Utf8, true), "nemo.null"),
         ])
     );
@@ -1695,7 +1695,7 @@ fn each_format_writes_its_column_in_its_own_form() {
             Field::new("column7", DataType::Struct(language), false),
             "nemo.langstring",
         ),
-        text("column8", "nemo.date"),
+        Field::new("column8", DataType::Date32, false),
         text("column9", "nemo.duration"),
         Field::new("column10", DataType::Int64, false),
         text("column11", "nemo.term"),
@@ -1727,6 +1727,7 @@ fn each_format_writes_its_column_in_its_own_form() {
         ColumnFormat::new(ValueFormat::Decimal),
         ColumnFormat::optional(ValueFormat::Integer),
         ColumnFormat::new(ValueFormat::Any),
+        ColumnFormat::new(ValueFormat::DateTime),
     ]);
     let (_, fields) = fields_written(empty, &[]);
     assert_eq!(
@@ -1735,6 +1736,11 @@ fn each_format_writes_its_column_in_its_own_form() {
             Field::new("column0", DataType::Decimal128(38, 0), false),
             Field::new("column1", DataType::Int64, true),
             Field::new("column2", DataType::Null, true),
+            Field::new(
+                "column3",
+                DataType::Timestamp(TimeUnit::Microsecond, None),
+                false
+            ),
         ]
     );
 }
@@ -1809,4 +1815,455 @@ fn a_value_without_a_form_drops_its_row() {
             ],
         ]
     );
+}
+
+/// Returns the first record batch of a Parquet file.
+fn batch_in(bytes: Vec<u8>) -> RecordBatch {
+    ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))
+        .expect("the file opens")
+        .build()
+        .expect("the file reads")
+        .next()
+        .expect("the file has a batch")
+        .expect("the batch reads")
+}
+
+/// Returns the number in a cell of a `Date32` array, or of a `Time64` or `Timestamp` array of
+/// microseconds.
+fn temporal_cell(array: &dyn Array, row: usize) -> i64 {
+    match array.data_type() {
+        DataType::Date32 => i64::from(array.as_primitive::<Date32Type>().value(row)),
+        DataType::Time64(_) => array.as_primitive::<Time64MicrosecondType>().value(row),
+        _ => array.as_primitive::<TimestampMicrosecondType>().value(row),
+    }
+}
+
+/// Dates, times and dateTimes have the Arrow types of their kinds if every value of their kind
+/// fits, and one value that does not fit makes every value of its kind text.
+/// A cell holds the days since the Unix epoch of a date, the microseconds since midnight of a
+/// time, or the microseconds since the Unix epoch, UTC, of a dateTime.
+#[test]
+fn temporal_values_have_arrow_types_of_their_own_where_all_fit() {
+    let date = |cell| parse(ValueFormat::Date, cell);
+    let time = |cell| parse(ValueFormat::Time, cell);
+    let datetime = |cell| parse(ValueFormat::DateTime, cell);
+    let column = |data_type| Field::new("column0", data_type, false);
+    let text = |tag| tagged(column(DataType::Utf8), tag);
+    let timestamp = |zone: Option<&str>| {
+        column(DataType::Timestamp(
+            TimeUnit::Microsecond,
+            zone.map(Arc::from),
+        ))
+    };
+
+    let cases: Vec<(Vec<DataValue>, Field, Vec<i64>)> = vec![
+        (
+            vec![date("2026-12-12"), date("0001-01-01")],
+            column(DataType::Date32),
+            vec![20_799, -719_162],
+        ),
+        (
+            vec![date("2026-12-12"), date("2026-12-12Z")],
+            text("nemo.date"),
+            vec![],
+        ),
+        (
+            vec![date("2026-12-12"), date("10000-01-01")],
+            text("nemo.date"),
+            vec![],
+        ),
+        (
+            vec![time("12:30:00.5"), time("00:00:00.000001")],
+            column(DataType::Time64(TimeUnit::Microsecond)),
+            vec![45_000_500_000, 1],
+        ),
+        (
+            vec![time("12:30:00.5"), time("12:30:00Z")],
+            text("nemo.time"),
+            vec![],
+        ),
+        (
+            vec![time("12:30:00.5"), time("00:00:00.0000001")],
+            text("nemo.time"),
+            vec![],
+        ),
+        // A dateTime without an offset is counted as if its local time were UTC.
+        (
+            vec![
+                datetime("2026-12-12T10:30:00"),
+                datetime("1969-12-31T23:59:59.999999"),
+            ],
+            timestamp(None),
+            vec![1_797_071_400_000_000, -1],
+        ),
+        (
+            vec![
+                datetime("2026-12-12T10:30:00+01:00"),
+                datetime("1970-01-01T01:00:00+01:00"),
+            ],
+            timestamp(Some("+01:00")),
+            vec![1_797_067_800_000_000, 0],
+        ),
+        (
+            vec![datetime("2026-12-12T10:30:00Z")],
+            timestamp(Some("+00:00")),
+            vec![1_797_071_400_000_000],
+        ),
+        (
+            vec![datetime("2026-12-12T05:00:00-05:30")],
+            timestamp(Some("-05:30")),
+            vec![1_797_071_400_000_000],
+        ),
+        (
+            vec![
+                datetime("2026-12-12T10:30:00+01:00"),
+                datetime("2026-12-12T11:30:00+02:00"),
+            ],
+            text("nemo.datetime"),
+            vec![],
+        ),
+        (
+            vec![
+                datetime("2026-12-12T10:30:00Z"),
+                datetime("2026-12-12T10:30:00"),
+            ],
+            text("nemo.datetime"),
+            vec![],
+        ),
+        (
+            vec![
+                datetime("2026-12-12T10:30:00"),
+                datetime("2026-12-12T10:30:00.0000001"),
+            ],
+            text("nemo.datetime"),
+            vec![],
+        ),
+        (
+            vec![
+                datetime("2026-12-12T10:30:00"),
+                datetime("10000-01-01T00:00:00"),
+            ],
+            text("nemo.datetime"),
+            vec![],
+        ),
+    ];
+    for (values, expected, cells) in cases {
+        let rows: Vec<Vec<DataValue>> = values.iter().map(|value| vec![value.clone()]).collect();
+        let bytes = written(1, &rows);
+        assert_eq!(field_of(&values), expected, "{values:?}");
+        if !cells.is_empty() {
+            let batch = batch_in(bytes.clone());
+            let read: Vec<i64> = (0..batch.num_rows())
+                .map(|row| temporal_cell(batch.column(0).as_ref(), row))
+                .collect();
+            assert_eq!(read, cells, "{values:?}");
+        }
+        assert_eq!(read_back(bytes), rows);
+    }
+}
+
+/// Dates and dateTimes at the ends of the years 1 to 9999, times at the ends of the day,
+/// and dateTimes with the offsets zero and fourteen hours have their Arrow types and exact cells.
+/// One step beyond, they are text, as is a dateTime whose year is another one in its own offset
+/// or in UTC. Each is read back as the same value, with its offset or without one,
+/// and with its precision.
+#[test]
+fn temporal_corner_cases_read_back_as_the_same_values() {
+    let timestamp =
+        |zone: Option<&str>| DataType::Timestamp(TimeUnit::Microsecond, zone.map(Arc::from));
+    let time64 = DataType::Time64(TimeUnit::Microsecond);
+    let native: Vec<(ValueFormat, &str, DataType, i64)> = vec![
+        (ValueFormat::Date, "9999-12-31", DataType::Date32, 2_932_896),
+        (ValueFormat::Date, "0001-01-01", DataType::Date32, -719_162),
+        (ValueFormat::Time, "24:00:00", time64.clone(), 0),
+        (ValueFormat::Time, "23:59:59.999999", time64, 86_399_999_999),
+        (
+            ValueFormat::DateTime,
+            "9999-12-31T23:59:59.999999",
+            timestamp(None),
+            253_402_300_799_999_999,
+        ),
+        (
+            ValueFormat::DateTime,
+            "0001-01-01T00:00:00",
+            timestamp(None),
+            -62_135_596_800_000_000,
+        ),
+        (
+            ValueFormat::DateTime,
+            "0001-01-01T00:00:00Z",
+            timestamp(Some("+00:00")),
+            -62_135_596_800_000_000,
+        ),
+        (
+            ValueFormat::DateTime,
+            "0001-01-01T14:00:00+14:00",
+            timestamp(Some("+14:00")),
+            -62_135_596_800_000_000,
+        ),
+        (
+            ValueFormat::DateTime,
+            "9999-12-31T09:59:59.999999-14:00",
+            timestamp(Some("-14:00")),
+            253_402_300_799_999_999,
+        ),
+        (
+            ValueFormat::DateTime,
+            "1999-12-31T24:00:00",
+            timestamp(None),
+            946_684_800_000_000,
+        ),
+    ];
+    for (format, cell, data_type, number) in native {
+        let rows = vec![vec![parse(format, cell)]];
+        let bytes = written(1, &rows);
+        let batch = batch_in(bytes.clone());
+        assert_eq!(*batch.schema().field(0).data_type(), data_type, "{cell}");
+        assert_eq!(temporal_cell(batch.column(0).as_ref(), 0), number, "{cell}");
+        assert_eq!(read_back(bytes), rows, "{cell}");
+    }
+
+    let text = [
+        (ValueFormat::Date, "10000-01-01"),
+        (ValueFormat::Date, "0000-12-31"),
+        (ValueFormat::Date, "-0044-03-15"),
+        (ValueFormat::Date, "2026-12-12-14:00"),
+        (ValueFormat::Time, "23:59:59.9999999"),
+        (ValueFormat::Time, "00:00:00Z"),
+        (ValueFormat::DateTime, "10000-01-01T00:00:00"),
+        (ValueFormat::DateTime, "0000-12-31T23:59:59.999999"),
+        // The year is 0 in UTC, and 10000 in UTC.
+        (ValueFormat::DateTime, "0001-01-01T13:59:59+14:00"),
+        (ValueFormat::DateTime, "9999-12-31T10:00:00-14:00"),
+        // The year is 10000 in the value's offset, and 0 there.
+        (ValueFormat::DateTime, "10000-01-01T00:00:00+01:00"),
+        (ValueFormat::DateTime, "0000-12-31T23:00:00-01:00"),
+        (ValueFormat::DateTime, "2026-12-12T10:30:00.000000001Z"),
+    ];
+    for (format, cell) in text {
+        let rows = vec![vec![parse(format, cell)]];
+        let expected = tagged(
+            Field::new("column0", DataType::Utf8, false),
+            &format!("nemo.{format}"),
+        );
+        assert_eq!(field_of(&rows[0]), expected, "{cell}");
+        assert_eq!(read_back(written(1, &rows)), rows, "{cell}");
+    }
+}
+
+/// Dates, times and dateTimes inside tuples and in a column with values of other kinds have
+/// the Arrow types of their kinds where every value of their kind at their place fits,
+/// and are read back as the same values.
+#[test]
+fn temporal_values_in_tuples_and_mixed_columns_have_their_arrow_types() {
+    let date = |cell| parse(ValueFormat::Date, cell);
+    let time = |cell| parse(ValueFormat::Time, cell);
+    let datetime = |cell| parse(ValueFormat::DateTime, cell);
+    let tuple = |elements: Vec<DataValue>| DataValue::tuple(TupleValue::new(elements));
+    let field = |name: &str, data_type: DataType| Field::new(name, data_type, false);
+    let date_text = |name: &str| tagged(field(name, DataType::Utf8), "nemo.date");
+    let record = |fields: Vec<Field>| DataType::Struct(Fields::from(fields));
+    let list = |item: Field| DataType::List(Arc::new(item));
+    let mixed = |fields: Vec<Field>| tagged(field("column0", record(fields)), "nemo.any");
+
+    let cases = vec![
+        // The elements of tuples of one kind are at one place.
+        (
+            vec![
+                tuple(vec![date("2026-12-12"), date("2026-12-13")]),
+                tuple(vec![date("2026-12-14")]),
+            ],
+            field("column0", list(field("item", DataType::Date32))),
+        ),
+        (
+            vec![tuple(vec![date("2026-12-12"), date("2026-12-13Z")])],
+            field("column0", list(date_text("item"))),
+        ),
+        // Each position of tuples of several kinds is a place of its own.
+        (
+            vec![
+                tuple(vec![
+                    date("2026-12-12"),
+                    datetime("2026-12-12T10:30:00+01:00"),
+                    date("2026-12-12Z"),
+                ]),
+                tuple(vec![
+                    date("2026-12-13"),
+                    datetime("2026-12-13T10:30:00+01:00"),
+                    date("2026-12-13"),
+                ]),
+            ],
+            tagged(
+                field(
+                    "column0",
+                    record(vec![
+                        field("0", DataType::Date32),
+                        field(
+                            "1",
+                            DataType::Timestamp(TimeUnit::Microsecond, Some(Arc::from("+01:00"))),
+                        ),
+                        date_text("2"),
+                    ]),
+                ),
+                "nemo.tuple",
+            ),
+        ),
+        (
+            vec![
+                date("2026-12-12"),
+                time("12:30:00"),
+                datetime("2026-12-12T10:30:00"),
+                DataValue::integer(1),
+            ],
+            mixed(vec![
+                Field::new("int", DataType::Int64, true),
+                Field::new("date", DataType::Date32, true),
+                Field::new("time", DataType::Time64(TimeUnit::Microsecond), true),
+                Field::new(
+                    "datetime",
+                    DataType::Timestamp(TimeUnit::Microsecond, None),
+                    true,
+                ),
+            ]),
+        ),
+        (
+            vec![
+                date("2026-12-12"),
+                date("2026-12-12Z"),
+                DataValue::integer(1),
+            ],
+            mixed(vec![
+                Field::new("int", DataType::Int64, true),
+                date_text("date").with_nullable(true),
+            ]),
+        ),
+    ];
+    for (values, expected) in cases {
+        let rows: Vec<Vec<DataValue>> = values.iter().map(|value| vec![value.clone()]).collect();
+        assert_eq!(field_of(&values), expected, "{values:?}");
+        assert_eq!(read_back(written(1, &rows)), rows);
+    }
+}
+
+/// A column in `date`, `time` or `datetime` has the Arrow type of its kind if all of its values
+/// fit it, and is text otherwise, without dropping a row,
+/// and in both forms it is read back under the same format as the same values.
+#[test]
+fn temporal_formats_give_their_columns_the_form_of_their_values() {
+    let date = |cell| parse(ValueFormat::Date, cell);
+    let time = |cell| parse(ValueFormat::Time, cell);
+    let datetime = |cell| parse(ValueFormat::DateTime, cell);
+    let formats =
+        ["date", "time", "datetime"].map(|name| ColumnFormat::from_name(name).expect("a format"));
+    let text = |name: &str, tag: &str| tagged(Field::new(name, DataType::Utf8, false), tag);
+    let first = vec![
+        date("2026-12-12"),
+        time("12:30:00"),
+        datetime("2026-12-12T10:30:00+01:00"),
+    ];
+    let fitting = vec![
+        first.clone(),
+        vec![
+            date("2026-12-13"),
+            time("13:00:00.25"),
+            datetime("2026-12-13T10:30:00+01:00"),
+        ],
+    ];
+    let beyond = vec![
+        first,
+        vec![
+            date("2026-12-13Z"),
+            time("13:00:00.0000001"),
+            datetime("2026-12-13T10:30:00"),
+        ],
+    ];
+
+    let cases = [
+        (
+            fitting,
+            vec![
+                Field::new("column0", DataType::Date32, false),
+                Field::new("column1", DataType::Time64(TimeUnit::Microsecond), false),
+                Field::new(
+                    "column2",
+                    DataType::Timestamp(TimeUnit::Microsecond, Some(Arc::from("+01:00"))),
+                    false,
+                ),
+            ],
+        ),
+        (
+            beyond,
+            vec![
+                text("column0", "nemo.date"),
+                text("column1", "nemo.time"),
+                text("column2", "nemo.datetime"),
+            ],
+        ),
+    ];
+    for (rows, expected) in cases {
+        let (bytes, fields) = fields_written(ParquetWriterOptions::new(formats), &rows);
+        assert_eq!(fields, expected);
+
+        let reader = ParquetReader::new(ParquetReaderOptions {
+            formats: Some(formats.to_vec()),
+            ..ParquetReaderOptions::default()
+        });
+        let (read, counts) = read_with(&reader, bytes).expect("the file reads");
+        assert_eq!((read, counts.malformed, counts.missing), (rows, 0, 0));
+    }
+}
+
+/// A date, a time or a dateTime that the survey of a column did not see is written in the field
+/// `term` if the Arrow type of its kind in the column does not hold it,
+/// and has no form in a column without that field.
+#[test]
+fn an_unseen_temporal_value_that_its_arrow_type_does_not_hold_is_a_term() {
+    let date = |cell| parse(ValueFormat::Date, cell);
+    let time = |cell| parse(ValueFormat::Time, cell);
+    let datetime = |cell| parse(ValueFormat::DateTime, cell);
+    let form = |seen: &[DataValue]| {
+        let mut survey = ColumnSurvey::default();
+        for value in seen {
+            survey.add(value.as_ref());
+        }
+
+        survey.form()
+    };
+    let mut seen = vec![
+        date("2026-12-12"),
+        time("12:30:00"),
+        datetime("2026-12-12T10:30:00+01:00"),
+    ];
+    let without_term = form(&seen);
+    seen.push(parse(ValueFormat::Integer, &"9".repeat(39)));
+    let with_term = form(&seen);
+
+    let fitting = [
+        date("2026-12-13"),
+        time("13:00:00"),
+        datetime("2026-12-13T00:00:00+01:00"),
+    ];
+    let beyond = [
+        date("2026-12-13Z"),
+        time("13:00:00Z"),
+        time("13:00:00.0000001"),
+        datetime("2026-12-13T00:00:00Z"),
+        datetime("2026-12-13T00:00:00"),
+        datetime("2026-12-13T00:00:00.0000001+01:00"),
+    ];
+    for value in &fitting {
+        assert!(without_term.holds(value.as_ref()), "{value}");
+        assert!(with_term.holds(value.as_ref()), "{value}");
+    }
+    for value in &beyond {
+        assert!(!without_term.holds(value.as_ref()), "{value}");
+        assert!(with_term.holds(value.as_ref()), "{value}");
+    }
+
+    let values: Vec<DataValue> = fitting.iter().chain(&beyond).cloned().collect();
+    let schema = Arc::new(Schema::new(vec![with_term.field("column0")]));
+    let array = with_term.array(values.iter().map(DataValue::as_ref));
+    let batch = RecordBatch::try_new(schema, vec![array]).expect("the batch builds");
+    let rows: Vec<Vec<DataValue>> = values.into_iter().map(|value| vec![value]).collect();
+    assert_eq!(read_back(file_of(&batch)), rows);
 }

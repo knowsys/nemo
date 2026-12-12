@@ -39,8 +39,9 @@ engine.set_program(
 engine.reason()
 
 # Results come out as a pandas frame.
-# Columns of booleans, 64-bit integers, floats, doubles, strings or IRIs get pandas types,
-# with an IRI as its text, and any other column holds the Python values that `rows` returns.
+# Columns of booleans, 64-bit integers, floats, doubles, strings or IRIs, and most columns of
+# dateTimes, get pandas types, with an IRI as its text,
+# and any other column holds the Python values that `rows` returns.
 # The columns have no names of their own, so the frame gets them here.
 warmest = engine.to_pandas("warmest")
 warmest.columns = ["sensor", "degrees"]

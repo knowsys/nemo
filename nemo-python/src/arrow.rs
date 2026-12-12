@@ -200,6 +200,7 @@ impl PredicateRows {
 /// field.
 ///
 /// The cells of a column of IRIs are the IRIs' texts, which pandas treats as strings.
+/// pandas has no column type for a date or a time alone.
 fn native_in_pandas(field: &Field) -> bool {
     let native = matches!(
         field.data_type(),
@@ -208,6 +209,7 @@ fn native_in_pandas(field: &Field) -> bool {
             | DataType::Float32
             | DataType::Float64
             | DataType::Utf8
+            | DataType::Timestamp(..)
     );
 
     native && matches!(field.extension_type_name(), None | Some(IRI_TAG))

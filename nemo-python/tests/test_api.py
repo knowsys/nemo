@@ -489,16 +489,23 @@ def test_arrow_stream_counts_the_row_of_a_nullary_predicate():
     assert engine.to_arrow("flag").num_rows == 1
 
 
-# `kinds` has a column of each kind for which pandas has a column type.
+# `kinds` has a column of each kind for which pandas has a column type,
+# with dateTimes without an offset and with one.
 # `q` has a column with values of several kinds, integers, decimals, dateTimes, tuples, maps
-# and nulls. `clash` has a map whose keys are one dict key in Python,
+# and nulls. `calendar` has dates, one of them beyond the years of `datetime.date`, and times.
+# `clash` has a map whose keys are one dict key in Python,
 # `flag` has no columns and `far` has no rows.
 FRAMES = """
+    @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
     @input p .
     q(?mixed, ?int, ?decimal, ?datetime, ?tuple, ?map, !null) :-
         p(?mixed, ?int, ?decimal, ?datetime, ?tuple, ?map) .
-    kinds(true, 1, 1.5f, 2.5e0, "text", <http://example.org/a>) .
-    kinds(false, -2, 0.25f, 3.0e0, "more", <http://example.org/b>) .
+    kinds(true, 1, 1.5f, 2.5e0, "text", <http://example.org/a>,
+        "2026-12-12T10:30:00"^^xsd:dateTime, "2026-12-12T10:30:00+01:00"^^xsd:dateTime) .
+    kinds(false, -2, 0.25f, 3.0e0, "more", <http://example.org/b>,
+        "2026-12-13T08:00:00"^^xsd:dateTime, "2026-12-13T08:00:00+01:00"^^xsd:dateTime) .
+    calendar("2026-12-12"^^xsd:date, "12:30:00"^^xsd:time) .
+    calendar("10000-01-01"^^xsd:date, "00:00:00.5"^^xsd:time) .
     clash({1: "a", true: "b"}) .
     flag() .
     link(1, 2) .
@@ -528,12 +535,20 @@ def test_to_pandas_gives_columns_of_pandas_types_where_pandas_has_one():
     frame = frames().to_pandas("kinds")
     # pyarrow gives strings the type `str` from pandas 3 on, and `object` before.
     string = str(pyarrow.array(["a"]).to_pandas().dtype)
-    assert list(frame.columns) == [f"column{index}" for index in range(6)]
+    assert list(frame.columns) == [f"column{index}" for index in range(8)]
     assert [str(dtype) for dtype in frame.dtypes] == [
-        "bool", "int64", "float32", "float64", string, string]
+        "bool", "int64", "float32", "float64", string, string,
+        "datetime64[us]", "datetime64[us, UTC+01:00]"]
     assert set(frame["column4"]) == {"text", "more"}
     # An IRI is a plain string.
     assert set(frame["column5"]) == {"http://example.org/a", "http://example.org/b"}
+    assert sorted(frame["column6"]) == [
+        datetime.datetime(2026, 12, 12, 10, 30), datetime.datetime(2026, 12, 13, 8)]
+    # The offset of the dateTimes is the time zone of their column.
+    plus_one = datetime.timezone(datetime.timedelta(hours=1))
+    assert sorted(frame["column7"]) == [
+        datetime.datetime(2026, 12, 12, 10, 30, tzinfo=plus_one),
+        datetime.datetime(2026, 12, 13, 8, tzinfo=plus_one)]
 
 
 def test_to_pandas_holds_the_values_of_rows_in_every_other_column():
@@ -542,10 +557,11 @@ def test_to_pandas_holds_the_values_of_rows_in_every_other_column():
     engine = frames()
     frame = engine.to_pandas("q")
     assert list(frame.columns) == [f"column{index}" for index in range(7)]
-    assert [str(dtype) for dtype in frame.dtypes] == ["object", "int64"] + ["object"] * 5
+    assert [str(dtype) for dtype in frame.dtypes] == [
+        "object", "int64", "object", "datetime64[us]", "object", "object", "object"]
     # The types are compared too, since `Decimal("2.00") == 2`.
     rows = engine.rows("q")
-    for index in range(7):
+    for index in [0, 1, 2, 4, 5, 6]:
         cells = frame[f"column{index}"].tolist()
         assert [(type(cell), cell) for cell in cells] == [
             (type(row[index]), row[index]) for row in rows], index
@@ -556,6 +572,21 @@ def test_to_pandas_holds_the_values_of_rows_in_every_other_column():
     assert isinstance(first["column6"], nmo.Null)
     with pytest.raises(ValueError, match="`true` and `1`"):
         engine.to_pandas("clash")
+
+
+def test_to_pandas_holds_dates_and_times_as_the_values_of_rows():
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    engine = frames()
+    frame = engine.to_pandas("calendar")
+    assert [str(dtype) for dtype in frame.dtypes] == ["object", "object"]
+    rows = engine.rows("calendar")
+    for index in range(2):
+        cells = frame[f"column{index}"].tolist()
+        assert [(type(cell), cell) for cell in cells] == [
+            (type(row[index]), row[index]) for row in rows], index
+    assert nmo.Literal("10000-01-01", "http://www.w3.org/2001/XMLSchema#date") in (
+        frame["column0"].tolist())
 
 
 def test_to_pandas_keeps_the_rows_without_columns_and_the_columns_without_rows():

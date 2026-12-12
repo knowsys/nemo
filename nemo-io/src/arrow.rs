@@ -17,9 +17,9 @@
 //! | integer and decimal | `int` or `decimal` | `Int64` or `Decimal128` | |
 //! | float | `float` | `Float32` | |
 //! | double | `double` | `Float64` | |
-//! | date | `date` | `Utf8` | `nemo.date` |
-//! | time | `time` | `Utf8` | `nemo.time` |
-//! | dateTime | `datetime` | `Utf8` | `nemo.datetime` |
+//! | date | `date` | `Date32` or `Utf8` | `nemo.date` on `Utf8` |
+//! | time | `time` | `Time64` or `Utf8` | `nemo.time` on `Utf8` |
+//! | dateTime | `datetime` | `Timestamp` or `Utf8` | `nemo.datetime` on `Utf8` |
 //! | duration of any kind | `duration` | `Utf8` | `nemo.duration` |
 //! | literal of another datatype | `literal` | struct of `lexical` and `datatype`, both `Utf8` | `nemo.literal` |
 //! | null | `null` | `Utf8` | `nemo.null` |
@@ -31,12 +31,33 @@
 //! Otherwise they are `Decimal128(p, s)` under the field `decimal`,
 //! with `s` the largest scale among them
 //! and `p` the smallest precision that holds every one of them, but at most 38.
-//! Temporal values and durations are written in XSD's lexical form, such as `2026-12-12`,
-//! and a null as `_:` followed by its label, such as `_:5`.
+//!
+//! Dates, times and dateTimes have an Arrow type of their own if every one of their kind fits
+//! it, and are text otherwise:
+//! - dates are `Date32`, the days since `1970-01-01`,
+//!   if none of them has an offset and each is in the years 1 to 9999,
+//! - times are `Time64` of microseconds since midnight,
+//!   if none of them has an offset and each is a whole number of microseconds,
+//! - dateTimes are `Timestamp` of microseconds since `1970-01-01T00:00:00Z`,
+//!   if each is a whole number of microseconds in the years 1 to 9999,
+//!   both in its own offset and in UTC,
+//!   and either none of them has an offset or all have the same one.
+//!
+//! The offset of such dateTimes is the time zone of their `Timestamp`, such as `+01:00`,
+//! and `+00:00` for UTC.
+//! DateTimes without an offset have a `Timestamp` without a time zone,
+//! which counts their local time as if it were UTC.
+//! The years 1 to 9999 are those of Python's `datetime`,
+//! and pandas does not read a file with a `Date32` column that has another year.
+//! As text, dates, times, dateTimes and durations are written in XSD's lexical form,
+//! such as `2026-12-12`, and a null as `_:` followed by its label, such as `_:5`.
+//!
 //! The field `term` holds a value in term syntax.
 //! It holds every value beyond the form of its kind:
 //! an integer or a decimal that the form of its column does not hold,
 //! such as one with more than 38 digits,
+//! a date, a time or a dateTime that the `Date32`, `Time64` or `Timestamp` of its column does
+//! not hold,
 //! an IRI that the [format](ValueFormat::Iri) `iri` does not write,
 //! and a tuple or a map without a form of its own, as described below.
 //!
@@ -52,7 +73,7 @@
 //! The maps at a place have their keys at one place, their values at another,
 //! and the values under each of their keys at one place per key.
 //! The values at each place have a form as the values of a column do,
-//! with a form of their own for integers and decimals.
+//! with forms of their own for integers and decimals, dates, times and dateTimes.
 //!
 //! The tuples at a place have the first of these forms that applies:
 //! - `term`, if they do not all have the same label,
@@ -90,7 +111,7 @@
 //!
 //! This is the form of a column in the [format](ColumnFormat) `any`.
 //! Other formats give a column its form as follows:
-//! - a typed format gives its column the form of the format's kind, whatever its values,
+//! - a typed format gives its column the form of the format's kind,
 //!   and a value outside the format's domains has no form,
 //! - `number` gives each number the form that `any` gives it, and other values have no form,
 //! - `nemo` writes every value in term syntax, as the field `term` does,
@@ -98,6 +119,9 @@
 //!   writes a cell.
 //!
 //! A column in `int` is `Int64`, so an integer beyond 64 bits has no form there.
+//! A column in `date`, `time` or `datetime` has the form that `any` gives a column of only
+//! dates, times or dateTimes, so it is text if one of its values does not fit the Arrow type of
+//! its kind.
 //! An IRI that the format `iri` does not write has no form under `iri`.
 //! The three formats of durations write the form of durations.
 //! A column in `decimal` is `Decimal128(38, s)`,
@@ -146,6 +170,7 @@ mod number;
 #[cfg(feature = "parquet")]
 mod reading;
 mod survey;
+mod temporal;
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -163,7 +188,7 @@ use crate::{
 
 use self::{
     build::ValuesBuilder,
-    form::ValuesForm,
+    form::{FieldForm, ValuesForm},
     number::{DECIMAL_DIGITS, ExactForm},
     survey::Survey,
 };
@@ -370,7 +395,8 @@ impl Kind {
         })
     }
 
-    /// Returns the field of a kind other than tuples and maps, whose fields follow their forms.
+    /// Returns the field of a kind other than tuples and maps, whose fields follow their forms,
+    /// in which dates, times and dateTimes are text.
     ///
     /// `exact` is the form of the exact numbers at the field's place.
     fn field(self, name: impl Into<String>, exact: ExactForm, nullable: bool) -> Field {
@@ -509,15 +535,15 @@ impl ColumnSurvey {
     pub fn form(&self) -> ColumnForm {
         let values = match self.format.value {
             ValueFormat::Any | ValueFormat::Number => self.values.form(),
-            ValueFormat::Decimal => ValuesForm::of_kind(
-                Kind::Exact,
+            ValueFormat::Decimal => ValuesForm::of_field(
+                FieldForm::Plain(Kind::Exact),
                 ExactForm::Decimal128 {
                     precision: DECIMAL_DIGITS,
                     scale: self.values.scale(),
                 },
             ),
             format => match Kind::of_format(format) {
-                Some(kind) => ValuesForm::of_kind(kind, ExactForm::Int64),
+                Some(kind) => ValuesForm::of_field(self.values.field(kind), ExactForm::Int64),
                 None => ValuesForm::default(),
             },
         };

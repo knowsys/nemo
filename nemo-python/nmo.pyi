@@ -695,8 +695,11 @@ class Engine:
         doubles has the pandas type `bool`, `int64`, `float32` or `float64`.
         A column whose values are all strings or all IRIs has the type that pandas gives strings,
         and holds each IRI as its text.
-        Every other column, such as one with values of several kinds, is an `object` column of
-        the values that `rows` returns.
+        A column whose values are all dateTimes of whole microseconds in the years 1 to 9999,
+        either all without an offset or all with the same offset,
+        has the type `datetime64[us]`, with the offset as its time zone.
+        Every other column, such as one of dates or one with values of several kinds,
+        is an `object` column of the values that `rows` returns.
         For columns that keep the Arrow types of `to_arrow`, use
         `engine.to_arrow(predicate).to_pandas(types_mapper=pandas.ArrowDtype)`.
         Raises `DiagnosticsError` and `ValueError` as `rows` does.

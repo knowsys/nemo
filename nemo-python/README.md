@@ -55,7 +55,8 @@ run against the built module, for example `python examples/quickstart.py`.
   the program's `@prefix` and `@base` declarations, for showing it. `arrow_stream` returns a predicate as an Arrow
   stream and `to_arrow` as a `pyarrow.Table`, both with the exact values, and `to_pandas` as a
   `pandas.DataFrame`, in which columns of booleans, 64-bit integers, floats, doubles, strings or
-  IRIs have pandas types, and other columns hold the values that `rows` returns.
+  IRIs, and most columns of dateTimes, have pandas types, and other columns hold the values that
+  `rows` returns.
 - Tracing: `trace`, `trace_ascii`, `tree_for_table` and `table_entries_for_tree_nodes`.
 
 A relative `@import` resource is resolved against the directory of the program file

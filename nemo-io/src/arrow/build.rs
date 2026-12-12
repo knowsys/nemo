@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use arrow::{
     array::{
-        ArrayRef, BooleanBuilder, Decimal128Builder, Float32Builder, Float64Builder, Int64Builder,
-        ListArray, MapArray, NullBufferBuilder, OffsetBufferBuilder, StringBuilder, StructArray,
-        new_null_array,
+        ArrayRef, BooleanBuilder, Date32Builder, Decimal128Builder, Float32Builder, Float64Builder,
+        Int64Builder, ListArray, MapArray, NullBufferBuilder, OffsetBufferBuilder, StringBuilder,
+        StructArray, Time64MicrosecondBuilder, TimestampMicrosecondBuilder, new_null_array,
     },
     datatypes::{DataType, FieldRef, Fields},
 };
 
-use nemo_physical::value::{NumberRef, ValueRef};
+use nemo_physical::value::{NumberRef, TimezoneOffset, ValueRef};
 
 use crate::value_format::ValueFormat;
 
@@ -19,6 +19,7 @@ use super::{
     Kind,
     form::{FieldForm, MapLayout, TupleLayout, ValuesForm},
     number::{Digits, ExactForm, scale_of},
+    temporal,
 };
 
 /// The builder of the array of the values at one place.
@@ -135,6 +136,12 @@ enum FieldBuilder<'a> {
     Float(Float32Builder),
     /// 64-bit floating-point numbers.
     Double(Float64Builder),
+    /// Dates as days since the Unix epoch.
+    Date32(Date32Builder),
+    /// Times as microseconds since midnight.
+    Time64(Time64MicrosecondBuilder),
+    /// DateTimes with the given offset, or without one, as microseconds since the Unix epoch.
+    Timestamp(TimestampMicrosecondBuilder, Option<TimezoneOffset>),
     /// Tuples as lists.
     List {
         /// The field of the elements.
@@ -186,6 +193,15 @@ impl<'a> FieldBuilder<'a> {
     fn new(form: &'a FieldForm, exact: ExactForm) -> Self {
         let kind = match form {
             FieldForm::Plain(kind) => *kind,
+            FieldForm::Date32 => return FieldBuilder::Date32(Date32Builder::new()),
+            FieldForm::Time64 => return FieldBuilder::Time64(Time64MicrosecondBuilder::new()),
+            FieldForm::Timestamp(offset) => {
+                return FieldBuilder::Timestamp(
+                    TimestampMicrosecondBuilder::new()
+                        .with_timezone_opt(offset.map(temporal::zone)),
+                    *offset,
+                );
+            }
             FieldForm::Tuple(tuples) => {
                 return match (&tuples.layout, tuples.data_type()) {
                     (TupleLayout::List(elements), DataType::List(item)) => FieldBuilder::List {
@@ -318,6 +334,18 @@ impl<'a> FieldBuilder<'a> {
             (FieldBuilder::Double(builder), ValueRef::Number(NumberRef::Double(value))) => {
                 builder.append_value(value.get());
             }
+            (FieldBuilder::Date32(builder), ValueRef::Date(date)) => {
+                builder.append_value(temporal::date32(date).unwrap_or_else(|| mismatch(value)));
+            }
+            (FieldBuilder::Time64(builder), ValueRef::Time(time)) => {
+                builder.append_value(temporal::time64(time).unwrap_or_else(|| mismatch(value)));
+            }
+            (FieldBuilder::Timestamp(builder, offset), ValueRef::DateTime(datetime))
+                if datetime.offset() == *offset =>
+            {
+                builder
+                    .append_value(temporal::timestamp(datetime).unwrap_or_else(|| mismatch(value)));
+            }
             (
                 FieldBuilder::List {
                     offsets,
@@ -397,6 +425,9 @@ impl<'a> FieldBuilder<'a> {
             FieldBuilder::Decimal128(builder, _) => builder.append_null(),
             FieldBuilder::Float(builder) => builder.append_null(),
             FieldBuilder::Double(builder) => builder.append_null(),
+            FieldBuilder::Date32(builder) => builder.append_null(),
+            FieldBuilder::Time64(builder) => builder.append_null(),
+            FieldBuilder::Timestamp(builder, _) => builder.append_null(),
             FieldBuilder::List {
                 offsets, present, ..
             }
@@ -450,6 +481,9 @@ impl<'a> FieldBuilder<'a> {
             FieldBuilder::Decimal128(mut builder, _) => Arc::new(builder.finish()),
             FieldBuilder::Float(mut builder) => Arc::new(builder.finish()),
             FieldBuilder::Double(mut builder) => Arc::new(builder.finish()),
+            FieldBuilder::Date32(mut builder) => Arc::new(builder.finish()),
+            FieldBuilder::Time64(mut builder) => Arc::new(builder.finish()),
+            FieldBuilder::Timestamp(mut builder, _) => Arc::new(builder.finish()),
             FieldBuilder::List {
                 item,
                 offsets,

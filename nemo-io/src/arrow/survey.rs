@@ -6,6 +6,7 @@ use super::{
     DEPTH_LIMIT, Kind,
     form::{FieldForm, MapForm, MapLayout, TupleForm, TupleLayout, ValuesForm},
     number::NumberSurvey,
+    temporal::TemporalSurvey,
 };
 
 /// What the values at one place need of their Arrow form, gathered one value at a time.
@@ -15,6 +16,8 @@ pub(super) struct Survey {
     kinds: u32,
     /// The exact numbers.
     numbers: NumberSurvey,
+    /// The dates, times and dateTimes.
+    temporal: TemporalSurvey,
     /// The tuples, if their level has forms of its own.
     tuples: Structures<TupleSurvey>,
     /// The maps, if their level has forms of its own.
@@ -38,6 +41,10 @@ impl Survey {
             }
             ValueRef::Tuple(_) | ValueRef::Map(_) => self.kinds |= Kind::Term.bit(),
             ValueRef::Number(number @ NumberRef::Decimal(_)) => self.numbers.add(number),
+            ValueRef::Date(_) | ValueRef::Time(_) | ValueRef::DateTime(_) => {
+                self.temporal.add(value);
+                self.kinds |= Kind::of(value).bit();
+            }
             value => self.kinds |= Kind::of(value).bit(),
         }
     }
@@ -45,6 +52,12 @@ impl Survey {
     /// Returns the largest scale of an exact number of at most 38 digits.
     pub(super) fn scale(&self) -> u8 {
         self.numbers.scale()
+    }
+
+    /// Returns the form of the field of a kind other than tuples and maps,
+    /// which the values decide for dates, times and dateTimes.
+    pub(super) fn field(&self, kind: Kind) -> FieldForm {
+        self.temporal.field(kind)
     }
 
     /// Returns the form of the values, as the [module](super) describes it.
@@ -86,7 +99,7 @@ impl Survey {
             .map(|kind| match kind {
                 Kind::Tuple => FieldForm::Tuple(tuples.take().expect("the tuples have a form")),
                 Kind::Map => FieldForm::Map(maps.take().expect("the maps have a form")),
-                kind => FieldForm::Plain(kind),
+                kind => self.field(kind),
             })
             .collect();
 

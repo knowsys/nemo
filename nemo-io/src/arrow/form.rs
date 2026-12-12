@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use arrow::datatypes::{DataType, Field, Fields};
+use arrow::datatypes::{DataType, Field, Fields, TimeUnit};
 
-use nemo_physical::value::{MapRef, NumberRef, TupleRef, ValueRef};
+use nemo_physical::value::{MapRef, NumberRef, TimezoneOffset, TupleRef, ValueRef};
 
 use super::{
     Kind, MAP, MIXED, TUPLE, label_parameters,
     number::{Digits, ExactForm},
-    tag, tag_with,
+    tag, tag_with, temporal,
 };
 
 /// The name of the entries of an Arrow map.
@@ -36,8 +36,16 @@ pub(super) struct ValuesForm {
 /// The form of the field of one kind at a place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FieldForm {
-    /// The field of a kind other than tuples and maps.
+    /// The field of a kind other than tuples and maps, in which dates, times and dateTimes are
+    /// text.
     Plain(Kind),
+    /// The field of the dates as `Date32`.
+    Date32,
+    /// The field of the times as `Time64` of microseconds.
+    Time64,
+    /// The field of the dateTimes as `Timestamp` of microseconds,
+    /// with the given offset of all dateTimes as its time zone, or without a time zone.
+    Timestamp(Option<TimezoneOffset>),
     /// The field of the tuples.
     Tuple(TupleForm),
     /// The field of the maps.
@@ -87,12 +95,13 @@ pub(super) enum MapLayout {
 }
 
 impl ValuesForm {
-    /// Returns the form of a place whose values are all of one kind other than tuples and maps.
+    /// Returns the form of a place whose values are all of one kind other than tuples and maps,
+    /// with the given form of the kind's field.
     ///
     /// `exact` is the form of the exact numbers at the place.
-    pub(super) fn of_kind(kind: Kind, exact: ExactForm) -> Self {
+    pub(super) fn of_field(field: FieldForm, exact: ExactForm) -> Self {
         Self {
-            fields: vec![FieldForm::Plain(kind)],
+            fields: vec![field],
             exact,
         }
     }
@@ -128,6 +137,7 @@ impl ValuesForm {
     /// or `None` if it has no form at the place.
     ///
     /// An exact number that the form of the place's exact numbers does not hold,
+    /// a date, a time or a dateTime that the native type of its field does not hold,
     /// and a tuple or a map that the form of the place's tuples or maps does not hold,
     /// is written in term syntax.
     pub(super) fn position_of(&self, value: ValueRef<'_>) -> Option<usize> {
@@ -136,6 +146,13 @@ impl ValuesForm {
                 Some(digits) if self.exact.holds(&digits) => Kind::Exact,
                 _ => Kind::Term,
             },
+            ValueRef::Date(_) | ValueRef::Time(_) | ValueRef::DateTime(_) => {
+                let kind = Kind::of(value);
+                match self.fields.iter().find(|field| field.kind() == kind) {
+                    Some(field) if !field.holds_temporal(value) => Kind::Term,
+                    _ => kind,
+                }
+            }
             ValueRef::Tuple(tuple) => match self.fields.iter().find_map(FieldForm::tuples) {
                 Some(form) if form.holds(tuple) => Kind::Tuple,
                 _ => Kind::Term,
@@ -163,8 +180,24 @@ impl FieldForm {
     pub(super) fn kind(&self) -> Kind {
         match self {
             FieldForm::Plain(kind) => *kind,
+            FieldForm::Date32 => Kind::Date,
+            FieldForm::Time64 => Kind::Time,
+            FieldForm::Timestamp(_) => Kind::DateTime,
             FieldForm::Tuple(_) => Kind::Tuple,
             FieldForm::Map(_) => Kind::Map,
+        }
+    }
+
+    /// Returns whether a date, a time or a dateTime of the field's kind has a form in the field,
+    /// which it has in text, and in a native type if it fits that type.
+    fn holds_temporal(&self, value: ValueRef<'_>) -> bool {
+        match (self, value) {
+            (FieldForm::Date32, ValueRef::Date(date)) => temporal::date32(date).is_some(),
+            (FieldForm::Time64, ValueRef::Time(time)) => temporal::time64(time).is_some(),
+            (FieldForm::Timestamp(offset), ValueRef::DateTime(datetime)) => {
+                datetime.offset() == *offset && temporal::timestamp(datetime).is_some()
+            }
+            _ => true,
         }
     }
 
@@ -191,6 +224,15 @@ impl FieldForm {
     pub(super) fn field(&self, name: impl Into<String>, exact: ExactForm, nullable: bool) -> Field {
         match self {
             FieldForm::Plain(kind) => kind.field(name, exact, nullable),
+            FieldForm::Date32 => Field::new(name, DataType::Date32, nullable),
+            FieldForm::Time64 => {
+                Field::new(name, DataType::Time64(TimeUnit::Microsecond), nullable)
+            }
+            FieldForm::Timestamp(offset) => Field::new(
+                name,
+                DataType::Timestamp(TimeUnit::Microsecond, offset.map(temporal::zone)),
+                nullable,
+            ),
             FieldForm::Tuple(form) => {
                 let field = Field::new(name, form.data_type(), nullable);
                 match (&form.layout, &form.label) {
