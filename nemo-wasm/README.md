@@ -166,5 +166,6 @@ for (;;) {
 }
 ```
 
-A `@use` of another file is found only if the editor has opened that file. The VS Code extension
-in [nemo-vscode](../nemo-vscode/README.md) uses this server in the browser.
+A `@use` of another file is found only if the editor has opened that file. The
+[VS Code extension](https://github.com/knowsys/nemo-vscode-extension) uses this server in the
+browser.

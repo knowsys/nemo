@@ -6,5 +6,5 @@ formatting.
 
 The `nemo-language-server` binary communicates over standard input and output (`stdio` feature,
 the default). The `wasm` feature builds the server without an async runtime, for use in a browser;
-[nemo-wasm](../nemo-wasm/README.md) includes it. The VS Code extension in
-[nemo-vscode](../nemo-vscode/README.md) uses both.
+[nemo-wasm](../nemo-wasm/README.md) includes it. The
+[VS Code extension](https://github.com/knowsys/nemo-vscode-extension) uses both.

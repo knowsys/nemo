@@ -15,7 +15,6 @@ mod consolidation;
 mod diagnostics;
 mod documentation;
 mod errors;
-mod grammar;
 mod imported_rows;
 mod imports;
 mod io;

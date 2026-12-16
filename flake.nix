@@ -16,6 +16,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    nemo-vscode-extension = {
+      url = "github:knowsys/nemo-vscode-extension/lazer";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        dream2nix.follows = "dream2nix";
+        # this flake, which provides the WebAssembly module and the language server
+        nemo.follows = "";
+      };
+    };
+
     nemo-web = {
       url = "github:knowsys/nemo-web/lazer";
       inputs = {
@@ -269,8 +279,6 @@
               }
             );
 
-          vscodeExtensionMeta = lib.importJSON ./nemo-vscode/package.json;
-
           nemo-cli-manpages = cargoXtaskGenerate "manpages";
           nemo-cli-shell-completions = cargoXtaskGenerate "shell-completions";
         in
@@ -377,107 +385,10 @@
               '';
             };
 
-            nemo-vscode-extension-vsix = inputs.dream2nix.lib.evalModules {
-              packageSets.nixpkgs = pkgs;
-
-              modules = [
-                {
-                  paths = {
-                    projectRoot = ./.;
-                    projectRootFile = "flake.nix";
-                    package = ./nemo-vscode;
-                  };
-                }
-
-                (
-                  {
-                    config,
-                    dream2nix,
-                    ...
-                  }:
-                  {
-                    name = "nemo-vscode-extension-vsix";
-                    inherit (vscodeExtensionMeta) version;
-
-                    imports = [
-                      dream2nix.modules.dream2nix.nodejs-package-lock-v3
-                      dream2nix.modules.dream2nix.nodejs-granular-v3
-                    ];
-
-                    mkDerivation = {
-                      # the extension's sources, with the module `npm run wasm` would build;
-                      # `vsce` runs the prepublish script, which builds that module, so it is dropped
-                      src =
-                        pkgs.runCommandLocal "nemo-vscode-extension-source" { nativeBuildInputs = [ config.deps.jq ]; }
-                          ''
-                            cp -R ${lib.cleanSource ./nemo-vscode} $out
-                            chmod -R u+w $out
-                            cp -R ${config.deps.nemo-wasm-web}/lib/node_modules/nemo-wasm $out/wasm
-                            cat ${./LICENSE-APACHE} ${./LICENSE-MIT} > $out/LICENSE
-                            jq 'del(.scripts["vscode:prepublish"])' ${./nemo-vscode/package.json} > $out/package.json
-                          '';
-
-                      nativeBuildInputs = [ config.deps.vsce ];
-
-                      installPhase = ''
-                        runHook preInstall
-
-                        mkdir -p $out
-                        cp nemo-${config.version}.vsix $out/
-
-                        runHook postInstall
-                      '';
-                    };
-
-                    deps =
-                      { nixpkgs, ... }:
-                      {
-                        inherit (nixpkgs) jq vsce;
-                        nemo-wasm-web = lib.mkDefault self.packages.${system}.nemo-wasm-web;
-                      };
-
-                    nodejs-package-lock-v3.packageLockFile = ./nemo-vscode/package-lock.json;
-
-                    nodejs-granular-v3.buildScript = "npm run compile && vsce package";
-                  }
-                )
-              ];
-            };
-
-            nemo-vscode-extension =
-              let
-                pname = "nemo";
-                publisher = "knowsys";
-                inherit (vscodeExtensionMeta) version;
-              in
-              pkgs.vscode-utils.buildVscodeExtension {
-                inherit pname version;
-                name = "${pname}-${version}";
-                src = "${self.packages.${system}.nemo-vscode-extension-vsix}/${pname}-${version}.vsix";
-                vscodeExtUniqueId = "${publisher}.${pname}";
-                vscodeExtPublisher = publisher;
-                vscodeExtName = pname;
-
-                nativeBuildInputs = lib.attrValues {
-                  inherit (pkgs) jq moreutils unzip;
-                };
-
-                unpackPhase = ''
-                  unzip $src
-                '';
-
-                # by default, the extension starts the language server of this flake
-                preInstall = ''
-                  jq '.contributes.configuration.properties."nemo.server.path".default = $s' \
-                    --arg s "${self.packages.${system}.nemo-language-server}/bin/nemo-language-server" \
-                    package.json | sponge package.json
-                '';
-
-                meta = {
-                  inherit (vscodeExtensionMeta) description;
-                  homepage = vscodeExtensionMeta.repository.url;
-                };
-              };
+            inherit (inputs.nemo-vscode-extension.packages.${system})
+              nemo-vscode-extension-vsix
+              nemo-vscode-extension
+              ;
 
             nemo-web =
               (inputs.nemo-web.packages.${system}.nemo-web.extendModules {
@@ -703,6 +614,7 @@
               nodePackages = lib.makeExtensible (lib.extends pkgs.nodePackages prev.nodePackages);
             };
 
+          nemo-vscode-extension = inputs.nemo-vscode-extension.overlays.default;
           nemo-web = inputs.nemo-web.overlays.default;
         };
       };

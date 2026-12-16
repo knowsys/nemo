@@ -34,9 +34,6 @@ flycheck_*.el
 # ide settings
 /.vscode
 
-# packaged editor extension
-nemo-vscode/*.vsix
-
 # python wheels and caches
 /dist
 __pycache__/
