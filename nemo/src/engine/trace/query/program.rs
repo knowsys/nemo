@@ -16,6 +16,23 @@
 //! A node that is not expanded, and a listing, may have any fact of its predicate,
 //! intersected with its selection if it has one.
 //!
+//! An aggregate in `H` has a value for a group of matches, not for a single match.
+//! The program then derives the rule's facts again, from all facts of the body's predicates,
+//! `group(H) :- B1, …, Bn, ~N, conditions`.
+//! In `match`, a term of `h̄` whose term in `H` has an aggregate is not assigned,
+//! but read with `group(h̄)`.
+//! An instance is then a fact that the rule derives together with one match of the fact's
+//! group.
+//!
+//! A null, and a value that a function such as `RAND()` drew, cannot be computed again.
+//! A term of `h̄` whose term in `H` has an existential variable or calls such a function is
+//! read from the facts of the head's predicate, `p(h̄)`.
+//! The head's other atoms with an existential variable are read with it,
+//! since they share their nulls, and a condition that calls such a function is left out.
+//! In a rule that calls such a function, a term with an aggregate is read this way too.
+//! An instance is then a fact of the predicate together with a match that agrees with it
+//! on the terms that the match determines, whichever rule the fact comes from.
+//!
 //! The program reads a predicate of the written program from the store
 //! if the engine stores it whole ([whole_predicate](Engine::whole_predicate)).
 //! It derives any other predicate again, under a new name,
@@ -42,32 +59,16 @@ use crate::{
 };
 
 /// The instances of a written rule at a node, as a query program writes them.
-///
-/// Instances at several nodes over one predicate may be written at once:
-/// a *tag* column then names the node of each instance, and of each fact derived from it.
 #[derive(Debug, Clone)]
-pub(super) struct Instances {
+struct Instances {
     /// The predicate whose facts are the instances.
-    pub(super) predicate: Identifier,
-    /// The terms of an instance: its tag if it has one, the rule's variables, then the head's
-    /// terms.
+    predicate: Identifier,
+    /// The terms of an instance: the rule's variables, then the head's terms.
     terms: Vec<Term>,
-    /// The variable of the tag column, if the instances are tagged.
-    tag: Option<Term>,
     /// The terms of the head that derives the node, each a variable or a constant.
     head: Vec<Term>,
     /// The terms of each positive literal, in body order.
     premises: Vec<Vec<Term>>,
-}
-
-/// What restricts the facts that a node may have.
-#[derive(Debug, Clone)]
-pub(super) enum Constraint {
-    /// The node may have the facts of this predicate.
-    Facts(Identifier),
-    /// Nodes over one predicate may have the facts of this predicate,
-    /// whose first column tags each fact with its node.
-    Tagged(Identifier),
 }
 
 /// The writer of a query program over an engine's written program.
@@ -201,16 +202,17 @@ impl<'a> ProgramWriter<'a> {
     /// for the head with index `head`.
     ///
     /// `premises` names the set of facts that each positive literal may have, in body order,
-    /// and `constraint` what restricts the facts that the node may have, if anything does.
-    pub(super) fn instances(
+    /// and `constraint` the set of facts that the node may have, if anything restricts it.
+    fn instances(
         &mut self,
         rule: &Rule,
         head: usize,
         premises: &[Identifier],
-        constraint: Option<Constraint>,
+        constraint: Option<Identifier>,
     ) -> Instances {
         let mut names = VariableNames::of(rule);
         let mut body = Vec::with_capacity(rule.body.len() + 1);
+        let mut conditions = Vec::new();
         let mut terms_of_premises = Vec::new();
         let mut variables: Vec<Variable> = Vec::new();
 
@@ -238,45 +240,80 @@ impl<'a> ProgramWriter<'a> {
                     let terms = self.engine.translation.positional(atom);
                     body.push(Literal::Negative(Atom::new(predicate, terms)));
                 }
-                Literal::Operation(_) => body.push(literal.clone()),
+                Literal::Operation(_) => conditions.push(literal.clone()),
             }
         }
 
+        // A drawn value is not drawn again, so the conditions that need one are left out.
+        // The head's variables then get their values from the facts of its predicate.
+        let written_head = self.engine.translation.positional(&rule.head[head]);
+        let mut bound = variables.clone();
+        let drawn = conditions.iter().any(draws) || written_head.iter().any(draws);
+        let mut stored = drawn;
+        if drawn {
+            for term in &written_head {
+                if let TermKind::Variable(variable) = &term.kind
+                    && variable.kind == VariableKind::Universal
+                {
+                    bound.push(variable.clone());
+                }
+            }
+
+            conditions = computable(conditions, &mut bound);
+        }
+
+        body.extend(conditions);
+
         // The head's terms become variables, assigned where they are not variables already.
+        // A term with an aggregate is read from the facts of the match's group,
+        // and a term that the match does not determine from the facts of the predicate.
         let mut head_terms = Vec::new();
-        for term in self.engine.translation.positional(&rule.head[head]) {
+        let mut aggregated = false;
+        let mut nulls: Vec<Null> = Vec::new();
+        for term in written_head {
             match &term.kind {
                 TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
                     note_variables(&mut variables, std::slice::from_ref(&term));
                     head_terms.push(term);
                 }
+                TermKind::Variable(variable) if variable.kind == VariableKind::Existential => {
+                    stored = true;
+                    head_terms.push(null_variable(&mut nulls, &mut names, variable));
+                }
                 _ => {
                     let variable = Term::variable(names.fresh("head"));
-                    body.push(Literal::Operation(Operation::new(
-                        Operator::Equal,
-                        vec![variable.clone(), term],
-                    )));
+                    if has_aggregate(&term) && !drawn {
+                        aggregated = true;
+                    } else if has_aggregate(&term)
+                        || has_null(&term)
+                        || draws(&term)
+                        || drawn && !all_bound(&term, &bound)
+                    {
+                        stored = true;
+                    } else {
+                        body.push(Literal::Operation(Operation::new(
+                            Operator::Equal,
+                            vec![variable.clone(), term],
+                        )));
+                    }
                     head_terms.push(variable);
                 }
             }
         }
-        let mut tag = None;
-        match constraint {
-            Some(Constraint::Facts(facts)) => {
-                body.push(Literal::Positive(Atom::new(facts, head_terms.clone())));
-            }
-            Some(Constraint::Tagged(facts)) => {
-                let variable = Term::variable(names.fresh("node"));
-                let mut terms = vec![variable.clone()];
-                terms.extend(head_terms.iter().cloned());
-                body.push(Literal::Positive(Atom::new(facts, terms)));
-                tag = Some(variable);
-            }
-            None => {}
+
+        if aggregated {
+            body.push(self.group_facts(rule, head, &head_terms));
         }
 
-        let mut terms: Vec<Term> = tag.iter().cloned().collect();
-        terms.extend(variables.into_iter().map(Term::variable));
+        if stored {
+            body.extend(self.stored_head(rule, head, &head_terms, nulls, &mut names));
+        }
+
+        if let Some(facts) = constraint {
+            body.push(Literal::Positive(Atom::new(facts, head_terms.clone())));
+        }
+
+        let mut terms: Vec<Term> = variables.into_iter().map(Term::variable).collect();
         terms.extend(head_terms.iter().cloned());
         let predicate = self.fresh("match");
         self.rule(Atom::new(predicate.clone(), terms.clone()), body);
@@ -284,47 +321,132 @@ impl<'a> ProgramWriter<'a> {
         Instances {
             predicate,
             terms,
-            tag,
             head: head_terms,
             premises: terms_of_premises,
         }
     }
 
-    /// Writes the facts of the node whose instances these are: the heads of the instances,
-    /// after their tags if they are tagged.
-    pub(super) fn heads(&mut self, instances: &Instances, role: &str) -> Identifier {
+    /// Writes the facts that a written rule derives with the head of index `head`,
+    /// which has an aggregate, and returns the literal that reads the facts of a match's
+    /// group, with `terms` as the terms of a fact.
+    ///
+    /// The matches of a group agree on the head's terms without an aggregate,
+    /// and on the variables that a term of the head combines with an aggregate.
+    /// Each fact is followed by the values of those variables that are not terms of the head
+    /// themselves, so that the literal reads the facts of no other group.
+    fn group_facts(&mut self, rule: &Rule, head: usize, terms: &[Term]) -> Literal {
+        let mut written = self.engine.translation.positional(&rule.head[head]);
+        let mut combined: Vec<Variable> = Vec::new();
+        for term in written.iter().filter(|term| has_aggregate(term)) {
+            note_variables_outside_aggregates(&mut combined, term);
+        }
+
+        combined.retain(|variable| {
+            let is_variable =
+                |term: &Term| matches!(&term.kind, TermKind::Variable(other) if other == variable);
+            !written.iter().any(is_variable)
+        });
+
+        let combined: Vec<Term> = combined.into_iter().map(Term::variable).collect();
+
+        let mut body = rule.body.clone();
+        for literal in &mut body {
+            if let Literal::Positive(atom) | Literal::Negative(atom) = literal {
+                let predicate = self.source(&self.resolve(&atom.predicate));
+                *atom = Atom::new(predicate, self.engine.translation.positional(atom));
+            }
+        }
+
+        let predicate = self.fresh("group");
+        written.extend(combined.iter().cloned());
+        self.rule(Atom::new(predicate.clone(), written), body);
+
+        let mut read = terms.to_vec();
+        read.extend(combined);
+        Literal::Positive(Atom::new(predicate, read))
+    }
+
+    /// Returns the literals that read the facts of a written rule's head with index `head`
+    /// from the facts of its predicate, with `terms` as the terms of a fact.
+    ///
+    /// `nulls` has the variable for each existential variable among the head's terms.
+    /// Each must be a null, and the rule's other head atoms with an existential variable are
+    /// read as well, with the same variable for the same null.
+    fn stored_head(
+        &mut self,
+        rule: &Rule,
+        head: usize,
+        terms: &[Term],
+        mut nulls: Vec<Null>,
+        names: &mut VariableNames,
+    ) -> Vec<Literal> {
+        let predicate = self.source(&self.resolve(&rule.head[head].predicate));
+        let mut literals = vec![Literal::Positive(Atom::new(predicate, terms.to_vec()))];
+
+        if !nulls.is_empty() {
+            for (_, atom) in rule
+                .head
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != head)
+            {
+                let mut other = self.engine.translation.positional(atom);
+                if !other.iter().any(has_null) {
+                    continue;
+                }
+
+                for term in &mut other {
+                    term.walk_mut(&mut |term: &mut Term| {
+                        if let TermKind::Variable(variable) = &term.kind
+                            && variable.kind == VariableKind::Existential
+                        {
+                            *term = null_variable(&mut nulls, names, variable);
+                        }
+                    });
+                }
+
+                let predicate = self.source(&self.resolve(&atom.predicate));
+                literals.push(Literal::Positive(Atom::new(predicate, other)));
+            }
+        }
+
+        literals.extend(
+            nulls.into_iter().map(|null| {
+                Literal::Operation(Operation::new(Operator::IsNull, vec![null.variable]))
+            }),
+        );
+
+        literals
+    }
+
+    /// Writes the facts of the node whose instances these are: the heads of the instances.
+    fn heads(&mut self, instances: &Instances, role: &str) -> Identifier {
         let predicate = self.fresh(role);
-        let mut terms: Vec<Term> = instances.tag.iter().cloned().collect();
-        terms.extend(instances.head.iter().cloned());
         self.rule(
-            Atom::new(predicate.clone(), terms),
+            Atom::new(predicate.clone(), instances.head.clone()),
             vec![instances_literal(instances)],
         );
         predicate
     }
 
     /// Writes the facts of a node's child at the positive literal with index `premise`:
-    /// the premises of the node's instances, after their tags if they are tagged,
-    /// or of those instances only whose head is in `kept` if given.
-    pub(super) fn premises(
+    /// the premises of the node's instances whose head is in `kept`.
+    fn premises(
         &mut self,
         instances: &Instances,
         premise: usize,
-        kept: Option<&Identifier>,
+        kept: &Identifier,
         role: &str,
     ) -> Identifier {
         let predicate = self.fresh(role);
-        let mut body = Vec::with_capacity(2);
-        if let Some(kept) = kept {
-            body.push(Literal::Positive(Atom::new(
-                kept.clone(),
-                instances.head.clone(),
-            )));
-        }
-        body.push(instances_literal(instances));
-        let mut terms: Vec<Term> = instances.tag.iter().cloned().collect();
-        terms.extend(instances.premises[premise].iter().cloned());
-        self.rule(Atom::new(predicate.clone(), terms), body);
+        let body = vec![
+            Literal::Positive(Atom::new(kept.clone(), instances.head.clone())),
+            instances_literal(instances),
+        ];
+        self.rule(
+            Atom::new(predicate.clone(), instances.premises[premise].clone()),
+            body,
+        );
         predicate
     }
 
@@ -544,7 +666,7 @@ impl ProgramWriter<'_> {
                         .expect("a child's possible facts are written before its parent's")
                 })
                 .collect();
-            let written = self.instances(rule, head, &premises, selection.map(Constraint::Facts));
+            let written = self.instances(rule, head, &premises, selection);
             possible[index] = Some(self.heads(&written, "possible"));
             instances[index] = Some(written);
         }
@@ -582,7 +704,7 @@ impl ProgramWriter<'_> {
                         .as_ref()
                         .expect("an expanded node has instances");
                     premise += 1;
-                    self.premises(written, premise - 1, Some(&parent), "facts")
+                    self.premises(written, premise - 1, &parent, "facts")
                 };
                 facts[child] = Some(child_facts);
             }
@@ -592,29 +714,6 @@ impl ProgramWriter<'_> {
             .into_iter()
             .map(|facts| facts.expect("every node's facts are written"))
             .collect()
-    }
-}
-
-/// Returns the query program that computes the facts of a tree's listings,
-/// with the predicate that holds the facts of each, in the order of `listings`.
-pub(super) fn listing_program(
-    engine: &Engine,
-    tree: &QueryTree,
-    listings: &[usize],
-) -> WrittenQuery {
-    let mut writer = ProgramWriter::new(engine);
-    let mut facts = Vec::with_capacity(listings.len());
-    for &listing in listings {
-        let node = &tree.nodes[listing];
-        let source = writer.source(&node.predicate);
-        let listed = writer.facts(source, node.arity, None, "facts");
-        writer.output(&listed);
-        facts.push(listed);
-    }
-
-    WrittenQuery {
-        program: writer.finish(),
-        facts,
     }
 }
 
@@ -630,6 +729,130 @@ fn note_variables(variables: &mut Vec<Variable>, terms: &[Term]) {
                 variables.push(variable.clone());
             }
         });
+    }
+}
+
+/// Returns whether a term has an aggregate in it.
+fn has_aggregate(term: &Term) -> bool {
+    term.any_term(|term| matches!(term.kind, TermKind::Aggregate(_)))
+}
+
+/// Returns whether a term has an existential variable in it.
+fn has_null(term: &Term) -> bool {
+    term.any_term(|term| match &term.kind {
+        TermKind::Variable(variable) => variable.kind == VariableKind::Existential,
+        _ => false,
+    })
+}
+
+/// Returns whether a term or a literal calls a function whose value cannot be computed again:
+/// `RAND`, `UUID` or `STRUUID`.
+///
+/// `NOW` is the instant of the run, also for a query program.
+fn draws<W>(part: &W) -> bool
+where
+    W: Walk,
+{
+    part.any_term(|term| match &term.kind {
+        TermKind::Operation(operation) => matches!(
+            operation.operator,
+            Operator::Rand | Operator::Uuid | Operator::StrUuid
+        ),
+        _ => false,
+    })
+}
+
+/// Returns whether every universal variable of a term or a literal is among `bound`.
+fn all_bound<W>(part: &W, bound: &[Variable]) -> bool
+where
+    W: Walk,
+{
+    part.variables()
+        .into_iter()
+        .all(|variable| variable.kind != VariableKind::Universal || bound.contains(variable))
+}
+
+/// Returns the conditions that can be computed without a drawn value,
+/// and adds the variables that they assign to `bound`.
+///
+/// A condition assigns a variable if it equates the variable with a term over bound
+/// variables.
+fn computable(conditions: Vec<Literal>, bound: &mut Vec<Variable>) -> Vec<Literal> {
+    let conditions: Vec<Literal> = conditions
+        .into_iter()
+        .filter(|condition| !draws(condition))
+        .collect();
+
+    loop {
+        let known = bound.len();
+        for condition in &conditions {
+            let Literal::Operation(operation) = condition else {
+                continue;
+            };
+            if !matches!(operation.operator, Operator::Equal) {
+                continue;
+            }
+
+            for (assigned, value) in [(0, 1), (1, 0)] {
+                if let TermKind::Variable(variable) = &operation.arguments[assigned].kind
+                    && variable.kind == VariableKind::Universal
+                    && !bound.contains(variable)
+                    && all_bound(&operation.arguments[value], bound)
+                {
+                    bound.push(variable.clone());
+                }
+            }
+        }
+
+        if bound.len() == known {
+            break;
+        }
+    }
+
+    conditions
+        .into_iter()
+        .filter(|condition| all_bound(condition, bound))
+        .collect()
+}
+
+/// An existential variable of a rule's head, as a query program reads its null.
+struct Null {
+    /// The existential variable.
+    written: Variable,
+    /// The variable that stands for the null in the query program.
+    variable: Term,
+}
+
+/// Returns the variable that stands for the null of an existential variable,
+/// which is a new one for a variable that `nulls` does not have yet.
+fn null_variable(nulls: &mut Vec<Null>, names: &mut VariableNames, written: &Variable) -> Term {
+    if let Some(null) = nulls.iter().find(|null| null.written == *written) {
+        return null.variable.clone();
+    }
+
+    let variable = Term::variable(names.fresh("null"));
+    nulls.push(Null {
+        written: written.clone(),
+        variable: variable.clone(),
+    });
+    variable
+}
+
+/// Adds the universal variables of a term that are outside of its aggregates to `variables`,
+/// each once.
+fn note_variables_outside_aggregates(variables: &mut Vec<Variable>, term: &Term) {
+    match &term.kind {
+        TermKind::Aggregate(_) => {}
+        TermKind::Variable(variable) => {
+            if variable.kind == VariableKind::Universal && !variables.contains(variable) {
+                variables.push(variable.clone());
+            }
+        }
+        _ => {
+            for subterm in term.subterms() {
+                note_variables_outside_aggregates(variables, subterm);
+            }
+        }
     }
 }
 

@@ -11,15 +11,15 @@
 //!
 //! A *shaped* request (`tableEntriesForTreeNodes`) gives the tree,
 //! and one program computes the facts of all its nodes.
-//! An *expanded* request (`treeForTable`) is grown by the server, one rule per node,
-//! as long as a single rule derives the node's whole fact set.
-//! The growth finds the nodes' facts, and one more program those of the listings.
+//! An *expanded* request (`treeForTable`) gets its tree from the server,
+//! which shapes it after the derivations of the selected facts (see [expand]),
+//! and is then answered as the shaped request of that tree.
 //!
 //! The submodules:
 //!
 //! - [request] validates the request into a tree over the written program.
 //! - [program] writes the query program.
-//! - [expand] grows the tree of an expanded request.
+//! - [expand] shapes the tree of an expanded request.
 //! - [response] assembles the protocol types.
 
 mod expand;
@@ -30,20 +30,19 @@ mod response;
 use nemo_physical::{
     diagnostics::Diagnostic,
     management::{ColumnOrder, Revision},
-    storage::StorageValue,
 };
 
 use crate::{
     engine::{
         Engine,
-        staging::{PredicateReading, ReadRequest, Reading},
+        staging::{PredicateReading, ReadRequest},
         trace::query::{
-            expand::name,
-            program::{listing_program, tree_program},
+            program::tree_program,
             request::{QueryTree, neighborhoods},
             response::ResponseAssembly,
         },
     },
+    model::Identifier,
     trace::query::{
         NodeResponse, Pagination, TableEntriesForTreeNodesQuery, TreeForTableQuery,
         TreeForTableResponse,
@@ -72,35 +71,9 @@ pub(crate) fn tree_for_table(
     } = query;
 
     let mut tree = QueryTree::root(engine, predicate, table_entries.as_ref())?;
+    expand::grow(engine, &mut tree)?;
     let neighborhoods = neighborhoods(engine);
-    let found = expand::grow(engine, &mut tree, &neighborhoods)?;
-
-    // The growth found the facts of every node but the listings.
-    let listings: Vec<usize> = (0..tree.nodes.len())
-        .filter(|&node| found[node].is_none())
-        .collect();
-    let written = listing_program(engine, &tree, &listings);
-    let reads: Vec<ReadRequest> = listings
-        .iter()
-        .zip(&written.facts)
-        .map(|(&node, facts)| ReadRequest {
-            predicate: name(facts),
-            reading: Reading::Page(page(&tree, node)),
-        })
-        .collect();
-    let mut listed = engine
-        .run_query_program(written.program, &reads)?
-        .into_iter();
-    let readings: Vec<PredicateReading> = found
-        .into_iter()
-        .enumerate()
-        .map(|(node, rows)| match rows {
-            Some(rows) => sliced(rows, page(&tree, node)),
-            None => listed.next().expect("every listing was read"),
-        })
-        .collect();
-
-    arrange_for_entry_ids(engine, &tree);
+    let readings = answer(engine, &tree)?;
     Ok(ResponseAssembly::new(engine, &tree, &readings, &neighborhoods).tree(0))
 }
 
@@ -134,7 +107,7 @@ fn answer(engine: &mut Engine, tree: &QueryTree) -> Result<Vec<PredicateReading>
         .enumerate()
         .map(|(node, facts)| ReadRequest {
             predicate: name(facts),
-            reading: Reading::Page(page(tree, node)),
+            page: page(tree, node),
         })
         .collect();
     let readings = engine.run_query_program(written.program, &reads)?;
@@ -151,11 +124,12 @@ fn page(tree: &QueryTree, node: usize) -> Pagination {
     })
 }
 
-/// Returns the number of facts and the slice `page` of them.
-fn sliced(rows: Vec<Vec<StorageValue>>, page: Pagination) -> PredicateReading {
-    let total = rows.len();
-    let rows = rows.into_iter().skip(page.start).take(page.count).collect();
-    PredicateReading { total, rows }
+/// Returns the name of a predicate of a query program.
+fn name(predicate: &Identifier) -> String {
+    match predicate {
+        Identifier::Iri(name) => name.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// Arranges the tables of the stored predicates of a tree's nodes in the order that entry ids

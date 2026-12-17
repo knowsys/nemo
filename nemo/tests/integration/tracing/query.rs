@@ -141,27 +141,154 @@ fn a_tree_query_expands_to_the_asserted_edges() {
     assert!(leaf.possible_rules_below.is_empty());
 }
 
+/// The predicates of a tree's nodes that are not expanded.
+fn leaves(node: &TreeForTableResponse) -> Vec<&str> {
+    match &node.child_information {
+        Some(expansion) => expansion.children.iter().flat_map(leaves).collect(),
+        None => vec![node.predicate.as_str()],
+    }
+}
+
+/// A tree takes its shape from the derivation of its fact, so it ends at given facts,
+/// also where the facts lie on a cycle and the recursive rule is written first.
 #[test]
-fn a_tree_over_two_recursive_premises_stays_bounded() {
-    // Each node over the cycle needs both recursive premises again,
-    // so the tree doubles on every level down to the depth bound.
+fn a_tree_follows_the_derivation_over_a_cycle() {
     let mut engine = run("
-        e(a, b) . e(b, a) .
-        t(?x, ?y) :- e(?x, ?y) .
-        t(?x, ?z) :- t(?x, ?y), t(?y, ?z) .
+        edge(a, b) . edge(b, a) .
+        reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
+        reach(?x, ?y) :- edge(?x, ?y) .
     ");
     let response = engine
-        .tree_for_table(tree("t", vec![EntryQuery::Terms("a, a".into())]))
+        .tree_for_table(tree("reach", vec![EntryQuery::Terms("a, b".into())]))
         .expect("the query answers");
-    /// Counts the nodes of a tree.
-    fn nodes(node: &TreeForTableResponse) -> usize {
-        1 + node
-            .child_information
-            .as_ref()
-            .map_or(0, |children| children.children.iter().map(nodes).sum())
-    }
-    assert!(nodes(&response) <= 2048, "{} nodes", nodes(&response));
-    assert_eq!(tree_facts(&response, &[]), ["t(a, a)"]);
+    let expansion = response.child_information.as_ref().expect("an expansion");
+    assert_eq!(expansion.rule.id, 3, "the rule that derived the fact");
+    assert_eq!(tree_facts(&response, &[0]), ["edge(a, b)"]);
+    assert_eq!(leaves(&response), ["edge"]);
+
+    // `reach(a, a)` needs `reach(a, b)`, which the other rule derived.
+    let response = engine
+        .tree_for_table(tree("reach", vec![EntryQuery::Terms("a, a".into())]))
+        .expect("the query answers");
+    assert_eq!(leaves(&response), ["edge", "edge"]);
+}
+
+/// A fact with two derivations is explained by the one that derived it,
+/// down to given facts, though its premises in both come from different rules.
+#[test]
+fn a_tree_follows_one_derivation_of_a_fact_with_two() {
+    let mut engine = run("
+        edge(a, b) . edge(b, d) . edge(a, x) . edge(x, c) . edge(c, d) .
+        reach(?x, ?y) :- edge(?x, ?y) .
+        reach(?x, ?z) :- reach(?x, ?y), edge(?y, ?z) .
+    ");
+    let response = engine
+        .tree_for_table(tree("reach", vec![EntryQuery::Terms("a, d".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["reach(a, d)"]);
+    assert_eq!(tree_facts(&response, &[0]).len(), 1, "one way to `d`");
+    assert!(
+        leaves(&response).iter().all(|&leaf| leaf == "edge"),
+        "{:?}",
+        leaves(&response)
+    );
+}
+
+/// Without a selection the tree is that of every fact of the predicate.
+/// Each of them is traced for the shape, so the root of a large predicate stands alone.
+#[test]
+fn a_tree_without_a_selection_traces_a_bounded_number_of_facts() {
+    let mut engine = run("e(a) . e(b) . p(?x) :- e(?x) .");
+    let response = engine
+        .tree_for_table(tree("p", Vec::new()))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["p(a)", "p(b)"]);
+    assert_eq!(tree_facts(&response, &[0]), ["e(a)", "e(b)"]);
+
+    // One fact more than the bound.
+    let facts: String = (0..=10_000).map(|n| format!("e({n}) . ")).collect();
+    let mut engine = run(&format!("{facts} p(?x) :- e(?x) ."));
+    let response = engine
+        .tree_for_table(tree("p", Vec::new()))
+        .expect("the query answers");
+    assert_eq!(response.table_entries.entries.len(), 10_001);
+    assert!(response.child_information.is_none());
+}
+
+/// The number of a tree's nodes.
+fn node_count(node: &TreeForTableResponse) -> usize {
+    1 + node.child_information.as_ref().map_or(0, |expansion| {
+        expansion.children.iter().map(node_count).sum()
+    })
+}
+
+/// The number of levels of a tree.
+fn level_count(node: &TreeForTableResponse) -> usize {
+    1 + node.child_information.as_ref().map_or(0, |expansion| {
+        expansion
+            .children
+            .iter()
+            .map(level_count)
+            .max()
+            .unwrap_or(0)
+    })
+}
+
+/// A tree is cut at a number of nodes and at a number of levels.
+#[test]
+fn a_tree_stays_within_its_bounds() {
+    // Each fact needs the one before it twice, so its tree doubles on every level.
+    let mut engine = run("f(0) . f(?m) :- f(?n), f(?k), ?n = ?k, ?m = ?n + 1, ?n < 40 .");
+    let response = engine
+        .tree_for_table(tree("f", vec![EntryQuery::Terms("40".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["f(40)"]);
+    let nodes = node_count(&response);
+    assert!((1024..1030).contains(&nodes), "{nodes} nodes");
+
+    // The derivation of the last fact of a chain is as deep as the chain.
+    let chain: String = (0..40)
+        .map(|n| format!("next({n}, {}) . ", n + 1))
+        .collect();
+    let mut engine = run(&format!(
+        "{chain} conn(0) . conn(?y) :- conn(?x), next(?x, ?y) ."
+    ));
+    let response = engine
+        .tree_for_table(tree("conn", vec![EntryQuery::Terms("40".into())]))
+        .expect("the query answers");
+    assert_eq!(level_count(&response), 33);
+}
+
+/// A rule with two head atoms over one predicate is followed through the atom that a fact
+/// is an instance of.
+#[test]
+fn a_tree_follows_the_head_atom_that_derived_its_fact() {
+    let mut engine = run("knows(a, b) . friend(?x, ?y), friend(?y, ?x) :- knows(?x, ?y) .");
+    let response = engine
+        .tree_for_table(tree("friend", vec![EntryQuery::Terms("b, a".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["friend(b, a)"]);
+    let expansion = response.child_information.as_ref().expect("an expansion");
+    assert_eq!(expansion.rule.relevant_head_predicate_index, 1);
+    assert_eq!(tree_facts(&response, &[0]), ["knows(a, b)"]);
+
+    // The two facts come through different head atoms.
+    let response = engine
+        .tree_for_table(tree("friend", Vec::new()))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["friend(a, b)", "friend(b, a)"]);
+    assert!(response.child_information.is_none());
+}
+
+/// A tree lists every match below a fact of an aggregate, also where the matches were
+/// derived in different ways.
+#[test]
+fn a_tree_lists_every_match_below_an_aggregate() {
+    let mut engine = run("q(0) . p(?x) :- q(?x) . p(5) . p(6) . total(#count(?x)) :- p(?x) .");
+    let response = engine
+        .tree_for_table(tree("total", vec![EntryQuery::Terms("3".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[0]), ["p(0)", "p(5)", "p(6)"]);
 }
 
 #[test]
@@ -227,6 +354,312 @@ fn a_root_without_a_shape_stands_alone() {
         .expect("the query answers");
     assert_eq!(response.len(), 1, "the server does not expand it");
     assert_eq!(node_facts(&response, &[]), ["reach(a, c)"]);
+}
+
+/// A program whose rule notes each node with an edge,
+/// and counts the node's edges and adds one to the sum of their weights.
+fn loads() -> Engine {
+    run("
+        edge(a, b, 1) . edge(a, c, 2) . edge(b, c, 5) .
+        seen(?x), load(?x, #count(?y), #sum(?w) + 1) :- edge(?x, ?y, ?w) .
+    ")
+}
+
+/// A node query over the rule of [loads], which is statement 3:
+/// the root has the facts of the head atom with the given index that `root` selects,
+/// and its child the edges that `premise` selects.
+fn loads_query(
+    head_index: usize,
+    root: Vec<EntryQuery>,
+    premise: Vec<EntryQuery>,
+) -> TableEntriesForTreeNodesQuery {
+    TableEntriesForTreeNodesQuery {
+        predicate: ["seen", "load"][head_index].into(),
+        table_entries: selecting(root),
+        child_information: Some(QueryChildren {
+            rule: 3,
+            head_index,
+            children: vec![QueryNode {
+                table_entries: selecting(premise),
+                child_information: None,
+            }],
+        }),
+    }
+}
+
+/// An aggregate's value belongs to a group of matches.
+/// A node that an aggregate rule expands has the facts of the groups with a match among its
+/// child's facts, each with the value over its whole group.
+#[test]
+fn an_aggregate_rule_expands_to_the_matches_of_its_groups() {
+    let mut engine = loads();
+    let mut answer = |root: &[&str], premise: &[&str]| {
+        let selection = |facts: &[&str]| -> Vec<EntryQuery> {
+            let terms = facts.iter().map(|&terms| EntryQuery::Terms(terms.into()));
+            terms.collect()
+        };
+        let query = loads_query(1, selection(root), selection(premise));
+        let response = engine
+            .table_entries_for_tree_nodes(query)
+            .unwrap_or_else(|problem| panic!("{problem:?}"));
+        (node_facts(&response, &[]), node_facts(&response, &[0]))
+    };
+
+    let (loads, edges) = answer(&[], &[]);
+    assert_eq!(loads, ["load(a, 2, 4)", "load(b, 1, 6)"]);
+    assert_eq!(edges, ["edge(a, b, 1)", "edge(a, c, 2)", "edge(b, c, 5)"]);
+
+    // One edge of a group keeps the group's fact.
+    let (loads, edges) = answer(&[], &["a, b, 1"]);
+    assert_eq!(loads, ["load(a, 2, 4)"]);
+    assert_eq!(edges, ["edge(a, b, 1)"]);
+
+    // A fact has every match of its group.
+    let (loads, edges) = answer(&["a, 2, 4"], &[]);
+    assert_eq!(loads, ["load(a, 2, 4)"]);
+    assert_eq!(edges, ["edge(a, b, 1)", "edge(a, c, 2)"]);
+}
+
+/// An aggregate rule explains the facts that it derives, each by the matches of its group.
+/// A variable that the head combines with an aggregate forms the groups too.
+#[test]
+fn an_aggregate_rule_explains_its_own_facts_by_their_groups() {
+    let mut engine = run("
+        edge(a, b, 10) . edge(a, c, 10) . edge(a, d, 20) . load(a, 7) .
+        load(?x, #count(?y) + ?w) :- edge(?x, ?y, ?w) .
+    ");
+    let mut answer = |root: Vec<EntryQuery>| {
+        let query = TableEntriesForTreeNodesQuery {
+            table_entries: selecting(root),
+            ..by_rule("load", 4)
+        };
+        let response = engine
+            .table_entries_for_tree_nodes(query)
+            .unwrap_or_else(|problem| panic!("{problem:?}"));
+        (node_facts(&response, &[]), node_facts(&response, &[0]))
+    };
+
+    // The rule does not derive `load(a, 7)`.
+    let (loads, edges) = answer(Vec::new());
+    assert_eq!(loads, ["load(a, 12)", "load(a, 21)"]);
+    assert_eq!(edges.len(), 3);
+
+    // The edges of weight 10 are another group of `a`.
+    let (loads, edges) = answer(vec![EntryQuery::Terms("a, 21".into())]);
+    assert_eq!(loads, ["load(a, 21)"]);
+    assert_eq!(edges, ["edge(a, d, 20)"]);
+}
+
+/// A head atom without an aggregate has one fact per match, also beside an aggregate.
+#[test]
+fn a_head_atom_beside_an_aggregate_expands_by_single_matches() {
+    let mut engine = loads();
+    let query = loads_query(0, Vec::new(), vec![EntryQuery::Terms("b, c, 5".into())]);
+    let response = engine
+        .table_entries_for_tree_nodes(query)
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]), ["seen(b)"]);
+    assert_eq!(node_facts(&response, &[0]), ["edge(b, c, 5)"]);
+}
+
+#[test]
+fn a_tree_query_expands_through_an_aggregate_rule() {
+    let mut engine = loads();
+    let response = engine
+        .tree_for_table(tree("load", vec![EntryQuery::Terms("a, 2, 4".into())]))
+        .expect("the query answers");
+    let expansion = response
+        .child_information
+        .as_ref()
+        .expect("the server chose the aggregate rule");
+    assert_eq!(expansion.rule.id, 3);
+    assert_eq!(expansion.rule.relevant_head_predicate_index, 1);
+    assert_eq!(
+        tree_facts(&response, &[0]),
+        ["edge(a, b, 1)", "edge(a, c, 2)"]
+    );
+}
+
+/// Two existential rules that read each other's predicates: statement 2 makes `p(1, _:0)`
+/// and `b(_:0)`, and statement 3 makes `out(1, _:1)` and `b(_:1)`.
+fn witnesses() -> Engine {
+    run("
+        out(1, 2) . p(1, 2) .
+        p(?x, !v), b(!v) :- out(?x, ?y) .
+        out(?x, !w), b(!w) :- p(?x, ?y) .
+    ")
+}
+
+/// A node query over statement 3 of [witnesses], through the head atom with the given index.
+fn witnesses_query(head_index: usize) -> TableEntriesForTreeNodesQuery {
+    TableEntriesForTreeNodesQuery {
+        predicate: ["out", "b"][head_index].into(),
+        table_entries: None,
+        child_information: Some(QueryChildren {
+            rule: 3,
+            head_index,
+            children: Vec::new(),
+        }),
+    }
+}
+
+/// A null is not computed again: a node that an existential rule expands reads the stored
+/// facts with a null, and every match with the fact's other terms is one of its premises.
+#[test]
+fn an_existential_rule_expands_to_the_matches_that_its_null_serves() {
+    let mut engine = witnesses();
+    let response = engine
+        .table_entries_for_tree_nodes(witnesses_query(0))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    // `out(1, 2)` has no null, so the rule did not make it.
+    assert_eq!(node_facts(&response, &[]), ["out(1, _:1)"]);
+    let mut premises = node_facts(&response, &[0]);
+    premises.sort();
+    assert_eq!(premises, ["p(1, 2)", "p(1, _:0)"]);
+    assert!(
+        response[0].table_entries.entries[0].entry_id.is_some(),
+        "the fact is the stored one"
+    );
+}
+
+/// A head atom without a variable of the body is found through the null that it shares
+/// with the rule's other head atom.
+#[test]
+fn a_head_atom_of_nulls_only_is_found_through_the_other_head_atom() {
+    let mut engine = witnesses();
+    let response = engine
+        .table_entries_for_tree_nodes(witnesses_query(1))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    // `b(_:0)` belongs to the other rule.
+    assert_eq!(node_facts(&response, &[]), ["b(_:1)"]);
+    assert_eq!(node_facts(&response, &[0]).len(), 2);
+}
+
+/// A given fact can satisfy the head of an existential rule, but the rule does not derive it.
+#[test]
+fn an_existential_rule_does_not_explain_a_fact_without_a_null() {
+    let mut engine = run("
+        person(a) . person(b) . parent(b, c) .
+        parent(?x, !y) :- person(?x) .
+    ");
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("parent", 3))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]), ["parent(a, _:0)"]);
+    assert_eq!(node_facts(&response, &[0]), ["person(a)"]);
+}
+
+#[test]
+fn a_tree_query_expands_through_an_existential_rule() {
+    let mut engine = run("person(a) . parent(?x, !y) :- person(?x) .");
+    let stored = engine
+        .tree_for_table(tree("parent", Vec::new()))
+        .expect("the query answers");
+    let id = stored.table_entries.entries[0]
+        .entry_id
+        .expect("stored facts carry ids");
+    let response = engine
+        .tree_for_table(tree("parent", vec![EntryQuery::Entry(id)]))
+        .expect("the query answers");
+    let expansion = response
+        .child_information
+        .as_ref()
+        .expect("the server chose the existential rule");
+    assert_eq!(expansion.rule.id, 1);
+    assert_eq!(tree_facts(&response, &[0]), ["person(a)"]);
+}
+
+/// A head term over a variable that a condition assigns is computed from the match,
+/// so a given fact with other terms is not one of the rule's facts.
+#[test]
+fn a_head_term_over_an_assigned_variable_is_computed() {
+    let mut engine = run("b(3, 20) . out(3, 0) . out(?x, ?z + 1) :- b(?x, ?y), ?z = ?y * 2 .");
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("out", 2))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]), ["out(3, 41)"]);
+}
+
+/// An aggregate over drawn values is not computed again either.
+#[test]
+fn an_aggregate_over_drawn_values_reads_the_stored_facts() {
+    let mut engine =
+        run("e(a, 1) . e(a, 2) . e(b, 5) . load(?x, #sum(?w * RAND())) :- e(?x, ?w) .");
+    let stored = stored_facts(&mut engine, "load");
+    assert_eq!(stored.len(), 2);
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("load", 3))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]), stored);
+    assert_eq!(
+        node_facts(&response, &[0]),
+        ["e(a, 1)", "e(a, 2)", "e(b, 5)"]
+    );
+}
+
+/// The conditions of a rule that do not need its drawn value still hold for a premise,
+/// also through a variable that a condition assigns.
+#[test]
+fn a_rule_that_draws_a_value_keeps_its_other_conditions() {
+    let mut engine = run("
+        b(3, 20) . b(3, 1) . q(99) .
+        out(?x, ?id) :- b(?x, ?y), ?z = ?y + 1, ?z > 5, ~q(?z), ?id = UUID() .
+    ");
+    let stored = stored_facts(&mut engine, "out");
+    assert_eq!(stored.len(), 1);
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("out", 3))
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]), stored);
+    assert_eq!(node_facts(&response, &[0]), ["b(3, 20)"]);
+}
+
+/// The stored facts of a predicate, as a node query without a shape lists them.
+fn stored_facts(engine: &mut Engine, predicate: &str) -> Vec<String> {
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: predicate.into(),
+            table_entries: None,
+            child_information: None,
+        })
+        .expect("the query answers");
+    node_facts(&response, &[])
+}
+
+/// A value that `RAND()` drew is not drawn again: the node reads its facts as they are
+/// stored, and every match that agrees with a fact on its other terms counts as a premise.
+#[test]
+fn a_rule_that_draws_a_value_expands_to_the_stored_facts() {
+    // In a head term, in an assignment, and in an assignment that a condition reads.
+    for rule in [
+        "out(?x, ?y * RAND()) :- b(?x, ?y) .",
+        "out(?x, ?r) :- b(?x, ?y), ?r = ?y * RAND() .",
+        "out(?x, ?y) :- b(?x, ?y), ?r = RAND(), ?r < 2.0 .",
+    ] {
+        let mut engine = run(&format!("b(3, 20) . b(3, 50) . b(4, 7) . {rule}"));
+        let stored = stored_facts(&mut engine, "out");
+        assert_eq!(stored.len(), 3, "{rule}");
+
+        let response = engine
+            .table_entries_for_tree_nodes(by_rule("out", 3))
+            .unwrap_or_else(|problem| panic!("{rule}: {problem:?}"));
+        assert_eq!(node_facts(&response, &[]), stored, "{rule}");
+        assert_eq!(
+            node_facts(&response, &[0]),
+            ["b(3, 20)", "b(3, 50)", "b(4, 7)"],
+            "{rule}"
+        );
+        assert!(
+            response[0]
+                .table_entries
+                .entries
+                .iter()
+                .all(|entry| entry.entry_id.is_some()),
+            "{rule}: the facts are the stored ones"
+        );
+    }
 }
 
 /// An anonymous variable nested in a premise's pattern is named for the query,

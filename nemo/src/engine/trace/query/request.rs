@@ -18,9 +18,7 @@ use nemo_physical::{
 use crate::{
     diagnostics::{EngineError, TraceError},
     engine::Engine,
-    model::{
-        Atom, Directive, Identifier, Literal, Rule, Statement, Term, TermKind, VariableKind, Walk,
-    },
+    model::{Atom, Directive, Identifier, Literal, Rule, Statement, Term},
     pipeline::StatementId,
     trace::query::{EntriesQuery, EntryQuery, Pagination, QueryChildren, QueryNode},
 };
@@ -167,7 +165,6 @@ impl QueryTree {
     ) -> Result<(), Diagnostic> {
         let (statement, rule) = named_rule(engine, expansion.rule)?;
         check_head(engine, &self.nodes[node].predicate, &rule, expansion)?;
-        check_kind(&rule)?;
         let positives = positive_literals(&rule).len();
         let atoms = positives + negated_literals(&rule).len();
         if expansion.children.len() > atoms {
@@ -277,29 +274,6 @@ fn check_head(
     }
 
     Ok(())
-}
-
-/// Checks that the query protocol can describe a rule,
-/// which fails for a rule with an aggregate or an existential variable in a head.
-pub(super) fn check_kind(rule: &Rule) -> Result<(), Diagnostic> {
-    let mut described = true;
-    for atom in &rule.head {
-        for term in &atom.terms {
-            term.walk(&mut |term: &Term| match &term.kind {
-                TermKind::Aggregate(_) => described = false,
-                TermKind::Variable(variable) if variable.kind == VariableKind::Existential => {
-                    described = false;
-                }
-                _ => {}
-            });
-        }
-    }
-
-    if described {
-        Ok(())
-    } else {
-        Err(TraceError::QueryHeadKind.diagnostic())
-    }
 }
 
 /// Returns the atoms of a rule's positive literals, in body order.

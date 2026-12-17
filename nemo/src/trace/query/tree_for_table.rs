@@ -7,7 +7,8 @@ use crate::trace::query::{EntriesQuery, MetaInformation, QueryRule, TableEntries
 /// The `treeForTable` query, which selects facts of one predicate whose derivation
 /// the engine expands (nev: `TreeForTableQuery`).
 ///
-/// The engine keeps expanding a node as long as one written rule derives all of its facts.
+/// The engine shapes the tree after the derivations of the selected facts:
+/// it expands a node as long as one written rule derived all of its facts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeForTableQuery {

@@ -42,9 +42,7 @@ use nemo_physical::{
     value::{DataValue, ReferencedTypes},
 };
 
-pub(in crate::engine) use self::query::{
-    InputRows, PredicateReading, QueryProgram, ReadRequest, Reading,
-};
+pub(in crate::engine) use self::query::{InputRows, PredicateReading, QueryProgram, ReadRequest};
 
 use self::translate::StagedProgram;
 use crate::{

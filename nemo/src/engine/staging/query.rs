@@ -79,22 +79,13 @@ pub(in crate::engine) struct InputRows {
     pub(in crate::engine) rows: Vec<Vec<StorageValue>>,
 }
 
-/// What to read of a predicate of a query program once it ran.
-#[derive(Debug, Clone, Copy)]
-pub(in crate::engine) enum Reading {
-    /// The number of its facts and a slice of them.
-    Page(Pagination),
-    /// The number of its facts and all of them.
-    All,
-}
-
 /// A predicate of a query program to read once the program ran, and what to read of it.
 #[derive(Debug, Clone)]
 pub(in crate::engine) struct ReadRequest {
     /// The predicate's name, as the program writes it.
     pub(in crate::engine) predicate: String,
-    /// What to read of it.
-    pub(in crate::engine) reading: Reading,
+    /// The slice of its facts to read, beside their number.
+    pub(in crate::engine) page: Pagination,
 }
 
 /// What was read of a predicate of a query program.
@@ -290,7 +281,7 @@ impl Engine {
         reasoned.map(|()| {
             reads
                 .iter()
-                .map(|read| self.read_query_predicate(&read.predicate, read.reading))
+                .map(|read| self.read_query_predicate(&read.predicate, read.page))
                 .collect()
         })
     }
@@ -356,8 +347,9 @@ impl Engine {
         self.store_input([(table, buffer)], revision, ExtensionalOrigin::Load);
     }
 
-    /// Reads a predicate of the query program that ran, as `reading` asks.
-    fn read_query_predicate(&mut self, predicate: &str, reading: Reading) -> PredicateReading {
+    /// Reads the number of facts of a predicate of the query program that ran,
+    /// and the slice `page` of them.
+    fn read_query_predicate(&mut self, predicate: &str, page: Pagination) -> PredicateReading {
         let registered = *self
             .stores
             .predicates
@@ -369,10 +361,7 @@ impl Engine {
             .stores
             .manager
             .row_count(registered.table, range.clone());
-        let (start, count) = match reading {
-            Reading::Page(Pagination { start, count }) => (start, count),
-            Reading::All => (0, usize::MAX),
-        };
+        let Pagination { start, count } = page;
 
         let mut rows: Vec<Vec<StorageValue>> = Vec::new();
         if count == 0 {

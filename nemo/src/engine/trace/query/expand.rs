@@ -1,257 +1,228 @@
 //! Server-side expansion of a `treeForTable` request.
 //!
-//! The tree grows level by level from the root.
-//! A node is expanded by the first written rule that derives all of its facts,
-//! the rule's premises become its children,
-//! and a child's facts are those that take part in deriving the node's facts.
-//! Each level is one query program.
-//! It gets the facts of the level's nodes as input, each tagged with its node,
-//! and computes, for each rule that writes the predicate of some of these nodes,
-//! which of each node's facts the rule derives, and from which premises.
-//! The growth stops at a node without facts, at a node that no rule covers,
+//! The tree takes its shape from the derivations of the selected facts,
+//! as a [trace](crate::engine::Engine::trace) finds them:
+//! one derivation per fact, whose premises were all derived before the fact.
+//! A node is expanded if one written rule derived all of its facts through one head atom.
+//! The rule's positive literals become its children,
+//! and the premises of these derivations decide how each child is expanded in turn.
+//! So the shape ends at facts that the program states or imports,
+//! at a node whose facts were derived by different rules,
 //! and at the bounds on depth and size.
+//! It also ends below a head atom with an aggregate:
+//! a derivation has one match of the aggregate's group, and the children list every match.
 //!
-//! Since a node's rule derives all of its facts, the facts that the growth finds for the
-//! nodes are those that the grown tree, answered as a shaped request, gives them.
+//! The derivations give the shape only.
+//! The facts of the nodes are those that the shaped tree has as a shaped request,
+//! so a node can have facts of other derivations that fit the same shape.
+//!
+//! The root's facts are those that it selects, or every fact of its predicate.
+//! A root with more than [MAX_TRACED] of them is not expanded, since each is traced.
+//! Neither is a root with a fact that has no derivation to follow:
+//! one of a predicate that is not kept in full, or one whose trace finds none.
 
-use std::collections::HashMap;
+use std::{collections::VecDeque, ops::ControlFlow};
 
-use nemo_physical::{diagnostics::Diagnostic, storage::StorageValue, value::DataValue};
+use nemo_physical::{
+    diagnostics::Diagnostic,
+    management::{ColumnOrder, Revision, TableId},
+    storage::StorageValue,
+};
 
 use crate::{
     engine::{
         Engine,
-        staging::{QueryProgram, ReadRequest, Reading},
-        trace::query::{
-            MAX_DEPTH, MAX_NODES,
-            program::{Constraint, ProgramWriter, tree_program},
-            request::{Neighborhood, QueryTree, WrittenHead, check_kind, positive_literals},
+        trace::{
+            proof::{WrittenProof, proof_of_rows},
+            query::{
+                MAX_DEPTH, MAX_NODES,
+                request::{QueryTree, WrittenHead, positive_literals},
+            },
         },
     },
-    model::{Identifier, Rule, Statement},
+    model::{Rule, Statement, TermKind, VariableKind, Walk},
+    pipeline::{Justification, ProofDag, ProofNode, ProofNodeId, RuleInstance},
 };
 
-/// The rows of a set of facts, in the order of their encoded values.
-pub(super) type Rows = Vec<Vec<StorageValue>>;
+/// The largest number of facts of a root whose derivations shape its tree.
+///
+/// Every one of them is traced, which takes time and memory for each.
+const MAX_TRACED: usize = 10_000;
 
-/// A rule that may expand the nodes of a level over one predicate,
-/// and where the level's readings have what the rule derives.
-struct Candidate {
-    /// The level's nodes over the predicate.
-    nodes: Vec<usize>,
-    /// The rule's head that writes the predicate.
+/// A node of the tree that is still to be expanded.
+struct PendingNode {
+    /// The node's index in the tree.
+    node: usize,
+    /// The facts whose derivations decide the node's expansion.
+    facts: Vec<ProofNodeId>,
+}
+
+/// The written rule that derived the facts of a node.
+struct DerivingRule {
+    /// The rule's statement and the head atom that the facts are instances of.
     head: WrittenHead,
     /// The rule.
     rule: Rule,
-    /// The position among the readings of the tagged facts of the nodes that the rule derives,
-    /// followed by the tagged facts of each premise.
-    readings: usize,
 }
 
-/// Grows a tree that has its root only, as far as rules cover its nodes,
-/// and returns the facts that the growth found for each node,
-/// or `None` for a listing, whose facts it does not compute.
-///
-/// `neighborhoods` gives the rules that write each predicate.
-pub(super) fn grow(
-    engine: &mut Engine,
-    tree: &mut QueryTree,
-    neighborhoods: &HashMap<String, Neighborhood>,
-) -> Result<Vec<Option<Rows>>, Diagnostic> {
-    let written = tree_program(engine, tree);
-    let root_read = ReadRequest {
-        predicate: name(&written.facts[0]),
-        reading: Reading::All,
+/// Expands a tree that has its root only, by the derivations of the root's facts.
+pub(super) fn grow(engine: &mut Engine, tree: &mut QueryTree) -> Result<(), Diagnostic> {
+    let root = &tree.nodes[0];
+    let Ok(registered) = engine.whole_predicate(&root.predicate) else {
+        return Ok(());
     };
-    let mut root = engine.run_query_program(written.program, &[root_read])?;
-    let mut found: Vec<Option<Rows>> = vec![Some(std::mem::take(&mut root[0].rows))];
-    let mut level: Vec<usize> = vec![0];
 
-    for _ in 0..MAX_DEPTH {
-        level.retain(|&node| found[node].as_ref().is_some_and(|rows| !rows.is_empty()));
-        if level.is_empty() || tree.nodes.len() >= MAX_NODES {
+    let mut rows = match &root.selection {
+        Some(selection) => selection.clone(),
+        None => first_rows(engine, registered.table, MAX_TRACED + 1),
+    };
+    rows.retain(|row| {
+        let stored = engine.stores.manager.revision_of(registered.table, row);
+        stored.is_some()
+    });
+    if rows.len() > MAX_TRACED {
+        return Ok(());
+    }
+
+    let WrittenProof { proof, requested } = proof_of_rows(engine, registered.table, &rows)?;
+    let Some(facts) = requested.into_iter().collect::<Option<Vec<ProofNodeId>>>() else {
+        return Ok(());
+    };
+
+    // The nodes are expanded level by level, so that the bound on the size leaves out the
+    // deepest ones.
+    let mut pending = VecDeque::from([PendingNode { node: 0, facts }]);
+    while let Some(PendingNode { node, mut facts }) = pending.pop_front() {
+        if tree.nodes.len() >= MAX_NODES {
             break;
         }
-
-        let tags: Vec<StorageValue> = level.iter().map(|&node| tag(engine, node)).collect();
-        let LevelProgram {
-            program,
-            reads,
-            candidates,
-        } = level_program(engine, tree, &level, &tags, &found, neighborhoods);
-        if candidates.is_empty() {
-            break;
+        if tree.nodes[node].address.len() >= MAX_DEPTH {
+            continue;
         }
-        let readings = engine.run_query_program(program, &reads)?;
-        let by_tag: HashMap<StorageValue, usize> =
-            tags.iter().copied().zip(level.iter().copied()).collect();
-        let split = |rows: &Rows| -> HashMap<usize, Rows> {
-            let mut split: HashMap<usize, Rows> = HashMap::new();
-            for row in rows {
-                let node = by_tag[&row[0]];
-                split.entry(node).or_default().push(row[1..].to_vec());
-            }
-            split
+
+        facts.sort_unstable();
+        facts.dedup();
+        let predicate = &tree.nodes[node].predicate;
+        let Some(DerivingRule { head, rule }) = deriving_rule(engine, predicate, &proof, &facts)
+        else {
+            continue;
         };
 
-        let mut next = Vec::new();
-        for &node in &level {
-            if tree.nodes.len() >= MAX_NODES {
-                break;
-            }
-            let total = found[node].as_ref().map_or(0, Vec::len);
-            let chosen = candidates.iter().find(|candidate| {
-                candidate.nodes.contains(&node)
-                    && split(&readings[candidate.readings].rows)
-                        .get(&node)
-                        .map_or(0, Vec::len)
-                        == total
-            });
-            let Some(candidate) = chosen else {
-                continue;
-            };
-
-            let children = tree.expand(engine, node, candidate.head, &candidate.rule, &[])?;
-            found.resize(tree.nodes.len(), None);
-            let premises = children
-                .into_iter()
-                .filter(|&child| !tree.nodes[child].listing)
-                .enumerate();
-            for (premise, child) in premises {
-                let rows = split(&readings[candidate.readings + 1 + premise].rows)
-                    .remove(&node)
-                    .unwrap_or_default();
-                found[child] = Some(rows);
-                next.push(child);
-            }
+        let children = tree.expand(engine, node, head, &rule, &[])?;
+        if rule.head[head.head].any_term(|term| matches!(term.kind, TermKind::Aggregate(_))) {
+            continue;
         }
 
-        level = next;
-    }
-
-    found.resize(tree.nodes.len(), None);
-    Ok(found)
-}
-
-/// Returns the value that tags the facts of a node in a level's program.
-fn tag(engine: &mut Engine, node: usize) -> StorageValue {
-    let value = DataValue::integer(i64::try_from(node).expect("node counts stay below i64"));
-    engine
-        .stores
-        .dictionary
-        .encode(value.as_ref())
-        .expect("an integer is encoded")
-}
-
-/// The program of one level of growth, what to read of it,
-/// and the candidate rules in the order in which they are tried.
-struct LevelProgram {
-    /// The program.
-    program: QueryProgram,
-    /// What to read of the program: for each candidate, the tagged facts of the nodes that it
-    /// derives, followed by the tagged facts of each of its premises.
-    reads: Vec<ReadRequest>,
-    /// The candidate rules.
-    candidates: Vec<Candidate>,
-}
-
-/// Returns the program of one level of growth, what to read of it,
-/// and the candidate rules in the order in which they are tried.
-///
-/// `tags` holds the tag of each of the level's nodes, `found` the nodes' facts,
-/// and `neighborhoods` the rules that write each predicate.
-fn level_program(
-    engine: &Engine,
-    tree: &QueryTree,
-    level: &[usize],
-    tags: &[StorageValue],
-    found: &[Option<Rows>],
-    neighborhoods: &HashMap<String, Neighborhood>,
-) -> LevelProgram {
-    // The level's nodes, by predicate, in the order of their first node.
-    let mut predicates: Vec<(&str, Vec<usize>)> = Vec::new();
-    for &node in level {
-        let predicate = tree.nodes[node].predicate.as_str();
-        match predicates.iter_mut().find(|(name, _)| *name == predicate) {
-            Some((_, nodes)) => nodes.push(node),
-            None => predicates.push((predicate, vec![node])),
-        }
-    }
-
-    let mut writer = ProgramWriter::new(engine);
-    let mut reads = Vec::new();
-    let mut candidates = Vec::new();
-    for (predicate, nodes) in predicates {
-        let mut rows = Vec::new();
-        for &node in &nodes {
-            let position = level
+        let positives = positive_literals(&rule).len();
+        for (position, child) in children.into_iter().take(positives).enumerate() {
+            let premises = facts
                 .iter()
-                .position(|&other| other == node)
-                .expect("the node is of the level");
-            for row in found[node].iter().flatten() {
-                let mut tagged = vec![tags[position]];
-                tagged.extend(row.iter().copied());
-                rows.push(tagged);
-            }
-        }
-        let arity = tree.nodes[nodes[0]].arity;
-        let facts = writer.input("level", arity + 1, rows);
-
-        let writers = neighborhoods
-            .get(predicate)
-            .map_or(&[][..], |neighborhood| neighborhood.below.as_slice());
-        for &head in writers {
-            let Statement::Rule(rule) = engine.pipeline().statement(head.statement) else {
-                continue;
-            };
-            if check_kind(rule).is_err() {
-                continue;
-            }
-
-            let sources: Vec<Identifier> = positive_literals(rule)
-                .into_iter()
-                .map(|atom| writer.source(&engine.translation.resolved_name(&atom.predicate)))
+                .filter_map(|&fact| premise(&proof, fact, position))
                 .collect();
-            let instances = writer.instances(
-                rule,
-                head.head,
-                &sources,
-                Some(Constraint::Tagged(facts.clone())),
-            );
-            let covered = writer.heads(&instances, "covered");
-            writer.output(&covered);
-            candidates.push(Candidate {
-                nodes: nodes.clone(),
-                head,
-                rule: rule.clone(),
-                readings: reads.len(),
+            pending.push_back(PendingNode {
+                node: child,
+                facts: premises,
             });
-            reads.push(ReadRequest {
-                predicate: name(&covered),
-                reading: Reading::All,
-            });
-            for premise in 0..sources.len() {
-                let facts = writer.premises(&instances, premise, None, "premise");
-                writer.output(&facts);
-                reads.push(ReadRequest {
-                    predicate: name(&facts),
-                    reading: Reading::All,
+        }
+    }
+
+    Ok(())
+}
+
+/// Returns the first `limit` stored rows of a table, or all of them if it has fewer.
+fn first_rows(engine: &mut Engine, table: TableId, limit: usize) -> Vec<Vec<StorageValue>> {
+    let manager = &mut engine.stores.manager;
+    let identity = ColumnOrder::identity(manager.arity(table));
+    let range = Revision(0)..Revision(engine.run.step.max(1));
+    manager.ensure_order(table, range.clone(), &identity);
+
+    let mut rows = Vec::new();
+    manager.for_each_row_from(table, range, &identity, 0, |row| {
+        rows.push(row.to_vec());
+        if rows.len() < limit {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    });
+
+    rows
+}
+
+/// Returns the written rule that derived all the given facts of a predicate through one
+/// head atom, or `None` if no single rule and head atom derived them.
+///
+/// There is none for facts that the program states or imports,
+/// and for facts that an import with a `where` clause fetched.
+fn deriving_rule(
+    engine: &Engine,
+    predicate: &str,
+    proof: &ProofDag,
+    facts: &[ProofNodeId],
+) -> Option<DerivingRule> {
+    let mut derived_by: Option<DerivingRule> = None;
+    for &fact in facts {
+        let fact = proof.node(fact);
+        let Justification::Derived(instance) = &fact.justification else {
+            return None;
+        };
+        let Statement::Rule(rule) = engine.pipeline().statement(instance.statement) else {
+            return None;
+        };
+
+        let head = WrittenHead {
+            statement: instance.statement,
+            head: head_atom(engine, rule, predicate, fact, instance)?,
+        };
+        match &derived_by {
+            Some(known) if known.head != head => return None,
+            Some(_) => {}
+            None => {
+                derived_by = Some(DerivingRule {
+                    head,
+                    rule: rule.clone(),
                 });
             }
         }
     }
 
-    LevelProgram {
-        program: writer.finish(),
-        reads,
-        candidates,
-    }
+    derived_by
 }
 
-/// Returns the name of a predicate of a query program.
-pub(super) fn name(predicate: &Identifier) -> String {
-    match predicate {
-        Identifier::Iri(name) => name.clone(),
-        other => other.to_string(),
+/// Returns the index of the head atom over a predicate that a fact is an instance of
+/// under the instance that derived it.
+///
+/// A head atom fits if each of its terms that is a variable of the body has the fact's value.
+fn head_atom(
+    engine: &Engine,
+    rule: &Rule,
+    predicate: &str,
+    fact: &ProofNode,
+    instance: &RuleInstance,
+) -> Option<usize> {
+    let assignment = instance.assignment_by_variable();
+    rule.head.iter().position(|atom| {
+        if engine.translation.resolve(&atom.predicate).as_deref() != Some(predicate) {
+            return false;
+        }
+
+        let terms = engine.translation.positional(atom);
+        terms
+            .iter()
+            .zip(&fact.cells)
+            .all(|(term, cell)| match &term.kind {
+                TermKind::Variable(variable) if variable.kind == VariableKind::Universal => {
+                    assignment.get(variable).is_none_or(|value| value == cell)
+                }
+                _ => true,
+            })
+    })
+}
+
+/// Returns the premise of a derived fact at the positive literal with the given index.
+fn premise(proof: &ProofDag, fact: ProofNodeId, position: usize) -> Option<ProofNodeId> {
+    match &proof.node(fact).justification {
+        Justification::Derived(instance) => instance.premises.get(position).copied(),
+        Justification::Input => None,
     }
 }

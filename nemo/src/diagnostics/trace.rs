@@ -49,13 +49,6 @@ diagnostic_kinds! {
                 {constrained} child node{constrained:#}",
                explain "A query expands a node with more child nodes than the rule has \
                         body atoms.";
-        QueryHeadKind
-            => QUERY_HEAD_KIND = 7105, error,
-               "cannot expand a rule with an aggregate or an existential variable in its head",
-               explain "A query expands a rule whose head has an aggregate or an \
-                        existential variable. The query protocol only describes rules \
-                        without them.",
-               hint "trace a fact that the rule derives to explain such a derivation";
         QueryFetchRule
             => QUERY_FETCH_RULE = 7106, error, "fetched facts cannot be expanded",
                explain "A query expands a node through an import with a `where` clause. \

@@ -103,12 +103,29 @@ struct FoundProofs {
 }
 
 /// A proof over the written program, for the facts of one trace.
-struct WrittenProof {
+pub(super) struct WrittenProof {
     /// The proof.
-    proof: ProofDag,
+    pub(super) proof: ProofDag,
     /// The node of each requested fact, in the order of the requests,
     /// or `None` for a fact that has no proof.
-    requested: Vec<Option<ProofNodeId>>,
+    pub(super) requested: Vec<Option<ProofNodeId>>,
+}
+
+/// Returns a proof over the written program for rows of a table, as a trace finds it.
+///
+/// A row that the table does not store has no proof.
+pub(super) fn proof_of_rows(
+    engine: &mut Engine,
+    table: TableId,
+    rows: &[Vec<StorageValue>],
+) -> Result<WrittenProof, Diagnostic> {
+    let mut found = FoundProofs::default();
+    let mut search = search::ProofSearch::over(engine, &mut found.outcomes)?;
+    for row in rows {
+        found.requested.push(search.search(table, row)?);
+    }
+
+    Ok(found.written(engine))
 }
 
 impl FoundProofs {
