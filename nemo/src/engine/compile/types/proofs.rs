@@ -747,12 +747,12 @@ pub(crate) fn builtin_hint(written: &Type) -> Option<String> {
 /// The hint is given only where a problem is reported,
 /// since `log` or `sum` may well be the name of a predicate.
 ///
-/// A predicate `not`, as in `not(p(?x))`, is probably meant to negate an atom instead.
+/// A predicate `not`, as in `not(p(?x))`, is probably meant to negate what is in its
+/// parentheses instead.
 pub(crate) fn builtin_predicate_hint(predicate: &str) -> Option<String> {
     if predicate.eq_ignore_ascii_case("not") {
         return Some(format!(
-            "write `not p(…)` without parentheses to negate an atom, \
-             since `{predicate}(…)` reads a predicate"
+            "write `not (…)` with a space to negate, since `{predicate}(…)` reads a predicate"
         ));
     }
 

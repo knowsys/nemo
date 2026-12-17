@@ -596,7 +596,8 @@ fn body_literals_classify_without_reparsing() {
 }
 
 /// `not` and `NOT` negate the atom after them, as `~` does, where a term follows the word.
-/// Before `(`, an operator or a `:` that touches it, the word keeps its other meanings.
+/// Before a `(` or a `:` that touches it, or before an operator, the word keeps its other
+/// meanings.
 #[test]
 fn not_negates_where_a_term_follows_it() {
     let literal = |source: &str| {
@@ -619,7 +620,7 @@ fn not_negates_where_a_term_follows_it() {
 
     for (source, written) in [
         ("not(?x)", "not(?x)"),
-        ("NOT (?x)", "NOT(?x)"),
+        ("NOT(?x)", "NOT(?x)"),
         ("not = ?x", "not = ?x"),
         ("not:p(?x)", "not:p(?x)"),
     ] {
@@ -629,21 +630,40 @@ fn not_negates_where_a_term_follows_it() {
     }
 }
 
-/// A negated condition, a negated head, and `not` in another case are refused with hints.
+/// `~`, `not` and `NOT` before a term that is not an atom negate it with the builtin `NOT`.
+#[test]
+fn a_negated_condition_is_a_call_of_not() {
+    for (source, negated) in [
+        ("not ?x > 3", "NOT(?x > 3)"),
+        ("NOT ?x = ?y", "NOT(?x = ?y)"),
+        ("not (?x = ?y)", "NOT(?x = ?y)"),
+        ("not (?x)", "NOT(?x)"),
+        ("~(?x = ?y)", "NOT(?x = ?y)"),
+        ("~isInteger(?x)", "NOT(isInteger(?x))"),
+    ] {
+        let rule = Rule::parse(&format!("h(?x) :- q(?x), {source} .")).expect(source);
+        let Literal::Operation(operation) = &rule.body[1] else {
+            panic!("`{source}` is not an operation: {:?}", rule.body[1]);
+        };
+        assert_eq!(operation.operator, Operator::Not, "{source}");
+        assert_eq!(rule.body[1].to_string(), negated, "{source}");
+    }
+
+    let rule = Rule::parse("h(?x) :- q(?x), not (p(?x)) .").expect("the rule parses");
+    assert_eq!(rule.body[1].to_string(), "~p(?x)");
+}
+
+/// A negated head, a negated bare name, and `not` in another case are refused with hints.
 #[test]
 fn a_misplaced_negation_is_refused_with_a_hint() {
     for (source, hint) in [
         (
-            "h(?x) :- q(?x), not ?x > 3 .",
-            "write `NOT(?x > 3)` to negate a condition",
-        ),
-        (
-            "h(?x) :- q(?x), ~isInteger(?x) .",
-            "write `NOT(isInteger(?x))` to negate a condition",
-        ),
-        (
             "h(?x) :- q(?x), Not p(?x) .",
-            "write `not` or `NOT` to negate an atom",
+            "write `not` or `NOT` to negate",
+        ),
+        (
+            "h(?x) :- q(?x), not p .",
+            "write `p()` for an atom without terms",
         ),
         (
             "not h(?x) :- q(?x) .",

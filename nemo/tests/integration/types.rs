@@ -73,9 +73,7 @@ fn an_empty_predicate_not_hints_at_negation() {
     assert_eq!(warning.code(), codes::NEVER_FIRES, "{warning:?}");
     assert_eq!(
         warning.hints(),
-        [
-            "write `not p(…)` without parentheses to negate an atom, since `not(…)` reads a predicate"
-        ]
+        ["write `not (…)` with a space to negate, since `not(…)` reads a predicate"]
     );
 }
 

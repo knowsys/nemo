@@ -5,8 +5,8 @@ use nemo_physical::diagnostics::Diagnostic;
 use crate::{
     diagnostics::ParseError,
     model::{
-        Atom, Attribute, Fact, Identifier, Literal, ModuleBlock, Operator, Rule, Span, Statement,
-        Term, TermKind,
+        Atom, Attribute, Fact, Identifier, Literal, ModuleBlock, Operation, Operator, Rule, Span,
+        Statement, Term, TermKind,
     },
     parser::{cursor::Parser, lexer::TokenKind},
 };
@@ -140,11 +140,12 @@ impl Parser<'_> {
         self.atom_from(term, start)
     }
 
-    /// Parses one literal of a rule's body, which is an atom,
-    /// a negated atom `~atom`, `not atom` or `NOT atom`, or an operation, such as `?x > 1`.
+    /// Parses one literal of a rule's body, which is an atom, an operation, such as `?x > 1`,
+    /// or either of them negated with `~`, `not` or `NOT`.
     pub(super) fn literal(&mut self) -> Result<Literal, Diagnostic> {
+        let start = self.peek_span();
         if self.eat(&TokenKind::Tilde).is_some() {
-            return Ok(Literal::Negative(self.negated_atom()?));
+            return self.negation(start);
         }
 
         if let Some(exact) = self
@@ -154,14 +155,13 @@ impl Parser<'_> {
             if !exact {
                 return Err(ParseError::ExpectedAtom
                     .at(Some(self.peek_span()))
-                    .with_hint("write `not` or `NOT` to negate an atom"));
+                    .with_hint("write `not` or `NOT` to negate"));
             }
 
             self.advance();
-            return Ok(Literal::Negative(self.negated_atom()?));
+            return self.negation(start);
         }
 
-        let start = self.peek_span();
         let term = self.term()?;
         match term.kind {
             TermKind::Operation(operation) => Ok(Literal::Operation(operation)),
@@ -172,9 +172,10 @@ impl Parser<'_> {
     /// Returns the word `not` in the case it is written in, if it is next and negates what
     /// follows it.
     ///
-    /// The word negates where a term follows it, as in `not p(?x)`.
-    /// Before `(` it is a predicate, or the builtin `NOT`; before an operator, as in
-    /// `not = ?x`, it is a constant; and before a `:` that touches it, it is a prefix.
+    /// The word negates where a term follows it, as in `not p(?x)` or `not (?x = ?y)`.
+    /// Before a `(` that touches it, it is a predicate, or the builtin `NOT`; before an
+    /// operator, as in `not = ?x`, it is a constant; and before a `:` that touches it,
+    /// it is a prefix.
     fn negation_word(&self) -> Option<&str> {
         let (word, next) = (self.lookahead(0), self.lookahead(1));
         let text = self.text(word);
@@ -188,27 +189,30 @@ impl Parser<'_> {
                 | TokenKind::Number
                 | TokenKind::String(_)
                 | TokenKind::FString(_) => true,
-                TokenKind::Colon => !Self::adjacent(word.span, next.span),
+                TokenKind::Colon | TokenKind::ParenOpen => !Self::adjacent(word.span, next.span),
                 _ => false,
             };
 
         negates.then_some(text)
     }
 
-    /// Parses the atom after a negation.
-    fn negated_atom(&mut self) -> Result<Atom, Diagnostic> {
-        let start = self.peek_span();
+    /// Parses what follows a negation that starts at `start`.
+    ///
+    /// A negated atom is a negative literal, and any other negated term is a call of
+    /// the builtin `NOT`, as in `not ?x = ?y`. A bare name is read as an atom without
+    /// its parentheses, so that the error points them out.
+    fn negation(&mut self, start: Span) -> Result<Literal, Diagnostic> {
+        let negated = self.peek_span();
         let term = self.term()?;
-        if let TermKind::Operation(_) = term.kind {
-            let span = self.span_from(start);
-            let written = self.span_text(span);
-            return Err(ParseError::ExpectedAtom
-                .diagnostic()
-                .with_label(span, "only an atom can be negated")
-                .with_hint(format!("write `NOT({written})` to negate a condition")));
+        if let TermKind::Function { .. } | TermKind::Constant(Identifier::Bare(_)) = term.kind {
+            return Ok(Literal::Negative(self.atom_from(term, negated)?));
         }
 
-        self.atom_from(term, start)
+        Ok(Literal::Operation(Operation {
+            operator: Operator::Not,
+            arguments: vec![term],
+            span: Some(self.span_from(start)),
+        }))
     }
 
     /// Converts a parsed term into an atom, or returns an error if the term is not an atom.
