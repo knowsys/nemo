@@ -193,7 +193,8 @@ impl Transformation for ProjectionPushdown {
 
     /// Each statement that the transformation rewrote becomes the statement that it replaced,
     /// with each premise of a fresh predicate widened to the predicate that it stands for
-    /// (see the module documentation).
+    /// (see the module documentation), and with the absent facts of the written rule's
+    /// negated literals.
     fn recover_proof(
         &self,
         record: &LeftOutColumns,
@@ -215,9 +216,8 @@ impl Transformation for ProjectionPushdown {
                 Literal::Positive(atom) => Some(atom),
                 _ => None,
             });
-            let mut instance = instance.clone();
-            instance.statement = written;
-            for (premise, atom) in instance.premises.iter_mut().zip(positives) {
+            let mut premises = instance.premises.clone();
+            for (premise, atom) in premises.iter_mut().zip(positives) {
                 let image = recovered.image(*premise);
                 let narrowed = context
                     .resolve(&atom.predicate)
@@ -231,7 +231,12 @@ impl Transformation for ProjectionPushdown {
             }
 
             let mut node = node.clone();
-            node.justification = Justification::Derived(instance);
+            node.justification = Justification::Derived(context.statement_instance(
+                written,
+                &instance.assignment_by_variable(),
+                premises,
+                Some(instance),
+            ));
             Some(node)
         })
     }

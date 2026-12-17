@@ -837,6 +837,31 @@ big(?x) :- p(?x, ?label, ?n), ?n > 5 .
     );
 }
 
+/// A negated atom over an import with an unread column is traced as written too.
+#[test]
+fn a_negated_atom_over_an_unread_import_column_traces_as_written() {
+    let mut engine = Engine::new();
+    engine
+        .register_resource("pairs.csv", b"1,a\n2,b\n".to_vec())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(
+            "@declare pair(any, any) .
+             @import pair from csv { resource: \"pairs.csv\" } .
+             candidate(1) . candidate(3) .
+             unpaired(?x) :- candidate(?x), ~pair(?x, _) .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let response = trace(&mut engine, "unpaired(3) .");
+    let proof = response.proof(0).expect("the fact holds");
+    assert_eq!(
+        proof.derivation().expect("a derived fact").absences,
+        ["pair(3, _)"]
+    );
+}
+
 /// Tracing every stored row of predicates hands out one response in parts:
 /// together they check, every row and named fact is one node,
 /// and a fact several rows use is proven and listed once.
