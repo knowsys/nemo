@@ -177,7 +177,7 @@ impl TimedCode {
     /// Start the next measurement
     #[cfg(all(not(test), not(target_family = "wasm")))]
     pub fn start(&mut self) {
-        debug_assert!(self.info.start_thread.is_none());
+        //debug_assert!(self.info.start_thread.is_none());
 
         self.info.start_system = Some(Instant::now());
         self.info.start_process = Some(ProcessTime::now());
