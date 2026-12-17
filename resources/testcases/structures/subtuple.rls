@@ -1,0 +1,25 @@
+% SUBTUPLE takes the part of a tuple from a 0-based position on, to its
+% end or of a given number of elements.
+
+list((a, b, c, d)) .
+
+withoutLast(SUBTUPLE(?l, 0, LENGTH(?l) - 1)) :- list(?l) .
+firstTwo(SUBTUPLE(?l, 0, 2)) :- list(?l) .
+fromSecond(SUBTUPLE(?l, 1)) :- list(?l) .
+
+% A rule that drops the first element in each step goes through the
+% whole tuple, down to the empty one.
+rest(?l) :- list(?l) .
+rest(SUBTUPLE(?l, 1)) :- rest(?l), LENGTH(?l) > 0 .
+
+% The label stays.
+point3(point(1, 2, 3)) .
+labeled(SUBTUPLE(?p, 1, 1)) :- point3(?p) .
+
+% A part that reaches past the end, or starts at a negative position, is
+% an error, so nothing is derived for it.
+tooLong(SUBTUPLE(?l, 2, 3)) :- list(?l) .
+tooFar(SUBTUPLE(?l, 5)) :- list(?l) .
+negative(SUBTUPLE(?l, -1)) :- list(?l) .
+
+@output withoutLast, firstTwo, fromSecond, rest, labeled, tooLong, tooFar, negative .

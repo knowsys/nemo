@@ -658,6 +658,21 @@ impl Operator {
                 &["LABEL(structure: tuple | map) -> iri | string"],
                 "The label of a tuple or a map, or the empty string if it has none.",
             ),
+            Operator::Append => doc(
+                &["APPEND(structure: tuple, value: any) -> tuple"],
+                "The tuple with the value after its last element. The result has the \
+                 label of the tuple.",
+            ),
+            Operator::Subtuple => doc(
+                &[
+                    "SUBTUPLE(structure: tuple, start: int) -> tuple",
+                    "SUBTUPLE(structure: tuple, start: int, length: int) -> tuple",
+                ],
+                "The part of the tuple from the 0-based position on: to its end, or the given \
+                 number of elements. The result has the label of the tuple. A part that \
+                 reaches past the end of the tuple is an error, and so is a negative position \
+                 or length.",
+            ),
             Operator::Keys => doc(
                 &["KEYS(structure: map) -> tuple"],
                 "The keys of a map, as a tuple.",

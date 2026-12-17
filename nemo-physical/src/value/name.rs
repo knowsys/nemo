@@ -137,6 +137,8 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "GET",
     "LENGTH",
     "LABEL",
+    "APPEND",
+    "SUBTUPLE",
     "KEYS",
     "HASKEY",
     "isTuple",

@@ -451,6 +451,8 @@ fn builtin_form(operator: Operator) -> BuiltinForm {
         Operator::Get => Fixed(2, &[OpCode::Get]),
         Operator::Length => Fixed(1, &[OpCode::Length]),
         Operator::Label => Fixed(1, &[OpCode::Label]),
+        Operator::Append => Fixed(2, &[OpCode::Append]),
+        Operator::Subtuple => Optional(2, OpCode::Subtuple, OpCode::SubtupleWith),
         Operator::Keys => Fixed(1, &[OpCode::Keys]),
         Operator::HasKey => Fixed(2, &[OpCode::HasKey]),
         Operator::IsTuple => Fixed(1, const { &[in_domain(ValueDomain::Tuple)] }),

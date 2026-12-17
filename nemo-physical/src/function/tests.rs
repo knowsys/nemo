@@ -276,6 +276,89 @@ fn strings_split_into_tuples_and_join_back() {
     );
 }
 
+/// Appending a value gives the tuple with the value after its last element and with the
+/// tuple's label, and appending to a value that is not a tuple is a type mismatch.
+#[test]
+fn appending_adds_a_last_element_and_keeps_the_label() {
+    let empty = DataValue::tuple(TupleValue::new(Vec::new()));
+    assert_eq!(
+        apply(OpCode::Append, &empty, &int(1)),
+        Ok(DataValue::tuple(TupleValue::new(vec![int(1)])))
+    );
+
+    let point = DataValue::tuple(TupleValue::labeled("point", vec![int(1), int(2)]));
+    assert_eq!(
+        apply(OpCode::Append, &point, &empty),
+        Ok(DataValue::tuple(TupleValue::labeled(
+            "point",
+            vec![int(1), int(2), empty.clone()]
+        )))
+    );
+
+    assert_eq!(
+        apply(OpCode::Append, &int(5), &int(1)),
+        Err(EvaluationError::TypeMismatch)
+    );
+}
+
+/// A subtuple has the elements of a tuple from a 0-based start, to the end or of a length,
+/// and the tuple's label.
+/// A subtuple that reaches past the end, or a negative start or length, is missing,
+/// and a start that is not an integer is a type mismatch.
+#[test]
+fn subtuples_take_elements_from_a_start() {
+    let tuple = |elements: &[i64]| {
+        let elements: Vec<DataValue> = elements.iter().map(|&element| int(element)).collect();
+        DataValue::tuple(TupleValue::labeled("point", elements))
+    };
+    let subtuple_with = |start: i64, length: i64| {
+        let compiled = program(
+            vec![
+                OpCode::Input(0),
+                OpCode::Input(1),
+                OpCode::Input(2),
+                OpCode::SubtupleWith,
+            ],
+            vec![],
+            3,
+        );
+        let inputs = [tuple(&[1, 2, 3]), int(start), int(length)];
+        let inputs: Vec<ValueRef<'_>> = inputs.iter().map(DataValue::as_ref).collect();
+        outcome(&compiled, &inputs)
+    };
+
+    assert_eq!(
+        apply(OpCode::Subtuple, &tuple(&[1, 2, 3]), &int(1)),
+        Ok(tuple(&[2, 3]))
+    );
+    assert_eq!(
+        apply(OpCode::Subtuple, &tuple(&[1, 2, 3]), &int(3)),
+        Ok(tuple(&[]))
+    );
+    assert_eq!(subtuple_with(0, 2), Ok(tuple(&[1, 2])));
+    assert_eq!(subtuple_with(3, 0), Ok(tuple(&[])));
+
+    assert_eq!(
+        apply(OpCode::Subtuple, &tuple(&[1, 2, 3]), &int(4)),
+        Err(EvaluationError::Missing)
+    );
+    assert_eq!(subtuple_with(2, 2), Err(EvaluationError::Missing));
+    assert_eq!(subtuple_with(-1, 1), Err(EvaluationError::Missing));
+    assert_eq!(subtuple_with(1, -1), Err(EvaluationError::Missing));
+    assert_eq!(
+        apply(
+            OpCode::Subtuple,
+            &tuple(&[1, 2, 3]),
+            &DataValue::string("1")
+        ),
+        Err(EvaluationError::TypeMismatch)
+    );
+    assert_eq!(
+        apply(OpCode::Subtuple, &int(5), &int(0)),
+        Err(EvaluationError::TypeMismatch)
+    );
+}
+
 /// Inference of the accessors follows the domains and shapes of the operands,
 /// and a known shape makes a length exact.
 #[test]
@@ -1811,6 +1894,9 @@ fn instructions_with_operands() -> Vec<OpCode> {
         OpCode::Get,
         OpCode::Length,
         OpCode::Label,
+        OpCode::Append,
+        OpCode::Subtuple,
+        OpCode::SubtupleWith,
         OpCode::Keys,
         OpCode::HasKey,
         OpCode::JoinStrings,
@@ -1920,6 +2006,9 @@ fn instructions_with_operands() -> Vec<OpCode> {
             | OpCode::Get
             | OpCode::Length
             | OpCode::Label
+            | OpCode::Append
+            | OpCode::Subtuple
+            | OpCode::SubtupleWith
             | OpCode::Keys
             | OpCode::HasKey
             | OpCode::JoinStrings

@@ -36,8 +36,9 @@ struct Instruction {
 
 /// The places where the expressions of one rule make structures.
 ///
-/// An instruction that builds a tuple or a map has a place, and so has a constant that is
-/// one. The type of what the instruction makes is the reference to its place.
+/// An instruction that makes a tuple or a map of its operands has a place, and so has a
+/// constant that is one (see [StackProgram::structure_makers]).
+/// The type of what the instruction makes is the reference to its place.
 /// The place has the shapes of the structures that the instruction makes on the rows that
 /// the conditions of the rule keep, with what its operands can be as their components.
 #[derive(Debug)]

@@ -243,6 +243,11 @@ pub enum Operator {
     Length,
     /// The label of a tuple or map, or the empty string if it has none.
     Label,
+    /// The first argument, a tuple, with the second argument added after its last element.
+    Append,
+    /// The elements of a tuple from a 0-based position on, to its end or of a given number,
+    /// with the tuple's label.
+    Subtuple,
     /// The keys of a map as a tuple.
     Keys,
     /// Whether a map has a key.
@@ -461,6 +466,8 @@ operator_names! {
     Get => "GET",
     Length => "LENGTH",
     Label => "LABEL",
+    Append => "APPEND",
+    Subtuple => "SUBTUPLE",
     Keys => "KEYS",
     HasKey => "HASKEY",
     IsTuple => "isTuple" as "ISTUPLE",

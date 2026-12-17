@@ -3,6 +3,8 @@
 //! A structure built from operands of which one is an error is that error,
 //! since a structure cannot contain an error.
 
+use std::ops::Range;
+
 use crate::{
     function::StackValue,
     value::{DataValue, EvaluationError, IriRef, MapValue, NumberRef, TupleValue, ValueRef},
@@ -99,13 +101,25 @@ fn component<'a>(
     key: ValueRef<'_>,
 ) -> Result<ValueRef<'a>, EvaluationError> {
     match (structure, key) {
-        // A wide integer lies beyond any tuple's length.
-        (ValueRef::Tuple(tuple), ValueRef::Number(index)) if index.is_integral() => index
-            .to_i64()
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| tuple.element(index))
+        (ValueRef::Tuple(tuple), index) => tuple
+            .element(offset(index)?)
             .ok_or(EvaluationError::Missing),
         (ValueRef::Map(map), key) => map.get(key).ok_or(EvaluationError::Missing),
+        _ => Err(EvaluationError::TypeMismatch),
+    }
+}
+
+/// Returns an integer as a position in a tuple or as a number of its elements.
+///
+/// A negative or wide integer is [Missing](EvaluationError::Missing),
+/// since it lies outside of every tuple,
+/// and any other value is a [TypeMismatch](EvaluationError::TypeMismatch).
+fn offset(value: ValueRef<'_>) -> Result<usize, EvaluationError> {
+    match value {
+        ValueRef::Number(number) if number.is_integral() => number
+            .to_i64()
+            .and_then(|number| usize::try_from(number).ok())
+            .ok_or(EvaluationError::Missing),
         _ => Err(EvaluationError::TypeMismatch),
     }
 }
@@ -154,6 +168,78 @@ fn count(length: usize) -> StackValue<'static> {
         Ok(length) => StackValue::Value(ValueRef::Number(NumberRef::Decimal(length.into()))),
         Err(_) => StackValue::Error(EvaluationError::Overflow),
     }
+}
+
+/// Returns `tuple` with `value` added after its last element, keeping the label of `tuple`.
+pub(crate) fn append(tuple: ValueRef<'_>, value: ValueRef<'_>) -> StackValue<'static> {
+    let ValueRef::Tuple(tuple) = tuple else {
+        return StackValue::Error(EvaluationError::TypeMismatch);
+    };
+
+    let elements: Vec<DataValue> = tuple
+        .elements()
+        .chain(std::iter::once(value))
+        .map(|element| element.to_owned())
+        .collect();
+    tuple_with_label(tuple.label(), elements)
+}
+
+/// Returns the part of `tuple` from the 0-based position `start` on,
+/// to its end or of `length` elements, keeping the label of `tuple`.
+///
+/// A part that reaches past the end of `tuple`, or a negative start or length,
+/// is [Missing](EvaluationError::Missing),
+/// and a start or a length that is not an integer is a
+/// [TypeMismatch](EvaluationError::TypeMismatch).
+pub(crate) fn subtuple(
+    tuple: ValueRef<'_>,
+    start: ValueRef<'_>,
+    length: Option<ValueRef<'_>>,
+) -> StackValue<'static> {
+    let ValueRef::Tuple(tuple) = tuple else {
+        return StackValue::Error(EvaluationError::TypeMismatch);
+    };
+    let range = match subtuple_range(tuple.len(), start, length) {
+        Ok(range) => range,
+        Err(error) => return StackValue::Error(error),
+    };
+
+    let elements: Vec<DataValue> = tuple
+        .elements()
+        .skip(range.start)
+        .take(range.len())
+        .map(|element| element.to_owned())
+        .collect();
+    tuple_with_label(tuple.label(), elements)
+}
+
+/// Returns the positions of the elements that [subtuple()] takes from a tuple of `len` elements.
+fn subtuple_range(
+    len: usize,
+    start: ValueRef<'_>,
+    length: Option<ValueRef<'_>>,
+) -> Result<Range<usize>, EvaluationError> {
+    let start = offset(start)?;
+    let length = match length {
+        Some(length) => offset(length)?,
+        None => len.checked_sub(start).ok_or(EvaluationError::Missing)?,
+    };
+    let end = start
+        .checked_add(length)
+        .filter(|&end| end <= len)
+        .ok_or(EvaluationError::Missing)?;
+
+    Ok(start..end)
+}
+
+/// Returns a tuple of the elements, with the label if there is one.
+fn tuple_with_label(label: Option<&str>, elements: Vec<DataValue>) -> StackValue<'static> {
+    let tuple = match label {
+        None => TupleValue::new(elements),
+        Some(label) => TupleValue::labeled(label, elements),
+    };
+
+    StackValue::Owned(DataValue::tuple(tuple))
 }
 
 /// Returns the keys of a map as a tuple, in term order.

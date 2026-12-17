@@ -286,6 +286,22 @@ pub enum OpCode {
     /// Pops a structure and pushes its label as an IRI,
     /// or the empty string if it has none.
     Label,
+    /// Pops a tuple and a value, and pushes the tuple with the value after its last element.
+    ///
+    /// The result has the label of the tuple.
+    Append,
+    /// Pops a tuple and a 0-based start,
+    /// and pushes the tuple of its elements from the start to its end, with its label.
+    ///
+    /// A negative start, or one past the end,
+    /// is a [Missing](crate::value::EvaluationError::Missing) error.
+    Subtuple,
+    /// Pops a tuple, a 0-based start and a length,
+    /// and pushes the tuple of that many of its elements from the start on, with its label.
+    ///
+    /// A negative start or length, or a part that reaches past the end,
+    /// is a [Missing](crate::value::EvaluationError::Missing) error.
+    SubtupleWith,
     /// Pops a map and pushes its keys as a tuple, in term order.
     Keys,
     /// Pops a map and a key, and pushes whether the map has the key.
@@ -561,6 +577,9 @@ impl OpCode {
             ]),
             OpCode::Length => Fixed(&[Plain(&[D::STRUCTURED], D::INTEGER)]),
             OpCode::Label => Fixed(&[Plain(&[D::STRUCTURED], IRI_OR_STRING)]),
+            OpCode::Append => Fixed(&[Plain(&[D::TUPLE, D::ANY], D::TUPLE)]),
+            OpCode::Subtuple => Fixed(&[Plain(&[D::TUPLE, D::INTEGER], D::TUPLE)]),
+            OpCode::SubtupleWith => Fixed(&[Plain(&[D::TUPLE, D::INTEGER, D::INTEGER], D::TUPLE)]),
             OpCode::Keys => Fixed(&[Plain(&[D::MAP], D::TUPLE)]),
             OpCode::HasKey => Fixed(&[Plain(&[D::MAP, D::ANY], D::BOOLEAN)]),
             OpCode::JoinStrings => Fixed(&[Plain(&[D::TUPLE, D::STRING], D::STRING)]),

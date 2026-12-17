@@ -166,9 +166,10 @@ impl StackProgram {
         self.inputs
     }
 
-    /// Returns the position of each instruction that makes a tuple or a map:
-    /// of one that builds a structure, and of one that pushes a constant that is a
-    /// structure, with that constant.
+    /// Returns the position of each instruction that makes a tuple or a map of its operands
+    /// ([Tuple](OpCode::Tuple), [LabeledTuple](OpCode::LabeledTuple), [Map](OpCode::Map) and
+    /// [LabeledMap](OpCode::LabeledMap)),
+    /// and of each that pushes a constant that is a structure, with that constant.
     pub fn structure_makers(&self) -> impl Iterator<Item = (usize, Option<&DataValue>)> {
         self.operations
             .iter()
@@ -349,6 +350,13 @@ impl StackProgram {
                 OpCode::Get => binary_borrowed(stack, structure::get),
                 OpCode::Length => unary(stack, structure::length),
                 OpCode::Label => unary_borrowed(stack, structure::label),
+                OpCode::Append => binary(stack, structure::append),
+                OpCode::Subtuple => binary(stack, |tuple, start| {
+                    structure::subtuple(tuple, start, None)
+                }),
+                OpCode::SubtupleWith => ternary(stack, |tuple, start, length| {
+                    structure::subtuple(tuple, start, Some(length))
+                }),
                 OpCode::Keys => unary(stack, structure::keys),
                 OpCode::HasKey => binary(stack, structure::has_key),
                 OpCode::JoinStrings => binary(stack, structure::join_strings),
