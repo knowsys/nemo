@@ -7,10 +7,7 @@
 use std::collections::HashMap;
 
 use nemo_physical::{
-    dictionary::Dictionary,
-    management::{TableId, TableManager},
-    storage::StorageValue,
-    value::DataValue,
+    dictionary::Dictionary, management::TableManager, storage::StorageValue, value::DataValue,
 };
 
 use crate::{
@@ -29,15 +26,6 @@ use crate::{
     },
 };
 
-/// The key of a converted row, by which each row is converted once.
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct ConvertedKey {
-    /// The row's table.
-    table: TableId,
-    /// The row.
-    row: Vec<StorageValue>,
-}
-
 /// The conversion of the search's proofs over one engine's program.
 pub(super) struct Converter<'a> {
     /// The program pipeline.
@@ -50,8 +38,11 @@ pub(super) struct Converter<'a> {
     dictionary: &'a Dictionary,
     /// The translation state, for names and declarations.
     state: &'a TranslationState,
-    /// The node of each row converted so far.
-    converted: HashMap<ConvertedKey, ProofNodeId>,
+    /// The node of each proven row converted so far, by the row's address.
+    ///
+    /// A bounded search can prove one fact several times, each time for other levels,
+    /// and each of these proofs has its node.
+    converted: HashMap<*const ProvenRow, ProofNodeId>,
     /// The proof converted so far.
     proof: ProofDag,
 }
@@ -87,10 +78,7 @@ impl<'a> Converter<'a> {
 
     /// Converts a proven row unless it is converted already, and returns its node's id.
     fn convert_row(&mut self, row: &ProvenRow) -> ProofNodeId {
-        let key = ConvertedKey {
-            table: row.table,
-            row: row.row.clone(),
-        };
+        let key = std::ptr::from_ref(row);
         if let Some(&id) = self.converted.get(&key) {
             return id;
         }
@@ -99,6 +87,7 @@ impl<'a> Converter<'a> {
         let cells = self.cells(&row.row);
         let justification = match &row.proof {
             Explanation::Loaded => Justification::Input,
+            Explanation::LeftOut => Justification::LeftOut,
             Explanation::Derived { .. } => Justification::Derived(self.instance(row)),
         };
         let id = self.proof.push(ProofNode {

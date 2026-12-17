@@ -72,9 +72,30 @@ impl CandidateApplication<'_> {
     }
 }
 
-/// The outcome of every fact that a search met, by table and row,
-/// which is the fact's proof, or `None` if it has none.
-pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Option<Rc<ProvenRow>>>;
+/// The outcome of one fact that a search met.
+#[derive(Debug)]
+pub(super) struct Outcome {
+    /// The fact's proof, or `None` if it has none.
+    proven: Option<Rc<ProvenRow>>,
+    /// The number of levels of derivations that the search followed, counted from the fact,
+    /// or `None` for all of them.
+    levels: Option<usize>,
+}
+
+impl Outcome {
+    /// Returns whether the outcome is that of a search which followed `levels` levels,
+    /// counted from the fact, or more.
+    fn follows(&self, levels: Option<usize>) -> bool {
+        match (self.levels, levels) {
+            (None, _) => true,
+            (Some(followed), Some(levels)) => followed >= levels,
+            (Some(_), None) => false,
+        }
+    }
+}
+
+/// The outcome of every fact that a search met, by table and row.
+pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Outcome>;
 
 /// The proof search over one engine's stores.
 pub(super) struct ProofSearch<'a> {
@@ -94,6 +115,9 @@ pub(super) struct ProofSearch<'a> {
     ///
     /// Every stored row's revision lies below it.
     pub(super) now: u64,
+    /// The number of levels of derivations that the search follows, counted from the fact that
+    /// it is at, or `None` for all of them.
+    levels: Option<usize>,
     /// The outcomes of the facts met so far, which outlive the search.
     outcomes: &'a mut Outcomes,
 }
@@ -120,8 +144,18 @@ impl<'a> ProofSearch<'a> {
             context: engine.context,
             extensional: &engine.stores.extensional,
             now: engine.run.step.max(1),
+            levels: None,
             outcomes,
         })
+    }
+
+    /// Bounds the search to the derivations of `levels` levels, counted from each fact that it
+    /// is asked for.
+    ///
+    /// A derived fact below these levels is proven without its derivation.
+    pub(super) fn within(mut self, levels: usize) -> Self {
+        self.levels = Some(levels);
+        self
     }
 
     /// Returns a proof of the fact given by its values,
@@ -224,21 +258,28 @@ impl<'a> ProofSearch<'a> {
         row: &[StorageValue],
     ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let key = (table, row.to_vec());
-        if let Some(known) = self.outcomes.get(&key) {
-            return Ok(known.clone());
+        if let Some(known) = self.outcomes.get(&key)
+            && known.follows(self.levels)
+        {
+            return Ok(known.proven.clone());
         }
 
         // The revision at which the fact was added decides the outcome.
         // Without one, the fact is not stored. An extensional revision makes the fact a leaf,
-        // and a derived one names the application.
+        // and a derived one names the application, which is followed if a level is left.
+        let leaf = |proof: Explanation| {
+            Some(Rc::new(ProvenRow {
+                table,
+                row: row.to_vec(),
+                proof,
+            }))
+        };
         let mut proven = None;
         if let Some(revision) = self.manager.revision_of(table, row) {
             if self.is_extensional(table, revision) {
-                proven = Some(Rc::new(ProvenRow {
-                    table,
-                    row: row.to_vec(),
-                    proof: Explanation::Loaded,
-                }));
+                proven = leaf(Explanation::Loaded);
+            } else if self.levels == Some(0) {
+                proven = leaf(Explanation::LeftOut);
             } else {
                 for candidate in self.candidates(table, row, revision) {
                     proven = self.attempt(&candidate)?;
@@ -249,8 +290,29 @@ impl<'a> ProofSearch<'a> {
             }
         }
 
-        self.outcomes.insert(key, proven.clone());
+        let outcome = Outcome {
+            proven: proven.clone(),
+            levels: self.levels,
+        };
+        self.outcomes.insert(key, outcome);
         Ok(proven)
+    }
+
+    /// Returns a proof of a premise of the fact that the search is at, as [search](Self::search)
+    /// does, one level below that fact.
+    ///
+    /// The search follows the fact's derivation, so it has a level left.
+    pub(super) fn search_premise(
+        &mut self,
+        table: TableId,
+        row: &[StorageValue],
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
+        let levels = self.levels;
+        self.levels = levels.map(|levels| levels - 1);
+        let proven = self.search(table, row);
+        self.levels = levels;
+
+        proven
     }
 
     /// Attempts to explain the fact by one candidate application.
@@ -441,7 +503,7 @@ impl<'a> ProofSearch<'a> {
                 .iter()
                 .map(|&variable| witness[positions[variable]])
                 .collect();
-            match self.search(atom.table, &premise)? {
+            match self.search_premise(atom.table, &premise)? {
                 Some(node) => premises.push(node),
                 None => return Ok(None),
             }

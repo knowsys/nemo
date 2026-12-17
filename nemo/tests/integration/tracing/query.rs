@@ -259,6 +259,43 @@ fn a_tree_stays_within_its_bounds() {
     assert_eq!(level_count(&response), 33);
 }
 
+/// A tree follows the derivation of its fact for as many levels as it may have,
+/// however deep the derivation is.
+#[test]
+fn a_tree_of_a_deep_derivation_follows_its_levels_only() {
+    // Following all 5,000 levels of this derivation takes more than the stack of a thread.
+    let chain: String = (0..5_000)
+        .map(|n| format!("next({n}, {}) . ", n + 1))
+        .collect();
+    let mut engine = run(&format!(
+        "{chain} conn(0) . conn(?y) :- conn(?x), next(?x, ?y) ."
+    ));
+    let response = engine
+        .tree_for_table(tree("conn", vec![EntryQuery::Terms("5000".into())]))
+        .expect("the query answers");
+    assert_eq!(level_count(&response), 33);
+}
+
+/// A fact that a derivation needs at its last level and again near the root
+/// is followed from where it is near the root.
+#[test]
+fn a_fact_at_the_last_level_is_followed_where_it_is_higher_up() {
+    // The chain puts `base(1)` at level 32, where the tree ends.
+    let mut engine = run("
+        given(1) .
+        base(?x) :- given(?x) .
+        chain(?x, 0) :- base(?x) .
+        chain(?x, ?n) :- chain(?x, ?m), ?n = ?m + 1, ?n <= 30 .
+        top(?x) :- chain(?x, 30), base(?x) .
+    ");
+    let response = engine
+        .tree_for_table(tree("top", vec![EntryQuery::Terms("1".into())]))
+        .expect("the query answers");
+    assert_eq!(level_count(&response), 33);
+    assert_eq!(tree_facts(&response, &[1]), ["base(1)"]);
+    assert_eq!(tree_facts(&response, &[1, 0]), ["given(1)"]);
+}
+
 /// A rule with two head atoms over one predicate is followed through the atom that a fact
 /// is an instance of.
 #[test]

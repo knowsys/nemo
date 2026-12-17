@@ -3,6 +3,7 @@
 //! The tree takes its shape from the derivations of the selected facts,
 //! as a [trace](crate::engine::Engine::trace) finds them:
 //! one derivation per fact, whose premises were all derived before the fact.
+//! They are followed for as many levels as the tree may have.
 //! A node is expanded if one written rule derived all of its facts through one head atom.
 //! The rule's positive literals become its children,
 //! and the premises of these derivations decide how each child is expanded in turn.
@@ -84,7 +85,8 @@ pub(super) fn grow(engine: &mut Engine, tree: &mut QueryTree) -> Result<(), Diag
         return Ok(());
     }
 
-    let WrittenProof { proof, requested } = proof_of_rows(engine, registered.table, &rows)?;
+    let WrittenProof { proof, requested } =
+        proof_of_rows(engine, registered.table, &rows, MAX_DEPTH)?;
     let Some(facts) = requested.into_iter().collect::<Option<Vec<ProofNodeId>>>() else {
         return Ok(());
     };
@@ -223,6 +225,6 @@ fn head_atom(
 fn premise(proof: &ProofDag, fact: ProofNodeId, position: usize) -> Option<ProofNodeId> {
     match &proof.node(fact).justification {
         Justification::Derived(instance) => instance.premises.get(position).copied(),
-        Justification::Input => None,
+        Justification::Input | Justification::LeftOut => None,
     }
 }

@@ -43,7 +43,9 @@ pub trait Transformation: Send + Sync {
     /// The result has the same facts as roots, in the same order,
     /// and each of its nodes is derived by a statement of the program that the application
     /// read.
-    /// A node whose statement the application did not write keeps its statement.
+    /// A node whose statement the application did not write keeps its statement,
+    /// and a node that [leaves out](crate::pipeline::Justification::LeftOut) how its fact holds
+    /// stays as it is.
     /// The result does not depend on the values in the proof, which a transformation cannot read.
     fn recover_proof(
         &self,
