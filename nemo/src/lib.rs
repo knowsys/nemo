@@ -33,6 +33,7 @@ pub mod syntax;
 pub mod util;
 
 pub(crate) mod table_manager;
+mod tests;
 
 // we use datavalues and meta from nemo_physical in our API, so re-export it here.
 pub use nemo_physical::datavalues;
