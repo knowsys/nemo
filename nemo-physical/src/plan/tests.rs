@@ -11,7 +11,7 @@ use crate::{
     storage::{PayloadEncoding, StorageValue},
     testing::{CELL_ROWS, assert_panics, int_buffer, int_rows},
     trie::RowBuffer,
-    value::{DataValue, EvaluationError},
+    value::{DataValue, ErrorCounts, EvaluationError},
 };
 
 /// Registers a table with one subtable per given block of rows,
@@ -1109,6 +1109,92 @@ fn computed_errors_drop_rows_and_count() {
             results.errors.count(EvaluationError::TypeMismatch),
             results.errors.total()
         ),
+        (1, 1)
+    );
+}
+
+/// A filter of [filtered_increments] on one of its computed columns.
+#[derive(Debug, Clone, Copy)]
+enum IncrementFilter {
+    /// `next < 3`, which rejects the second row.
+    NextBelowThree,
+    /// `y > 0`, which fails on the second row, since its `y` fails.
+    PositiveY,
+}
+
+/// Executes a plan over the rows `(1, 10)` and `(2, "oops")` of the columns `a` and `x`,
+/// which computes `next = a + 1` and `y = x + 1` and then applies the filters in order.
+///
+/// `y` fails on the second row.
+/// Returns the rows of the output, `(a, x, next, y)`, and the errors of the execution.
+fn filtered_increments(filters: &[IncrementFilter]) -> (Vec<Vec<i64>>, ErrorCounts) {
+    let mut dictionary = Dictionary::new();
+    let broken = dictionary
+        .encode(DataValue::string("oops").as_ref())
+        .expect("strings are representable");
+    let mut rows = RowBuffer::new(2);
+    rows.push_row(&[StorageValue::integer(1), StorageValue::integer(10)]);
+    rows.push_row(&[StorageValue::integer(2), broken]);
+    let mut manager = TableManager::new();
+    let data = manager.register("data", 2);
+    manager.add_rows(data, Revision(1), ColumnOrder::identity(2), rows);
+
+    let mut plan = OperationPlan::new();
+    let [a, x, next, y] = plan.markers();
+    let loaded = plan.load(data, all(), vec![a, x]);
+    let mut node = plan.join(vec![loaded], vec![a, x]);
+    for (input, result) in [(a, next), (x, y)] {
+        let increment = computation(
+            vec![input],
+            vec![OpCode::Input(0), OpCode::Constant(0), OpCode::Add],
+            vec![DataValue::integer(1)],
+            result,
+        );
+        node = plan.compute(node, increment);
+    }
+    for filter in filters {
+        let (input, comparison, bound) = match filter {
+            IncrementFilter::NextBelowThree => (next, OpCode::Less, 3),
+            IncrementFilter::PositiveY => (y, OpCode::Greater, 0),
+        };
+        let spec = condition(
+            vec![input],
+            vec![OpCode::Input(0), OpCode::Constant(0), comparison],
+            vec![DataValue::integer(bound)],
+        );
+        node = plan.filter(node, spec);
+    }
+    plan.output(node);
+
+    let results = plan.execute(&mut manager, &mut dictionary, EvaluationContext::now());
+    (int_rows(&results.outputs[0]), results.errors)
+}
+
+/// A computed column that fails on a row that a filter rejects counts no error.
+#[test]
+fn a_failed_column_of_a_rejected_row_counts_no_error() {
+    let (rows, errors) = filtered_increments(&[IncrementFilter::NextBelowThree]);
+    assert_eq!(rows, vec![vec![1, 10, 2, 11]]);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// A row that a post-filter rejects counts no error,
+/// even if a post-filter before it fails on the row.
+#[test]
+fn a_rejected_row_counts_no_error_of_another_filter() {
+    let (rows, errors) =
+        filtered_increments(&[IncrementFilter::PositiveY, IncrementFilter::NextBelowThree]);
+    assert_eq!(rows, vec![vec![1, 10, 2, 11]]);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// A failed computed column that a filter reads drops its row and counts one error.
+#[test]
+fn a_failed_column_that_a_filter_reads_counts_once() {
+    let (rows, errors) = filtered_increments(&[IncrementFilter::PositiveY]);
+    assert_eq!(rows, vec![vec![1, 10, 2, 11]]);
+    assert_eq!(
+        (errors.count(EvaluationError::TypeMismatch), errors.total()),
         (1, 1)
     );
 }

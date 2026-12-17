@@ -397,6 +397,20 @@ fn reasoning_without_evaluation_errors_warns_about_no_dropped_derivations() {
     assert_eq!(dropped_derivations(&engine), Vec::<&str>::new());
 }
 
+/// A match of the body that a condition rejects is not reported as a dropped derivation,
+/// even if the head cannot be computed for it.
+#[test]
+fn a_match_that_a_condition_rejects_is_not_reported_as_dropped() {
+    let mut engine = run("
+        list(a, (x, y, z)) .
+        stop(?l, 0, ?s[0]) :- list(?l, ?s) .
+        stop(?l, ?next, ?s[?next]) :-
+            stop(?l, ?p, _), list(?l, ?s), ?next = ?p + 1, ?next < LENGTH(?s) .
+    ");
+    assert_eq!(count(&mut engine, "stop"), 3);
+    assert_eq!(dropped_derivations(&engine), Vec::<&str>::new());
+}
+
 /// A later run warns only about the derivations that it dropped itself.
 #[test]
 fn a_later_run_warns_only_about_its_own_dropped_derivations() {

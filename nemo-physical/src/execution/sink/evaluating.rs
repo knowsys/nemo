@@ -221,28 +221,35 @@ impl<'a> RowEvaluator<'a> {
 
     /// Returns whether a row passes every post-filter.
     ///
-    /// Fails with the error of a post-filter that fails to evaluate,
+    /// A row that a post-filter rejects does not pass,
+    /// even if another post-filter fails to evaluate on it.
+    /// Otherwise, fails with the error of the first post-filter that fails to evaluate,
     /// which may come from a computed column it reads.
     fn check_filters(&mut self, row: &[StorageValue]) -> Result<bool, EvaluationError> {
         let shape = self.shape;
+        let mut failure = None;
         for filter in &shape.post_filters {
             let integer =
                 self.run_integers(&filter.program, &filter.inputs, row, IntegerProgram::filter);
             let passes = match integer {
-                Some(passes) => passes,
+                Some(passes) => Ok(passes),
                 None => self.run_generic(
                     filter.program.generic(),
                     &filter.inputs,
                     row,
                     |program, context, stack, values| program.filter(context, stack, values),
-                )?,
+                ),
             };
-            if !passes {
-                return Ok(false);
+            match passes {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
 
-        Ok(true)
+        failure.map_or(Ok(true), Err)
     }
 
     /// Returns the current result of a computed column.
@@ -410,6 +417,7 @@ impl PendingRows {
     /// or has a result the dictionary cannot store,
     /// even if the row does not deliver that column.
     /// Such an error is counted once per evaluation, not per row.
+    /// A result that only rows dropped by a post-filter had is neither encoded nor counted.
     pub(crate) fn encode(
         self,
         delivered: &[usize],
@@ -419,13 +427,28 @@ impl PendingRows {
         let mut errors = self.dropped;
 
         let columns = self.unique.len();
+        let chosen_of = |index: usize| &self.chosen[index * columns..(index + 1) * columns];
+        let mut needed: Vec<Vec<bool>> = self
+            .unique
+            .iter()
+            .map(|results| vec![false; results.len()])
+            .collect();
+        for index in 0..self.prefixes.len() {
+            for (column, &result) in chosen_of(index).iter().enumerate() {
+                needed[column][result] = true;
+            }
+        }
+
         let encoded: Vec<Vec<Option<StorageValue>>> = self
             .unique
             .into_iter()
-            .map(|results| {
+            .zip(needed)
+            .map(|(results, needed)| {
                 results
                     .into_iter()
-                    .map(|result| match result {
+                    .zip(needed)
+                    .map(|(result, needed)| match result {
+                        _ if !needed => None,
                         Ok(Computed::Stored(value)) => Some(value),
                         Ok(Computed::Value(value)) => {
                             let encoded = dictionary.encode(value.as_ref());
@@ -446,7 +469,7 @@ impl PendingRows {
         // The collected rows are distinct and sorted, and extending them keeps them so.
         let mut row = Vec::with_capacity(self.prefixes.arity() + delivered.len());
         'rows: for index in 0..self.prefixes.len() {
-            let chosen = &self.chosen[index * columns..(index + 1) * columns];
+            let chosen = chosen_of(index);
             for (column, &result) in chosen.iter().enumerate() {
                 if encoded[column][result].is_none() {
                     continue 'rows;

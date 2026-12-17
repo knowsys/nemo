@@ -382,7 +382,8 @@ pub(crate) struct ComputedShape {
 /// A post-filter of a row stage: a condition checked on each row after the computed columns.
 ///
 /// A row on which the condition does not hold, or fails to evaluate, is dropped.
-/// Each failed evaluation counts as an error.
+/// If post-filters fail to evaluate on a row and none rejects it,
+/// the first failure counts as an error.
 #[derive(Debug)]
 pub(crate) struct PostFilterShape {
     /// The inputs of the program, in order.
