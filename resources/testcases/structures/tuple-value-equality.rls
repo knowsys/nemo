@@ -1,0 +1,14 @@
+% `==` compares tuples element by element by value, as `<=`, `>=` and
+% `COMPARE` do: the integer 1 and the double 1.0 are the same value, so
+% the two tuples are equal, and `!==` does not hold.
+
+eq(yes) :- (1, 2) == (1d, 2) .
+ne(yes) :- (1, 2) !== (1d, 2) .
+le(yes) :- (1, 2) <= (1d, 2) .
+ge(yes) :- (1, 2) >= (1d, 2) .
+cmp(COMPARE((1, 2), (1d, 2))) .
+scalar(yes) :- 1 == 1d .
+
+% Elements of different domains are different values, so the tuples are unequal.
+mixed(yes) :- (1, "a") == (1, 2) .
+unmixed(yes) :- (1, "a") !== (1, 2) .

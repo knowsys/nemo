@@ -1,0 +1,11 @@
+cmp(0) .
+
+eq(yes) .
+
+ge(yes) .
+
+le(yes) .
+
+scalar(yes) .
+
+unmixed(yes) .

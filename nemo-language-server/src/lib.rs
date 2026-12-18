@@ -1,17 +1,38 @@
-pub use language_server::Backend;
+//! The Nemo language server.
+//!
+//! It implements these features of the Language Server Protocol:
+//! - the diagnostics of parsing and checking, with their codes;
+//! - an outline of a file's statements;
+//! - navigation over predicates, to the statements that derive one and those that read it;
+//! - hover, highlights, completion, inlay hints, rename and formatting.
+//!
+//! [Server] implements the protocol.
+//! Its responses come from the `workspace`, `document`, `symbols`, `hover`, `completion` and
+//! `format` modules, which know nothing about the protocol and can be tested without it.
+//! The binary serves one session over standard input and output.
+//! In a browser, which has no process with standard streams, the [service] is driven
+//! through the page's messages.
 
-pub use tower_lsp::{
+mod completion;
+mod document;
+mod format;
+mod hover;
+mod server;
+mod symbols;
+mod workspace;
+
+pub use tower_lsp_server::{
     ClientSocket, ExitedError, LspService,
     jsonrpc::{Request, Response},
 };
-pub use tower_service::Service;
 
-mod language_server;
+pub use crate::server::Server;
 
-pub fn create_language_server() -> (LspService<Backend>, ClientSocket) {
-    LspService::new(Backend::new)
+/// Returns the language service, and the socket for what the server sends on its own
+/// initiative, such as diagnostics and log messages.
+///
+/// Both can be connected to any transport, such as standard input and output,
+/// or a browser's messages.
+pub fn service() -> (LspService<Server>, ClientSocket) {
+    LspService::new(Server::new)
 }
-
-// See https://doc.rust-lang.org/cargo/reference/features.html#mutually-exclusive-features
-// #[cfg(all(feature = "js", feature = "tokio"))]
-// compile_error!("feature \"js\" and feature \"tokio\" cannot be enabled at the same time");

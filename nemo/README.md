@@ -1,17 +1,36 @@
 # nemo
 
-This library crate provides all required components for the nemo rule engine. Internally it is based on [nemo-physical](../nemo-physical/README.md), which implements the needed physical database operations.
+The Nemo rule engine as a Rust library. It parses and checks programs, reasons over them, gives
+access to the results, and traces why facts hold. Facts are stored by
+[nemo-physical](../nemo-physical/README.md), and imports and exports are handled by
+[nemo-io](../nemo-io/README.md).
 
-You can access the functionality of this crate via the `nmo` command line interface ([nemo-cli](../nemo-cli/README.md)) or through various language bindings ([nemo-python](../nemo-python/README.md), [nemo-wasm](../nemo-wasm/README.md)).
+## Features
 
-## High level overview
+- `http`: fetch remote resources over HTTP(S). An engine built with this feature uses this client
+  by default.
+- `parquet`: import and export Parquet files.
 
-Running a nemo `Program` can be roughly structured into three different phases:
+`Engine::set_remote_client` sets the client that fetches remote data. `start_reason` does not send
+requests. It returns them, and `resume` takes the responses.
 
-- **Parsing and Analysis** - which forms the frontend of the reasoner. The relevant modules for this are `io::parser` (which contains the parsing logic) and `model` (which contains the definitions for the object model of a parsed program)
+## Examples
 
-- **Execution** - the main module for this is `execution`.
+Run an example with `cargo run -p nemo --example <name>`.
 
-- **Output** - this is implemented in the `io` module.
+| name | shows how to |
+|---|---|
+| `quickstart` | parse a program, reason, and read typed rows |
+| `construct` | build a program from text, with macros, and with builders |
+| `diagnostics` | check a program without running it |
+| `trace` | explain why a fact holds |
+| `incremental` | add rows or statements after reasoning, or replace the program |
+| `modules` | use one module twice over different data |
+| `parameters` | set the parameters of a program |
+| `remote` | fetch remote imports through `set_remote_client`, or through `start_reason` and `resume` |
+| `cancel` | stop reasoning from another thread and continue it |
+| `cursor` | read a large predicate in bounded memory, and export into memory |
 
-If you just want an easy to use interface, have a look at the `api` module, which provides convenient access to some common operations.
+Nemo is also available as the command-line tool `nmo` ([nemo-cli](../nemo-cli/README.md)), in
+Python ([nemo-python](../nemo-python/README.md)), and in JavaScript
+([nemo-wasm](../nemo-wasm/README.md)).

@@ -1,0 +1,8 @@
+[
+  {"name": "pen", "price": "19.99", "stock": 120, "title": "\"Stift\"@de",
+   "spec": "box(14, 1)", "page": "http://example.org/pen"},
+  {"name": "ebook", "price": 19.99, "stock": "INF", "title": "\"Buch\"@de",
+   "spec": "<http://example.org/epub>", "page": "http://example.org/ebook"},
+  {"name": "ink", "price": [19, 99], "stock": 5, "title": "\"Tinte\"@de",
+   "spec": "42", "page": "http://example.org/ink"}
+]

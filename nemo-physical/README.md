@@ -1,7 +1,11 @@
 # nemo-physical
 
-This crate defines low-level data structures and operations of `nemo`. Since it is not be expected nor intended to be used directly, its interface is rather technical.
+The storage and query layer of the Nemo rule engine: in-memory tables and the operations on them.
 
-## High level overview
+Values are stored inline where they fit and in a dictionary otherwise. Tables are immutable
+columnar tries, kept by a table manager in the column orders that the computations need. Joins,
+filters and the other operations are described as operation plans and run against the table
+manager, in parallel when the work is large enough.
 
-In essence this crate implements a **trie** along with iterators called **scans** for efficient and composable database operations. Because of the nature of the used datastructure, operations can only be performed on numbers (integer or floating point). More complex values like strings will be stored in a dictionary or represented by helper tables.
+The interface is designed for [nemo](../nemo/README.md). To use Nemo as a library, depend on
+`nemo` instead.

@@ -1,0 +1,11 @@
+% A module passes what it is given on to a module it uses.
+% A `@use` without `as` names its copy by the last part of the module name.
+
+link(1, 2) .
+link(2, 3) .
+
+@use sources::pairs { source: link } .
+
+answer(?x, ?y) :- pairs::far(?x, ?y) .
+
+@output answer .

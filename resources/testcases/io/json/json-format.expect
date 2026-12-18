@@ -1,0 +1,10 @@
+city(1, "Dresden") .
+city(2, "Berlin") .
+
+contact(1, {"@type": "Person", "address": {"city": "Dresden", "zip": "01069"}, "name": "Alice", "rating": 4.5d}) .
+contact(2, {"@type": "Person", "address": {"city": "Berlin", "zip": _:0}, "name": "Bob", "tags": ("new", _:1)}) .
+contact(3, {"@type": "Organization", "address": _:2, "name": "ACME"}) .
+
+kind(1, "Person") .
+kind(2, "Person") .
+kind(3, "Organization") .

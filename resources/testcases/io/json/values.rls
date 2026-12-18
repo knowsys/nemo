@@ -1,0 +1,12 @@
+% A JSON file is an array of records, and each record is one row. In a
+% record without a format, each value says what it is: JSON's own kinds
+% are read as they are, an array as a tuple and an object as a map, and
+% every other value is an object with an `@` key that names its format.
+% The spelling of a number decides: `2.0` is a double, and `2` an
+% integer. `{"@null": 5}` names the same null wherever the file has it,
+% while each `null` is a new null of its own. An object with an unknown
+% `@` key makes its row malformed.
+
+@import value from json { resource: "sources/values.json" } .
+
+@output value .

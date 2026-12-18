@@ -1,0 +1,18 @@
+% A module names the arguments of its input as it declares them,
+% whatever names the predicate bound to the input has, or none.
+
+@module columns {
+    @input edge(from: any, to: any) .
+    @output target .
+    target(?y) :- edge(to: ?y) .
+}
+
+@declare link(to: int, from: int) .
+link(1, 2) .
+pair(3, 4) .
+
+@use columns { edge: link } as declared .
+@use columns { edge: pair } as undeclared .
+
+fromDeclared(?y) :- declared::target(?y) .
+fromUndeclared(?y) :- undeclared::target(?y) .

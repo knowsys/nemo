@@ -1,0 +1,22 @@
+% APPEND adds a value after the last element of a tuple. A rule that
+% appends in each step grows a tuple of any length.
+
+leg(dresden, leipzig) . leg(leipzig, erfurt) . leg(erfurt, frankfurt) .
+
+trip(dresden, (dresden,)) .
+trip(?next, APPEND(?stops, ?next)) :- trip(?last, ?stops), leg(?last, ?next) .
+
+% A grown tuple is the same value as the tuple written out.
+arrived() :- trip(frankfurt, (dresden, leipzig, erfurt, frankfurt)) .
+
+% The label stays, the empty tuple grows to one element, and the
+% appended value may be a structure itself.
+start(point(1, 2)) . start(()) .
+grown(APPEND(?t, (3, 4))) :- start(?t) .
+
+% Appending to a value that is no tuple is an error, so nothing is
+% derived for it.
+value((1, 2)) . value(3) . value(m{a: 1}) .
+appended(APPEND(?v, 0)) :- value(?v) .
+
+@output trip, arrived, grown, appended .

@@ -1,0 +1,14 @@
+% Builtin names are case-sensitive. A builtin is called by its name in upper
+% case, and a builtin that SPARQL names in camel case also by that name. Any
+% other spelling is an ordinary name, of a labeled tuple or of a predicate.
+
+w("hello") .
+
+upper(?r) :- w(?w), ?r = STRLEN(?w) .
+lower(?r) :- w(?w), ?r = strlen(?w) .
+camel(?r) :- w(?w), ?r = isString(?w) .
+capitals(?r) :- w(?w), ?r = ISSTRING(?w) .
+
+% `sum` and `date` are free for a predicate and a label.
+sum(date(2024, 1)) .
+total(?d) :- sum(?d) .

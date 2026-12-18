@@ -1,0 +1,11 @@
+trip(dresden, (dresden,)) .
+trip(leipzig, (dresden, leipzig)) .
+trip(erfurt, (dresden, leipzig, erfurt)) .
+trip(frankfurt, (dresden, leipzig, erfurt, frankfurt)) .
+
+arrived() .
+
+grown(point(1, 2, (3, 4))) .
+grown(((3, 4),)) .
+
+appended((1, 2, 0)) .

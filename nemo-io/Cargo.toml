@@ -1,0 +1,59 @@
+[package]
+name = "nemo-io"
+description = "Format and network adapters for the Nemo rule engine: import and export of tabular and RDF data"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+
+[features]
+# Remote resources: the blocking client that performs http(s) requests,
+# with retries.
+http = ["dep:reqwest", "dep:rustls"]
+# The Arrow interchange mapping (record batches from value rows).
+arrow = ["dep:arrow"]
+# Parquet import and export, through Arrow.
+parquet = ["arrow", "dep:parquet", "dep:bytes"]
+
+[dependencies]
+csv = "1.4"
+flate2 = "1.1"
+memchr = "2.7"
+oxrdf = "0.3"
+oxrdfio = "0.2"
+nemo-physical = { path = "../nemo-physical" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", optional = true, default-features = false, features = [
+    "blocking",
+    "rustls-no-provider",
+    "gzip",
+    "form",
+    "query",
+] }
+# The cryptography of the client's TLS connections: ring, installed as the
+# default provider, which builds without extra tools on every target.
+rustls = { version = "0.23", optional = true, default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
+spargebra = "0.4"
+arrow = { version = "60", optional = true, default-features = false }
+# The bytes in memory that a Parquet import reads.
+bytes = { version = "1.9", optional = true }
+parquet = { version = "60", optional = true, default-features = false, features = [
+    "arrow",
+    "snap",
+    "flate2",
+    "flate2-rust_backened",
+    "zstd",
+] }
+
+[dev-dependencies]
+serde_json = "1.0"
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+sign(1) .
+sign(<+>) .
+sign(<+.>) .
+sign(<->) .
+sign(<-.>) .
+
+signText("+") .
+signText("+.") .
+signText("+1") .
+signText("-") .
+signText("-.") .

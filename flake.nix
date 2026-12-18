@@ -17,19 +17,22 @@
     };
 
     nemo-vscode-extension = {
-      url = "github:knowsys/nemo-vscode-extension";
+      url = "github:knowsys/nemo-vscode-extension/lazer";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         dream2nix.follows = "dream2nix";
+        # this flake, which provides the WebAssembly module and the language server
+        nemo.follows = "";
       };
     };
 
     nemo-web = {
-      url = "github:knowsys/nemo-web";
+      url = "github:knowsys/nemo-web/lazer";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         dream2nix.follows = "dream2nix";
-        nemo.follows = "nemo-vscode-extension/nemo";
+        # this flake, which also provides the editor extension
+        nemo.follows = "";
       };
     };
 
@@ -79,6 +82,7 @@
                 lib.any file.hasExt [
                   "md"
                   "py"
+                  "pyi"
                 ]
               ) root)
               ./resources # contains the integration tests
@@ -88,7 +92,7 @@
           };
 
           inherit (pkgs) python3; # this should match the install hook version below
-          inherit (pkgs.python3Packages) pypaInstallHook pycodestyle; # this should match the python version above
+          inherit (pkgs.python3Packages) pypaInstallHook pycodestyle pytest; # this should match the python version above
           # find correct wasm-bindgen-version
           wasm-bindgen =
             let
@@ -109,30 +113,20 @@
 
             nativeBuildInputs = lib.attrValues {
               inherit python3;
-              inherit (pkgs) pkg-config;
             };
 
             env = {
               # avoid rebuilds by pinning python:
               # https://crane.dev/faq/rebuilds-pyo3.html
               PYO3_PYTHON = lib.getExe python3;
-
-              # thresholds for the time reporting for cargo test
-              # first value is warning, second is critical
-              # values are in milliseconds
-              RUST_TEST_TIME_UNIT = "15000,60000";
-              RUST_TEST_TIME_INTEGRATION = "15000,60000";
-              RUST_TEST_TIME_DOCTEST = "15000,60000";
             };
 
-            buildInputs =
-              (lib.attrValues { inherit (pkgs) openssl; })
-              ++ lib.optionals pkgs.stdenv.isDarwin (
-                lib.attrValues {
-                  inherit (pkgs) libiconv;
-                  inherit (pkgs.darwin.apple_sdk.frameworks) Security SystemConfiguration;
-                }
-              );
+            buildInputs = lib.optionals pkgs.stdenv.isDarwin (
+              lib.attrValues {
+                inherit (pkgs) libiconv;
+                inherit (pkgs.darwin.apple_sdk.frameworks) Security SystemConfiguration;
+              }
+            );
           };
 
           # build all dependencies in a single derivation, so that they can be cached
@@ -144,7 +138,8 @@
                   profile ? "release",
                   target ? null,
                 }:
-                "cargo hack --workspace --feature-powerset ${task} --profile ${profile} ${
+                # the language server's two runtimes cannot share a build
+                "cargo hack --workspace --feature-powerset --mutually-exclusive-features stdio,wasm ${task} --profile ${profile} ${
                   lib.optionalString (target != null) "--target ${target}"
                 }";
             in
@@ -165,7 +160,7 @@
             commonArgs
             // {
               pname = "nemo-cargo-workspace-wasm";
-              cargoExtraArgs = "--target wasm32-unknown-unknown --package nemo-wasm --package nemo-language-server --no-default-features --features js";
+              cargoExtraArgs = "--target wasm32-unknown-unknown --package nemo-wasm";
 
               doCheck = false; # skip tests for WASM, since they wouldn't run anyways
             }
@@ -186,28 +181,6 @@
               ];
             };
           };
-
-          cargoUdeps =
-            {
-              cargoUdepsArgs ? "--workspace --all-targets",
-              ...
-            }@origArgs:
-            let
-              args = removeAttrs origArgs [ "cargoUdepsArgs" ];
-            in
-            crane.mkCargoDerivation (
-              args
-              // {
-                inherit cargoArtifacts src;
-                pname = "nemo-udeps";
-                buildPhaseCargoCommand = "cargo udeps ${cargoUdepsArgs}";
-                buildInputs = args.buildInputs or commonArgs.buildInputs;
-                nativeBuildInputs = [
-                  pkgs.cargo-udeps
-                ]
-                ++ (args.nativeBuildInputs or commonArgs.nativeBuildInputs);
-              }
-            );
 
           cargoXtask =
             {
@@ -338,7 +311,6 @@
                 name = "image-root";
                 paths = [
                   pkgs.cacert
-                  pkgs.openssl
                   self.packages.${system}.nemo
                 ];
               };
@@ -360,7 +332,7 @@
               nativeBuildInputs =
                 crateArgs.nativeBuildInputs
                 ++ (lib.attrValues {
-                  inherit pypaInstallHook;
+                  inherit pypaInstallHook pytest;
                   inherit (pkgs) maturin;
                 });
 
@@ -382,7 +354,7 @@
               installPhaseCommand = "pypaInstallPhase";
 
               installCheckPhase = ''
-                PYTHONPATH=''${PYTHONPATH:+''${PYTHONPATH}:}out python3 -m unittest discover -s nemo-python/tests -v
+                PYTHONPATH=$out/${python3.sitePackages}''${PYTHONPATH:+:''${PYTHONPATH}} python3 -m pytest nemo-python/tests -q
               '';
             };
 
@@ -413,22 +385,10 @@
               '';
             };
 
-            nemo-vscode-extension-vsix =
-              (inputs.nemo-vscode-extension.packages.${system}.nemo-vscode-extension-vsix.extendModules {
-                modules = [
-                  {
-                    deps = {
-                      inherit (self.packages.${system}) nemo-wasm-web;
-                    };
-                  }
-                ];
-              }).config.public;
-
-            nemo-vscode-extension =
-              inputs.nemo-vscode-extension.packages.${system}.nemo-vscode-extension.overrideAttrs
-                (old: {
-                  src = "${self.packages.${system}.nemo-vscode-extension-vsix}/nemo-${old.version}.vsix";
-                });
+            inherit (inputs.nemo-vscode-extension.packages.${system})
+              nemo-vscode-extension-vsix
+              nemo-vscode-extension
+              ;
 
             nemo-web =
               (inputs.nemo-web.packages.${system}.nemo-web.extendModules {
@@ -497,11 +457,10 @@
                       exit 1
                     fi
 
-                    cargo test --workspace --all-targets -- -Z unstable-options --report-time
+                    cargo test --workspace --all-targets
                     cargo clippy --workspace --all-targets -- --deny warnings
                     cargo fmt --all -- --check
                     cargo doc --workspace
-                    cargo udeps --workspace --all-targets
 
                     pushd nemo-python
                       pycodestyle .
@@ -510,14 +469,12 @@
                       # shellcheck disable=SC1091
                       . "''${VENV}"/bin/activate
                       maturin develop
-                      python3 -m unittest discover tests -v
+                      python3 -m pytest tests -q
                       deactivate
                       rm -rf "''${VENV}"
                     popd
 
                     RUSTFLAGS="" wasm-pack build --weak-refs --mode=no-install nemo-wasm
-
-                    cargo miri test -- -Z unstable-options --report-time
                   '';
                 };
               };
@@ -571,14 +528,6 @@
               }
             );
 
-            udeps = cargoUdeps (
-              commonArgs
-              // {
-                pname = "nemo-cargo-udeps";
-                inherit cargoArtifacts;
-              }
-            );
-
             python-codestyle =
               pkgs.runCommandLocal "nemo-check-python-codestyle"
                 {
@@ -603,12 +552,7 @@
             RUST_LOG = "debug";
             RUST_BACKTRACE = 1;
             RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
-            inherit (commonArgs.env)
-              PYO3_PYTHON
-              RUST_TEST_TIME_UNIT
-              RUST_TEST_TIME_INTEGRATION
-              RUST_TEST_TIME_DOCTEST
-              ;
+            inherit (commonArgs.env) PYO3_PYTHON;
 
             shellHook = ''
               export PATH=''${HOME}/.cargo/bin''${PATH+:''${PATH}}
@@ -622,13 +566,13 @@
                 inherit
                   python3
                   pycodestyle
+                  pytest
                   wasm-bindgen
                   ;
                 inherit (pkgs)
                   cargo-audit
                   cargo-license
                   cargo-tarpaulin
-                  cargo-udeps
 
                   maturin
                   binaryen

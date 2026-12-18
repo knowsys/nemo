@@ -1,0 +1,11 @@
+withoutLast((a, b, c)) .
+firstTwo((a, b)) .
+fromSecond((b, c, d)) .
+
+rest((a, b, c, d)) .
+rest((b, c, d)) .
+rest((c, d)) .
+rest((d,)) .
+rest(()) .
+
+labeled(point(2)) .

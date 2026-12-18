@@ -1,0 +1,18 @@
+% An export with formats writes forms for other tools. `json` writes the
+% values that JSON has as they are: strings, numbers, booleans, a tuple
+% as an array and a map as an object. A row with any other value there,
+% such as the IRI in the details of the gift, is left out with a warning.
+% `nemo` and `langstring` write a string that holds the value in Nemo's
+% syntax. `double` writes a JSON number, or a string for `INF`, `-INF`
+% and `NaN`, for which JSON has no number. The case `formats-read-back`
+% reads the file back with the same formats.
+
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+offer("coffee", {"origin": "Peru", "roast": ("medium", 3)}, <http://example.org/coffee>, "Kaffee"@de, 2.5E0) .
+offer("ebook", {"pages": 120, "formats": ("epub", "pdf")}, ebook(42), "Buch"@de, "INF"^^xsd:double) .
+offer("gift", {"for": <http://example.org/alice>}, gift, "Geschenk"@de, 1.5E0) .
+
+@export offer to json { resource: "offers.json",
+    columns: ("name", "details", "id", "title", "stock"),
+    format: (string, json, nemo, langstring, double) } .

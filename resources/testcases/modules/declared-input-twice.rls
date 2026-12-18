@@ -1,0 +1,20 @@
+% A module that declares its input with `@declare` can be used twice over one
+% predicate: the declaration is the module's, and the names it gives are the
+% module's own.
+
+@module targets {
+    @input edge .
+    @declare edge(source: int, target: int) .
+    @output reached .
+    reached(?y) :- edge(target: ?y) .
+}
+
+link(1, 2) .
+
+@use targets { edge: link } as first .
+@use targets { edge: link } as second .
+
+t(?x) :- first::reached(?x) .
+t(?x) :- second::reached(?x) .
+
+@output t .

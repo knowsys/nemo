@@ -1,0 +1,4 @@
+regionOf("Dresden"@en-x-q59342809, "en-x-q59342809") .
+regionOf("color"@en, "en") .
+regionOf("color"@en-us, "en-us") .
+regionOf("colour"@en-gb, "en-gb") .

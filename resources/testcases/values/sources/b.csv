@@ -1,0 +1,9 @@
+<Some%20Constant%20With%20Spaces>
+AnotherConstant
+<YetAnotherConstant>
+"""A string with white spaces, which keeps its quotes in the CSV file"""
+"""String Litral""^^<http://www.w3.org/2001/XMLSchema#string>"
+"""Another String Literal"""
+""""""
+"""12345""^^<http://www.w3.org/2001/XMLSchema#integer>"
+6789

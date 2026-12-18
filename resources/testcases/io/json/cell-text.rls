@@ -1,0 +1,13 @@
+% A column with a format other than `any` and `json` reads the text of
+% its cell as it reads a cell of a CSV file: the content of a JSON
+% string, or the spelling of a number or a boolean. So `"19.99"` and
+% `19.99` are the same decimal, `"INF"` is a double, a language string is
+% written in quotes with its tag, `nemo` reads one term in Nemo's syntax,
+% and `iri` reads an IRI without brackets. An array or an object in such
+% a column makes its row malformed, as the price of the ink does.
+
+@import product from json { resource: "sources/products.json",
+    columns: ("name", "price", "stock", "title", "spec", "page"),
+    format: (string, decimal, double, langstring, nemo, iri) } .
+
+@output product .

@@ -1,0 +1,4 @@
+[
+{"name": "coffee", "details": {"origin": "Peru", "roast": ["medium", 3]}, "id": "<http://example.org/coffee>", "title": "\"Kaffee\"@de", "stock": 2.5},
+{"name": "ebook", "details": {"formats": ["epub", "pdf"], "pages": 120}, "id": "ebook(42)", "title": "\"Buch\"@de", "stock": "INF"}
+]

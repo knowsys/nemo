@@ -1,0 +1,24 @@
+% A module's input may have a type name of the module. Values without a type
+% name fit it, and so do values that the using program declares under that
+% type name, written with the alias of the module.
+
+@module distances {
+    @type meters = int .
+    @input dist(meters) .
+    @declare long(meters) .
+    @output long .
+    long(?d) :- dist(?d), ?d > 100 .
+}
+
+@use distances { dist: walked } as on_foot .
+@use distances { dist: driven } as by_car .
+
+@declare walked(on_foot::meters) .
+walked(50) .
+walked(150) .
+driven(2000) .
+
+far(?x) :- on_foot::long(?x) .
+far(?x) :- by_car::long(?x) .
+
+@output far .

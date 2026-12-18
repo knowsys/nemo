@@ -1,0 +1,8 @@
+% The atoms with existential variables of a mixed head may have no
+% universal variable. One null then serves every match, whatever the
+% datalog atom receives.
+
+a(1, u) .
+a(2, v) .
+
+d(?x), s(!z) :- a(?x, ?w) .

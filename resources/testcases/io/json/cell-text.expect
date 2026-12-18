@@ -1,0 +1,2 @@
+product("ebook", 19.99, "INF"^^<http://www.w3.org/2001/XMLSchema#double>, "Buch"@de, <http://example.org/epub>, <http://example.org/ebook>) .
+product("pen", 19.99, 120d, "Stift"@de, box(14, 1), <http://example.org/pen>) .

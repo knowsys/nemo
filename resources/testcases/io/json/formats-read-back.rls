@@ -1,0 +1,9 @@
+% The file that the case `formats-export` writes, read back with the same
+% formats, gives the rows that it was written from, but for the gift,
+% which the export left out.
+
+@import offer from json { resource: "formats-export/offers.json",
+    columns: ("name", "details", "id", "title", "stock"),
+    format: (string, json, nemo, langstring, double) } .
+
+@output offer .

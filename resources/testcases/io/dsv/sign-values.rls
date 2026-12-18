@@ -1,0 +1,7 @@
+% Regression test for https://github.com/knowsys/nemo/issues/581: the
+% cells `+`, `-`, `+.` and `-.` look like the start of a number and
+% used to crash the `nemo` format. They are not terms but bare names,
+% each the IRI with its text. A `string` column reads them as strings.
+
+@import sign from csv { resource: "sources/sign.csv", format: (nemo,)} .
+@import signText from csv { resource: "sources/sign.csv", format: (string,)} .
