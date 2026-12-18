@@ -129,7 +129,7 @@ impl<'a> InputReader<'a> {
 
             match self.encode_imported_rows(block) {
                 Ok(rows) => encoded.push(rows),
-                Err(problem) => self.validator.report_data_problem(problem)?,
+                Err(problem) => self.validator.report_data_problem(problem),
             }
         }
 

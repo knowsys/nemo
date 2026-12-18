@@ -7,17 +7,13 @@
 //! A node may select facts, by their terms or by their entry ids, and may ask for a slice of
 //! its facts.
 
-use std::{collections::HashMap, ops::ControlFlow};
+use std::collections::HashMap;
 
-use nemo_physical::{
-    diagnostics::Diagnostic,
-    management::{ColumnOrder, Revision, TableId},
-    storage::StorageValue,
-};
+use nemo_physical::{diagnostics::Diagnostic, value::DataValue};
 
 use crate::{
     diagnostics::{EngineError, TraceError},
-    engine::Engine,
+    engine::{Engine, stores::decode_stored, trace::query::facts::StoredFacts},
     model::{Atom, Directive, Identifier, Literal, Rule, Statement, Term},
     pipeline::StatementId,
     trace::query::{EntriesQuery, EntryQuery, Pagination, QueryChildren, QueryNode},
@@ -39,11 +35,9 @@ pub(super) struct TreeNode {
     pub(super) address: Vec<usize>,
     /// The node's predicate, by resolved name.
     pub(super) predicate: String,
-    /// The predicate's number of columns.
-    pub(super) arity: usize,
-    /// The facts that the request selects, as rows encoded by the engine's dictionary,
-    /// or `None` if it selects none, and the node may have any fact of its predicate.
-    pub(super) selection: Option<Vec<Vec<StorageValue>>>,
+    /// The facts that the request selects, or `None` if it selects none,
+    /// and the node may have any fact of its predicate.
+    pub(super) selection: Option<Vec<Vec<DataValue>>>,
     /// The requested slice.
     pub(super) page: Option<Pagination>,
     /// The written rule that expands the node, and the head that derives its facts.
@@ -146,7 +140,6 @@ impl QueryTree {
         self.nodes.push(TreeNode {
             address,
             predicate,
-            arity,
             selection,
             page: entries.and_then(|entries| entries.pagination),
             expanded: None,
@@ -233,12 +226,24 @@ impl QueryTree {
         self.nodes[node].children = children.clone();
         Ok(children)
     }
+
+    /// Returns the children of a node that have the premises of its derivations,
+    /// one per positive literal of the expanding rule.
+    pub(super) fn premise_children(&self, node: usize) -> &[usize] {
+        let children = &self.nodes[node].children;
+        let listings = children
+            .iter()
+            .filter(|&&child| self.nodes[child].listing)
+            .count();
+
+        &children[..children.len() - listings]
+    }
 }
 
 /// Returns the written rule that an expansion names by its statement index.
 ///
 /// Fails for an id that names no rule, and for the fetch rule of a bound import.
-pub(super) fn named_rule(engine: &Engine, id: usize) -> Result<(StatementId, Rule), Diagnostic> {
+fn named_rule(engine: &Engine, id: usize) -> Result<(StatementId, Rule), Diagnostic> {
     let unknown = || TraceError::UnknownRule { rule: id }.diagnostic();
     let pipeline = engine.pipeline();
     let statement = pipeline.written_statement(id).ok_or_else(unknown)?;
@@ -277,7 +282,7 @@ fn check_head(
 }
 
 /// Returns the atoms of a rule's positive literals, in body order.
-pub(super) fn positive_literals(rule: &Rule) -> Vec<&Atom> {
+fn positive_literals(rule: &Rule) -> Vec<&Atom> {
     rule.body
         .iter()
         .filter_map(|literal| match literal {
@@ -288,7 +293,7 @@ pub(super) fn positive_literals(rule: &Rule) -> Vec<&Atom> {
 }
 
 /// Returns the atoms of a rule's negated literals, in body order.
-pub(super) fn negated_literals(rule: &Rule) -> Vec<&Atom> {
+fn negated_literals(rule: &Rule) -> Vec<&Atom> {
     rule.body
         .iter()
         .filter_map(|literal| match literal {
@@ -298,24 +303,24 @@ pub(super) fn negated_literals(rule: &Rule) -> Vec<&Atom> {
         .collect()
 }
 
-/// Returns the rows that a node's request selects, encoded by the engine's dictionary,
-/// or `None` if it selects none.
+/// Returns the facts that a node's request selects, or `None` if it selects none.
 ///
 /// A selection by terms gets the checks that a fact of the program gets.
-/// A selection by entry id picks the fact at that position of the predicate's stored order,
-/// which needs the predicate to be kept in full.
+/// A selection by entry id picks the fact at that position among the stored rows of the
+/// predicate, which needs its facts to have entry ids
+/// (see [entry_id_table](Engine::entry_id_table)).
 fn select(
     engine: &mut Engine,
     predicate: &str,
     arity: usize,
     entries: Option<&EntriesQuery>,
-) -> Result<Option<Vec<Vec<StorageValue>>>, Diagnostic> {
+) -> Result<Option<Vec<Vec<DataValue>>>, Diagnostic> {
     let queries = entries.map_or(&[][..], |entries| entries.queries.as_slice());
     if queries.is_empty() {
         return Ok(None);
     }
 
-    let mut rows = Vec::with_capacity(queries.len());
+    let mut facts = Vec::with_capacity(queries.len());
     for query in queries {
         match query {
             EntryQuery::Terms(text) => {
@@ -329,48 +334,41 @@ fn select(
                     .diagnostic());
                 }
 
-                let values = engine.ground_selection(predicate, terms)?;
-                let row: Option<Vec<StorageValue>> = values
-                    .iter()
-                    .map(|value| engine.stores.dictionary.encode(value.as_ref()))
-                    .collect();
-                rows.extend(row);
+                facts.push(engine.ground_selection(predicate, terms)?);
             }
             EntryQuery::Entry(id) => {
-                let Some(registered) = engine.entry_id_table(predicate) else {
+                if engine.entry_id_table(predicate).is_none() {
                     return Err(TraceError::EntriesNotKept {
                         predicate: predicate.to_owned(),
                     }
                     .diagnostic());
-                };
-                let row = row_at(engine, registered.table, *id).ok_or_else(|| {
+                }
+                let fact = stored_fact(engine, predicate, *id).ok_or_else(|| {
                     TraceError::UnknownEntry {
                         predicate: predicate.to_owned(),
                         id: *id,
                     }
                     .diagnostic()
                 })?;
-                rows.push(row);
+                facts.push(fact);
             }
         }
     }
 
-    Ok(Some(rows))
+    Ok(Some(facts))
 }
 
-/// Returns the stored row at position `id` of a table's rows in their own column order,
-/// which is the order that entry ids count in.
-fn row_at(engine: &mut Engine, table: TableId, id: usize) -> Option<Vec<StorageValue>> {
-    let manager = &mut engine.stores.manager;
-    let identity = ColumnOrder::identity(manager.arity(table));
-    let range = Revision(0)..Revision(engine.run.step.max(1));
-    manager.ensure_order(table, range.clone(), &identity);
-    let mut found = None;
-    manager.for_each_row_from(table, range, &identity, id, |row| {
-        found = Some(row.to_vec());
-        ControlFlow::Break(())
-    });
-    found
+/// Returns the stored fact with the given entry id,
+/// which is its position among the stored rows of its predicate.
+fn stored_fact(engine: &mut Engine, predicate: &str, id: usize) -> Option<Vec<DataValue>> {
+    let stored = StoredFacts::of(engine, predicate)?;
+    let row = stored.rows(engine, id, 1).pop()?;
+    let dictionary = &engine.stores.dictionary;
+    let values = row
+        .into_iter()
+        .map(|value| decode_stored(dictionary, value).to_owned());
+
+    Some(values.collect())
 }
 
 /// Parses the terms of a selection, which are written as the terms of an atom,

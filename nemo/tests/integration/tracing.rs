@@ -1334,3 +1334,20 @@ fn a_path_is_checked_as_the_predicate_that_it_names() {
         .expect_err("only the rows of `m::p` that the rule can use are kept");
     assert_eq!(problem.code(), codes::NOT_KEPT_IN_FULL, "{problem:?}");
 }
+
+/// A variable that the head combines with an aggregate is a group variable,
+/// so a fact is traced to the matches of its own group.
+#[test]
+fn an_aggregate_is_traced_to_the_group_that_its_value_comes_from() {
+    let mut engine = run("
+        edge(a, b, 10) . edge(a, c, 10) . edge(a, d, 20) .
+        load(?x, #count(?y) + ?w) :- edge(?x, ?y, ?w) .
+    ");
+    let response = trace(&mut engine, "load(a, 21) .");
+    check(&mut engine, &response);
+    let proof = response.proof(0).expect("the fact holds");
+    let summary = proof.derivation().and_then(|derived| derived.aggregate);
+    assert_eq!(summary.map(|summary| summary.matches), Some(1));
+    let premises: Vec<&str> = proof.premises().map(|premise| premise.fact()).collect();
+    assert_eq!(premises, ["edge(a, d, 20)"]);
+}

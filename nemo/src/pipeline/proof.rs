@@ -91,10 +91,6 @@ pub enum Justification {
     Input,
     /// The fact follows from premises by an instance of a statement.
     Derived(RuleInstance),
-    /// The proof leaves out how the fact holds.
-    ///
-    /// A proof that follows derivations for a bounded number of levels ends at such facts.
-    LeftOut,
 }
 
 /// An instance of a statement, which derives a fact from premises.

@@ -206,8 +206,7 @@ impl Engine {
     /// `refused` says what the method that calls this does, in the words of a diagnostic,
     /// as `setting the program` or `giving facts`.
     /// The diagnostic names no method, since the frontends name their methods differently.
-    /// The calling method would change the program or the stored data, or run a program of
-    /// its own.
+    /// The calling method would change the program or the stored data.
     pub(super) fn refuse_while_suspended(&self, refused: &str) -> Result<(), Diagnostic> {
         let Some(suspension) = &self.suspension else {
             return Ok(());

@@ -863,7 +863,6 @@ impl Engine {
                 let rule = &program.rules[index];
                 Self::head_tables(rule).chain(Self::read_tables(rule))
             })
-            .filter(|table| !self.run.read_only.contains(table))
             .collect();
         for table in tables {
             self.consolidate_table(table, &walls, MergePolicy::TwoLevel);

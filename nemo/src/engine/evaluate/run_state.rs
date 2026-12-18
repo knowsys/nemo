@@ -37,12 +37,6 @@ pub(in crate::engine) struct RunState {
     /// The next run drops their derived rows, and treats them as dropped tables:
     /// the rules that read them start over (see `drop_invalidated`).
     pub(in crate::engine) invalidated: HashSet<TableId>,
-    /// The tables that the run reads and must leave as they are,
-    /// which consolidation does not merge.
-    ///
-    /// They are the loaded program's tables while a node query runs its own program on the
-    /// engine's stores.
-    pub(in crate::engine) read_only: HashSet<TableId>,
     /// Whether the last run reached the fixpoint,
     /// and no change since left something to read or derive.
     ///

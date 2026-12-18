@@ -18,7 +18,10 @@ use nemo::{
         Transformations,
     },
     telemetry::Recorder,
-    trace::query::{TableEntriesForTreeNodesQuery, TreeForTableQuery},
+    trace::query::{
+        EntriesQuery, EntryQuery, QueryChildren, QueryNode, TableEntriesForTreeNodesQuery,
+        TreeForTableQuery,
+    },
 };
 
 use crate::common::{arities, extend, parse, roles, rows};
@@ -796,12 +799,21 @@ fn an_extension_that_drops_an_import_rebuilds_its_predicate() {
     assert_eq!(rows(&mut engine, "kind"), ["2", "4"]);
 }
 
-/// A transformation that narrows the rule of `r` to the pairs that start at `a`,
+/// A transformation that narrows the rule of `r` to the facts that start at `a`,
 /// which is all that the protected `out` reads of `r`.
 ///
-/// It does not say that it keeps `r` whole, so a node query derives `r` again.
+/// It does not say that it keeps `r` whole,
+/// so the engine takes the stored facts of `r` for a part of its facts.
 /// Its record is the narrowed rule and the written rule, if it narrowed one.
-struct NarrowedStart;
+struct NarrowedStart {
+    /// The rule that takes the place of the rule of `r`.
+    narrowed: &'static str,
+}
+
+/// The transformation that narrows the rule of `r` to the pairs of `e` that start at `a`.
+const NARROWED_TO_PAIRS_FROM_A: NarrowedStart = NarrowedStart {
+    narrowed: "r(a, ?y) :- e(a, ?y) .",
+};
 
 impl Transformation for NarrowedStart {
     type TransformationRecord = Option<(StatementId, StatementId)>;
@@ -815,7 +827,7 @@ impl Transformation for NarrowedStart {
         for id in commit.ids() {
             if matches!(commit.statement(id), Statement::Rule(rule) if rule.head[0].predicate == r)
             {
-                let narrowed = Rule::parse("r(a, ?y) :- e(a, ?y) .").expect("the rule parses");
+                let narrowed = Rule::parse(self.narrowed).expect("the rule parses");
                 let narrowed = commit.replace(id, Statement::Rule(narrowed));
                 return Some((narrowed, id));
             }
@@ -864,13 +876,68 @@ impl Transformation for NarrowedStart {
     }
 }
 
-/// A node query shows what the written program derives,
-/// also for a predicate that a transformation narrowed and did not keep whole:
-/// the query derives it again, and the facts that the engine did not store have no entry id.
+/// A shape over a rule that a transformation split has the facts of the written rule,
+/// whatever its depth.
 #[test]
-fn a_query_derives_a_narrowed_predicate_again() {
+fn a_shape_over_a_split_rule_has_the_facts_of_the_written_rule() {
+    let chain: String = (0..50)
+        .map(|n| format!("next({n}, {}) . mark({}) . ", n + 1, n + 1))
+        .collect();
     let mut engine = Engine::new();
-    push_transformation(&mut engine, NarrowedStart);
+    push_transformation(&mut engine, SplitBodies);
+    engine
+        .set_program(parse(&format!(
+            "{chain} conn(0) . conn(?y) :- conn(?x), next(?x, ?y), mark(?y) ."
+        )))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    for depth in [1, 2, 5, 40] {
+        let mut shape = QueryNode::default();
+        for _ in 0..depth {
+            shape = QueryNode {
+                table_entries: None,
+                child_information: Some(QueryChildren {
+                    rule: 101,
+                    head_index: 0,
+                    children: vec![shape],
+                }),
+            };
+        }
+        let response = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "conn".into(),
+                table_entries: Some(EntriesQuery {
+                    queries: vec![EntryQuery::Terms("50".into())],
+                    pagination: None,
+                }),
+                child_information: shape.child_information,
+            })
+            .expect("the query answers");
+        let facts = |address: &[usize]| -> Vec<String> {
+            let node = response
+                .iter()
+                .find(|node| node.address_in_tree == address)
+                .expect("the node is answered");
+            let entries = node.table_entries.entries.iter();
+            entries.map(|entry| entry.term_tuple.join(", ")).collect()
+        };
+        assert_eq!(facts(&[]), ["50"], "depth {depth}");
+        assert_eq!(
+            facts(&vec![0; depth]),
+            [(50 - depth).to_string()],
+            "depth {depth}"
+        );
+    }
+}
+
+/// A node query shows what the run derived.
+/// Of a predicate that a transformation narrowed and did not keep whole, these are not all
+/// facts that the written program derives, and the node has no others.
+#[test]
+fn a_query_shows_the_derived_part_of_a_narrowed_predicate() {
+    let mut engine = Engine::new();
+    push_transformation(&mut engine, NARROWED_TO_PAIRS_FROM_A);
     engine
         .set_program(parse(
             "e(a, b) . e(c, d) .\n\
@@ -905,10 +972,79 @@ fn a_query_derives_a_narrowed_predicate_again() {
         .iter()
         .map(|entry| (entry.term_tuple.join(", "), entry.entry_id.is_some()))
         .collect();
-    assert_eq!(
-        facts,
-        [("a, b".to_owned(), true), ("c, d".to_owned(), false)]
-    );
+    assert_eq!(facts, [("a, b".to_owned(), true)]);
+    assert!(!response[0].table_entries.pagination.more_entries_exist);
+
+    // The same holds for the facts that a rule derived, and for a selection.
+    let expanded = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "r".into(),
+            table_entries: None,
+            child_information: Some(QueryChildren {
+                rule: 2,
+                head_index: 0,
+                children: Vec::new(),
+            }),
+        })
+        .expect("the query answers");
+    assert_eq!(expanded[0].table_entries.entries.len(), 1);
+    assert!(!expanded[0].table_entries.pagination.more_entries_exist);
+
+    let selected = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "r".into(),
+            table_entries: Some(EntriesQuery {
+                queries: vec![EntryQuery::Terms("c, d".into())],
+                pagination: None,
+            }),
+            child_information: None,
+        })
+        .expect("the query answers");
+    assert!(selected[0].table_entries.entries.is_empty());
+    assert!(!selected[0].table_entries.pagination.more_entries_exist);
+}
+
+/// A fact of an aggregate has every match of its group,
+/// also if the engine stores only a part of the facts of its predicate.
+#[test]
+fn an_aggregate_of_a_narrowed_predicate_shows_its_matches() {
+    let mut engine = Engine::new();
+    let counts_from_a = NarrowedStart {
+        narrowed: "r(a, #count(?y)) :- e(a, ?y) .",
+    };
+    push_transformation(&mut engine, counts_from_a);
+    engine
+        .set_program(parse(
+            "e(a, b) . e(a, c) . e(d, e) .\n\
+             r(?x, #count(?y)) :- e(?x, ?y) .\n\
+             out(?n) :- r(a, ?n) .\n\
+             @output out .",
+        ))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    let response = engine
+        .tree_for_table(TreeForTableQuery {
+            predicate: "out".into(),
+            table_entries: None,
+        })
+        .expect("the query answers");
+    let counted = &response
+        .child_information
+        .expect("a rule derived `out`")
+        .children[0];
+    let matches = &counted
+        .child_information
+        .as_ref()
+        .expect("a rule derived `r`")
+        .children[0];
+    let facts: Vec<String> = matches
+        .table_entries
+        .entries
+        .iter()
+        .map(|entry| entry.term_tuple.join(", "))
+        .collect();
+    assert_eq!(facts, ["a, b", "a, c"]);
 }
 
 /// The facts of a predicate that a transformation narrowed and did not keep whole cannot be read,
@@ -917,7 +1053,7 @@ fn a_query_derives_a_narrowed_predicate_again() {
 #[test]
 fn the_facts_of_a_narrowed_predicate_are_not_read() {
     let mut engine = Engine::new();
-    push_transformation(&mut engine, NarrowedStart);
+    push_transformation(&mut engine, NARROWED_TO_PAIRS_FROM_A);
     engine
         .set_program(parse(
             "e(a, b) . e(c, d) .\n\

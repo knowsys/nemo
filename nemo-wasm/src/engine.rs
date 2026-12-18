@@ -885,6 +885,8 @@ impl NemoEngine {
     ///
     /// The response, also a plain object, contains the facts that the query selects,
     /// with their derivations expanded.
+    /// Like `trace`, the query reads only the facts that `reason` stored,
+    /// and so needs no data from the network.
     /// The query and the response use the web application's camelCase keys.
     /// Throws for a query that does not have the shape the web application sends,
     /// or that the engine cannot answer.
@@ -903,7 +905,8 @@ impl NemoEngine {
     /// application sends it, given as a plain object.
     ///
     /// The response is an array of plain objects, one for each node of the tree that the
-    /// query describes, with the node's facts, parents before children.
+    /// query describes, parents before children.
+    /// A node has the facts whose derivations fit the tree.
     /// The query and the response use the web application's camelCase keys.
     /// Throws as `treeForTable` does.
     #[wasm_bindgen(js_name = "tableEntriesForTreeNodes")]

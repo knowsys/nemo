@@ -127,29 +127,6 @@ impl WrittenProgram {
         }
     }
 
-    /// Returns the predicates that the statements of another program define beyond this one's.
-    ///
-    /// `pipeline` is the pipeline of this written program.
-    /// `statements` are those of a program that the engine wrote in its place:
-    /// each has the span of the written statement that it copies or stands for.
-    pub(crate) fn made_by<'a>(
-        &self,
-        pipeline: &'a Pipeline,
-        statements: impl Iterator<Item = &'a Statement>,
-    ) -> TransformationMadePredicates {
-        let written = || {
-            pipeline
-                .statements(pipeline.written())
-                .map(|(_, statement)| statement)
-        };
-        TransformationMadePredicates::among(
-            written(),
-            statements,
-            &NameScope::of(written()),
-            &self.predicates,
-        )
-    }
-
     /// Returns whether the written program names a predicate, by its
     /// resolved name.
     pub(crate) fn names(&self, predicate: &str) -> bool {

@@ -1,29 +1,28 @@
 //! The evaluation of the derivation-structure queries of [trace::query](crate::trace::query).
 //!
 //! A query describes a tree over the written program,
-//! and its answer is every instance of the written rules that fits the tree,
-//! over the facts that the written program derives.
-//! The engine answers it with a program of its own (see [program]),
-//! which it runs on its stores in place of the loaded program and undoes afterwards
-//! ([run_query_program](Engine::run_query_program)).
-//! The query program reads the predicates that are kept in full from the store,
-//! and derives every other predicate again.
+//! and its answer is the part of the run's derivations that fits the tree.
+//! The engine finds the derivations with the proof search of a [trace](Engine::trace)
+//! (see [derivations]), so a query reads only the facts that the run stored.
 //!
 //! A *shaped* request (`tableEntriesForTreeNodes`) gives the tree,
-//! and one program computes the facts of all its nodes.
+//! and the derivations are compared with its shape (see [fitting]).
 //! An *expanded* request (`treeForTable`) gets its tree from the server,
-//! which shapes it after the derivations of the selected facts (see [expand]),
-//! and is then answered as the shaped request of that tree.
+//! which shapes it after the derivations of the selected facts (see [expand]).
 //!
 //! The submodules:
 //!
 //! - [request] validates the request into a tree over the written program.
-//! - [program] writes the query program.
+//! - [derivations] traces facts.
+//! - [fitting] answers a shaped request.
 //! - [expand] shapes the tree of an expanded request.
+//! - [facts] holds the facts of a node, and reads the stored facts of a predicate.
 //! - [response] assembles the protocol types.
 
+mod derivations;
 mod expand;
-mod program;
+mod facts;
+mod fitting;
 mod request;
 mod response;
 
@@ -35,14 +34,12 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
-        staging::{PredicateReading, ReadRequest},
         trace::query::{
-            program::tree_program,
+            facts::{FactPage, NodeFacts, stored_page},
             request::{QueryTree, neighborhoods},
             response::ResponseAssembly,
         },
     },
-    model::Identifier,
     trace::query::{
         NodeResponse, Pagination, TableEntriesForTreeNodesQuery, TreeForTableQuery,
         TreeForTableResponse,
@@ -60,6 +57,12 @@ const MAX_DEPTH: usize = 32;
 /// so the depth bound alone allows exponentially many nodes.
 const MAX_NODES: usize = 1024;
 
+/// The largest number of facts of a root that a query traces,
+/// counted from the start of the root's slice for a shaped request.
+///
+/// Every one of them takes time and memory.
+const MAX_TRACED: usize = 1_000;
+
 /// Answers a `treeForTable` query against an engine at the fixpoint.
 pub(crate) fn tree_for_table(
     engine: &mut Engine,
@@ -71,10 +74,10 @@ pub(crate) fn tree_for_table(
     } = query;
 
     let mut tree = QueryTree::root(engine, predicate, table_entries.as_ref())?;
-    expand::grow(engine, &mut tree)?;
+    let facts = expand::grow(engine, &mut tree)?;
+    let pages = pages(engine, &tree, &facts);
     let neighborhoods = neighborhoods(engine);
-    let readings = answer(engine, &tree)?;
-    Ok(ResponseAssembly::new(engine, &tree, &readings, &neighborhoods).tree(0))
+    Ok(ResponseAssembly::new(engine, &tree, &pages, &neighborhoods).tree(0))
 }
 
 /// Answers a `tableEntriesForTreeNodes` query against an engine at the fixpoint.
@@ -92,28 +95,35 @@ pub(crate) fn table_entries_for_tree_nodes(
     if let Some(expansion) = &child_information {
         tree.shape(engine, 0, expansion)?;
     }
+    let facts = fitting::fitting_facts(engine, &tree)?;
+    let pages = pages(engine, &tree, &facts);
     let neighborhoods = neighborhoods(engine);
-    let readings = answer(engine, &tree)?;
-    Ok(ResponseAssembly::new(engine, &tree, &readings, &neighborhoods).flat())
+    Ok(ResponseAssembly::new(engine, &tree, &pages, &neighborhoods).flat())
 }
 
-/// Computes the facts of a tree's nodes, and returns what the response needs of them:
-/// each node's number of facts and its requested slice.
-fn answer(engine: &mut Engine, tree: &QueryTree) -> Result<Vec<PredicateReading>, Diagnostic> {
-    let written = tree_program(engine, tree);
-    let reads: Vec<ReadRequest> = written
-        .facts
+/// Returns the requested slice of each node's facts, by node.
+///
+/// `facts` has the facts that the derivations give a node,
+/// or `None` for a node whose facts are the stored ones of its predicate.
+/// The tables of the nodes' predicates are arranged for the entry ids of the facts
+/// (see [arrange_for_entry_ids]).
+fn pages(engine: &mut Engine, tree: &QueryTree, facts: &[Option<NodeFacts>]) -> Vec<FactPage> {
+    let pages = tree
+        .nodes
         .iter()
+        .zip(facts)
         .enumerate()
-        .map(|(node, facts)| ReadRequest {
-            predicate: name(facts),
-            page: page(tree, node),
+        .map(|(index, (node, facts))| {
+            let page = page(tree, index);
+            match facts {
+                Some(facts) => facts.page(page),
+                None => stored_page(engine, &node.predicate, node.selection.as_deref(), page),
+            }
         })
         .collect();
-    let readings = engine.run_query_program(written.program, &reads)?;
 
     arrange_for_entry_ids(engine, tree);
-    Ok(readings)
+    pages
 }
 
 /// Returns the slice of its facts that a node asks for, which is all of them by default.
@@ -122,14 +132,6 @@ fn page(tree: &QueryTree, node: usize) -> Pagination {
         start: 0,
         count: usize::MAX,
     })
-}
-
-/// Returns the name of a predicate of a query program.
-fn name(predicate: &Identifier) -> String {
-    match predicate {
-        Identifier::Iri(name) => name.clone(),
-        other => other.to_string(),
-    }
 }
 
 /// Arranges the tables of the stored predicates of a tree's nodes in the order that entry ids

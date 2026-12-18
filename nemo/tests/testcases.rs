@@ -11,10 +11,9 @@
 //! Nulls compare up to one renaming across the whole case.
 //! A case with a sibling directory of its own name also compares the files its exports write
 //! against the files there, line by line in any order.
-//! The node queries of the explanation view then ask about every predicate that rules and
-//! facts give facts,
-//! and about each rule that derives it: a query may refuse, but must neither panic nor fail
-//! with an internal error.
+//! The queries of the explanation view then ask about every predicate that rules and facts
+//! give facts, and about each rule that derives it, and each of them must be answered.
+//! A query that gives the shape of a predicate's tree must list the facts of that tree.
 //!
 //! With `NEMO_BLESS` set, the results are written as the expectations instead of compared.
 //! `NEMO_TESTCASES` points the harness at another corpus directory.
@@ -30,10 +29,13 @@ use libtest_mimic::{Arguments, Failed, Trial};
 use nemo::{
     engine::{Engine, PredicateSelection},
     model::{Directive, Identifier, Program, Statement},
-    trace::query::{QueryChildren, TableEntriesForTreeNodesQuery, TreeForTableQuery},
+    trace::query::{
+        QueryChildren, QueryNode, TableEntries, TableEntriesForTreeNodesQuery, TreeForTableQuery,
+        TreeForTableResponse,
+    },
 };
 use nemo_physical::{
-    diagnostics::{Code, Diagnostic, Severity},
+    diagnostics::{Diagnostic, Severity},
     value::{DataValue, MapValue, TupleValue, ValueRef},
 };
 
@@ -122,11 +124,120 @@ fn run(program: &Path, bless: bool) -> Result<(), String> {
     check_node_queries(&mut engine)
 }
 
-/// Asks the node queries about every intensional predicate of a case:
-/// the tree of its facts, and the expansion of its facts by each rule that derives them.
+/// The facts that a query lists for one node.
+#[derive(Debug, PartialEq, Eq)]
+struct ListedFacts {
+    /// The node's predicate.
+    predicate: String,
+    /// The facts, sorted.
+    facts: Vec<Vec<String>>,
+}
+
+impl ListedFacts {
+    /// Returns the facts of a node, or `None` for a node that does not list all of its facts.
+    fn of(predicate: &str, entries: &TableEntries) -> Option<Self> {
+        if entries.pagination.more_entries_exist {
+            return None;
+        }
+
+        let mut facts: Vec<Vec<String>> = entries
+            .entries
+            .iter()
+            .map(|entry| entry.term_tuple.clone())
+            .collect();
+        facts.sort();
+        Some(Self {
+            predicate: predicate.to_owned(),
+            facts,
+        })
+    }
+}
+
+/// Returns the shape of a tree as a node of a query, which selects nothing.
+fn shape(tree: &TreeForTableResponse) -> QueryNode {
+    QueryNode {
+        table_entries: None,
+        child_information: tree
+            .child_information
+            .as_ref()
+            .map(|expansion| QueryChildren {
+                rule: expansion.rule.id,
+                head_index: expansion.rule.relevant_head_predicate_index,
+                children: expansion.children.iter().map(shape).collect(),
+            }),
+    }
+}
+
+/// Collects the facts of each node of a tree, by the node's address.
+fn collect_tree_facts(
+    tree: &TreeForTableResponse,
+    address: Vec<usize>,
+    facts: &mut BTreeMap<Vec<usize>, Option<ListedFacts>>,
+) {
+    let children = tree.child_information.iter().flat_map(|expansion| {
+        let children = expansion.children.iter().enumerate();
+        children.map(|(position, child)| {
+            let mut address = address.clone();
+            address.push(position);
+            (child, address)
+        })
+    });
+    for (child, address) in children {
+        collect_tree_facts(child, address, facts);
+    }
+
+    let listed = ListedFacts::of(&tree.predicate, &tree.table_entries);
+    facts.insert(address, listed);
+}
+
+/// Checks that the query which gives the shape of a predicate's tree lists the facts of the
+/// tree at every node of which the tree and the query both list all facts.
 ///
-/// A query may refuse what it does not explain,
-/// but an internal error fails the case, as a panic does.
+/// Each fact of the tree has the derivation that gave the tree its shape, so it fits the shape.
+fn check_shape_of_tree(engine: &mut Engine, tree: &TreeForTableResponse) -> Result<(), String> {
+    let predicate = &tree.predicate;
+    let nodes = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: predicate.clone(),
+            table_entries: None,
+            child_information: shape(tree).child_information,
+        })
+        .map_err(|problem| {
+            let reason = describe(problem);
+            format!("the query with the shape of the tree of `{predicate}`: {reason}")
+        })?;
+
+    let mut expected = BTreeMap::new();
+    collect_tree_facts(tree, Vec::new(), &mut expected);
+    for node in nodes {
+        let listed = ListedFacts::of(&node.predicate, &node.table_entries);
+        let address = node.address_in_tree;
+        let Some(expected) = expected.remove(&address) else {
+            return Err(format!(
+                "the tree of `{predicate}` has no node at {address:?}"
+            ));
+        };
+        if let (Some(listed), Some(expected)) = (listed, expected)
+            && listed != expected
+        {
+            return Err(format!(
+                "the node at {address:?} of the tree of `{predicate}` has {expected:?}, \
+                 and the query with the shape of the tree lists {listed:?}"
+            ));
+        }
+    }
+    if let Some(address) = expected.keys().next() {
+        return Err(format!(
+            "the query with the shape of the tree of `{predicate}` has no node at {address:?}"
+        ));
+    }
+
+    Ok(())
+}
+
+/// Asks the explanation view's queries about every intensional predicate of a case:
+/// the tree of its facts, the facts of a tree of that shape,
+/// and the expansion of its facts by each rule that derives them.
 fn check_node_queries(engine: &mut Engine) -> Result<(), String> {
     let derived: Vec<String> = engine
         .predicates()
@@ -135,20 +246,16 @@ fn check_node_queries(engine: &mut Engine) -> Result<(), String> {
         .map(|info| info.name)
         .collect();
     for predicate in derived {
-        let tree = engine.tree_for_table(TreeForTableQuery {
-            predicate: predicate.clone(),
-            table_entries: None,
-        });
-        let rules = match tree {
-            Ok(tree) => tree.possible_rules_below,
-            Err(problem) => {
-                refused(problem, &format!("the tree of `{predicate}`"))?;
-                continue;
-            }
-        };
+        let tree = engine
+            .tree_for_table(TreeForTableQuery {
+                predicate: predicate.clone(),
+                table_entries: None,
+            })
+            .map_err(|problem| format!("the tree of `{predicate}`: {}", describe(problem)))?;
+        check_shape_of_tree(engine, &tree)?;
 
-        for rule in rules {
-            let expansion = engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+        for rule in tree.possible_rules_below {
+            let query = TableEntriesForTreeNodesQuery {
                 predicate: predicate.clone(),
                 table_entries: None,
                 child_information: Some(QueryChildren {
@@ -156,23 +263,17 @@ fn check_node_queries(engine: &mut Engine) -> Result<(), String> {
                     head_index: rule.relevant_head_predicate_index,
                     children: Vec::new(),
                 }),
-            });
-            if let Err(problem) = expansion {
-                refused(
-                    problem,
-                    &format!("the expansion of `{predicate}` by rule {}", rule.id),
-                )?;
-            }
+            };
+            engine
+                .table_entries_for_tree_nodes(query)
+                .map_err(|problem| {
+                    let reason = describe(problem);
+                    format!(
+                        "the expansion of `{predicate}` by rule {}: {reason}",
+                        rule.id
+                    )
+                })?;
         }
-    }
-
-    Ok(())
-}
-
-/// Fails for an internal error of a node query, which names what was asked.
-fn refused(problem: Diagnostic, query: &str) -> Result<(), String> {
-    if problem.code() == Code::INTERNAL {
-        return Err(format!("{query}: {}", describe(problem)));
     }
 
     Ok(())

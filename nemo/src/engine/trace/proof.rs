@@ -12,10 +12,7 @@
 //! The premises of a witness were all added before the fact,
 //! so the search never meets a cycle, and it can remember every outcome.
 //! Only a fact of an aggregate head needs every row of its group, to summarize the group.
-//!
-//! A search can be bounded to the derivations of a number of levels,
-//! counted from the facts that it is asked for.
-//! A derived fact below these levels is then proven without its derivation.
+//! A search for the matches of a group proves such a fact once for each match.
 //!
 //! The submodules:
 //!
@@ -70,8 +67,6 @@ struct ProvenRow {
 enum Explanation {
     /// The fact was loaded, not derived.
     Loaded,
-    /// The fact was derived, below the levels that a bounded search follows.
-    LeftOut,
     /// The fact follows from the premises by a rule instance.
     Derived {
         /// The index of the rule in the compiled program.
@@ -95,16 +90,17 @@ enum Explanation {
     },
 }
 
-/// The proofs that the search found for the facts of one trace.
+/// The proofs that the search found, in one or several searches.
 ///
-/// The facts may be searched in several calls, and every proof is kept,
-/// so that a fact which several of them use is proven once.
+/// Every outcome is kept, so that a fact which several searches meet is proven once.
 #[derive(Debug, Default)]
-struct FoundProofs {
+pub(super) struct FoundProofs {
     /// The outcome of every fact that the search met.
     outcomes: search::Outcomes,
-    /// The proof of each requested fact, in the order of the requests,
-    /// or `None` for a fact that has none.
+    /// The proofs that [written](Self::written) states as one proof,
+    /// in the order in which they were requested:
+    /// for each requested fact its proof, or `None` if it has none,
+    /// and for a requested group one proof for each of its matches.
     requested: Vec<Option<Rc<ProvenRow>>>,
 }
 
@@ -117,26 +113,52 @@ pub(super) struct WrittenProof {
     pub(super) requested: Vec<Option<ProofNodeId>>,
 }
 
-/// Returns a proof over the written program for rows of a table, as a trace finds it,
-/// with the derivations of `levels` levels, counted from each row.
-///
-/// A row that the table does not store has no proof.
-pub(super) fn proof_of_rows(
-    engine: &mut Engine,
-    table: TableId,
-    rows: &[Vec<StorageValue>],
-    levels: usize,
-) -> Result<WrittenProof, Diagnostic> {
-    let mut found = FoundProofs::default();
-    let mut search = search::ProofSearch::over(engine, &mut found.outcomes)?.within(levels);
-    for row in rows {
-        found.requested.push(search.search(table, row)?);
-    }
-
-    Ok(found.written(engine))
+/// One proof over the written program with a root for each match of a fact's group.
+pub(super) struct WrittenGroupProof {
+    /// The proof, whose roots derive the same fact, each from another match.
+    pub(super) proof: ProofDag,
+    /// Whether the group has matches that the proof leaves out.
+    pub(super) cut: bool,
 }
 
 impl FoundProofs {
+    /// Returns a proof over the written program for rows of a table, as a trace finds it.
+    ///
+    /// A row that the table does not store has no proof.
+    pub(super) fn proof_of_rows(
+        &mut self,
+        engine: &mut Engine,
+        table: TableId,
+        rows: &[Vec<StorageValue>],
+    ) -> Result<WrittenProof, Diagnostic> {
+        self.requested.clear();
+        let mut search = search::ProofSearch::over(engine, &mut self.outcomes)?;
+        for row in rows {
+            self.requested.push(search.search(table, row)?);
+        }
+
+        Ok(self.written(engine))
+    }
+
+    /// Returns one proof over the written program with a root for each match of the group of a
+    /// fact of an aggregate head, for at most `limit` matches.
+    ///
+    /// The proof has no root for a fact that no aggregate head derived.
+    pub(super) fn proof_of_matches(
+        &mut self,
+        engine: &mut Engine,
+        table: TableId,
+        row: &[StorageValue],
+        limit: usize,
+    ) -> Result<WrittenGroupProof, Diagnostic> {
+        let mut search = search::ProofSearch::over(engine, &mut self.outcomes)?;
+        let search::GroupProofs { proofs, cut } = search.search_matches(table, row, limit)?;
+        self.requested = proofs.into_iter().map(Some).collect();
+        let WrittenProof { proof, .. } = self.written(engine);
+
+        Ok(WrittenGroupProof { proof, cut })
+    }
+
     /// Searches the proofs of more requested facts, given by table and decoded values.
     fn search(
         &mut self,
@@ -244,57 +266,4 @@ pub(super) fn targets(rule: &CompiledRule, table: TableId) -> bool {
                 .iter()
                 .any(|insert| insert.table == table)
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::{model::Fact, pipeline::Justification, testing::run};
-
-    /// A proof over a number of levels has the derivations of these levels,
-    /// and leaves out how the derived facts below them hold.
-    #[test]
-    fn a_bounded_proof_leaves_out_the_derivations_below_its_levels() {
-        let mut engine = run("
-            next(0, 1) . next(1, 2) . next(2, 3) . next(3, 4) .
-            conn(0) . conn(?y) :- conn(?x), next(?x, ?y) .
-        ");
-        let fact = Fact::parse("conn(4) .").expect("the fact parses");
-        let facts = engine
-            .ground_facts(&[fact])
-            .expect("the fact is of the program");
-        let (table, values) = &facts[0];
-        let row: Vec<StorageValue> = values
-            .iter()
-            .map(|value| engine.stores.dictionary.probe(value.as_ref()))
-            .collect::<Option<_>>()
-            .expect("the values are stored");
-
-        // `conn(4)` and `conn(3)` are within two levels, and `conn(2)` is below them.
-        let WrittenProof { proof, .. } =
-            proof_of_rows(&mut engine, *table, &[row], 2).expect("the search runs");
-        let nodes: Vec<(&str, &str)> = proof
-            .nodes()
-            .iter()
-            .map(|node| {
-                let holds = match node.justification {
-                    Justification::Input => "input",
-                    Justification::Derived(_) => "derived",
-                    Justification::LeftOut => "left out",
-                };
-                (node.predicate.as_str(), holds)
-            })
-            .collect();
-        assert_eq!(
-            nodes,
-            [
-                ("conn", "left out"),
-                ("next", "input"),
-                ("conn", "derived"),
-                ("next", "input"),
-                ("conn", "derived"),
-            ]
-        );
-    }
 }

@@ -117,7 +117,6 @@ impl SparqlRewriteRecord {
                     let &written = self.folded.get(&node.predicate)?;
                     Some(recover_folded(node, written, recovered, context))
                 }
-                Justification::LeftOut => None,
             }
         })
     }

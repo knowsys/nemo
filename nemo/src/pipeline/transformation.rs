@@ -43,9 +43,7 @@ pub trait Transformation: Send + Sync {
     /// The result has the same facts as roots, in the same order,
     /// and each of its nodes is derived by a statement of the program that the application
     /// read.
-    /// A node whose statement the application did not write keeps its statement,
-    /// and a node that [leaves out](crate::pipeline::Justification::LeftOut) how its fact holds
-    /// stays as it is.
+    /// A node whose statement the application did not write keeps its statement.
     /// The result does not depend on the values in the proof, which a transformation cannot read.
     fn recover_proof(
         &self,
@@ -57,8 +55,10 @@ pub trait Transformation: Send + Sync {
     /// Returns whether the program that an application wrote derives every fact that the
     /// program it read derives for a predicate, given by its resolved name.
     ///
-    /// A [trace query](crate::trace::query) reads the stored facts of such a predicate,
-    /// and derives any other predicate again from the written program.
+    /// The stored facts of such a predicate are all of its facts.
+    /// Of any other predicate the engine may have derived only a part:
+    /// the methods that return a predicate's facts refuse it,
+    /// and a [trace query](crate::trace::query) lists the part.
     /// The answer may be `false` for any predicate, which is always correct.
     /// A protected predicate is kept whole by every transformation, and is not asked about.
     fn keeps_whole(&self, record: &Self::TransformationRecord, predicate: &str) -> bool {

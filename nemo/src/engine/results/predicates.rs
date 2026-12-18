@@ -250,7 +250,7 @@ impl Engine {
     /// kept in full: with every column,
     /// and with every fact that the written program gives it.
     ///
-    /// The methods that read a predicate's facts read only such a predicate,
+    /// The result methods and a trace read only such a predicate,
     /// since the stored facts of any other are a part of what the program derives.
     ///
     /// # Errors
@@ -329,6 +329,38 @@ impl Engine {
             }),
             StoredExtent::Partial { .. } | StoredExtent::Absent | StoredExtent::Unneeded => None,
         }
+    }
+
+    /// Returns the table and the number of columns of a predicate of the program whose facts the
+    /// engine stores with every argument.
+    ///
+    /// The table can have only a part of the facts that the written program gives the predicate.
+    /// Returns `None` for a predicate that no output needs,
+    /// for one whose import the rules query at its endpoint,
+    /// and for one whose imports leave out an argument.
+    pub(crate) fn stored_facts_table(&self, predicate: &str) -> Option<Registered> {
+        self.loaded.as_ref()?;
+        let width = self.arity_of(predicate)?;
+        let table = match self.stored_extent(predicate) {
+            StoredExtent::Whole(table) | StoredExtent::Narrowed(table) => table,
+            StoredExtent::Partial { pruned, .. } if pruned.is_empty() => {
+                self.stores.predicates.get(predicate)?.table
+            }
+            StoredExtent::Partial { .. } | StoredExtent::Absent | StoredExtent::Unneeded => {
+                return None;
+            }
+        };
+
+        Some(Registered { table, width })
+    }
+
+    /// Returns whether the engine stores the facts of a predicate of the program without one or
+    /// more of their arguments, which the predicate's imports leave out.
+    pub(crate) fn stores_without_an_argument(&self, predicate: &str) -> bool {
+        matches!(
+            self.stored_extent(predicate),
+            StoredExtent::Partial { pruned, .. } if !pruned.is_empty()
+        )
     }
 
     /// Returns the names of the transformations that rewrote the engine's program and do not

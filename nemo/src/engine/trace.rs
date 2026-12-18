@@ -1,7 +1,8 @@
 //! Tracing why facts hold: the proof search over the stored tables,
 //! and the derivation-structure queries of [trace::query](crate::trace::query).
 //!
-//! Both resolve the requested facts with [ground_facts](Engine::ground_facts).
+//! A trace resolves its facts with [ground_facts](Engine::ground_facts),
+//! and a query its selections with [ground_selection](Engine::ground_selection).
 
 pub(super) mod proof;
 pub(super) mod query;
@@ -60,6 +61,29 @@ fn about_given_fact(problem: Diagnostic, fact: &Fact) -> Diagnostic {
         .fold(problem.without_labels(), |problem, note| {
             problem.with_note(note)
         })
+}
+
+/// Returns the values of a fact's terms.
+///
+/// Fails for a blank node that is neither the number of a null nor a label of the program,
+/// since it has no null.
+fn ground_values(evaluator: &TermEvaluator<'_>, fact: &Fact) -> Result<Vec<DataValue>, Diagnostic> {
+    let mut labels = Vec::new();
+    collect_blank_nodes(fact, &mut labels);
+    if let Some(label) = labels
+        .into_iter()
+        .find(|label| !evaluator.knows_blank_node(label))
+    {
+        return Err(TraceError::UnknownBlankNode {
+            label: label.to_owned(),
+        }
+        .diagnostic());
+    }
+
+    fact.terms
+        .iter()
+        .map(|term| evaluator.evaluate(term))
+        .collect()
 }
 
 impl Engine {
@@ -170,36 +194,12 @@ impl Engine {
             .diagnostic());
         }
 
-        // A blank node that is neither the number of a null nor a label of the program has
-        // no null.
-        let mut labels = Vec::new();
-        collect_blank_nodes(fact, &mut labels);
-        if let Some(label) = labels
-            .into_iter()
-            .find(|label| !evaluator.knows_blank_node(label))
-        {
-            return Err(TraceError::UnknownBlankNode {
-                label: label.to_owned(),
-            }
-            .diagnostic());
-        }
-
-        let values = fact
-            .terms
-            .iter()
-            .map(|term| evaluator.evaluate(term))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((table, values))
+        Ok((table, ground_values(evaluator, fact)?))
     }
 
-    /// Evaluates the terms of a node query's selection of facts of a predicate, given by its
-    /// resolved name.
+    /// Evaluates the terms of a trace query's selection of a fact of a predicate, given by its
+    /// resolved name, as the terms of a traced fact are evaluated: a blank node must name a null.
     ///
-    /// A selection of a predicate whose facts the engine stores all of gets the checks that a
-    /// traced fact gets.
-    /// The terms of any other selection are evaluated as the program's constants are,
-    /// and a blank node is refused, since it names a stored null and such a predicate's facts
-    /// are derived anew.
     /// The terms are given from outside the program, as the facts of
     /// [ground_facts](Self::ground_facts) are, and an error quotes them as a fact.
     pub(super) fn ground_selection(
@@ -208,26 +208,9 @@ impl Engine {
         terms: Vec<Term>,
     ) -> Result<Vec<DataValue>, Diagnostic> {
         let fact = Fact::new(Identifier::Iri(predicate.to_owned()), terms);
-        if self.whole_predicate(predicate).is_ok() {
-            let mut grounded = self.ground_facts(std::slice::from_ref(&fact))?;
-            let (_, values) = grounded.pop().expect("one fact grounds to one row");
-            return Ok(values);
-        }
-        let mut labels = Vec::new();
-        collect_blank_nodes(&fact, &mut labels);
-        if let Some(label) = labels.first() {
-            return Err(TraceError::UnknownBlankNode {
-                label: (*label).to_owned(),
-            }
-            .diagnostic());
-        }
+        let evaluator = self.term_evaluator().reading_null_numbers();
 
-        let evaluator = self.term_evaluator();
-        fact.terms
-            .iter()
-            .map(|term| evaluator.evaluate(term))
-            .collect::<Result<_, _>>()
-            .map_err(|problem| about_given_fact(problem, &fact))
+        ground_values(&evaluator, &fact).map_err(|problem| about_given_fact(problem, &fact))
     }
 
     /// Returns the text of written ground terms, as the engine writes their values,

@@ -145,16 +145,6 @@ pub(crate) enum ValidationPurpose<'a> {
         /// The names of the transformations that changed the program.
         transformations: &'a [&'static str],
     },
-    /// The validation of the program that the transformations made from a program that the
-    /// engine wrote to answer a node query, whose data is then stored for the query's run.
-    ///
-    /// It goes as for [Load](Self::Load), except that an error is returned as an internal
-    /// error: the query program had no validation of its own, and the query leaves the engine
-    /// as it was whatever happens, so its writer's bug need not end the process.
-    Query {
-        /// The names of the transformations that changed the program.
-        transformations: &'a [&'static str],
-    },
     /// A check.
     ///
     /// Every problem is reported, except one of something
@@ -308,16 +298,12 @@ impl<'a> Validator<'a> {
     /// Returns whether the validation is that of a program that the transformations made,
     /// whose data is then stored.
     fn is_staged(&self) -> bool {
-        matches!(
-            self.setup.purpose,
-            ValidationPurpose::Load { .. } | ValidationPurpose::Query { .. }
-        )
+        matches!(self.setup.purpose, ValidationPurpose::Load { .. })
     }
 
     /// Handles a problem with the program's statements according to the purpose.
     ///
-    /// A check and the validation of a written program report the problem and continue,
-    /// and the validation of a query program returns it as an internal error.
+    /// A check and the validation of a written program report the problem and continue.
     /// The validation of a program that is loaded returns it if a problem with the program's
     /// data was reported before, since a statement or a block of rows that was refused for its
     /// data can cause it. The loading then fails with the problems with the data alone.
@@ -333,11 +319,6 @@ impl<'a> Validator<'a> {
                 Ok(())
             }
             ValidationPurpose::Load { .. } if self.data_refused => Err(problem),
-            ValidationPurpose::Query { transformations } => Err(Diagnostic::internal(format!(
-                "translation refuses the program of a node query, as the transformations [{}] \
-                 wrote it: {problem}",
-                transformation_names(transformations)
-            ))),
             ValidationPurpose::Load {
                 transformations: [],
             } => {
@@ -358,21 +339,12 @@ impl<'a> Validator<'a> {
     /// program refuses, or a problem of a statement that calls a nondeterministic function,
     /// whose value every validation computes anew.
     ///
-    /// The validation of a query program returns the problem.
-    /// Every other validation reports it and goes on.
-    pub(crate) fn report_data_problem(&mut self, problem: Diagnostic) -> Result<(), Diagnostic> {
-        match self.setup.purpose {
-            ValidationPurpose::Query { .. } => Err(problem),
-            ValidationPurpose::Load { .. } => {
-                self.data_refused = true;
-                self.stores.report(problem);
-                Ok(())
-            }
-            ValidationPurpose::Check | ValidationPurpose::Validate => {
-                self.stores.report(problem);
-                Ok(())
-            }
-        }
+    /// The problem is reported, and the validation goes on.
+    /// The validation of a program that is loaded notes that its data was refused,
+    /// for [report_or_fail](Self::report_or_fail).
+    pub(crate) fn report_data_problem(&mut self, problem: Diagnostic) {
+        self.data_refused |= self.is_staged();
+        self.stores.report(problem);
     }
 
     /// Returns a problem about a statement with what places it in the program beyond its own
@@ -392,8 +364,7 @@ impl<'a> Validator<'a> {
 
     /// Reports a warning about the program's statements,
     /// except in the validation of a program that the transformations made,
-    /// since the warnings about its written program were already reported,
-    /// or are no concern of the user for a query program.
+    /// since the warnings about its written program were already reported.
     pub(super) fn warn(&mut self, warning: Diagnostic) {
         if !self.is_staged() {
             self.stores.report(warning);
@@ -463,7 +434,7 @@ impl<'a> Validator<'a> {
         // program's facts are.
         for block in self.setup.imported {
             if let Err(problem) = self.register_imported_rows(block) {
-                self.report_data_problem(problem)?;
+                self.report_data_problem(problem);
             }
         }
         for (name, arity) in self.setup.whole {
@@ -635,7 +606,7 @@ impl<'a> Validator<'a> {
                 // written program's validation did not compute,
                 // which is no bug of a transformation.
                 if self.is_staged() && is_volatile(statement) {
-                    self.report_data_problem(problem)?;
+                    self.report_data_problem(problem);
                 } else {
                     self.report_or_fail(problem)?;
                 }

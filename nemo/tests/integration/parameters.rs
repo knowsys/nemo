@@ -468,7 +468,7 @@ fn a_parameter_is_evaluated_once_by_its_load() {
     assert!(response.proof(0).is_some(), "{response:?}");
 }
 
-/// A node query derives with the values that the load gave the parameters.
+/// A node query shows a rule's derivations with the values that the load gave the parameters.
 #[test]
 fn a_node_query_reads_a_rule_with_a_parameter() {
     let mut engine = Engine::new();

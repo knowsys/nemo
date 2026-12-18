@@ -10,7 +10,7 @@ use nemo_physical::{
     dictionary::Dictionary,
     function::EvaluationContext,
     management::{Revision, TableId, TableManager},
-    plan::{NodeId, OperationPlan, Verdict},
+    plan::{FilterSpec, Marker, NodeId, OperationPlan, Verdict},
     storage::StorageValue,
     value::{DataValue, ValueRef},
 };
@@ -21,10 +21,10 @@ use crate::{
         Engine,
         compile::compiled::{
             AggregateColumn, BodyAtom, CompiledProgram, CompiledRule, ExistentialAtom,
-            ExistentialHead, ExistentialTerm, HeadAtom,
+            ExistentialHead, ExistentialTerm, HeadAtom, same_constant,
         },
         evaluate::{
-            application::{LoggedApplication, scope_columns},
+            application::{AggregatedRows, LoggedApplication, aggregated_rows, scope_columns},
             body::{BodySpace, combined_positions},
             extensional::ExtensionalBlock,
         },
@@ -72,30 +72,9 @@ impl CandidateApplication<'_> {
     }
 }
 
-/// The outcome of one fact that a search met.
-#[derive(Debug)]
-pub(super) struct Outcome {
-    /// The fact's proof, or `None` if it has none.
-    proven: Option<Rc<ProvenRow>>,
-    /// The number of levels of derivations that the search followed, counted from the fact,
-    /// or `None` for all of them.
-    levels: Option<usize>,
-}
-
-impl Outcome {
-    /// Returns whether the outcome is that of a search which followed `levels` levels,
-    /// counted from the fact, or more.
-    fn follows(&self, levels: Option<usize>) -> bool {
-        match (self.levels, levels) {
-            (None, _) => true,
-            (Some(followed), Some(levels)) => followed >= levels,
-            (Some(_), None) => false,
-        }
-    }
-}
-
-/// The outcome of every fact that a search met, by table and row.
-pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Outcome>;
+/// The outcome of every fact that a search met, by table and row,
+/// which is the fact's proof, or `None` if it has none.
+pub(super) type Outcomes = HashMap<(TableId, Vec<StorageValue>), Option<Rc<ProvenRow>>>;
 
 /// The proof search over one engine's stores.
 pub(super) struct ProofSearch<'a> {
@@ -115,9 +94,6 @@ pub(super) struct ProofSearch<'a> {
     ///
     /// Every stored row's revision lies below it.
     pub(super) now: u64,
-    /// The number of levels of derivations that the search follows, counted from the fact that
-    /// it is at, or `None` for all of them.
-    levels: Option<usize>,
     /// The outcomes of the facts met so far, which outlive the search.
     outcomes: &'a mut Outcomes,
 }
@@ -144,18 +120,8 @@ impl<'a> ProofSearch<'a> {
             context: engine.context,
             extensional: &engine.stores.extensional,
             now: engine.run.step.max(1),
-            levels: None,
             outcomes,
         })
-    }
-
-    /// Bounds the search to the derivations of `levels` levels, counted from each fact that it
-    /// is asked for.
-    ///
-    /// A derived fact below these levels is proven without its derivation.
-    pub(super) fn within(mut self, levels: usize) -> Self {
-        self.levels = Some(levels);
-        self
     }
 
     /// Returns a proof of the fact given by its values,
@@ -258,28 +224,21 @@ impl<'a> ProofSearch<'a> {
         row: &[StorageValue],
     ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
         let key = (table, row.to_vec());
-        if let Some(known) = self.outcomes.get(&key)
-            && known.follows(self.levels)
-        {
-            return Ok(known.proven.clone());
+        if let Some(known) = self.outcomes.get(&key) {
+            return Ok(known.clone());
         }
 
         // The revision at which the fact was added decides the outcome.
         // Without one, the fact is not stored. An extensional revision makes the fact a leaf,
-        // and a derived one names the application, which is followed if a level is left.
-        let leaf = |proof: Explanation| {
-            Some(Rc::new(ProvenRow {
-                table,
-                row: row.to_vec(),
-                proof,
-            }))
-        };
+        // and a derived one names the application.
         let mut proven = None;
         if let Some(revision) = self.manager.revision_of(table, row) {
             if self.is_extensional(table, revision) {
-                proven = leaf(Explanation::Loaded);
-            } else if self.levels == Some(0) {
-                proven = leaf(Explanation::LeftOut);
+                proven = Some(Rc::new(ProvenRow {
+                    table,
+                    row: row.to_vec(),
+                    proof: Explanation::Loaded,
+                }));
             } else {
                 for candidate in self.candidates(table, row, revision) {
                     proven = self.attempt(&candidate)?;
@@ -290,29 +249,8 @@ impl<'a> ProofSearch<'a> {
             }
         }
 
-        let outcome = Outcome {
-            proven: proven.clone(),
-            levels: self.levels,
-        };
-        self.outcomes.insert(key, outcome);
+        self.outcomes.insert(key, proven.clone());
         Ok(proven)
-    }
-
-    /// Returns a proof of a premise of the fact that the search is at, as [search](Self::search)
-    /// does, one level below that fact.
-    ///
-    /// The search follows the fact's derivation, so it has a level left.
-    pub(super) fn search_premise(
-        &mut self,
-        table: TableId,
-        row: &[StorageValue],
-    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
-        let levels = self.levels;
-        self.levels = levels.map(|levels| levels - 1);
-        let proven = self.search(table, row);
-        self.levels = levels;
-
-        proven
     }
 
     /// Attempts to explain the fact by one candidate application.
@@ -340,8 +278,9 @@ impl<'a> ProofSearch<'a> {
             return self.attempt_aggregate(candidate, &values);
         }
 
-        // An ordinary head grounds the body through its columns. An
-        // existential insert grounds it through its frontier columns,
+        // An ordinary head grounds the body through its columns.
+        // An existential insert grounds it through its frontier columns,
+        // and through those of the rule's other inserts that have the fact's nulls,
         // if the fact's nulls and constants match the insert.
         let mut groundings: Vec<BodyGrounding> = Vec::new();
         for head in rule
@@ -358,10 +297,11 @@ impl<'a> ProofSearch<'a> {
                 .iter()
                 .filter(|insert| insert.table == candidate.table)
             {
-                if let Some(columns) = insert_grounding(existential, insert, &values, candidate.row)
-                {
+                let grounding = insert_grounding(existential, insert, &values, candidate.row);
+                if let Some(mut grounding) = grounding {
+                    self.ground_by_nulls(existential, &mut grounding, candidate.step);
                     groundings.push(BodyGrounding {
-                        columns,
+                        columns: grounding.columns,
                         nondeterministic: false,
                     });
                 }
@@ -376,9 +316,7 @@ impl<'a> ProofSearch<'a> {
                 continue;
             };
 
-            // The premises were added before the fact, so each of them has a proof,
-            // unless the application that derived it cannot be evaluated again,
-            // as with a condition that calls a nondeterministic function.
+            // A premise without a proof rules out this grounding.
             if let Some(premises) = self.premises(rule, &positions, &witness)? {
                 return Ok(Some(candidate.derived(
                     witness,
@@ -392,16 +330,66 @@ impl<'a> ProofSearch<'a> {
         Ok(None)
     }
 
-    /// Attempts to explain a fact of an aggregate head.
+    /// Returns a proof of a fact of an aggregate head for each match of the fact's group,
+    /// at most `limit` of them, each with the premises of its match.
+    ///
+    /// The group is that of the first candidate application whose rule has an aggregate head
+    /// over the table and a match for the fact.
+    /// A [search](Self::search) that explains the fact by an aggregate head explains it by the
+    /// same rule.
+    /// There is no proof for a fact that no aggregate head derived.
+    pub(super) fn search_matches(
+        &mut self,
+        table: TableId,
+        row: &[StorageValue],
+        limit: usize,
+    ) -> Result<GroupProofs, Diagnostic> {
+        let Some(revision) = self.manager.revision_of(table, row) else {
+            return Ok(GroupProofs::default());
+        };
+        if self.is_extensional(table, revision) {
+            return Ok(GroupProofs::default());
+        }
+
+        let program = self.program;
+        let values = self.decode(row);
+        for candidate in self.candidates(table, row, revision) {
+            let rule = &program.rules[candidate.rule];
+            let aggregated = rule.aggregate.as_ref();
+            if aggregated.is_none_or(|aggregate| aggregate.table != table) {
+                continue;
+            }
+            let Some(group) = self.aggregate_group(&candidate, &values) else {
+                continue;
+            };
+
+            let mut proofs = Vec::new();
+            let mut cut = group.witnesses.len() > limit;
+            for witness in group.witnesses.iter().take(limit) {
+                match self.premises(rule, &group.positions, witness)? {
+                    Some(premises) => {
+                        let witness = witness[..rule.variables].to_vec();
+                        let matches = Some(group.matches);
+                        proofs.push(candidate.derived(witness, premises, matches, false));
+                    }
+                    None => cut = true,
+                }
+            }
+            return Ok(GroupProofs { proofs, cut });
+        }
+
+        Ok(GroupProofs::default())
+    }
+
+    /// Returns the group of a fact of an aggregate head,
+    /// or `None` if the rule has no match for it.
     ///
     /// The group columns ground the body, and the group's contributions are counted.
-    /// A min or max result also has the premises of the witness row that achieves it,
-    /// if they are all proven.
-    fn attempt_aggregate(
+    fn aggregate_group(
         &mut self,
         candidate: &CandidateApplication<'_>,
         values: &[DataValue],
-    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
+    ) -> Option<AggregateGroup> {
         let program = self.program;
         let rule = &program.rules[candidate.rule];
         let aggregate = rule
@@ -423,12 +411,32 @@ impl<'a> ProofSearch<'a> {
             }
         }
 
-        let witnesses = self.witnesses(candidate.rule, &grounding, candidate.step);
-        if witnesses.is_empty() {
-            return Ok(None);
-        }
-
+        let mut witnesses = self.witnesses(candidate.rule, &grounding, candidate.step);
         let positions = combined_positions(rule);
+
+        // A group column that only a computed head column reads is not grounded,
+        // so the witnesses can be those of several groups.
+        // They are narrowed to the groups whose aggregation gives the fact.
+        // If no group gives it, as with a value that a nondeterministic function draws,
+        // the witnesses of all these groups are kept.
+        let groups = if grounding.len() < aggregate.group.len() {
+            self.groups_of_fact(candidate, &grounding)
+        } else {
+            HashSet::new()
+        };
+        if !groups.is_empty() {
+            witnesses.retain(|witness| {
+                let group: Vec<StorageValue> = aggregate
+                    .group
+                    .iter()
+                    .map(|&column| witness[positions[column]])
+                    .collect();
+                groups.contains(&group)
+            });
+        }
+        if witnesses.is_empty() {
+            return None;
+        }
 
         // The summary of the group is the number of distinct contributions
         // that the first aggregate ranged over within it.
@@ -450,17 +458,51 @@ impl<'a> ProofSearch<'a> {
         };
 
         // A min or max result names a witness row, the one that achieves it.
-        let keep = results.iter().find_map(|&(spec_index, target)| {
+        let achieved = results.iter().find_map(|&(spec_index, value)| {
             let spec = &aggregate.functions[spec_index];
             matches!(spec.kind, AggregateKind::Min | AggregateKind::Max)
                 .then_some(spec.input)
                 .flatten()
-                .map(|input| (positions[input], target))
+                .map(|input| AchievedResult {
+                    column: positions[input],
+                    value,
+                })
         });
+
+        Some(AggregateGroup {
+            witnesses,
+            positions,
+            matches,
+            achieved,
+        })
+    }
+
+    /// Attempts to explain a fact of an aggregate head by its [group](Self::aggregate_group).
+    ///
+    /// The proof has the number of the group's contributions,
+    /// and the premises of the first witness whose premises are all proven.
+    /// For a min or max result, this is a witness that achieves the result.
+    /// Without such a witness, the proof has no premises.
+    fn attempt_aggregate(
+        &mut self,
+        candidate: &CandidateApplication<'_>,
+        values: &[DataValue],
+    ) -> Result<Option<Rc<ProvenRow>>, Diagnostic> {
+        let program = self.program;
+        let rule = &program.rules[candidate.rule];
+        let Some(AggregateGroup {
+            witnesses,
+            positions,
+            matches,
+            achieved,
+        }) = self.aggregate_group(candidate, values)
+        else {
+            return Ok(None);
+        };
 
         // The first of these witnesses whose premises are all proven explains the fact.
         for witness in &witnesses {
-            if let Some((column, value)) = keep
+            if let Some(AchievedResult { column, value }) = achieved
                 && witness[column] != value
             {
                 continue;
@@ -486,6 +528,171 @@ impl<'a> ProofSearch<'a> {
         )))
     }
 
+    /// Returns the groups that an aggregate rule aggregates to a fact,
+    /// each by its values in the group columns.
+    ///
+    /// `columns` grounds the body, as far as the fact fixes the group columns.
+    fn groups_of_fact(
+        &mut self,
+        candidate: &CandidateApplication<'_>,
+        columns: &[(usize, DataValue)],
+    ) -> HashSet<Vec<StorageValue>> {
+        let program = self.program;
+        let rule = &program.rules[candidate.rule];
+        let aggregate = rule
+            .aggregate
+            .as_ref()
+            .expect("an aggregate candidate's rule carries its aggregate");
+        let BodyPlan {
+            mut plan,
+            space,
+            result,
+            context,
+        } = self.body_plan(candidate.rule, columns, candidate.step);
+
+        let mut read = space.columns(&aggregate.group);
+        for spec in &aggregate.functions {
+            for marker in space.columns(&scope_columns(rule, spec)) {
+                if !read.contains(&marker) {
+                    read.push(marker);
+                }
+            }
+        }
+        let projected = plan.project(result, read);
+        let AggregatedRows { node, group, head } =
+            aggregated_rows(&mut plan, &space, rule, aggregate, projected);
+
+        // The rows have the group columns first, and the head's columns where they are not
+        // group columns already.
+        let width = group.len();
+        let mut listed = group;
+        let positions: Vec<usize> = head
+            .iter()
+            .map(|marker| {
+                let known = listed.iter().position(|other| other == marker);
+                known.unwrap_or_else(|| {
+                    listed.push(*marker);
+                    listed.len() - 1
+                })
+            })
+            .collect();
+        let rows = plan.project(node, listed);
+        let output = plan.output(rows);
+        let results = plan.execute(self.manager, self.dictionary, context);
+
+        let mut groups = HashSet::new();
+        results.outputs[output].for_each_row(|row| {
+            let fact = positions.iter().map(|&position| &row[position]);
+            if fact.eq(candidate.row) {
+                groups.insert(row[..width].to_vec());
+            }
+        });
+        groups
+    }
+
+    /// Extends the grounding of a body by a fact of an existential insert with the frontier
+    /// columns that the fact's atom lacks.
+    ///
+    /// The application at `step` made each null for one frontier tuple,
+    /// and gave it to every insert with its existential variable.
+    /// So the row with a known null that the application added to the table of another insert
+    /// has the values of that insert's frontier columns, and the nulls of its other
+    /// existential variables.
+    fn ground_by_nulls(
+        &mut self,
+        existential: &ExistentialHead,
+        grounding: &mut InsertGrounding,
+        step: u64,
+    ) {
+        let mut pending: Vec<&ExistentialAtom> = existential.inserts.iter().collect();
+        while grounding.columns.len() < existential.frontier.len() {
+            let known = pending.iter().position(|insert| {
+                insert.columns.iter().any(|term| {
+                    matches!(term, ExistentialTerm::Existential(slot)
+                        if grounding.nulls.contains_key(slot))
+                })
+            });
+            let Some(known) = known else {
+                return;
+            };
+            let insert = pending.swap_remove(known);
+            let Some(row) = self.row_with_nulls(insert, &grounding.nulls, step) else {
+                continue;
+            };
+
+            for (term, &value) in insert.columns.iter().zip(&row) {
+                match term {
+                    ExistentialTerm::Frontier(slot) => {
+                        let column = existential.frontier[*slot];
+                        if grounding.columns.iter().all(|&(bound, _)| bound != column) {
+                            let value = decode_stored(self.dictionary, value).to_owned();
+                            grounding.columns.push((column, value));
+                        }
+                    }
+                    ExistentialTerm::Existential(slot) => {
+                        grounding.nulls.entry(*slot).or_insert(value);
+                    }
+                    ExistentialTerm::Constant(_) => {}
+                }
+            }
+        }
+    }
+
+    /// Returns the row of an existential insert's table that the application at `step` added
+    /// and that has the given nulls at the insert's existential columns, as far as they are
+    /// known, or `None` if the table has no such row.
+    fn row_with_nulls(
+        &mut self,
+        insert: &ExistentialAtom,
+        nulls: &HashMap<usize, StorageValue>,
+        step: u64,
+    ) -> Option<Vec<StorageValue>> {
+        let table = insert.table;
+        let mut plan = OperationPlan::new();
+        let markers: Vec<Marker> = insert.columns.iter().map(|_| plan.marker()).collect();
+        let known_null = |term: &ExistentialTerm| match term {
+            ExistentialTerm::Existential(slot) => nulls.get(slot).copied(),
+            _ => None,
+        };
+
+        // The columns with a known null come first, so that the rows are found by them.
+        let mut positions: Vec<usize> = (0..markers.len()).collect();
+        positions.sort_by_key(|&column| known_null(&insert.columns[column]).is_none());
+        let order: Vec<Marker> = positions.iter().map(|&column| markers[column]).collect();
+
+        let end = self.aligned_end(table, step + 1);
+        let loaded = plan.load(table, Revision(0)..end, markers.clone());
+        let mut node = plan.join(vec![loaded], order.clone());
+        for (term, &marker) in insert.columns.iter().zip(&markers) {
+            if let Some(null) = known_null(term) {
+                let null = decode_stored(self.dictionary, null).to_owned();
+                node = plan.filter(
+                    node,
+                    FilterSpec::from_program(vec![marker], same_constant(null)),
+                );
+            }
+        }
+        let found = plan.project(node, order);
+        plan.output(found);
+
+        let in_table_order = |ordered: &[StorageValue]| {
+            let mut row = ordered.to_vec();
+            for (&column, &value) in positions.iter().zip(ordered) {
+                row[column] = value;
+            }
+
+            row
+        };
+        let (manager, dictionary) = (&mut *self.manager, &mut *self.dictionary);
+        let found = plan.find_row(manager, dictionary, self.context, |manager, ordered| {
+            let row = in_table_order(ordered);
+            let added = manager.revision_of(table, &row) == Some(Revision(step));
+            Verdict::for_row(ordered, added)
+        })?;
+
+        Some(in_table_order(&found))
+    }
+
     /// Returns the proofs of a witness's premises, one per body atom of the rule,
     /// or `None` if a premise has no proof.
     ///
@@ -503,7 +710,7 @@ impl<'a> ProofSearch<'a> {
                 .iter()
                 .map(|&variable| witness[positions[variable]])
                 .collect();
-            match self.search_premise(atom.table, &premise)? {
+            match self.search(atom.table, &premise)? {
                 Some(node) => premises.push(node),
                 None => return Ok(None),
             }
@@ -583,6 +790,8 @@ impl<'a> ProofSearch<'a> {
     /// evaluated it.
     ///
     /// Each body table is read up to the end of the block that contains the step.
+    /// The conditions over values that a nondeterministic function draws are left out:
+    /// they held for the values that the application drew.
     fn body_plan(
         &self,
         rule_index: usize,
@@ -592,7 +801,7 @@ impl<'a> ProofSearch<'a> {
         let program = self.program;
         let rule = &program.rules[rule_index];
         let mut plan = OperationPlan::new();
-        let space = BodySpace::new(&mut plan, rule);
+        let space = BodySpace::new(&mut plan, rule).without_drawn_conditions();
 
         // One join over all body atoms, each restricted to the data before the application,
         // rounded up to its table's blocks. The grounding contains the head fact's values.
@@ -648,6 +857,37 @@ impl<'a> ProofSearch<'a> {
             premise: Vec::new(),
         }
     }
+}
+
+/// The proofs of one fact of an aggregate head, one for each match of its group.
+#[derive(Debug, Default)]
+pub(super) struct GroupProofs {
+    /// The proofs.
+    pub(super) proofs: Vec<Rc<ProvenRow>>,
+    /// Whether the group has matches that `proofs` leaves out:
+    /// more than were asked for, or one with a premise that has no proof.
+    pub(super) cut: bool,
+}
+
+/// The matches that a fact of an aggregate head summarizes.
+struct AggregateGroup {
+    /// The witness of each match.
+    witnesses: Vec<Vec<StorageValue>>,
+    /// The position in a witness of each of the rule's columns.
+    positions: Vec<usize>,
+    /// The number of distinct contributions that the first aggregate ranged over.
+    matches: usize,
+    /// For a min or max result, the result and where a witness has it.
+    achieved: Option<AchievedResult>,
+}
+
+/// The result of a min or max aggregate, and the column of a witness that it was taken from.
+#[derive(Debug, Clone, Copy)]
+struct AchievedResult {
+    /// The position of the column in a witness.
+    column: usize,
+    /// The result.
+    value: StorageValue,
 }
 
 /// The plan of a rule's body grounded by a head fact.
@@ -761,6 +1001,14 @@ fn head_grounding(rule: &CompiledRule, head: &HeadAtom, values: &[DataValue]) ->
     }
 }
 
+/// The grounding of a rule's body by a fact of one existential insert.
+struct InsertGrounding {
+    /// The value of each frontier column that is known, by rule column.
+    columns: Vec<(usize, DataValue)>,
+    /// The null of each existential variable that is known, by the variable's number.
+    nulls: HashMap<usize, StorageValue>,
+}
+
 /// Returns the grounding of a rule's body by one existential insert that writes the fact.
 ///
 /// Frontier columns ground the body, existential columns must contain consistent nulls,
@@ -771,7 +1019,7 @@ fn insert_grounding(
     insert: &ExistentialAtom,
     values: &[DataValue],
     row: &[StorageValue],
-) -> Option<Vec<(usize, DataValue)>> {
+) -> Option<InsertGrounding> {
     let mut grounding: Vec<(usize, DataValue)> = Vec::new();
     let mut nulls: HashMap<usize, StorageValue> = HashMap::new();
     for ((term, value), &encoded) in insert.columns.iter().zip(values).zip(row) {
@@ -804,5 +1052,8 @@ fn insert_grounding(
         }
     }
 
-    Some(grounding)
+    Some(InsertGrounding {
+        columns: grounding,
+        nulls,
+    })
 }

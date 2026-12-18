@@ -24,7 +24,6 @@
 //! One that succeeds puts its pipeline in the place of the engine's.
 
 mod change;
-mod query;
 mod rebuild;
 mod rows;
 mod translate;
@@ -41,8 +40,6 @@ use nemo_physical::{
     trie::RowBuffer,
     value::{DataValue, ReferencedTypes},
 };
-
-pub(in crate::engine) use self::query::{InputRows, PredicateReading, QueryProgram, ReadRequest};
 
 use self::translate::StagedProgram;
 use crate::{

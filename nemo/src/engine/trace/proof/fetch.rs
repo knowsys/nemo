@@ -71,7 +71,7 @@ impl ProofSearch<'_> {
                 witness[variable] = premise[column];
             }
 
-            match self.search_premise(atom.table, &premise)? {
+            match self.search(atom.table, &premise)? {
                 Some(node) => premises.push(node),
                 None => return Ok(None),
             }

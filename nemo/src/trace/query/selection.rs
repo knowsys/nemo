@@ -20,10 +20,10 @@ pub struct EntriesQuery {
 #[serde(untagged)]
 pub enum EntryQuery {
     /// A stored fact, by its entry id.
-    ///
-    /// This is the only way to select a fact that contains a null.
     Entry(usize),
     /// A ground fact, by its terms in term syntax, separated by commas, such as `a, "b", 3`.
+    ///
+    /// A null is named by the number that the engine writes for it, as in `_:0`.
     Terms(String),
 }
 

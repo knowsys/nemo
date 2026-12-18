@@ -16,10 +16,13 @@ use nemo_physical::{
 use crate::{
     engine::{
         Engine,
-        staging::PredicateReading,
         trace::{
             proof::Responder,
-            query::request::{Neighborhood, QueryTree, TreeNode, WrittenHead},
+            query::{
+                derivations::encoded,
+                facts::FactPage,
+                request::{Neighborhood, QueryTree, TreeNode, WrittenHead},
+            },
         },
     },
     model::{Atom, Directive, Identifier, Literal, Statement},
@@ -50,26 +53,26 @@ pub(super) struct ResponseAssembly<'a> {
     engine: &'a Engine,
     /// The query's tree.
     tree: &'a QueryTree,
-    /// What was read of each node's facts: their number and the requested slice.
-    readings: &'a [PredicateReading],
+    /// The requested slice of each node's facts, by node.
+    pages: &'a [FactPage],
     /// Per predicate, the written rules around it.
     neighborhoods: &'a HashMap<String, Neighborhood>,
-    /// The renderer of stored values.
+    /// The renderer of the facts' columns.
     responder: Responder<'a>,
 }
 
 impl<'a> ResponseAssembly<'a> {
-    /// Prepares the assembly over a query's tree and what was read of its nodes' facts.
+    /// Prepares the assembly over a query's tree and the slices of its nodes' facts.
     pub(super) fn new(
         engine: &'a Engine,
         tree: &'a QueryTree,
-        readings: &'a [PredicateReading],
+        pages: &'a [FactPage],
         neighborhoods: &'a HashMap<String, Neighborhood>,
     ) -> Self {
         Self {
             engine,
             tree,
-            readings,
+            pages,
             neighborhoods,
             responder: Responder::new(engine, HashMap::new()),
         }
@@ -126,18 +129,20 @@ impl<'a> ResponseAssembly<'a> {
     /// A listing has no rules around it, since no rule reads or writes it as a premise.
     fn answer(&self, index: usize) -> NodeAnswer {
         let node: &TreeNode = &self.tree.nodes[index];
-        let reading = &self.readings[index];
-        let start = node.page.map_or(0, |page| page.start);
-        let ids = self.entry_ids(&node.predicate, &reading.rows);
-        let entries: Vec<TableEntry> = reading
-            .rows
+        let page = &self.pages[index];
+        let rows: Vec<Option<Vec<StorageValue>>> = page
+            .facts
             .iter()
-            .map(|row| TableEntry {
-                entry_id: ids.get(row).copied(),
-                term_tuple: row
-                    .iter()
-                    .map(|&value| self.responder.rendered(value))
-                    .collect(),
+            .map(|fact| encoded(self.engine, fact))
+            .collect();
+        let ids = self.entry_ids(&node.predicate, rows.iter().flatten());
+        let entries: Vec<TableEntry> = page
+            .facts
+            .iter()
+            .zip(&rows)
+            .map(|(fact, row)| TableEntry {
+                entry_id: row.as_ref().and_then(|row| ids.get(row).copied()),
+                term_tuple: fact.iter().map(|cell| self.responder.cell(cell)).collect(),
             })
             .collect();
         let (above, below, nanos) = match self.neighborhoods.get(&node.predicate) {
@@ -153,8 +158,8 @@ impl<'a> ResponseAssembly<'a> {
             predicate: node.predicate.clone(),
             table_entries: TableEntries {
                 pagination: PageInfo {
-                    start,
-                    more_entries_exist: start.saturating_add(entries.len()) < reading.total,
+                    start: page.start,
+                    more_entries_exist: page.more,
                 },
                 entries,
             },
@@ -264,14 +269,15 @@ impl<'a> ResponseAssembly<'a> {
         self.engine.translation.resolved_name(predicate)
     }
 
-    /// Returns the entry ids of the rows of a slice of a predicate's facts,
+    /// Returns the entry ids of the given rows of a predicate,
     /// which are their positions among the rows of the predicate's table, found in one walk.
     ///
-    /// A row has none if the engine does not store the predicate whole, or not that row.
-    fn entry_ids(
+    /// A row has none if the facts of the predicate have no entry ids
+    /// (see [entry_id_table](Engine::entry_id_table)), or if the table does not have the row.
+    fn entry_ids<'r>(
         &self,
         predicate: &str,
-        rows: &[Vec<StorageValue>],
+        rows: impl Iterator<Item = &'r Vec<StorageValue>>,
     ) -> HashMap<Vec<StorageValue>, usize> {
         let Some(registered) = self.engine.entry_id_table(predicate) else {
             return HashMap::new();
@@ -280,7 +286,10 @@ impl<'a> ResponseAssembly<'a> {
         let now = Revision(self.engine.run.step.max(1));
         let identity = &ColumnOrder::identity(registered.width);
         let mut ids: HashMap<Vec<StorageValue>, usize> = HashMap::new();
-        let wanted: HashSet<Vec<StorageValue>> = rows.iter().cloned().collect();
+        let wanted: HashSet<&[StorageValue]> = rows.map(Vec::as_slice).collect();
+        if wanted.is_empty() {
+            return HashMap::new();
+        }
         let mut position = 0usize;
         let mut remaining = wanted.len();
         self.engine

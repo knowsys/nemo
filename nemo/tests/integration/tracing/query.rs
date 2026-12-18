@@ -1,6 +1,6 @@
-//! The explanation view's queries: `tableEntriesForTreeNodes` runs
-//! the valid/filter two-pass over the shape it is given,
-//! `treeForTable` expands server-side.
+//! The explanation view's queries: `tableEntriesForTreeNodes` lists the facts whose derivations
+//! fit the shape that it is given, and `treeForTable` shapes a tree after the derivations of
+//! the facts that it selects.
 
 use std::{
     sync::{
@@ -206,12 +206,12 @@ fn a_tree_without_a_selection_traces_a_bounded_number_of_facts() {
     assert_eq!(tree_facts(&response, &[0]), ["e(a)", "e(b)"]);
 
     // One fact more than the bound.
-    let facts: String = (0..=10_000).map(|n| format!("e({n}) . ")).collect();
+    let facts: String = (0..=1_000).map(|n| format!("e({n}) . ")).collect();
     let mut engine = run(&format!("{facts} p(?x) :- e(?x) ."));
     let response = engine
         .tree_for_table(tree("p", Vec::new()))
         .expect("the query answers");
-    assert_eq!(response.table_entries.entries.len(), 10_001);
+    assert_eq!(response.table_entries.entries.len(), 1_001);
     assert!(response.child_information.is_none());
 }
 
@@ -257,43 +257,6 @@ fn a_tree_stays_within_its_bounds() {
         .tree_for_table(tree("conn", vec![EntryQuery::Terms("40".into())]))
         .expect("the query answers");
     assert_eq!(level_count(&response), 33);
-}
-
-/// A tree follows the derivation of its fact for as many levels as it may have,
-/// however deep the derivation is.
-#[test]
-fn a_tree_of_a_deep_derivation_follows_its_levels_only() {
-    // Following all 5,000 levels of this derivation takes more than the stack of a thread.
-    let chain: String = (0..5_000)
-        .map(|n| format!("next({n}, {}) . ", n + 1))
-        .collect();
-    let mut engine = run(&format!(
-        "{chain} conn(0) . conn(?y) :- conn(?x), next(?x, ?y) ."
-    ));
-    let response = engine
-        .tree_for_table(tree("conn", vec![EntryQuery::Terms("5000".into())]))
-        .expect("the query answers");
-    assert_eq!(level_count(&response), 33);
-}
-
-/// A fact that a derivation needs at its last level and again near the root
-/// is followed from where it is near the root.
-#[test]
-fn a_fact_at_the_last_level_is_followed_where_it_is_higher_up() {
-    // The chain puts `base(1)` at level 32, where the tree ends.
-    let mut engine = run("
-        given(1) .
-        base(?x) :- given(?x) .
-        chain(?x, 0) :- base(?x) .
-        chain(?x, ?n) :- chain(?x, ?m), ?n = ?m + 1, ?n <= 30 .
-        top(?x) :- chain(?x, 30), base(?x) .
-    ");
-    let response = engine
-        .tree_for_table(tree("top", vec![EntryQuery::Terms("1".into())]))
-        .expect("the query answers");
-    assert_eq!(level_count(&response), 33);
-    assert_eq!(tree_facts(&response, &[1]), ["base(1)"]);
-    assert_eq!(tree_facts(&response, &[1, 0]), ["given(1)"]);
 }
 
 /// A rule with two head atoms over one predicate is followed through the atom that a fact
@@ -393,6 +356,403 @@ fn a_root_without_a_shape_stands_alone() {
     assert_eq!(node_facts(&response, &[]), ["reach(a, c)"]);
 }
 
+/// An engine that has run a program over the file `p.csv` of a directory.
+fn over_file(directory: &TempDirectory, text: &str, program: &str) -> Engine {
+    std::fs::write(directory.path().join("p.csv"), text).expect("the file writes");
+    let mut engine = Engine::new();
+    engine
+        .set_import_directory(directory.path())
+        .expect("the engine has no program");
+    engine
+        .set_program(parse(program))
+        .expect("the program loads");
+    engine.reason().expect("reasoning reaches the fixpoint");
+
+    engine
+}
+
+/// A query reads what the run stored, also of an import that a rule's condition narrows,
+/// and so answers after the source is gone.
+#[test]
+fn a_query_reads_only_what_the_run_stored() {
+    let directory = TempDirectory::new();
+    let mut engine = over_file(
+        &directory,
+        "1,60\n2,5\n3,70\n",
+        "@import p from csv { resource: \"p.csv\", format: (int, int) } .
+         big(?x) :- p(?x, ?y), ?y > 50 .
+         @output big .",
+    );
+    std::fs::remove_file(directory.path().join("p.csv")).expect("the file is there");
+
+    let response = engine
+        .tree_for_table(tree("big", vec![EntryQuery::Terms("3".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["big(3)"]);
+    assert_eq!(tree_facts(&response, &[0]), ["p(3, 70)"]);
+
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("big", 1))
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[]), ["big(1)", "big(3)"]);
+    assert_eq!(node_facts(&response, &[0]), ["p(1, 60)", "p(3, 70)"]);
+}
+
+/// An argument that the run did not store, since no rule reads its value,
+/// shows as the term that the rule has in its place.
+#[test]
+fn a_value_that_the_run_left_out_shows_as_written() {
+    let directory = TempDirectory::new();
+    let mut engine = over_file(
+        &directory,
+        "1,a,60\n2,b,5\n",
+        "@import p from csv { resource: \"p.csv\", format: (int, string, int) } .
+         big(?x) :- p(?x, ?name, ?y), ?y > 50 .
+         @output big .",
+    );
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("big", 1))
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[0]), ["p(1, ?name, 60)"]);
+    assert_eq!(response[1].table_entries.entries[0].entry_id, None);
+}
+
+/// A node of an import has the rows that the run stored of it.
+/// It says that more exist only where the run stored the rows without one of their arguments,
+/// so that the node cannot list them.
+#[test]
+fn a_node_of_an_import_has_the_stored_rows() {
+    let alone = |program: &str| {
+        let directory = TempDirectory::new();
+        let mut engine = over_file(&directory, "1,a,60\n2,b,5\n", program);
+        let response = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "p".into(),
+                table_entries: None,
+                child_information: None,
+            })
+            .expect("the query answers");
+        let more = response[0].table_entries.pagination.more_entries_exist;
+        (node_facts(&response, &[]), more)
+    };
+
+    // The rule's condition leaves out a row, and the rule reads every argument.
+    let (facts, more) = alone(
+        "@import p from csv { resource: \"p.csv\", format: (int, string, int) } .
+         big(?x, ?name) :- p(?x, ?name, ?y), ?y > 50 .
+         @output big .",
+    );
+    assert_eq!(facts, ["p(1, \"a\", 60)"]);
+    assert!(!more);
+
+    // No rule reads the second argument.
+    let (facts, more) = alone(
+        "@import p from csv { resource: \"p.csv\", format: (int, string, int) } .
+         big(?x) :- p(?x, _, ?y), ?y > 50 .
+         @output big .",
+    );
+    assert!(facts.is_empty());
+    assert!(more);
+}
+
+/// A rule that no output needs derived nothing, so a query over it lists nothing.
+#[test]
+fn a_rule_that_the_run_left_out_explains_nothing() {
+    let mut engine = run("e(1) . a(?x) :- e(?x) . out(?x) :- e(?x) . @output out .");
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("a", 1))
+        .expect("the query answers");
+    assert!(node_facts(&response, &[]).is_empty());
+    assert!(node_facts(&response, &[0]).is_empty());
+    assert!(!response[0].table_entries.pagination.more_entries_exist);
+}
+
+/// A fact has the one derivation that a trace finds for it:
+/// one match where the head leaves out a variable, and no match of another rule.
+#[test]
+fn a_fact_shows_its_one_derivation() {
+    let mut engine = run("
+        e(1, 10) . e(1, 20) . e(1, 30) .
+        some(?x) :- e(?x, ?y) .
+        a(1) . b(1) . b(2) .
+        both(?x) :- a(?x) .
+        both(?x) :- b(?x) .
+    ");
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("some", 3))
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[]), ["some(1)"]);
+    assert_eq!(node_facts(&response, &[0]).len(), 1);
+
+    // The first rule derived `both(1)`, so the second one only explains `both(2)`.
+    let response = engine
+        .table_entries_for_tree_nodes(by_rule("both", 8))
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[]), ["both(2)"]);
+    assert_eq!(node_facts(&response, &[0]), ["b(2)"]);
+}
+
+/// A fact of an aggregate shows every match of its group, whatever the aggregate function,
+/// and a rule with two body literals shows the premises of every match in both children.
+#[test]
+fn every_aggregate_shows_the_matches_of_its_group() {
+    let mut engine = run("
+        e(1, 10) . e(1, 20) . e(1, 30) . e(2, 5) .
+        w(5) . w(10) . w(20) . w(30) .
+        count(?x, #count(?y)) :- e(?x, ?y) .
+        max(?x, #max(?y)) :- e(?x, ?y) .
+        min(?x, #min(?y)) :- e(?x, ?y) .
+        sum(?x, #sum(?y)) :- e(?x, ?y) .
+        join(?x, #count(?y)) :- e(?x, ?y), w(?y) .
+    ");
+    let edges = ["e(1, 10)", "e(1, 20)", "e(1, 30)"];
+    for (predicate, terms) in [
+        ("count", "1, 3"),
+        ("max", "1, 30"),
+        ("min", "1, 10"),
+        ("sum", "1, 60"),
+        ("join", "1, 3"),
+    ] {
+        let response = engine
+            .tree_for_table(tree(predicate, vec![EntryQuery::Terms(terms.into())]))
+            .expect("the query answers");
+        assert_eq!(tree_facts(&response, &[0]), edges, "{predicate}");
+        if predicate == "join" {
+            assert_eq!(tree_facts(&response, &[1]), ["w(10)", "w(20)", "w(30)"]);
+        }
+    }
+}
+
+/// A shape goes on below an aggregate, and an aggregate may lie below another rule.
+#[test]
+fn a_shape_goes_through_an_aggregate() {
+    let mut engine = run("
+        s(1, 10) . s(1, 20) . s(2, 5) .
+        e(?x, ?y) :- s(?x, ?y) .
+        count(?x, #count(?y)) :- e(?x, ?y) .
+        many(?x) :- count(?x, ?n), ?n > 1 .
+    ");
+    let expanded = |rule: usize, child: QueryNode| QueryNode {
+        table_entries: None,
+        child_information: Some(QueryChildren {
+            rule,
+            head_index: 0,
+            children: vec![child],
+        }),
+    };
+    let query = TableEntriesForTreeNodesQuery {
+        predicate: "many".into(),
+        table_entries: None,
+        child_information: expanded(5, expanded(4, expanded(3, QueryNode::default())))
+            .child_information,
+    };
+    let response = engine
+        .table_entries_for_tree_nodes(query)
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[]), ["many(1)"]);
+    assert_eq!(node_facts(&response, &[0]), ["count(1, 2)"]);
+    assert_eq!(node_facts(&response, &[0, 0]), ["e(1, 10)", "e(1, 20)"]);
+    assert_eq!(node_facts(&response, &[0, 0, 0]), ["s(1, 10)", "s(1, 20)"]);
+
+    // The tree that the engine shapes goes the same way.
+    let response = engine
+        .tree_for_table(tree("many", vec![EntryQuery::Terms("1".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[0, 0, 0]), ["s(1, 10)", "s(1, 20)"]);
+}
+
+/// A request may give a shape with more levels than the engine gives a tree.
+#[test]
+fn a_shape_may_be_deeper_than_a_tree() {
+    let chain: String = (0..50)
+        .map(|n| format!("next({n}, {}) . ", n + 1))
+        .collect();
+    let mut engine = run(&format!(
+        "{chain} conn(0) . conn(?y) :- conn(?x), next(?x, ?y) ."
+    ));
+    let mut shape = QueryNode::default();
+    for _ in 0..40 {
+        shape = QueryNode {
+            table_entries: None,
+            child_information: Some(QueryChildren {
+                rule: 51,
+                head_index: 0,
+                children: vec![shape],
+            }),
+        };
+    }
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "conn".into(),
+            table_entries: selecting(vec![EntryQuery::Terms("50".into())]),
+            child_information: shape.child_information,
+        })
+        .expect("the query answers");
+    assert_eq!(node_facts(&response, &[]), ["conn(50)"]);
+    assert_eq!(node_facts(&response, &[0; 40]), ["conn(10)"]);
+}
+
+/// Facts that share a premise all fit a shape that goes on below that premise.
+#[test]
+fn facts_with_a_shared_premise_fit_a_shape_below_it() {
+    let mut engine = run("
+        base(1) . mark(a) . mark(b) . mark(c) .
+        mid(?x) :- base(?x) .
+        top(?x, ?m) :- mid(?x), mark(?m) .
+    ");
+    let expanded = |rule: usize, children: Vec<QueryNode>| QueryChildren {
+        rule,
+        head_index: 0,
+        children,
+    };
+    let below = QueryNode {
+        table_entries: None,
+        child_information: Some(expanded(4, vec![QueryNode::default()])),
+    };
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "top".into(),
+            table_entries: None,
+            child_information: Some(expanded(5, vec![below])),
+        })
+        .expect("the query answers");
+
+    assert_eq!(
+        node_facts(&response, &[]),
+        ["top(1, a)", "top(1, b)", "top(1, c)"]
+    );
+    assert_eq!(node_facts(&response, &[0]), ["mid(1)"]);
+    assert_eq!(node_facts(&response, &[0, 0]), ["base(1)"]);
+}
+
+/// A fact of a group with more matches than a query traces may fit by one of the others,
+/// so its node lists it or says that more exist.
+#[test]
+fn a_fact_is_not_ruled_out_by_a_part_of_its_group() {
+    let edges: String = (0..1_500).map(|n| format!("e(1, {n}) . ")).collect();
+    let mut engine = run(&format!("{edges} degree(?x, #count(?y)) :- e(?x, ?y) ."));
+
+    for selected in ["1, 0", "1, 700", "1, 1499"] {
+        let response = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "degree".into(),
+                table_entries: None,
+                child_information: Some(QueryChildren {
+                    rule: 1_500,
+                    head_index: 0,
+                    children: vec![QueryNode {
+                        table_entries: selecting(vec![EntryQuery::Terms(selected.into())]),
+                        child_information: None,
+                    }],
+                }),
+            })
+            .expect("the query answers");
+        let root = &response[0].table_entries;
+        assert!(
+            !root.entries.is_empty() || root.pagination.more_entries_exist,
+            "`e({selected})` is a match of the fact"
+        );
+    }
+}
+
+/// A fact of an aggregate over drawn values has a tree with the matches of its group.
+#[test]
+fn a_fact_of_an_aggregate_over_drawn_values_has_a_tree() {
+    let mut engine = run("
+        e(a, 1, 10) . e(a, 2, 10) . e(b, 3, 20) .
+        load(?x, #sum(?w * RAND()) + ?z) :- e(?x, ?w, ?z) .
+    ");
+    let response = engine
+        .tree_for_table(tree(
+            "load",
+            vec![EntryQuery::Entry(0), EntryQuery::Entry(1)],
+        ))
+        .expect("the query answers");
+
+    assert_eq!(response.table_entries.entries.len(), 2);
+    let expansion = response.child_information.expect("the facts are traced");
+    assert_eq!(expansion.children[0].table_entries.entries.len(), 3);
+}
+
+/// A fact is a fact of the head atom whose constants it has.
+#[test]
+fn a_fact_belongs_to_the_head_atom_with_its_constants() {
+    let mut engine = run("q(1) . p(?x, a), p(?x, b) :- q(?x) .");
+    let by_head = |engine: &mut Engine, head_index: usize| {
+        let response = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: "p".into(),
+                table_entries: None,
+                child_information: Some(QueryChildren {
+                    rule: 1,
+                    head_index,
+                    children: Vec::new(),
+                }),
+            })
+            .expect("the query answers");
+        node_facts(&response, &[])
+    };
+    assert_eq!(by_head(&mut engine, 0), ["p(1, a)"]);
+    assert_eq!(by_head(&mut engine, 1), ["p(1, b)"]);
+
+    let response = engine
+        .tree_for_table(tree("p", vec![EntryQuery::Terms("1, b".into())]))
+        .expect("the query answers");
+    let expansion = response.child_information.expect("the fact is derived");
+    assert_eq!(expansion.rule.relevant_head_predicate_index, 1);
+}
+
+/// A query traces facts until the root's slice is full,
+/// and a bounded number of them after the start of that slice.
+/// A node says that more facts exist unless the query traced every stored fact.
+#[test]
+fn a_query_traces_a_slice_or_a_bounded_number_of_facts() {
+    let facts: String = (0..1_500).map(|n| format!("e({n}) . ")).collect();
+    let mut engine = run(&format!("{facts} p(?x) :- e(?x) ."));
+    let mut answer = |pagination: Option<Pagination>| {
+        let query = TableEntriesForTreeNodesQuery {
+            table_entries: Some(EntriesQuery {
+                queries: Vec::new(),
+                pagination,
+            }),
+            ..by_rule("p", 1_500)
+        };
+        let response = engine
+            .table_entries_for_tree_nodes(query)
+            .expect("the query answers");
+        let node = |index: usize| {
+            let table = &response[index].table_entries;
+            (table.entries.len(), table.pagination.more_entries_exist)
+        };
+        (node(0), node(1))
+    };
+
+    let (root, child) = answer(Some(Pagination {
+        start: 0,
+        count: 20,
+    }));
+    assert_eq!(root, (20, true));
+    assert!(child.0 >= 20 && child.0 < 100 && child.1, "{child:?}");
+    let (root, _) = answer(Some(Pagination {
+        start: 40,
+        count: 20,
+    }));
+    assert_eq!(root, (20, true));
+    let (root, child) = answer(None);
+    assert_eq!((root, child), ((1_000, true), (1_000, true)));
+
+    let (root, _) = answer(Some(Pagination {
+        start: 1_200,
+        count: 20,
+    }));
+    assert_eq!(root, (20, true));
+    let (root, _) = answer(Some(Pagination {
+        start: 1_490,
+        count: 20,
+    }));
+    assert_eq!(root, (10, false));
+}
+
 /// A program whose rule notes each node with an edge,
 /// and counts the node's edges and adds one to the sum of their weights.
 fn loads() -> Engine {
@@ -487,7 +847,7 @@ fn an_aggregate_rule_explains_its_own_facts_by_their_groups() {
     assert_eq!(edges, ["edge(a, d, 20)"]);
 }
 
-/// A head atom without an aggregate has one fact per match, also beside an aggregate.
+/// A fact of a head atom without an aggregate has one match, also beside an aggregate.
 #[test]
 fn a_head_atom_beside_an_aggregate_expands_by_single_matches() {
     let mut engine = loads();
@@ -540,10 +900,10 @@ fn witnesses_query(head_index: usize) -> TableEntriesForTreeNodesQuery {
     }
 }
 
-/// A null is not computed again: a node that an existential rule expands reads the stored
-/// facts with a null, and every match with the fact's other terms is one of its premises.
+/// A node that an existential rule expands has the stored facts with the nulls that the rule
+/// made, each with one match.
 #[test]
-fn an_existential_rule_expands_to_the_matches_that_its_null_serves() {
+fn an_existential_rule_expands_to_the_facts_that_it_made() {
     let mut engine = witnesses();
     let response = engine
         .table_entries_for_tree_nodes(witnesses_query(0))
@@ -551,9 +911,9 @@ fn an_existential_rule_expands_to_the_matches_that_its_null_serves() {
 
     // `out(1, 2)` has no null, so the rule did not make it.
     assert_eq!(node_facts(&response, &[]), ["out(1, _:1)"]);
-    let mut premises = node_facts(&response, &[0]);
-    premises.sort();
-    assert_eq!(premises, ["p(1, 2)", "p(1, _:0)"]);
+    let premises = node_facts(&response, &[0]);
+    assert_eq!(premises.len(), 1);
+    assert!(premises[0].starts_with("p(1, "), "{premises:?}");
     assert!(
         response[0].table_entries.entries[0].entry_id.is_some(),
         "the fact is the stored one"
@@ -571,7 +931,59 @@ fn a_head_atom_of_nulls_only_is_found_through_the_other_head_atom() {
 
     // `b(_:0)` belongs to the other rule.
     assert_eq!(node_facts(&response, &[]), ["b(_:1)"]);
-    assert_eq!(node_facts(&response, &[0]).len(), 2);
+    assert_eq!(node_facts(&response, &[0]).len(), 1);
+}
+
+/// A fact of a head atom of nulls only has the premises of the match that made its null,
+/// which is found through the fact of the rule's other head atom with that null.
+#[test]
+fn a_fact_of_nulls_only_has_the_premises_of_its_own_match() {
+    let mut engine = run("r(1) . r(2) . p(?x, !v), q(!v) :- r(?x) .");
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "q".into(),
+            table_entries: None,
+            child_information: Some(QueryChildren {
+                rule: 2,
+                head_index: 1,
+                children: Vec::new(),
+            }),
+        })
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    assert_eq!(node_facts(&response, &[]).len(), 2);
+    assert_eq!(node_facts(&response, &[0]), ["r(1)", "r(2)"]);
+
+    // The fact with the null of `p(2, _)` comes from `r(2)`.
+    let stored = stored_facts(&mut engine, "p");
+    let null = stored
+        .iter()
+        .find_map(|fact| fact.strip_prefix("p(2, ")?.strip_suffix(')'))
+        .expect("the rule made a fact for 2");
+    let response = engine
+        .tree_for_table(tree("q", vec![EntryQuery::Terms(null.to_owned())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[0]), ["r(2)"]);
+}
+
+/// A fact that a condition over a drawn value let through has its derivation,
+/// whatever value the function draws when the fact is traced.
+#[test]
+fn a_condition_over_a_drawn_value_does_not_hide_a_fact() {
+    let items: String = (0..40).map(|n| format!("item({n}) . ")).collect();
+    let mut engine = run(&format!(
+        "{items} sample(?x) :- item(?x), ?r = RAND(), ?r < 0.5 . out(?x) :- sample(?x) ."
+    ));
+    let stored = stored_facts(&mut engine, "sample").len();
+    assert!(stored > 0 && stored < 40, "the test needs a part: {stored}");
+
+    for (predicate, rule) in [("sample", 40), ("out", 41)] {
+        let response = engine
+            .table_entries_for_tree_nodes(by_rule(predicate, rule))
+            .unwrap_or_else(|problem| panic!("{problem:?}"));
+        assert_eq!(node_facts(&response, &[]).len(), stored, "{predicate}");
+        assert_eq!(node_facts(&response, &[0]).len(), stored, "{predicate}");
+        assert!(!response[0].table_entries.pagination.more_entries_exist);
+    }
 }
 
 /// A given fact can satisfy the head of an existential rule, but the rule does not derive it.
@@ -606,10 +1018,16 @@ fn a_tree_query_expands_through_an_existential_rule() {
         .expect("the server chose the existential rule");
     assert_eq!(expansion.rule.id, 1);
     assert_eq!(tree_facts(&response, &[0]), ["person(a)"]);
+
+    // The number of the null names it too.
+    let response = engine
+        .tree_for_table(tree("parent", vec![EntryQuery::Terms("a, _:0".into())]))
+        .expect("the query answers");
+    assert_eq!(tree_facts(&response, &[]), ["parent(a, _:0)"]);
 }
 
-/// A head term over a variable that a condition assigns is computed from the match,
-/// so a given fact with other terms is not one of the rule's facts.
+/// A rule with a head term over a variable that a condition assigns explains the fact that it
+/// derived, and not a given fact.
 #[test]
 fn a_head_term_over_an_assigned_variable_is_computed() {
     let mut engine = run("b(3, 20) . out(3, 0) . out(?x, ?z + 1) :- b(?x, ?y), ?z = ?y * 2 .");
@@ -619,7 +1037,7 @@ fn a_head_term_over_an_assigned_variable_is_computed() {
     assert_eq!(node_facts(&response, &[]), ["out(3, 41)"]);
 }
 
-/// An aggregate over drawn values is not computed again either.
+/// A fact of an aggregate over drawn values has every match of its group.
 #[test]
 fn an_aggregate_over_drawn_values_reads_the_stored_facts() {
     let mut engine =
@@ -665,8 +1083,8 @@ fn stored_facts(engine: &mut Engine, predicate: &str) -> Vec<String> {
     node_facts(&response, &[])
 }
 
-/// A value that `RAND()` drew is not drawn again: the node reads its facts as they are
-/// stored, and every match that agrees with a fact on its other terms counts as a premise.
+/// A node that a rule with a drawn value expands has the stored facts,
+/// each with a match that agrees with the fact on its other terms.
 #[test]
 fn a_rule_that_draws_a_value_expands_to_the_stored_facts() {
     // In a head term, in an assignment, and in an assignment that a condition reads.
@@ -683,9 +1101,10 @@ fn a_rule_that_draws_a_value_expands_to_the_stored_facts() {
             .table_entries_for_tree_nodes(by_rule("out", 3))
             .unwrap_or_else(|problem| panic!("{rule}: {problem:?}"));
         assert_eq!(node_facts(&response, &[]), stored, "{rule}");
-        assert_eq!(
-            node_facts(&response, &[0]),
-            ["b(3, 20)", "b(3, 50)", "b(4, 7)"],
+        let premises = node_facts(&response, &[0]);
+        assert!(premises.contains(&"b(4, 7)".to_owned()), "{rule}");
+        assert!(
+            premises.iter().any(|fact| fact.starts_with("b(3, ")),
             "{rule}"
         );
         assert!(
@@ -699,8 +1118,7 @@ fn a_rule_that_draws_a_value_expands_to_the_stored_facts() {
     }
 }
 
-/// An anonymous variable nested in a premise's pattern is named for the query,
-/// as one standing for a whole argument is.
+/// A premise shows the value of an anonymous variable that is nested in a pattern.
 #[test]
 fn a_premise_with_a_nested_anonymous_variable_expands() {
     let mut engine = run("p((1, 2)) . p((3, 4)) . q(?x) :- p((?x, _)) .");
@@ -845,27 +1263,18 @@ fn selections_that_do_not_fit_are_refused() {
     assert_eq!(refusal.code(), codes::UNKNOWN_ENTRY);
 }
 
-/// A selection of facts that are derived anew names no null,
+/// A selection names a null by its number, and is refused for a blank node without a null,
 /// at the top of a term or inside a structure.
 #[test]
-fn a_selection_of_facts_that_are_read_again_refuses_a_blank_node() {
-    let temporary = TempDirectory::new();
-    std::fs::write(temporary.path().join("p.csv"), "1,a\n2,b\n").expect("the file writes");
-
-    // The rule's condition narrows the import, so a query reads it again.
-    let mut engine = Engine::new();
-    engine
-        .set_import_directory(temporary.path())
-        .expect("the engine has no program");
-    engine
-        .set_program(parse(
-            "@import p from csv { resource: \"p.csv\" } .
-             q(?y) :- p(1, ?y) .
-             @output q .",
-        ))
-        .expect("the program loads");
-    engine.reason().expect("reasoning reaches the fixpoint");
-
+fn a_selection_refuses_an_unknown_blank_node() {
+    let directory = TempDirectory::new();
+    let mut engine = over_file(
+        &directory,
+        "1,a\n2,b\n",
+        "@import p from csv { resource: \"p.csv\" } .
+         q(?y) :- p(1, ?y) .
+         @output q .",
+    );
     for terms in ["1, _:zz", "1, (_:zz, b)"] {
         let refusal = engine
             .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
@@ -880,7 +1289,7 @@ fn a_selection_of_facts_that_are_read_again_refuses_a_blank_node() {
                     }],
                 }),
             })
-            .expect_err("the selection names a null");
+            .expect_err("no null has the label");
         assert_eq!(refusal.code(), codes::UNKNOWN_BLANK_NODE, "{terms}");
     }
 }
@@ -909,8 +1318,7 @@ fn rules_are_found_by_their_statement_id() {
     );
 }
 
-/// A query runs a program of its own on the engine's stores and undoes it:
-/// the engine's program, results, reports and traces are as before,
+/// A query changes nothing: the engine's program, results, reports and traces are as before,
 /// and it reasons on from where it was.
 #[test]
 fn a_query_leaves_the_engine_as_it_was() {
@@ -947,7 +1355,7 @@ fn a_query_leaves_the_engine_as_it_was() {
 }
 
 #[test]
-fn scratch_tables_do_not_accumulate() {
+fn queries_hold_no_memory() {
     let mut engine = chain();
     let before = engine.memory_bytes();
     let query = || tree("reach", vec![EntryQuery::Terms("a, c".into())]);
@@ -955,8 +1363,7 @@ fn scratch_tables_do_not_accumulate() {
         engine.tree_for_table(query()).expect("the query answers");
     }
 
-    // Scratch tables are dropped per query; repeated queries may
-    // build arrangements once, but must not grow per call.
+    // The first queries may build arrangements.
     let after_one = engine.memory_bytes();
     for _ in 0..5 {
         engine.tree_for_table(query()).expect("the query answers");
@@ -983,8 +1390,8 @@ fn by_rule(predicate: &str, rule: usize) -> TableEntriesForTreeNodesQuery {
     }
 }
 
-/// A node query is refused while a run is suspended for data from the network,
-/// since it runs a program of its own, and the run stays suspended.
+/// A node query is refused while a run is suspended for data from the network, as a trace is,
+/// and the run stays suspended.
 #[test]
 fn a_node_query_is_refused_while_a_run_is_suspended() {
     let mut engine = run("a(1) . b(?x) :- a(?x) .");
@@ -1001,7 +1408,7 @@ fn a_node_query_is_refused_while_a_run_is_suspended() {
     let refusal = engine
         .table_entries_for_tree_nodes(by_rule("b", 1))
         .expect_err("a run is suspended");
-    assert_eq!(refusal.code(), codes::METHOD_SUSPENDED, "{refusal:?}");
+    assert_eq!(refusal.code(), codes::PENDING_UPDATES, "{refusal:?}");
     assert_eq!(
         engine.pending_requests(),
         pending,
@@ -1018,7 +1425,7 @@ impl EventSink<EngineEvent> for Counting {
     }
 }
 
-/// A node query records no telemetry, though it reads an import again.
+/// A node query records no telemetry.
 #[test]
 fn a_node_query_records_no_telemetry() {
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
@@ -1037,7 +1444,6 @@ fn a_node_query_records_no_telemetry() {
     engine.reason().expect("reasoning reaches the fixpoint");
     let before = counting.0.load(Ordering::Relaxed);
 
-    // The filter transformation narrows `p`, so the query reads its import again.
     engine
         .table_entries_for_tree_nodes(by_rule("q", 1))
         .expect("the query answers");

@@ -40,7 +40,7 @@ pub(super) struct Converter<'a> {
     state: &'a TranslationState,
     /// The node of each proven row converted so far, by the row's address.
     ///
-    /// A bounded search can prove one fact several times, each time for other levels,
+    /// A search for the matches of a group proves one fact once for each match,
     /// and each of these proofs has its node.
     converted: HashMap<*const ProvenRow, ProofNodeId>,
     /// The proof converted so far.
@@ -87,7 +87,6 @@ impl<'a> Converter<'a> {
         let cells = self.cells(&row.row);
         let justification = match &row.proof {
             Explanation::Loaded => Justification::Input,
-            Explanation::LeftOut => Justification::LeftOut,
             Explanation::Derived { .. } => Justification::Derived(self.instance(row)),
         };
         let id = self.proof.push(ProofNode {

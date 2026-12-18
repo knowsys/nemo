@@ -623,6 +623,8 @@ impl Engine {
     ///
     /// The response, also a dict, contains the facts that the query selects,
     /// with their derivations expanded.
+    /// Like `trace`, the query reads only the facts that `reason` stored:
+    /// it reads no file and sends no request.
     /// The query and the response use the web application's camelCase keys.
     /// Raises `NemoError` for a query that does not have the shape the web application sends,
     /// and `DiagnosticsError` if the engine cannot answer it.
@@ -640,7 +642,8 @@ impl Engine {
     /// application sends it, given as a dict.
     ///
     /// The response is a list of dicts, one for each node of the tree that the query
-    /// describes, with the node's facts, parents before children.
+    /// describes, parents before children.
+    /// A node has the facts whose derivations fit the tree.
     /// The query and the response use the web application's camelCase keys.
     /// Raises as `tree_for_table` does.
     fn table_entries_for_tree_nodes(

@@ -11,8 +11,6 @@
 //!   which is an instance of that literal.
 //!   A summarized aggregate may leave its premises out.
 //!
-//! A node that leaves out how its fact holds is valid.
-//!
 //! The check compares what the proof states and evaluates nothing.
 //! A fact is an instance of an atom if they have the same predicate and width,
 //! and each variable that the assignment binds has the value of the fact's column,
@@ -90,7 +88,6 @@ impl<'a> Checker<'a> {
             Justification::Input => (!self.inputs.contains(&node.predicate))
                 .then(|| String::from("is an input fact of a predicate without input facts")),
             Justification::Derived(instance) => self.instance_defect(proof, node, instance),
-            Justification::LeftOut => None,
         }
     }
 
@@ -338,16 +335,6 @@ mod tests {
             reason,
             "node 1, a fact of `reach`, is an input fact of a predicate without input facts"
         );
-    }
-
-    /// A node may leave out how its fact holds.
-    #[test]
-    fn a_node_that_leaves_out_how_its_fact_holds_is_valid() {
-        let (engine, proof) = traced();
-        let cut = changed(&proof, 1, |node| {
-            node.justification = Justification::LeftOut
-        });
-        assert_eq!(defect(&engine, &cut, written(&engine)), None);
     }
 
     /// A node must be derived by a statement of the revision that the proof is over.

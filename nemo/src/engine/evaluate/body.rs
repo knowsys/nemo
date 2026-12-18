@@ -11,6 +11,7 @@
 use std::ops::Range;
 
 use nemo_physical::{
+    function::StackProgram,
     management::{Revision, TableId},
     plan::{ComputedColumnSpec, FilterSpec, Marker, NodeId, OperationPlan},
     value::DataValue,
@@ -68,6 +69,9 @@ pub(crate) struct BodySpace<'r> {
     pub(crate) markers: Vec<Marker>,
     /// The join order: the variables' markers in the rule's order.
     pub(crate) order: Vec<Marker>,
+    /// Whether [operators](Self::operators) leaves out the conditions over values that a
+    /// nondeterministic function draws.
+    without_drawn_conditions: bool,
 }
 
 impl<'r> BodySpace<'r> {
@@ -82,7 +86,31 @@ impl<'r> BodySpace<'r> {
             rule,
             markers,
             order,
+            without_drawn_conditions: false,
         }
+    }
+
+    /// Returns the space without the conditions over values that a nondeterministic function
+    /// draws, such as `RAND()`.
+    ///
+    /// An evaluation that repeats an application of the rule draws other values,
+    /// so with these conditions it would not find the rows that the application found.
+    pub(crate) fn without_drawn_conditions(mut self) -> Self {
+        self.without_drawn_conditions = true;
+        self
+    }
+
+    /// Returns, per column of the rule, whether a nondeterministic function draws its value,
+    /// directly or through the columns that it is computed from.
+    fn drawn_columns(&self) -> Vec<bool> {
+        let rule = self.rule;
+        let mut drawn = vec![false; self.markers.len()];
+        for (slot, entry) in rule.computed.iter().enumerate() {
+            drawn[rule.variables + slot] =
+                entry.program.is_nondeterministic() || entry.inputs.iter().any(|&id| drawn[id]);
+        }
+
+        drawn
     }
 
     /// Returns the markers of the given columns of the rule.
@@ -121,6 +149,8 @@ impl<'r> BodySpace<'r> {
     /// A binding is the condition that its column is the term that its expression computes.
     /// The plan can check it by a lookup instead of enumerating the column.
     /// Filters come after the computed columns they may read.
+    /// [without_drawn_conditions](Self::without_drawn_conditions) leaves out the bindings and
+    /// filters that call a nondeterministic function or read a column with a drawn value.
     pub(crate) fn operators(
         &self,
         plan: &mut OperationPlan,
@@ -135,7 +165,16 @@ impl<'r> BodySpace<'r> {
             .map(|marker| bound_markers.contains(marker))
             .collect();
 
+        let drawn = self.drawn_columns();
+        let left_out = |program: &StackProgram, columns: &[usize]| {
+            self.without_drawn_conditions
+                && (program.is_nondeterministic() || columns.iter().any(|&id| drawn[id]))
+        };
+
         for binding in &rule.bindings {
+            if left_out(&binding.program, &binding.inputs) {
+                continue;
+            }
             if bound[binding.target] && binding.inputs.iter().all(|&id| bound[id]) {
                 let mut inputs = vec![self.markers[binding.target]];
                 inputs.extend(self.columns(&binding.inputs));
@@ -165,6 +204,9 @@ impl<'r> BodySpace<'r> {
             })
             .collect();
         for filter in rule.filters.iter().chain(&grounded) {
+            if left_out(&filter.program, &filter.inputs) {
+                continue;
+            }
             if filter.inputs.iter().all(|&id| bound[id]) {
                 let spec =
                     FilterSpec::from_program(self.columns(&filter.inputs), filter.program.clone());

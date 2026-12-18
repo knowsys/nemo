@@ -7,7 +7,7 @@ use crate::trace::query::{EntriesQuery, MetaInformation, QueryRule, TableEntries
 /// The `tableEntriesForTreeNodes` query, which gives the shape of a tree (nev:
 /// `TableEntriesForTreeNodesQuery`).
 ///
-/// The response lists the facts of each node that fit every constraint of the tree.
+/// The response lists, for each node, the facts whose derivations fit the tree.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableEntriesForTreeNodesQuery {

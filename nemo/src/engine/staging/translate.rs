@@ -74,9 +74,6 @@ pub(super) struct StagedProgram {
     /// The written predicates that every transformation kept whole,
     /// each with its number of arguments, as the written statements fix it.
     pub(super) whole: Vec<(String, usize)>,
-    /// Whether the engine wrote the program to answer a node query,
-    /// so that no validation of its own preceded the transformations.
-    pub(super) query: bool,
 }
 
 /// What a translation that succeeded leaves to store.
@@ -147,7 +144,6 @@ impl Engine {
                 .map(|application| application.transformation_name())
                 .collect(),
             whole,
-            query: false,
         }
     }
 
@@ -228,8 +224,7 @@ impl Engine {
     /// The method fails with all of them, which it takes out of the reports,
     /// and with nothing else, since a problem that ends the validation after them can follow
     /// from what they refused.
-    /// Otherwise it fails with the one problem that ended the validation,
-    /// which is all that the validation of a query program returns.
+    /// Otherwise it fails with the one problem that ended the validation.
     fn validate_staged(
         &mut self,
         load: &StagedLoad,
@@ -237,14 +232,8 @@ impl Engine {
         preloaded: Vec<bool>,
         added: &[RowBlock],
     ) -> Result<TranslatedProgram, Vec<Diagnostic>> {
-        let purpose = if program.query {
-            ValidationPurpose::Query {
-                transformations: &program.transformations,
-            }
-        } else {
-            ValidationPurpose::Load {
-                transformations: &program.transformations,
-            }
+        let purpose = ValidationPurpose::Load {
+            transformations: &program.transformations,
         };
 
         // The part of the state that statements determine is rebuilt from the full

@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use nemo_physical::{management::TableId, storage::StorageValue, value::DataValue};
+use nemo_physical::{management::TableId, value::DataValue};
 
 use crate::{
-    engine::{Engine, stores::decode_stored},
+    engine::Engine,
     model::{Identifier, Span, Statement, Term, TermKind},
     pipeline::{
         CellContent, Justification, ProofCell, ProofDag, ProofNode, ProofNodeId, StatementId,
@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// The builder of a trace response from a proof over the written program,
-/// which also renders stored values and written terms.
+/// which also renders the columns of facts and written terms.
 pub(crate) struct Responder<'a> {
     /// The traced engine.
     engine: &'a Engine,
@@ -49,17 +49,11 @@ impl<'a> Responder<'a> {
         fact_text(&self.engine.predicate_text(predicate), &terms)
     }
 
-    /// Returns the text of a stored value.
-    pub(crate) fn rendered(&self, value: StorageValue) -> String {
-        let value = decode_stored(&self.engine.stores.dictionary, value);
-        self.engine.term_text(value)
-    }
-
     /// Returns the text of a cell.
     ///
     /// A value and an evaluated ground term are written as the engine writes values,
     /// and any other term is as written.
-    fn cell(&self, cell: &ProofCell) -> String {
+    pub(crate) fn cell(&self, cell: &ProofCell) -> String {
         match cell.content() {
             CellContent::Value(value) => self.engine.term_text(value.as_ref()),
             CellContent::Term(term) => self.term(term),

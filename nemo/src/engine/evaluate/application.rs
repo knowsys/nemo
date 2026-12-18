@@ -424,6 +424,77 @@ pub(crate) fn scope_columns(rule: &CompiledRule, spec: &CompiledAggregateFunctio
     columns
 }
 
+/// The rows of an aggregate head in a plan, one for each group of matches.
+pub(crate) struct AggregatedRows {
+    /// The node of the rows.
+    pub(crate) node: NodeId,
+    /// The markers of the group columns, in the order of [CompiledAggregate::group].
+    pub(crate) group: Vec<Marker>,
+    /// The markers of the head atom's columns.
+    pub(crate) head: Vec<Marker>,
+}
+
+/// Adds the aggregation of a rule's matches to a plan, as [CompiledAggregate] describes it,
+/// with the [post programs](CompiledAggregate::post) computed above it.
+///
+/// `projected` is a node of the matches with at least the group columns and the
+/// [scope columns](scope_columns) of every aggregate.
+pub(crate) fn aggregated_rows(
+    plan: &mut OperationPlan,
+    space: &BodySpace<'_>,
+    rule: &CompiledRule,
+    aggregate: &CompiledAggregate,
+    projected: NodeId,
+) -> AggregatedRows {
+    let results: Vec<Marker> = aggregate.functions.iter().map(|_| plan.marker()).collect();
+    let columns = aggregate
+        .functions
+        .iter()
+        .zip(&results)
+        .map(|(spec, &result)| {
+            let function = aggregate_function(spec, &space.markers);
+
+            // The scope columns start with the function's own value columns,
+            // which `per` leaves out. A count reads no value, so `per` keeps all
+            // of its scope columns.
+            let scope = scope_columns(rule, spec);
+            let (value, pair) = (spec.input.is_some(), spec.value.is_some());
+            let own = match function {
+                AggregateFunction::Count => 0,
+                _ => usize::from(value) + usize::from(pair),
+            };
+            AggregateColumnSpec::new(function, result).per(space.columns(&scope[own..]))
+        })
+        .collect();
+    let group = space.columns(&aggregate.group);
+    let mut node = plan.aggregate(projected, group.clone(), columns);
+
+    // A post program reads the group columns followed by the results,
+    // and its own result is computed as one more column.
+    let mut read = group.clone();
+    read.extend(&results);
+    let mut computed = Vec::with_capacity(aggregate.post.len());
+    for slot in &aggregate.post {
+        let inputs = slot.inputs.iter().map(|&index| read[index]).collect();
+        let result = plan.marker();
+        let spec = ComputedColumnSpec::from_program(inputs, slot.program.clone(), result);
+        computed.push(result);
+        node = plan.compute(node, spec);
+    }
+
+    let head = aggregate
+        .columns
+        .iter()
+        .map(|reference| match *reference {
+            AggregateColumn::Group(index) => group[index],
+            AggregateColumn::Result(index) => results[index],
+            AggregateColumn::Post(index) => computed[index],
+        })
+        .collect();
+
+    AggregatedRows { node, group, head }
+}
+
 /// A skeleton under construction (see [PlanSkeletonBuilder::build]).
 struct PlanSkeletonBuilder<'r> {
     /// The rule.
@@ -573,8 +644,7 @@ impl<'r> PlanSkeletonBuilder<'r> {
 
     /// Adds the aggregate head.
     ///
-    /// The body result is aggregated per group as [CompiledAggregate] describes,
-    /// extended by the post programs (see [aggregate_post](Self::aggregate_post)),
+    /// The body result is aggregated per group (see [aggregated_rows]),
     /// and deduplicated against the stored head like any other head.
     fn aggregate_head(&mut self, derived: NodeId) {
         let rule = self.rule;
@@ -583,48 +653,9 @@ impl<'r> PlanSkeletonBuilder<'r> {
         };
 
         let projected = self.aggregate_scope(derived, aggregate);
-        let results: Vec<Marker> = aggregate
-            .functions
-            .iter()
-            .map(|_| self.plan.marker())
-            .collect();
-        let columns = aggregate
-            .functions
-            .iter()
-            .zip(&results)
-            .map(|(spec, &result)| {
-                let function = aggregate_function(spec, &self.space.markers);
-
-                // The scope columns start with the function's own value columns,
-                // which `per` leaves out. A count reads no value, so `per` keeps all
-                // of its scope columns.
-                let scope = scope_columns(rule, spec);
-                let (value, pair) = (spec.input.is_some(), spec.value.is_some());
-                let own = match function {
-                    AggregateFunction::Count => 0,
-                    _ => usize::from(value) + usize::from(pair),
-                };
-                AggregateColumnSpec::new(function, result).per(self.space.columns(&scope[own..]))
-            })
-            .collect();
-        let group = self.space.columns(&aggregate.group);
-        let aggregated = self.plan.aggregate(projected, group, columns);
-
-        let mut output_markers = self.space.columns(&aggregate.group);
-        output_markers.extend(&results);
-        let node = self.aggregate_post(aggregated, aggregate, &mut output_markers);
-        let head_markers: Vec<Marker> = aggregate
-            .columns
-            .iter()
-            .map(|reference| match *reference {
-                AggregateColumn::Group(index) => output_markers[index],
-                AggregateColumn::Result(index) => results[index],
-                AggregateColumn::Post(index) => {
-                    output_markers[aggregate.group.len() + results.len() + index]
-                }
-            })
-            .collect();
-        self.target(node, aggregate.table, head_markers);
+        let AggregatedRows { node, head, .. } =
+            aggregated_rows(&mut self.plan, &self.space, rule, aggregate, projected);
+        self.target(node, aggregate.table, head);
     }
 
     /// Returns the projection an aggregation ranges over: the group columns,
@@ -674,33 +705,6 @@ impl<'r> PlanSkeletonBuilder<'r> {
         } else {
             self.plan.project(derived, list)
         }
-    }
-
-    /// Returns an aggregation's output with the aggregate's
-    /// [post programs](CompiledAggregate::post) computed above it.
-    ///
-    /// Each is a computed column whose marker is appended to `output_markers`.
-    /// Without post programs, the aggregation itself is returned.
-    fn aggregate_post(
-        &mut self,
-        aggregated: NodeId,
-        aggregate: &CompiledAggregate,
-        output_markers: &mut Vec<Marker>,
-    ) -> NodeId {
-        let mut node = aggregated;
-        for slot in &aggregate.post {
-            let inputs = slot
-                .inputs
-                .iter()
-                .map(|&index| output_markers[index])
-                .collect();
-            let result = self.plan.marker();
-            let spec = ComputedColumnSpec::from_program(inputs, slot.program.clone(), result);
-            output_markers.push(result);
-            node = self.plan.compute(node, spec);
-        }
-
-        node
     }
 
     /// Returns the plan output of the unsatisfied frontier tuples,

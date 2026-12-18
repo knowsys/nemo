@@ -5,7 +5,7 @@
 use nemo::{
     codes,
     diagnostics::Diagnostic,
-    engine::{Engine, remote::Failure},
+    engine::Engine,
     model::Fact,
     trace::{
         Proof,
@@ -47,20 +47,6 @@ fn node_facts(response: &[NodeResponse], address: &[usize]) -> Vec<(String, bool
             )
         })
         .collect()
-}
-
-/// Calls a method of an engine of the generic ancestor program while its endpoint answers,
-/// as a node query asks the endpoint for the facts of the import that it reads.
-fn served<T>(
-    engine: &mut Engine,
-    call: impl FnOnce(&mut Engine) -> Result<T, Diagnostic>,
-) -> Result<T, Diagnostic> {
-    let mut answer = None;
-    parents_generic().serve(engine, |engine| {
-        answer = Some(call(engine)?);
-        Ok::<(), Diagnostic>(())
-    })?;
-    Ok(answer.expect("the call answered"))
 }
 
 /// A selection of facts by their terms.
@@ -288,53 +274,132 @@ fn predicates_a_transformation_introduced_cannot_be_traced() {
     assert_eq!(problem.field("predicate"), Some(made));
 }
 
-/// A node query that fetches the facts of a rewritten import again, and fails to,
-/// reports the failure at the written import, and names nothing that the transformation made.
+/// A query answers with the facts that the run fetched,
+/// and sends no request through the engine's client.
 #[test]
-fn a_failed_fetch_of_a_query_names_the_written_import() {
+fn a_query_sends_no_request() {
     let mut engine = generic_ancestors();
-    let failing =
-        Responder::failing_endpoint(|_| Err(Failure::response(503, "Service Unavailable")));
+    let failing = Responder::failing_endpoint(|_| panic!("a query asks the endpoint"));
     let mut answer = None;
-    let outcome = failing.serve(&mut engine, |engine| {
-        answer = Some(
-            engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+    failing
+        .serve(&mut engine, |engine| {
+            answer = Some(engine.tree_for_table(TreeForTableQuery {
                 predicate: "anc".into(),
                 table_entries: selecting("<urn:c>"),
-                // The recursive rule, the third written statement.
+            }));
+            Ok::<(), Diagnostic>(())
+        })
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+
+    let response = answer
+        .expect("the query ran")
+        .unwrap_or_else(|problem| panic!("{problem:?}"));
+    let expansion = response.child_information.expect("an expansion");
+    assert_eq!(expansion.rule.id, 2);
+    assert_eq!(
+        expansion.children[1].table_entries.entries[0].term_tuple,
+        ["<urn:b>", "<urn:parent>", "<urn:c>"]
+    );
+}
+
+/// A variable that only joins the atoms of one request gets no value from the endpoint,
+/// and shows as it is written.
+#[test]
+fn a_variable_that_the_endpoint_kept_shows_as_written() {
+    let endpoint = Responder::endpoint(|text| {
+        assert!(
+            !text.contains("?stmt WHERE"),
+            "the request selects it: {text}"
+        );
+        "?x\t?y\n<urn:a>\t<urn:b>\n".to_owned()
+    });
+    let mut engine = load_served(
+        r#"
+        @import t from sparql { endpoint: <http://example.org/sparql> } .
+        e(<urn:a>) .
+        next(?x, ?y) :- e(?x), t(?x, <urn:p>, ?stmt), t(?stmt, <urn:q>, ?y) .
+        @output next .
+        "#,
+        &endpoint,
+    );
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+            predicate: "next".into(),
+            table_entries: None,
+            child_information: Some(QueryChildren {
+                rule: 2,
+                head_index: 0,
+                children: Vec::new(),
+            }),
+        })
+        .expect("the query answers");
+    assert_eq!(
+        node_facts(&response, &[]),
+        [("next(<urn:a>, <urn:b>)".to_owned(), true)]
+    );
+    assert_eq!(
+        node_facts(&response, &[1]),
+        [("t(<urn:a>, <urn:p>, ?stmt)".to_owned(), false)]
+    );
+    assert_eq!(
+        node_facts(&response, &[2]),
+        [("t(?stmt, <urn:q>, <urn:b>)".to_owned(), false)]
+    );
+}
+
+/// The endpoint evaluates a negated atom whose variables the request binds,
+/// so the run never sees the facts that it excludes.
+/// A node of the rule with the negated atom has only the premises of that rule's matches,
+/// and not a fact that another rule fetched for the same atom.
+#[test]
+fn a_negated_atom_that_the_endpoint_evaluates_still_excludes() {
+    let endpoint = Responder::endpoint(|text| {
+        let mut body = "?x\t?y\n<urn:a>\t<urn:good>\n".to_owned();
+        if !text.contains("NOT EXISTS") {
+            body.push_str("<urn:a>\t<urn:bad>\n");
+        }
+        body
+    });
+    let mut engine = load_served(
+        r#"
+        @import t from sparql { endpoint: <http://example.org/sparql> } .
+        e(<urn:a>) .
+        all(?x, ?y) :- e(?x), t(?x, <urn:p>, ?y) .
+        some(?x, ?y) :- e(?x), t(?x, <urn:p>, ?y), not t(?y, <urn:is>, <urn:excluded>) .
+        @output all . @output some .
+        "#,
+        &endpoint,
+    );
+    assert!(
+        endpoint
+            .queries()
+            .iter()
+            .any(|text| text.contains("NOT EXISTS")),
+        "the endpoint evaluates the negated atom"
+    );
+    let mut answer = |predicate: &str, rule: usize| {
+        let response = engine
+            .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+                predicate: predicate.into(),
+                table_entries: None,
                 child_information: Some(QueryChildren {
-                    rule: 2,
+                    rule,
                     head_index: 0,
                     children: Vec::new(),
                 }),
-            }),
-        );
-        Ok::<(), Diagnostic>(())
-    });
-    outcome.unwrap_or_else(|problem| panic!("{problem:?}"));
-
-    let problem = answer
-        .expect("the query ran")
-        .expect_err("the endpoint fails");
-    assert_eq!(problem.code(), codes::UNFETCHABLE, "{problem:?}");
-    let lines: Vec<u32> = problem
-        .labels()
-        .iter()
-        .filter_map(|label| label.location.as_ref().map(|location| location.line))
-        .collect();
-    assert_eq!(lines, [2], "the import of `triple` begins on line 2");
-    let shown = format!("{problem:?}");
-    assert!(
-        !shown.contains("_query") && !shown.contains("_bindings"),
-        "a transformation's predicate shows: {shown}"
-    );
+            })
+            .expect("the query answers");
+        node_facts(&response, &[1]).len()
+    };
+    assert_eq!(answer("all", 2), 2);
+    assert_eq!(answer("some", 3), 1);
 }
 
 #[test]
 fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
     let mut engine = generic_ancestors();
-    let response = served(&mut engine, |engine| {
-        engine.table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
+    let response = engine
+        .table_entries_for_tree_nodes(TableEntriesForTreeNodesQuery {
             predicate: "anc".into(),
             table_entries: selecting("<urn:c>"),
             // The recursive rule, the third written statement.
@@ -344,8 +409,7 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
                 children: Vec::new(),
             }),
         })
-    })
-    .expect("the query answers");
+        .expect("the query answers");
     assert_eq!(
         node_facts(&response, &[]),
         [("anc(<urn:c>)".to_owned(), true)]
@@ -355,7 +419,7 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
         [("anc(<urn:b>)".to_owned(), true)]
     );
 
-    // The remote premise, fetched again for the query and never stored.
+    // The remote premise is not stored under the written predicate.
     assert_eq!(
         node_facts(&response, &[1]),
         [("triple(<urn:b>, <urn:parent>, <urn:c>)".to_owned(), false)]
@@ -365,13 +429,12 @@ fn shaped_queries_name_the_written_rules_of_a_rewritten_program() {
 #[test]
 fn shapeless_queries_expand_rewritten_rules_as_written() {
     let mut engine = generic_ancestors();
-    let response = served(&mut engine, |engine| {
-        engine.tree_for_table(TreeForTableQuery {
+    let response = engine
+        .tree_for_table(TreeForTableQuery {
             predicate: "anc".into(),
             table_entries: selecting("<urn:b>"),
         })
-    })
-    .expect("the query answers");
+        .expect("the query answers");
     let json = serde_json::to_string(&response).expect("the response serializes");
     assert!(
         !json.contains("_query") && !json.contains("_bindings"),

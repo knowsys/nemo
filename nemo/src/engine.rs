@@ -16,7 +16,7 @@
 //! ([export_specs](Engine::export_specs)).
 //! If it declares none, they are all predicates that have rules or facts.
 //! An output is *kept in full*: the engine has every one of its facts.
-//! The result methods, tracing and exports refuse a predicate that is not kept in full.
+//! The result methods, traces and exports refuse a predicate that is not kept in full.
 //! [keep_predicates](Engine::keep_predicates) selects more predicates to keep in full.
 //!
 //! # Changes
@@ -1338,21 +1338,20 @@ impl Engine {
 
     /// Answers a `treeForTable` query of the [query format](crate::trace::query).
     ///
-    /// The response contains the selected facts of a predicate, with their derivations
-    /// expanded.
+    /// The response contains the selected facts of a predicate, with their derivations expanded
+    /// as the [query format](crate::trace::query) describes.
+    /// Like a trace, the query reads only the facts that reasoning stored:
+    /// it reads no import and sends no request.
     ///
     /// # Errors
     ///
     /// - Returns what [trace](Self::trace) returns if the engine has no program or is not at the
     ///   fixpoint.
     /// - Returns an error for a query that does not fit the program.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) while reasoning is
-    ///   [suspended](crate::engine#data-from-the-network).
     pub fn tree_for_table(
         &mut self,
         query: TreeForTableQuery,
     ) -> Result<TreeForTableResponse, Diagnostic> {
-        self.refuse_while_suspended("a trace query")?;
         self.traceable()?;
         let answered = trace::query::tree_for_table(self, query);
         self.located(answered)
@@ -1361,20 +1360,18 @@ impl Engine {
     /// Answers a `tableEntriesForTreeNodes` query of the [query format](crate::trace::query).
     ///
     /// The response lists, per node of the tree that the query describes,
-    /// the facts consistent with all of its constraints, with parents before children.
+    /// the facts whose derivations fit the tree, with parents before children.
+    /// Like a trace, the query reads only the facts that reasoning stored.
     ///
     /// # Errors
     ///
     /// - Returns what [trace](Self::trace) returns if the engine has no program or is not at the
     ///   fixpoint.
     /// - Returns an error for a query that does not fit the program.
-    /// - Returns [METHOD_SUSPENDED](crate::codes::METHOD_SUSPENDED) while reasoning is
-    ///   [suspended](crate::engine#data-from-the-network).
     pub fn table_entries_for_tree_nodes(
         &mut self,
         query: TableEntriesForTreeNodesQuery,
     ) -> Result<Vec<NodeResponse>, Diagnostic> {
-        self.refuse_while_suspended("a trace query")?;
         self.traceable()?;
         let answered = trace::query::table_entries_for_tree_nodes(self, query);
         self.located(answered)

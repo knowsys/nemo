@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 pub struct TableEntries {
     /// The facts.
     pub entries: Vec<TableEntry>,
-    /// The position of the slice, and whether more facts follow it.
+    /// The position of the slice,
+    /// and whether the engine can hold facts of the node that the slice does not show.
     pub pagination: PageInfo,
 }
 
@@ -18,9 +19,8 @@ pub struct TableEntries {
 pub struct TableEntry {
     /// The fact's entry id, which is its position among the stored rows of its predicate.
     ///
-    /// It is absent if the engine does not store the fact as the program gives it:
-    /// - for a fact matched at an import's endpoint, such as a SPARQL endpoint;
-    /// - for a fact of a predicate that is not [kept in full](crate::engine#outputs).
+    /// It is absent for a fact of a predicate whose import the engine reads only in part or
+    /// queries at its endpoint, and for a fact with a term for which reasoning computed no value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_id: Option<usize>,
     /// The fact's terms, in term syntax.
@@ -36,7 +36,10 @@ pub struct TableEntry {
 pub struct PageInfo {
     /// The position of the slice's first fact among the node's facts.
     pub start: usize,
-    /// Whether facts beyond the slice exist.
+    /// Whether the engine can hold facts of the node that the slice does not show:
+    /// facts after the slice, facts that the query did not trace because it reached a bound,
+    /// a fact or a body match for which it found no derivation,
+    /// or facts that the engine stores without one of their arguments.
     pub more_entries_exist: bool,
 }
 

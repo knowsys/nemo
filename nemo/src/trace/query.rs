@@ -13,7 +13,18 @@
 //! Two queries share these types:
 //! - A [TreeForTableQuery] selects facts of one predicate, and the engine expands the tree.
 //! - A [TableEntriesForTreeNodesQuery] gives the shape of the tree,
-//!   and the response lists the facts of each node that fit every constraint of the tree.
+//!   and the response lists, for each node, the facts whose derivations fit the tree.
+//!
+//! Both answer with the derivations that reasoning made.
+//! A node has only facts that reasoning read or derived,
+//! so a node of a predicate that no output needs has none.
+//! A fact has one derivation, as in a [trace](crate::trace),
+//! so a node that a rule expands has the facts that this rule derived.
+//! A fact that a rule with an aggregate derived has one derivation for each body match of its
+//! group, so the children of its node have the premises of every match.
+//! A query traces a bounded number of facts and of body matches,
+//! and each node says whether the engine can hold
+//! [more facts](PageInfo::more_entries_exist) of it.
 //!
 //! The format is nev's own, defined by its maintainers in their cue/OpenAPI specification,
 //! v0.1.0, and these types follow it field for field.
